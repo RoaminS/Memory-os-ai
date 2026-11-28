@@ -65,8 +65,18 @@ memory-os-admin backup-key create   # creates the 0600 key if missing; prints it
   covers it, and `--undo` keeps it (like the token). Copy it off the machine at once: without it, no archive can be
   restored. On an EXISTING installation without its key, a reconfiguration never creates one: the preview says
   `backup_key_missing`; restore your copy, or create a new key explicitly (older archives then stay unreadable).
-- A new key is refused when its existing directory is a link, or belongs to another user, or is writable by others
-  (a missing directory is created 0700).
+- Before a new key is created, every directory on its path is checked, and nothing is created otherwise:
+  - the path must be absolute and contain no `..`;
+  - a link on the path must be owned by root, like `/var` or `/tmp` on macOS. A link of a user is refused, even a
+    legitimate one inside HOME or leading to HOME: point `MEMORY_V4_BACKUP_KEY` to the real path instead;
+  - the real chain of directories (links resolved) must belong to this user or to root, and be writable by nobody
+    else; a root-owned sticky directory such as `/tmp` is accepted;
+  - the directory that receives the key, or the missing directories, must belong to this user and be writable by
+    nobody else;
+  - each missing directory is created 0700, whatever the umask.
+- When `quickstart` reuses an existing key, it must be the very file the preview recorded (device, inode, dates,
+  size). A key replaced between the preview and the apply stops the apply (`backup_key_failed` or
+  `preflight_changed`), and the file found is left as it is.
 - The SQLite backup (`backup --backend sqlite --online --apply`) never creates the key; it refuses while it is missing.
 - On a SQLite store, the JSONL backup (`memory-os-admin backup` without `--backend sqlite`) refuses with
   `sqlite_store_needs_s4` **before** creating any key or stopping any service.

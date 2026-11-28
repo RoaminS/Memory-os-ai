@@ -2313,9 +2313,11 @@ def apply_install(plan, settings, *, download_approved=False, demo=False, home=N
             started = enter('backup-key')
             from .backup import existing_backup_key_id, new_backup_key
             # Codex 4.2.0 r2 (point 4): ``create`` only creates (an existing file raises), ``reuse`` only reuses
-            # (a key gone since the preview raises, never replaced).
+            # (a key gone since the preview raises, never replaced); r3 (point 3): the key reused is the very file
+            # the preview recorded (identity checked on the descriptor actually opened).
             key_created = key_plan['action'] == 'create'
-            key_id = new_backup_key(settings.backup_key) if key_created else existing_backup_key_id(settings.backup_key)
+            key_id = (new_backup_key(settings.backup_key) if key_created else existing_backup_key_id(
+                settings.backup_key, expected_identity=(plan.get('write_targets') or {}).get('backup_key') or {}))
             leave('backup-key', started, created=key_created, key_id=key_id)
         failure_code = 'service_bootstrap_failed'
         started = enter('service')

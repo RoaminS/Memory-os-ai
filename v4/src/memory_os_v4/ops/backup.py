@@ -27,7 +27,7 @@ import tempfile
 import time
 from pathlib import Path, PurePosixPath
 
-from .auth import SecretFileError, read_secret_file, write_secret_file
+from .auth import SecretFileError, make_private_parents, read_secret_file, write_secret_file
 from .settings import OpsSettings
 from .storecheck import StoreCheckError, check_dir, check_files
 
@@ -78,56 +78,71 @@ def create_backup_key(path: Path) -> tuple[bool, str]:
 
 
 def new_backup_key(path: Path) -> str:
-    """Create a NEW key (exclusive: an existing file, even a valid key, raises) and return its id."""
+    """Create a NEW key (exclusive: an existing file, even a valid key, raises) and return its id. The directories
+    are checked, the missing ones created 0700 one by one, then checked again before the file is created."""
+    _check_key_directories(path)
+    make_private_parents(path)
     _check_key_directories(path)
     write_secret_file(path, os.urandom(32))
     return backup_key_id(load_key(path))
 
 
-def existing_backup_key_id(path: Path) -> str:
-    """The id of an EXISTING valid key; a missing key raises and is never created (Codex 4.2.0 r2, point 4)."""
-    return backup_key_id(load_key(path))
+def existing_backup_key_id(path: Path, expected_identity: dict | None = None) -> str:
+    """The id of an EXISTING valid key; a missing key raises and is never created (Codex 4.2.0 r2, point 4). With
+    ``expected_identity`` the key actually opened must be the one the preview recorded (Codex r3, point 3)."""
+    try:
+        return backup_key_id(read_secret_file(path, max_bytes=32, exact=32, expected_identity=expected_identity))
+    except FileNotFoundError:
+        raise SecretFileError(f"{path}: backup key missing (never recreated)") from None
 
 
 def _check_key_directories(path: Path) -> None:
-    """Codex 4.2.0 r1 (point 8) and r2 (point 3): before a key is created, every EXISTING directory on its path is
-    checked; nothing is created otherwise.
+    """Codex 4.2.0 r1 (point 8), r2 (point 3) and r3 (point 1): before a key is created, the directories that the
+    kernel will really traverse are checked; nothing is created otherwise.
 
-    - The first existing ancestor (the parent, or the directory in which the missing parents will be created 0700)
-      must be a real directory of this user, not a link, writable by nobody else.
-    - Higher ancestors must be directories of this user or of root, writable by nobody else unless root-owned and
-      sticky (``/tmp``); a link is accepted only when owned by root (``/var``, ``/tmp`` on macOS).
+    - The path must be absolute, without ``.`` or ``..``: its lexical ancestors are then the ones traversed.
+    - A link on the path is accepted only when owned by root (``/var``, ``/tmp`` on macOS); a link of a user,
+      including one in HOME, is refused.
+    - The PHYSICAL chain of the deepest existing ancestor (``realpath``, links resolved) is checked component by
+      component: directories of this user or of root, writable by nobody else unless root-owned and sticky
+      (``/tmp``); that ancestor itself (the parent, or the directory where the missing parents will be created 0700)
+      must be a directory of this user writable by nobody else.
     """
-    first = True
-    for ancestor in Path(os.path.abspath(path)).parents:
+    path = Path(path)
+    if not path.is_absolute() or any(part in (".", "..") for part in path.parts):
+        raise SecretFileError(f"{path}: the backup key path must be absolute, without '.' or '..'; nothing created")
+    existing = None
+    for ancestor in path.parents:
         try:
             status = os.lstat(ancestor)
         except FileNotFoundError:
             continue
+        if stat.S_ISLNK(status.st_mode) and status.st_uid != 0:
+            raise SecretFileError(f"{ancestor}: a directory of the backup key path is a link not owned by root; "
+                                  "nothing created")
+        existing = existing or ancestor
+    if existing is None:
+        raise SecretFileError(f"{path}: no existing directory on the backup key path; nothing created")
+    real = Path(os.path.realpath(existing))
+    for index, component in enumerate([real, *real.parents]):
+        status = os.lstat(component)
         mode, owner = status.st_mode, status.st_uid
-        if first:
-            first = False
-            if stat.S_ISLNK(mode) or not stat.S_ISDIR(mode):
-                raise SecretFileError(f"{ancestor}: the directory of the backup key is a link or not a directory; "
-                                      "nothing created")
+        if not stat.S_ISDIR(mode):
+            raise SecretFileError(f"{component}: on the backup key path, not a directory; nothing created")
+        if index == 0:
             if owner != os.getuid() or mode & 0o022:
-                raise SecretFileError(f"{ancestor}: the directory of the backup key is not private to this user "
+                raise SecretFileError(f"{component}: the directory of the backup key is not private to this user "
                                       f"(owner {owner}, mode {oct(stat.S_IMODE(mode))}); nothing created")
-            continue
-        if stat.S_ISLNK(mode):
-            if owner != 0:
-                raise SecretFileError(f"{ancestor}: a directory of the backup key path is a link not owned by root; "
-                                      "nothing created")
-            continue
-        if not stat.S_ISDIR(mode) or owner not in (os.getuid(), 0) \
-                or (mode & 0o022 and not (owner == 0 and mode & stat.S_ISVTX)):
-            raise SecretFileError(f"{ancestor}: a directory of the backup key path may be changed by another user "
+        elif owner not in (os.getuid(), 0) or (mode & 0o022 and not (owner == 0 and mode & stat.S_ISVTX)):
+            raise SecretFileError(f"{component}: a directory of the backup key path may be changed by another user "
                                   f"(owner {owner}, mode {oct(stat.S_IMODE(mode))}); nothing created")
 
 
 def load_or_create_key(path: Path) -> bytes:
     """Backups only: create the key exclusively when absent, otherwise validate it strictly."""
     if not path.exists() and not path.is_symlink():
+        _check_key_directories(path)
+        make_private_parents(path)
         _check_key_directories(path)
         write_secret_file(path, os.urandom(32))
     return load_key(path)

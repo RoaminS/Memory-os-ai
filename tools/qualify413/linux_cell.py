@@ -63,8 +63,25 @@ TZ_EXPECTED_SKIPS = (
     {"fichier": "tests/test_readonly_open_413.py", "raison": "case-sensitive volume: two case variants are two files",
      "motif": "test_case_variants_* (test_readonly_open_413.py:751 et :771, 2 tests x 2 variantes) : la casse ne "
               "désigne deux fois le même fichier que sur un volume insensible à la casse (APFS par défaut) ; ext4 "
-              "est sensible à la casse, le comportement est couvert par la matrice locale macOS"},
+              "est sensible à la casse, le comportement est couvert par la matrice locale macOS",
+     # Codex 4.2.0 r3: the skip is admitted for these four nodes only (module, test name), never for another node.
+     "noeuds": tuple(f"test_case_variants_{test}[{variant}]" for test in
+                     ("of_the_store_share_one_identity", "keep_the_reader_engine_exclusion") for variant in ("file", "directory"))},
 )
+
+
+def tz_skips_outside_their_nodes(verdict) -> list:
+    """The skips that ``judge_p1_junit`` admitted through a TZ_EXPECTED_SKIPS entry for a node that the entry does not
+    name (empty: each such skip is one of its declared nodes)."""
+    stray = []
+    for skip in verdict.get("expected_skips", []):
+        classname, _, name = skip["test"].partition("::")
+        module = next((part for part in classname.split(".") if part.startswith("test_")), "")
+        for entry in TZ_EXPECTED_SKIPS:
+            if entry["fichier"].rsplit("/", 1)[-1] == module + ".py" and entry["raison"] in skip["reason"] \
+                    and name not in entry["noeuds"]:
+                stray.append(skip)
+    return stray
 FAISS_PIN = "faiss-cpu==1.13.2"   # the version of the qualified semantic lock
 FAISS_WHEEL_SHA256 = {"x86_64": "ab88ee287c25a119213153d033f7dd64c3ccec466ace267395872f554b648cd7",
                       "aarch64": "0ee330a284042c2480f2e90450a10378fd95655d62220159b1408f59ee83ebf1"}
@@ -430,6 +447,8 @@ class Run:
                    {"rc": rc, **{k: verdict[k] for k in ("tests", "n_failures", "n_errors", "failures", "errors")}})
         self.check("every skip is listed with its reason (an unexpected skip blocks)", not verdict["n_blocking_skips"],
                    verdict["blocking_skips"])
+        stray = tz_skips_outside_their_nodes(verdict)
+        self.check("the TZ-only skips are exactly their declared nodes", not stray, stray[:20])
         shutil.rmtree(basetemp, ignore_errors=True)
 
     # ---------------------------------------------------------------- P1

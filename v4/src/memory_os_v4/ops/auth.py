@@ -24,7 +24,10 @@ class SecretFileError(ValueError):
     """A secret file is missing, unsafe or malformed (message never contains the secret)."""
 
 
-def read_secret_file(path: Path, *, max_bytes: int, exact: int | None = None) -> bytes:
+def read_secret_file(path: Path, *, max_bytes: int, exact: int | None = None,
+                     expected_identity: dict | None = None) -> bytes:
+    """Strict read. With ``expected_identity`` (the metadata a preview recorded: device, inode, mode, owner, size, link
+    count, modification and change dates), the file actually OPENED must still be that one (4.2.0, Codex r3)."""
     try:
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     except FileNotFoundError:
@@ -40,6 +43,11 @@ def read_secret_file(path: Path, *, max_bytes: int, exact: int | None = None) ->
             or info.st_nlink != 1
         ):
             raise SecretFileError(f"{path}: must be a regular file, owned by this user, mode 0600, one link")
+        if expected_identity is not None and expected_identity != {
+                "kind": "file", "mode": stat.S_IMODE(info.st_mode), "uid": info.st_uid, "dev": info.st_dev,
+                "ino": info.st_ino, "size": info.st_size, "nlink": info.st_nlink, "mtime_ns": info.st_mtime_ns,
+                "ctime_ns": info.st_ctime_ns}:
+            raise SecretFileError(f"{path}: not the file that was checked (changed since); nothing used")
         data = fh.read(max_bytes + 1)
     if len(data) > max_bytes or (exact is not None and len(data) != exact):
         raise SecretFileError(f"{path}: unexpected size")
@@ -47,8 +55,9 @@ def read_secret_file(path: Path, *, max_bytes: int, exact: int | None = None) ->
 
 
 def write_secret_file(path: Path, data: bytes) -> None:
-    """Create exclusively (never overwrite) with mode 0600, fsync the file and its directory."""
-    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    """Create exclusively (never overwrite) with mode 0600, fsync the file and its directory. Every missing parent is
+    created 0700 itself (``mkdir(parents=True)`` would give the intermediate ones the umask's mode; Codex 4.2.0 r3)."""
+    make_private_parents(path)
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
     try:
         os.write(fd, data)
@@ -60,6 +69,21 @@ def write_secret_file(path: Path, data: bytes) -> None:
         os.fsync(dfd)
     finally:
         os.close(dfd)
+
+
+def make_private_parents(path: Path) -> None:
+    """Create each missing parent of ``path`` with mode 0700 (never more permissive: the umask can only remove bits);
+    the umask of the process is never changed."""
+    missing = []
+    for parent in Path(path).parents:
+        if os.path.lexists(parent):
+            break
+        missing.append(parent)
+    for parent in reversed(missing):
+        try:
+            os.mkdir(parent, 0o700)
+        except FileExistsError:
+            pass                                    # created concurrently: the caller's checks judge it
 
 
 def read_token(path: Path) -> str | None:

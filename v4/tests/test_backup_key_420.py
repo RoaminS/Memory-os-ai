@@ -14,6 +14,11 @@ from memory_os_v4.ops.auth import SecretFileError
 from setup_fixture_410 import install, prepare, setup_context
 
 
+# Mode 0000 stops only a non-root user, and a link created by root is owned by root: these cases need a non-root
+# uid; the root cases are simulated explicitly below (Codex 4.2.0 r3).
+nonroot = pytest.mark.skipif(os.geteuid() == 0, reason="needs a non-root uid (root bypasses modes)")
+
+
 @pytest.fixture
 def c(tmp_path, monkeypatch):
     return setup_context(tmp_path, monkeypatch)
@@ -117,6 +122,7 @@ def test_backup_key_plan_for_jsonl_is_none(c):
 
 
 # ---------------------------------------------------------------- Codex 4.2.0 r1: points 7, 8, 9
+@nonroot
 def test_an_uninspectable_store_refuses_before_any_key_or_stop(tmp_path, monkeypatch):
     from memory_os_v4.ops.settings import OpsSettings
     store = tmp_path / "store"
@@ -134,6 +140,7 @@ def test_an_uninspectable_store_refuses_before_any_key_or_stop(tmp_path, monkeyp
     assert not (tmp_path / "cfg").exists()
 
 
+@nonroot
 def test_a_store_behind_an_untraversable_directory_is_never_absent(tmp_path, monkeypatch):
     """Codex 4.2.0 r2 (point 2): lstat fails with EACCES, not ENOENT: refused before any key or service stop."""
     from memory_os_v4.ops.settings import OpsSettings
@@ -153,6 +160,7 @@ def test_a_store_behind_an_untraversable_directory_is_never_absent(tmp_path, mon
     assert not (tmp_path / "cfg").exists()
 
 
+@nonroot
 @pytest.mark.parametrize("layout", ["linked-ancestor", "missing-parent-in-shared", "shared-sticky-not-root"])
 def test_unsafe_ancestors_of_the_key_are_refused_before_creation(tmp_path, layout):
     """Codex 4.2.0 r2 (point 3): every existing directory on the path is checked, not only the parent."""
@@ -171,11 +179,79 @@ def test_unsafe_ancestors_of_the_key_are_refused_before_creation(tmp_path, layou
     assert sorted(p.name for p in real.rglob("*")) == (["private"] if layout == "linked-ancestor" else [])
 
 
-def test_safe_missing_parents_are_created_private(tmp_path):
-    path = tmp_path / "home" / ".config" / "memory-os" / "backup.key"
-    (tmp_path / "home").mkdir(mode=0o700)
-    assert backup.create_backup_key(path)[0] is True
-    assert stat.S_IMODE(path.parent.stat().st_mode) == 0o700 and stat.S_IMODE(path.stat().st_mode) == 0o600
+@pytest.mark.parametrize("umask", [0o022, 0o002, 0o000])
+def test_safe_missing_parents_are_created_private(tmp_path, umask):
+    """Codex 4.2.0 r3 (point 2): EVERY missing directory is created 0700, whatever the umask (restored after)."""
+    home = tmp_path / "home"
+    home.mkdir(mode=0o700)
+    path = home / ".config" / "memory-os" / "keys" / "backup.key"
+    previous = os.umask(umask)
+    try:
+        assert backup.create_backup_key(path)[0] is True
+    finally:
+        os.umask(previous)
+    for directory in (home / ".config", home / ".config" / "memory-os", path.parent):
+        assert stat.S_IMODE(directory.stat().st_mode) == 0o700, directory
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+
+
+@pytest.mark.parametrize("path", ["relative/backup.key", "{tmp}/cfg/../cfg/backup.key"])   # pathlib drops "."
+def test_a_key_path_with_dots_or_relative_is_refused(tmp_path, path):
+    """Codex 4.2.0 r3 (point 1): ``safe/alias/../cfg`` would be checked lexically and written physically elsewhere."""
+    with pytest.raises(SecretFileError, match="absolute, without"):
+        backup.create_backup_key(Path(path.format(tmp=tmp_path)))
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_the_dotdot_counter_example_writes_nothing_elsewhere(tmp_path):
+    safe, shared = tmp_path / "safe", tmp_path / "shared"
+    safe.mkdir(mode=0o700)
+    (shared / "sub").mkdir(parents=True)
+    shared.chmod(0o777)
+    (safe / "alias").symlink_to(shared / "sub", target_is_directory=True)
+    with pytest.raises(SecretFileError):
+        backup.create_backup_key(Path(f"{safe}/alias/../cfg/backup.key"))
+    shared.chmod(0o700)
+    assert sorted(p.name for p in shared.iterdir()) == ["sub"] and not (safe / "cfg").exists()
+
+
+def _as_root_owned(monkeypatch, *links):
+    """Simulate links owned by root (a test cannot chown): os.lstat of those paths reports uid 0."""
+    real_lstat, wanted = os.lstat, {str(link) for link in links}
+
+    def lstat(path, *args, **kwargs):
+        status = real_lstat(path, *args, **kwargs)
+        if str(path) in wanted:
+            from types import SimpleNamespace
+            return SimpleNamespace(st_mode=status.st_mode, st_uid=0)
+        return status
+    monkeypatch.setattr(backup.os, "lstat", lstat)
+
+
+def test_a_root_link_to_a_shared_directory_is_refused(tmp_path, monkeypatch):
+    """Codex 4.2.0 r3 (point 1): a root-owned link is followed, and the PHYSICAL chain of its target is checked."""
+    safe, shared = tmp_path / "safe", tmp_path / "shared"
+    safe.mkdir(mode=0o700)
+    (shared / "private").mkdir(parents=True, mode=0o700)
+    shared.chmod(0o777)
+    (safe / "alias").symlink_to(shared, target_is_directory=True)
+    _as_root_owned(monkeypatch, safe / "alias")
+    try:
+        with pytest.raises(SecretFileError, match="may be changed by another user"):
+            backup.create_backup_key(safe / "alias" / "private" / "backup.key")
+    finally:
+        shared.chmod(0o700)
+    assert list((shared / "private").iterdir()) == []
+
+
+def test_a_root_link_to_a_safe_directory_is_accepted(tmp_path, monkeypatch):
+    safe, target = tmp_path / "safe", tmp_path / "target"
+    safe.mkdir(mode=0o700)
+    target.mkdir(mode=0o700)
+    (safe / "alias").symlink_to(target, target_is_directory=True)
+    _as_root_owned(monkeypatch, safe / "alias")
+    assert backup.create_backup_key(safe / "alias" / "cfg" / "backup.key")[0] is True
+    assert (target / "cfg" / "backup.key").is_file()
 
 
 def test_new_key_never_replaces_and_reuse_never_creates(tmp_path):
@@ -217,6 +293,37 @@ def test_the_reuse_step_refuses_a_key_gone_after_the_revalidation(c, monkeypatch
     assert not c.settings.backup_key.exists()
 
 
+def test_the_reuse_step_refuses_a_key_replaced_after_the_revalidation(c, monkeypatch):
+    """Codex 4.2.0 r3 (point 3): another VALID key put in place after the revalidation is refused by the step."""
+    from memory_os_v4.ops import auth
+    backup.create_backup_key(c.settings.backup_key)
+    real_create_token = auth.create_token
+    replaced = {}
+
+    def create_token_then_replace_the_key(path):
+        created = real_create_token(path)
+        c.settings.backup_key.unlink()
+        replaced["id"] = backup.create_backup_key(c.settings.backup_key)[1]
+        return created
+    monkeypatch.setattr(auth, "create_token", create_token_then_replace_the_key)
+    result = install(c, profile="lexical")              # previewed as ``reuse`` of the first key
+    assert result["ok"] is False and result["code"] == "backup_key_failed"
+    assert result["stage"] != "complete" and "service" not in result["steps"]
+    assert backup.existing_backup_key_id(c.settings.backup_key) == replaced["id"]     # left as found, not used
+
+
+def test_existing_key_identity_is_checked_on_the_opened_file(tmp_path):
+    from memory_os_v4.ops.quickstart import target_identity
+    path = tmp_path / "cfg" / "backup.key"
+    key_id = backup.new_backup_key(path)
+    recorded = target_identity(path)
+    assert backup.existing_backup_key_id(path, expected_identity=recorded) == key_id
+    path.unlink()
+    backup.new_backup_key(path)
+    with pytest.raises(SecretFileError, match="not the file that was checked"):
+        backup.existing_backup_key_id(path, expected_identity=recorded)
+
+
 def test_the_revalidation_sees_a_replaced_key(c):
     backup.create_backup_key(c.settings.backup_key)
     plan = prepare(c, profile="lexical")
@@ -227,6 +334,7 @@ def test_the_revalidation_sees_a_replaced_key(c):
     assert refused.value.code == "preflight_changed"
 
 
+@nonroot
 @pytest.mark.parametrize("damage", ["link", "group-writable"])
 def test_an_unsafe_key_directory_is_refused_before_creation(tmp_path, damage):
     real = tmp_path / "real"
