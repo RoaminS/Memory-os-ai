@@ -58,7 +58,9 @@ jobs:
           New-Item -ItemType Directory -Force "$t\w0tmp", w0-out | Out-Null
           # TEMP/TMP/TMPDIR too: mkdtemp and pytest stay under RUNNER_TEMP, outside the runner profile that the
           # root conftest guards (Codex W0 r2, point 5).
-          "UV_CACHE_DIR=$t\uv-cache", "UV_PYTHON_INSTALL_DIR=$t\uv-python", "UV_TOOL_DIR=$t\uv-tools",
+          # UV_PYTHON_BIN_DIR: W0 run 46190543838 showed `uv python install` writing a link in the runner profile.
+          "UV_CACHE_DIR=$t\uv-cache", "UV_PYTHON_INSTALL_DIR=$t\uv-python", "UV_PYTHON_BIN_DIR=$t\uv-bin",
+            "UV_TOOL_DIR=$t\uv-tools",
             "PIP_CACHE_DIR=$t\pip-cache", "PIP_DISABLE_PIP_VERSION_CHECK=1", "TEMP=$t\w0tmp", "TMP=$t\w0tmp",
             "TMPDIR=$t\w0tmp" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
       - name: Environment (uv in a temporary venv; uv CPython; lexical closure, uvicorn 0.41.0, pywin32 312)
@@ -75,8 +77,10 @@ jobs:
           Native "uv-python-install" { & $uv python install "$env:CPYTHON" }
           Native "w0-venv" { & $uv venv --python "$env:CPYTHON" "$t\w0env" }
           $py = "$t\w0env\Scripts\python.exe"
-          Native "lexical-requirements" { & $py -I -c "import tomllib, pathlib; p = tomllib.loads(pathlib.Path('pyproject.toml').read_text(encoding='utf-8'))['project']; pathlib.Path('w0-out/lexical-requirements.txt').write_text('\n'.join(p['dependencies'] + p['optional-dependencies']['ops'] + p['optional-dependencies']['brief']) + '\n', encoding='utf-8')" }
-          Native "w0-install" { & $uv pip install --python $py -r w0-out/lexical-requirements.txt -r scripts/qualify_410_pytest_pins.txt "pytest-asyncio==1.3.0" "uvicorn==0.41.0" "pywin32==312" }
+          # The log of a step is w0-out/<label>.txt: the generated requirements must NOT share that name (run
+          # 46190543838: same file, PermissionError, empty environment).
+          Native "gen-requirements" { & $py -I -c "import tomllib, pathlib; p = tomllib.loads(pathlib.Path('pyproject.toml').read_text(encoding='utf-8'))['project']; pathlib.Path('w0-out/requirements-lexical.in').write_text('\n'.join(p['dependencies'] + p['optional-dependencies']['ops'] + p['optional-dependencies']['brief']) + '\n', encoding='utf-8')" }
+          Native "w0-install" { & $uv pip install --python $py -r w0-out/requirements-lexical.in -r scripts/qualify_410_pytest_pins.txt "pytest-asyncio==1.3.0" "uvicorn==0.41.0" "pywin32==312" }
           Native "w0-freeze" { & $uv pip freeze --python $py }
           Get-Content w0-out/native-rc.txt
       - name: W0 probes

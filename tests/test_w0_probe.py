@@ -40,8 +40,13 @@ def test_w0_confines_tool_writes_and_records_every_native_exit_code():
         assert variable in WORKFLOW, variable
     assert 'python -m venv "$t\\uvtool"' in WORKFLOW and "pip install \"uv==" not in WORKFLOW.replace(
         '-m pip install "uv==$env:UV_VERSION"', "")
-    for label in ("uv-tool-install", "uv-python-install", "w0-venv", "w0-install", "w0-freeze"):
-        assert f'Native "{label}"' in WORKFLOW, label
+    labels = re.findall(r'Native "([\w-]+)"', WORKFLOW)
+    for label in ("uv-tool-install", "uv-python-install", "w0-venv", "gen-requirements", "w0-install", "w0-freeze"):
+        assert label in labels, label
+    # A step's log is w0-out/<label>.txt: no file the steps write may share that name (run 46190543838).
+    written = set(re.findall(r"w0-out/([\w.-]+)", WORKFLOW))
+    assert not {f"{label}.txt" for label in labels} & written, written
+    assert "UV_PYTHON_BIN_DIR=$t\\uv-bin" in WORKFLOW
     assert "w0-probe rc=$LASTEXITCODE" in WORKFLOW and "w0-suite rc=$LASTEXITCODE" in WORKFLOW
 
 
@@ -208,9 +213,10 @@ def test_suite_counts_and_classes(tmp_path):
     assert counts == {"junit": True, "tests": 5, "failures": 1, "errors": 1, "collection_errors": 1, "skipped": 1}
     assert suite.classify(2, False, counts) == "collection_error"
     assert suite.classify(None, True, {}) == "timeout"
-    assert suite.classify(5, False, {"tests": 0}) == "no_tests"
-    assert suite.classify(1, False, {"tests": 3, "failures": 1}) == "failures"
-    assert suite.classify(0, False, {"tests": 3}) == "passed"
+    assert suite.classify(5, False, {"junit": True, "tests": 0}) == "no_tests"
+    assert suite.classify(1, False, {"junit": True, "tests": 3, "failures": 1}) == "failures"
+    assert suite.classify(0, False, {"junit": True, "tests": 3}) == "passed"
+    assert suite.classify(1, False, {"junit": False}) == "no_report"      # run 46190543838: no pytest, no JUnit
     assert suite.junit_counts(tmp_path / "missing.xml") == {"junit": False}
     summary = suite.summarize({"x": {"class": "failures", **counts}, "y": {"class": "not_run"}})
     assert summary["by_class"] == {"failures": 1, "not_run": 1} and summary["executed"] == 2    # 5 - skip - coll - err

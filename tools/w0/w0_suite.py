@@ -6,7 +6,8 @@ One pytest per ``v4/tests/**/test_*.py`` file (recursive: ``s4/`` included), as 
 ``--per-file`` seconds with its own JUnit. After each file the aggregate is rewritten, so an interrupted job keeps
 every finished count.
 
-Each file is classified ``passed``, ``failures``, ``collection_error``, ``timeout``, ``no_tests`` or ``not_run``
+Each file is classified ``passed``, ``failures``, ``collection_error``, ``timeout``, ``no_report``, ``no_tests`` or
+``not_run``
 (``not_run`` once the global ``--budget`` is spent). Collection errors, failures, errors, skips and executed tests
 are counted separately. Never a gate: the exit code is 0 unless the tool itself cannot run.
 """
@@ -49,6 +50,8 @@ def junit_counts(path: Path) -> dict:
 def classify(rc, timed_out: bool, counts: dict) -> str:
     if timed_out:
         return "timeout"
+    if counts.get("junit") is not True:          # pytest wrote no report (missing, unreadable): nothing is known
+        return "no_report"
     if counts.get("collection_errors") or rc in (2, 3, 4) and not counts.get("tests"):
         return "collection_error"
     if rc == 5 or counts.get("tests") == 0:
