@@ -55,9 +55,12 @@ jobs:
       - name: Confine tool writes under RUNNER_TEMP
         run: |
           $t = $env:RUNNER_TEMP
+          New-Item -ItemType Directory -Force "$t\w0tmp", w0-out | Out-Null
+          # TEMP/TMP/TMPDIR too: mkdtemp and pytest stay under RUNNER_TEMP, outside the runner profile that the
+          # root conftest guards (Codex W0 r2, point 5).
           "UV_CACHE_DIR=$t\uv-cache", "UV_PYTHON_INSTALL_DIR=$t\uv-python", "UV_TOOL_DIR=$t\uv-tools",
-            "PIP_CACHE_DIR=$t\pip-cache", "PIP_DISABLE_PIP_VERSION_CHECK=1" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
-          New-Item -ItemType Directory -Force w0-out | Out-Null
+            "PIP_CACHE_DIR=$t\pip-cache", "PIP_DISABLE_PIP_VERSION_CHECK=1", "TEMP=$t\w0tmp", "TMP=$t\w0tmp",
+            "TMPDIR=$t\w0tmp" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
       - name: Environment (uv in a temporary venv; uv CPython; lexical closure, uvicorn 0.41.0, pywin32 312)
         run: |
           function Native([string]$label, [scriptblock]$block) {
@@ -65,14 +68,14 @@ jobs:
             "$label rc=$LASTEXITCODE" | Out-File -Append -Encoding utf8 w0-out/native-rc.txt
           }
           $t = $env:RUNNER_TEMP
-          python -I -c "import sys, sqlite3; print(sys.version); print('sqlite', sqlite3.sqlite_version)" | Out-File -Encoding utf8 w0-out/reference-python.txt
+          Native "reference-python" { python -I -c "import sys, sqlite3; print(sys.version); print('sqlite', sqlite3.sqlite_version)" }
           Native "uv-tool-venv" { python -m venv "$t\uvtool" }
           Native "uv-tool-install" { & "$t\uvtool\Scripts\python.exe" -m pip install "uv==$env:UV_VERSION" }
           $uv = "$t\uvtool\Scripts\uv.exe"
           Native "uv-python-install" { & $uv python install "$env:CPYTHON" }
           Native "w0-venv" { & $uv venv --python "$env:CPYTHON" "$t\w0env" }
           $py = "$t\w0env\Scripts\python.exe"
-          & $py -I -c "import tomllib, pathlib; p = tomllib.loads(pathlib.Path('pyproject.toml').read_text(encoding='utf-8'))['project']; pathlib.Path('w0-out/lexical-requirements.txt').write_text('\n'.join(p['dependencies'] + p['optional-dependencies']['ops'] + p['optional-dependencies']['brief']) + '\n', encoding='utf-8')"
+          Native "lexical-requirements" { & $py -I -c "import tomllib, pathlib; p = tomllib.loads(pathlib.Path('pyproject.toml').read_text(encoding='utf-8'))['project']; pathlib.Path('w0-out/lexical-requirements.txt').write_text('\n'.join(p['dependencies'] + p['optional-dependencies']['ops'] + p['optional-dependencies']['brief']) + '\n', encoding='utf-8')" }
           Native "w0-install" { & $uv pip install --python $py -r w0-out/lexical-requirements.txt -r scripts/qualify_410_pytest_pins.txt "pytest-asyncio==1.3.0" "uvicorn==0.41.0" "pywin32==312" }
           Native "w0-freeze" { & $uv pip freeze --python $py }
           Get-Content w0-out/native-rc.txt

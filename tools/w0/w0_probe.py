@@ -62,19 +62,45 @@ def _text(data, limit=3000):
     return (data if isinstance(data, str) else data.decode("utf-8", "replace"))[-limit:]
 
 
+def kill_tree(process) -> None:
+    """Kill a child AND its descendants (Codex W0 r2, point 3): ``taskkill /T /F`` on Windows (bounded), then the
+    child itself; never waits without a bound. Declared limit: a descendant re-parented before the kill escapes
+    (a Job Object would hold it)."""
+    if process is None or process.poll() is not None:
+        return
+    if WINDOWS:
+        with contextlib.suppress(OSError, subprocess.TimeoutExpired):
+            subprocess.run(["taskkill", "/T", "/F", "/PID", str(process.pid)], stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL, timeout=30)
+    with contextlib.suppress(OSError):
+        process.kill()
+    with contextlib.suppress(subprocess.TimeoutExpired):
+        process.wait(timeout=10)
+
+
 def run(argv, *, timeout=CHILD_TIMEOUT, encoding="utf-8", **kwargs) -> dict:
-    """A bounded child: exit code, decoded tails of stdout/stderr (kept on a timeout too), duration."""
+    """A bounded child: exit code, decoded tails of stdout/stderr (kept on a timeout too), duration. The outputs go
+    to temporary FILES, not pipes, so that a descendant keeping a handle can never make the collection wait; on a
+    timeout the whole tree is killed."""
     started = time.monotonic()
-    try:
-        done = subprocess.run(argv, capture_output=True, timeout=timeout, **kwargs)
-        return {"rc": done.returncode, "stdout": done.stdout.decode(encoding, "replace")[-3000:],
-                "stderr": done.stderr.decode(encoding, "replace")[-3000:],
-                "seconds": round(time.monotonic() - started, 3)}
-    except subprocess.TimeoutExpired as exc:
-        return {"rc": None, "timeout": True, "stdout": _text(exc.stdout), "stderr": _text(exc.stderr),
-                "seconds": round(time.monotonic() - started, 3)}
-    except OSError as exc:
-        return {"rc": None, **error_of(exc), "seconds": round(time.monotonic() - started, 3)}
+    with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
+        try:
+            process = subprocess.Popen(argv, stdout=out, stderr=err, **kwargs)
+        except OSError as exc:
+            return {"rc": None, **error_of(exc), "seconds": round(time.monotonic() - started, 3)}
+        try:
+            rc, timed_out = process.wait(timeout=timeout), False
+        except subprocess.TimeoutExpired:
+            kill_tree(process)
+            rc, timed_out = None, True
+        out.seek(0)
+        err.seek(0)
+        result = {"rc": rc, "stdout": out.read().decode(encoding, "replace")[-3000:],
+                  "stderr": err.read().decode(encoding, "replace")[-3000:],
+                  "seconds": round(time.monotonic() - started, 3)}
+    if timed_out:
+        result["timeout"] = True
+    return result
 
 
 def json_lines(text: str) -> list:
@@ -108,10 +134,7 @@ def wait_for(predicate, seconds: float) -> bool:
 
 def reap(*processes) -> None:
     for process in processes:
-        if process is not None and process.poll() is None:
-            process.kill()
-            with contextlib.suppress(subprocess.TimeoutExpired):
-                process.wait(timeout=10)
+        kill_tree(process)
 
 
 # ---------------------------------------------------------------- Q1: SQLite of the uv CPython
@@ -431,43 +454,65 @@ def probe_sigbreak(work: Path) -> dict:
         reap(launcher)
     result_file = work / "launcher-result.json"
     out = json.loads(result_file.read_text()) if result_file.is_file() else {"status": "no_launcher_result"}
-    return {"uvicorn": uvicorn.__version__, "launcher_timeout": timed_out, "launcher_rc": launcher.returncode, **out}
+    # Codex W0 r2: a scenario is interpretable only when the delivery was proved by the control child, the server was
+    # ready and, with a reader, the reader held its transaction.
+    delivered = (out.get("control") or {}).get("handler_ran") is True
+    for scenario in ("alone", "wal_reader_open"):
+        result = out.get(scenario)
+        if isinstance(result, dict):
+            result["interpretable"] = bool(delivered and result.get("ready")
+                                           and (scenario == "alone" or result.get("reader_holding")))
+    return {"uvicorn": uvicorn.__version__, "launcher_timeout": timed_out, "launcher_rc": launcher.returncode,
+            "delivery_proved_by_control": delivered, **out}
 
 
 # ---------------------------------------------------------------- Q5: logon scheduled task, current account only
+def task_presence(name: str) -> str:
+    """``present`` / ``absent`` only when the task list was READ without error (PowerShell, Stop, exit 0 with a
+    count); otherwise ``indeterminate`` (Codex W0 r2, point 4: a refused or failed query is never an absence)."""
+    script = (PS_PRELUDE + "try { $n = @(Get-ScheduledTask | Where-Object { $_.TaskName -eq '" + name + "' }).Count; "
+              "Write-Output (ConvertTo-Json -Compress @{count=$n}); exit 0 } catch { exit 3 }")
+    result = run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script], timeout=60)
+    counts = [m["count"] for m in json_lines(result.get("stdout")) if isinstance(m.get("count"), int)]
+    if result.get("rc") != 0 or len(counts) != 1:
+        return "indeterminate"
+    return "present" if counts[0] else "absent"
+
+
 def probe_scheduled_task(work: Path) -> dict:
-    """System write, declared: ONE task for the CURRENT runner account, deleted, deletion verified. No account is
-    created and no password is used: a standard (non-admin) account is not measured in CI."""
+    """System write, declared: up to TWO tasks for the CURRENT runner account (schtasks, then Register-ScheduledTask),
+    always deleted from THIS process in a ``finally`` and their absence proved by reading the task list. No account
+    is created and no password is used: a standard (non-admin) account is not measured in CI."""
     whoami = run(["whoami", "/groups", "/fo", "csv"], encoding=OEM)
     name = f"memory-os-w0-{os.getpid()}"
+    names = (name, f"{name}-ps")
     action = f'"{sys.executable}" -I -c "pass"'
     out = {"elevated_runner": "S-1-16-12288" in (whoami.get("stdout") or ""),
            "standard_account": "not measured in CI (no account created, no password handled)"}
     try:
         out["schtasks_create"] = run(["schtasks", "/Create", "/TN", name, "/SC", "ONLOGON", "/TR", action, "/F"],
                                      encoding=OEM)
-        out["schtasks_query_rc"] = run(["schtasks", "/Query", "/TN", name], encoding=OEM).get("rc")
+        out["schtasks_created"] = task_presence(name)
+        script = (PS_PRELUDE + "try { "
+                  "$t = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME; "
+                  f"$a = New-ScheduledTaskAction -Execute '{sys.executable}' -Argument '-I -c pass'; "
+                  f"Register-ScheduledTask -TaskName '{names[1]}' -Trigger $t -Action $a | Out-Null; "
+                  "Write-Output (ConvertTo-Json -Compress @{registered=$true}); exit 0 "
+                  "} catch { Write-Output (ConvertTo-Json -Compress @{registered=$false; "
+                  "error=$_.Exception.GetType().FullName}); exit 3 }")
+        result = run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script], timeout=90)
+        out["register_scheduledtask_self"] = {**result, "markers": json_lines(result.get("stdout")),
+                                              "presence": task_presence(names[1])}
     finally:
-        out["schtasks_delete"] = run(["schtasks", "/Delete", "/TN", name, "/F"], encoding=OEM)
-        out["schtasks_gone"] = run(["schtasks", "/Query", "/TN", name], encoding=OEM).get("rc") not in (0, None)
-    script = (PS_PRELUDE + "$created = $false; try { "
-              "$t = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME; "
-              f"$a = New-ScheduledTaskAction -Execute '{sys.executable}' -Argument '-I -c pass'; "
-              f"Register-ScheduledTask -TaskName '{name}-ps' -Trigger $t -Action $a | Out-Null; $created = $true; "
-              "Write-Output (ConvertTo-Json -Compress @{registered=$true}); $code = 0 "
-              "} catch { Write-Output (ConvertTo-Json -Compress @{registered=$false; "
-              "error=$_.Exception.GetType().FullName}); $code = 3 } finally { if ($created) { "
-              f"Unregister-ScheduledTask -TaskName '{name}-ps' -Confirm:$false }} }}; "
-              f"$gone = $null -eq (Get-ScheduledTask -TaskName '{name}-ps' -ErrorAction SilentlyContinue); "
-              "Write-Output (ConvertTo-Json -Compress @{gone=$gone}); exit $code")
-    result = run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script], timeout=90)
-    out["register_scheduledtask_self"] = {**result, "markers": json_lines(result.get("stdout"))}
+        out["cleanup"] = {task: run(["schtasks", "/Delete", "/TN", task, "/F"], encoding=OEM).get("rc")
+                          for task in names}
+        out["after_cleanup"] = {task: task_presence(task) for task in names}
     return out
 
 
 # ---------------------------------------------------------------- D19: pywin32 under -I -S, and P4
-PYWIN32_EXPLICIT = r'''import json, os, sys, sysconfig
-site = sysconfig.get_paths()["purelib"]
+PYWIN32_EXPLICIT = r'''import json, os, sys
+site = sys.argv[1]          # computed by the parent WITH site (Codex W0 r2: under -S, sysconfig gives the base)
 for sub in ("", "win32", os.path.join("win32", "lib"), "Pythonwin"):
     sys.path.append(os.path.join(site, sub))
 os.add_dll_directory(os.path.join(site, "pywin32_system32"))
@@ -492,18 +537,21 @@ print(json.dumps(out))
 
 
 def probe_pywin32(work: Path) -> dict:
+    import sysconfig
     witness = "import json, win32api, pywintypes; print(json.dumps({'ok': True}))"
+    purelib = sysconfig.get_paths()["purelib"]          # this process runs WITH site: the venv's site-packages
     p4 = run([sys.executable, "-I", "-B", "-c", P4_CHILD, str(ROOT / "v4/src")], timeout=60)
     return {"isolated_site_on": run([sys.executable, "-I", "-c", witness]),
             "isolated_no_site_witness": run([sys.executable, "-I", "-S", "-c", witness]),
-            "isolated_no_site_explicit_paths": run([sys.executable, "-I", "-S", "-c", PYWIN32_EXPLICIT]),
+            "isolated_no_site_explicit_paths": run([sys.executable, "-I", "-S", "-c", PYWIN32_EXPLICIT, purelib]),
+            "purelib_of_the_venv": purelib,
             "p4_closure": {**p4, "facts": (json_lines(p4.get("stdout")) or [None])[-1]}}
 
 
 # ---------------------------------------------------------------- D21: curl.exe and PowerShell, against a local HTTPS
 PS_PRELUDE = ("$ErrorActionPreference = 'Stop'; $ProgressPreference = 'SilentlyContinue'; "
               "[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); ")
-SCRIPT_LINES = (["Set-Content -LiteralPath (Join-Path $env:W0_MARK 'started') -Value 1"]
+SCRIPT_LINES = (["$ErrorActionPreference = 'Stop'", "Set-Content -LiteralPath (Join-Path $env:W0_MARK 'started') -Value 1"]
                 + [f"$w0pad{i} = {i}" for i in range(400)]
                 + ["Set-Content -LiteralPath (Join-Path $env:W0_MARK 'completed') -Value 1"])
 FULL_SCRIPT = ("\r\n".join(SCRIPT_LINES) + "\r\n").encode("utf-8")
@@ -544,11 +592,21 @@ class Fixture:
         fixture = self
 
         class Handler(http.server.BaseHTTPRequestHandler):
+            timeout = 15                                  # every read of a request is bounded
+
+            def setup(self):
+                # Codex W0 r2 (point 7): the TLS handshake runs HERE, in the request thread, bounded by the socket
+                # timeout; the accept loop never negotiates, so a stalled client cannot block it nor shutdown().
+                if self.server.label == "https":
+                    self.request.settimeout(15)
+                    self.request = fixture.context.wrap_socket(self.request, server_side=True)
+                super().setup()
+
             def log_message(self, *args):
                 pass
 
             def do_GET(self):
-                tls = self.connection.version() if isinstance(self.connection, ssl.SSLSocket) else None
+                tls = self.request.version() if isinstance(self.request, ssl.SSLSocket) else None
                 fixture.log.append({"path": self.path, "tls": tls, "server": self.server.label})
                 if self.server.label == "http":
                     fixture.plain_hits += 1
@@ -577,12 +635,14 @@ class Fixture:
                     self.send_error(404)
 
         self.cert, key = self_signed(work)
-        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-        context.minimum_version = ssl.TLSVersion.TLSv1_2
-        context.load_cert_chain(self.cert, key)
-        self.https = http.server.ThreadingHTTPServer(("127.0.0.1", free_port()), Handler)
-        self.https.socket = context.wrap_socket(self.https.socket, server_side=True)
-        self.http = http.server.ThreadingHTTPServer(("127.0.0.1", free_port()), Handler)
+        self.context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        self.context.minimum_version = ssl.TLSVersion.TLSv1_2
+        self.context.load_cert_chain(self.cert, key)
+
+        class Server(http.server.ThreadingHTTPServer):
+            daemon_threads, block_on_close = True, False     # shutdown never joins a stalled request thread
+        self.https = Server(("127.0.0.1", free_port()), Handler)
+        self.http = Server(("127.0.0.1", free_port()), Handler)
         self.https.label, self.http.label = "https", "http"
         self.threads = [threading.Thread(target=s.serve_forever, daemon=True) for s in (self.https, self.http)]
 
@@ -624,12 +684,14 @@ def probe_download(work: Path) -> dict:
             for case in ("full", "truncated"):
                 target, mark = work / f"curl-{case}.ps1", _fresh_mark(work, f"curl-{case}")
                 fetched = run([*strict, "--cacert", str(fx.cert), "-o", str(target), fx.url(f"/{case}.ps1")])
-                executed = None
-                if fetched.get("rc") == 0:                          # the fail-closed rule: run only on rc 0
-                    executed = run(["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
-                                    "-File", str(target)], env={**os.environ, "W0_MARK": str(mark)}) if WINDOWS else None
+                execution = None
+                if fetched.get("rc") == 0 and WINDOWS:               # the fail-closed rule: run only on rc 0
+                    execution = run(["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+                                     "-File", str(target)], env={**os.environ, "W0_MARK": str(mark)})
+                marks = _marks(mark)
                 out[f"curl_{case}"] = {"fetch": fetched, "bytes_written": target.stat().st_size if target.is_file()
-                                       else None, "executed": executed is not None, "marks": _marks(mark)}
+                                       else None, "execution_attempted": execution is not None, "execution": execution,
+                                       "marks": marks, "executed_attested_by_marker": marks["started"]}
             before = fx.plain_hits
             out["curl_redirect_https_to_http"] = {**run([*strict, "--cacert", str(fx.cert), "-o", os.devnull,
                                                          fx.url("/redirect-http")]),
@@ -641,16 +703,23 @@ def probe_download(work: Path) -> dict:
                 continue
             seven = shell == "pwsh"
             trust = ("-SkipCertificateCheck -SslProtocol Tls12,Tls13" if seven else "")
+            # PowerShell 5.1: a COMPILED callback (a scriptblock may run on a thread without a runspace), for the
+            # fixture's throwaway certificate only; TLS 1.2+ forced. Both inside the try (Codex W0 r2).
             setup = ("" if seven else
                      "[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 -bor "
                      "[Net.SecurityProtocolType]::Tls13; "
-                     "[Net.ServicePointManager]::ServerCertificateValidationCallback = { $true }; ")
+                     "Add-Type -TypeDefinition 'public static class W0Trust { public static bool Accept(object s, "
+                     "System.Security.Cryptography.X509Certificates.X509Certificate c, "
+                     "System.Security.Cryptography.X509Certificates.X509Chain h, "
+                     "System.Net.Security.SslPolicyErrors e) { return true; } }'; "
+                     "[Net.ServicePointManager]::ServerCertificateValidationCallback = [Delegate]::CreateDelegate("
+                     "[Net.Security.RemoteCertificateValidationCallback], [W0Trust].GetMethod('Accept')); ")
             results = {}
             for case, path in (("irm_iex_full", "/full.ps1"), ("irm_iex_truncated", "/truncated.ps1"),
                                ("irm_redirect_https_to_http", "/redirect-http")):
                 mark, before = _fresh_mark(work, f"{shell}-{case}"), fx.plain_hits
-                script = (PS_PRELUDE + setup + "try { "
-                          f"$body = Invoke-RestMethod -UseBasicParsing -Uri '{fx.url(path)}' -MaximumRedirection 5 {trust}; "
+                script = (PS_PRELUDE + "try { " + setup +
+                          f" $body = Invoke-RestMethod -UseBasicParsing -Uri '{fx.url(path)}' -MaximumRedirection 5 {trust}; "
                           "Write-Output (ConvertTo-Json -Compress @{fetched=$true; chars=\"$body\".Length}); "
                           "Invoke-Expression \"$body\"; Write-Output (ConvertTo-Json -Compress @{executed=$true}); "
                           "exit 0 } catch { Write-Output (ConvertTo-Json -Compress @{error="
@@ -671,6 +740,14 @@ PROBES = {"sqlite": probe_sqlite, "o_binary": probe_o_binary, "open_file_deletio
 PORTABLE = {"sqlite", "o_binary", "open_file_deletion"}     # meaningful on any host; the others need Windows
 
 
+def write_atomically(path: Path, report: dict) -> None:
+    """Temporary file then ``os.replace``: an interruption never truncates the previous report (Codex W0 r2)."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    part = path.with_name(path.name + ".part")
+    part.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    os.replace(part, path)
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--output", type=Path, required=True)
@@ -678,6 +755,7 @@ def main(argv=None) -> int:
     args = parser.parse_args(argv)
     report = {"format": "memory-os-w0-probe-v2", "gate_value": None, "windows": WINDOWS,
               "platform": platform.platform(), "machine": platform.machine(), "python": sys.version, "probes": {}}
+    write_atomically(args.output, report)                     # a report exists before the first probe
     for name in args.probe or PROBES:
         if not WINDOWS and name not in PORTABLE:
             report["probes"][name] = {"status": "not_windows"}
@@ -690,10 +768,8 @@ def main(argv=None) -> int:
             report["probes"][name] = {"status": "probe_failed", **error_of(exc)}
         report["probes"][name]["probe_seconds"] = round(time.monotonic() - started, 3)
         shutil.rmtree(work, ignore_errors=True)
-        args.output.parent.mkdir(parents=True, exist_ok=True)
-        args.output.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")  # after each
-    args.output.parent.mkdir(parents=True, exist_ok=True)
-    args.output.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        write_atomically(args.output, report)                 # after each probe
+    write_atomically(args.output, report)
     print(json.dumps({name: probe.get("status") for name, probe in report["probes"].items()}))
     return 0
 

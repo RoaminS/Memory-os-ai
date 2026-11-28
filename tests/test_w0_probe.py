@@ -6,8 +6,10 @@ import importlib.util
 import json
 from pathlib import Path
 import re
+import socket
 import ssl
 import sys
+import time
 
 import pytest
 
@@ -58,10 +60,11 @@ def test_w0_never_gates_and_always_keeps_its_evidence():
 def test_probe_report_shape_on_this_host(tmp_path):
     probe = load()
     out = tmp_path / "w0.json"
-    assert probe.main(["--output", str(out)]) == 0
+    # Only the portable probes (Codex W0 r2): never the network, the console or the task scheduler from a test.
+    assert probe.main(["--output", str(out), *(a for name in sorted(probe.PORTABLE) for a in ("--probe", name))]) == 0
     report = json.loads(out.read_text())
     assert report["format"] == "memory-os-w0-probe-v2" and report["gate_value"] is None
-    assert set(report["probes"]) == set(probe.PROBES)
+    assert set(report["probes"]) == set(probe.PORTABLE)
     for name, result in report["probes"].items():
         expected = {"measured", "probe_failed"} if (probe.WINDOWS or name in probe.PORTABLE) else {"not_windows"}
         assert result["status"] in expected, (name, result)
@@ -138,7 +141,10 @@ def test_powershell_scripts_stop_on_errors_and_report_explicit_codes():
     probe = load()
     assert probe.PS_PRELUDE.startswith("$ErrorActionPreference = 'Stop'")
     source = (ROOT / "tools/w0/w0_probe.py").read_text()
-    assert "-SslProtocol Tls12,Tls13" in source and "exit 3" in source and "finally { if ($created)" in source
+    assert "-SslProtocol Tls12,Tls13" in source and "exit 3" in source
+    q5 = source.split("def probe_scheduled_task")[1].split("\ndef ")[0]
+    assert "    finally:\n        out[\"cleanup\"]" in q5 and "task_presence(task) for task in names" in q5
+    assert "W0Trust" in source and source.index('script = (PS_PRELUDE + "try { " + setup') > 0
 
 
 # ---------------------------------------------------------------- D21 fixture
@@ -164,13 +170,24 @@ def test_the_https_fixture_truncates_redirects_and_logs_tls(tmp_path):
         redirect = get("/redirect-http")
         assert redirect.status == 302 and redirect.getheader("Location").startswith("http://127.0.0.1:")
         assert fx.plain_hits == 0
-        old = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-        old.load_verify_locations(str(fx.cert))
-        old.maximum_version = ssl.TLSVersion.TLSv1_1
-        with pytest.raises((ssl.SSLError, OSError)):
+        hits = len(fx.log)
+        with pytest.raises((ssl.SSLError, OSError, ValueError)):          # a TLS 1.1-only client is refused
+            old = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+            old.load_verify_locations(str(fx.cert))
+            old.set_ciphers("DEFAULT:@SECLEVEL=0")
+            old.minimum_version = old.maximum_version = ssl.TLSVersion.TLSv1_1
             connection = http.client.HTTPSConnection("127.0.0.1", port, context=old, timeout=10)
             connection.request("GET", "/full.ps1")
             connection.getresponse()
+        assert len(fx.log) == hits                                          # nothing was served to it
+        stalled = socket.create_connection(("127.0.0.1", port))           # Codex W0 r2 (point 7): no handshake
+        try:
+            assert get("/full.ps1").read() == probe.FULL_SCRIPT             # the accept loop is not blocked
+        finally:
+            begun = time.monotonic()
+        stall_left_open = stalled
+    assert time.monotonic() - begun < 5                                    # shutdown did not wait for it
+    stall_left_open.close()
     assert {entry["tls"] for entry in fx.log if entry["server"] == "https"} <= {"TLSv1.2", "TLSv1.3"}
 
 
@@ -196,22 +213,61 @@ def test_suite_counts_and_classes(tmp_path):
     assert suite.classify(0, False, {"tests": 3}) == "passed"
     assert suite.junit_counts(tmp_path / "missing.xml") == {"junit": False}
     summary = suite.summarize({"x": {"class": "failures", **counts}, "y": {"class": "not_run"}})
-    assert summary["by_class"] == {"failures": 1, "not_run": 1} and summary["executed"] == 3
+    assert summary["by_class"] == {"failures": 1, "not_run": 1} and summary["executed"] == 2    # 5 - skip - coll - err
+    assert summary["counts_known_files"] == 1 and summary["counts_unknown_files"] == []
+    unknown = suite.summarize({"z": {"class": "collection_error", "junit": False}})
+    assert unknown["counts_unknown_files"] == ["z"] and unknown["collection_errors"] == 0 and unknown["tests"] == 0
 
 
 def test_suite_runner_keeps_counts_per_file_and_honours_the_budget(tmp_path):
     suite = load("w0_suite")
     tests = tmp_path / "tests"
-    tests.mkdir()
+    (tests / "s4").mkdir(parents=True)
     (tests / "test_ok.py").write_text("def test_one():\n    assert True\n")
     (tests / "test_broken.py").write_text("import module_that_does_not_exist_w0\n")
+    (tests / "s4" / "test_ok.py").write_text("def test_two():\n    assert True\n")       # same name, sub-directory
+    (tests / "test_slow.py").write_text("import time\ndef test_slow():\n    time.sleep(60)\n")
     out = tmp_path / "out"
+    begun = time.monotonic()
     assert suite.main(["--python", sys.executable, "--output", str(out), "--tests", str(tests),
-                       "--per-file", "120"]) == 0
+                       "--per-file", "8"]) == 0
+    assert time.monotonic() - begun < 50                                  # the slow file was killed at 8 s
     report = json.loads((out / "suite.json").read_text())
     assert report["files"]["test_ok.py"]["class"] == "passed"
+    assert report["files"]["s4/test_ok.py"]["class"] == "passed"         # Codex W0 r2 (point 2): recursive
+    assert (out / "junit" / "s4__test_ok.xml").is_file() and (out / "junit" / "test_ok.xml").is_file()
     assert report["files"]["test_broken.py"]["class"] == "collection_error"
+    slow = report["files"]["test_slow.py"]
+    assert slow["class"] == "timeout" and "partial" in slow and slow["junit"] is False
+    summary = report["summary"]
+    assert "test_slow.py" in summary["counts_unknown_files"] and summary["tests"] >= 2   # unknown, never zero
     assert suite.main(["--python", sys.executable, "--output", str(tmp_path / "none"), "--tests", str(tests),
                        "--budget", "-1"]) == 0
     assert {f["class"] for f in json.loads((tmp_path / "none" / "suite.json").read_text())["files"].values()} == {
         "not_run"}
+
+
+def test_bounded_run_keeps_partial_output_and_kills_the_child(tmp_path):
+    probe = load()
+    begun = time.monotonic()
+    result = probe.run([sys.executable, "-c", "import time; print('marker', flush=True); time.sleep(60)"], timeout=3)
+    assert result["timeout"] is True and "marker" in result["stdout"] and time.monotonic() - begun < 20
+
+
+def test_task_presence_is_indeterminate_unless_the_list_was_read(monkeypatch):
+    probe = load()
+    monkeypatch.setattr(probe, "run", lambda *a, **k: {"rc": 3, "stdout": ""})
+    assert probe.task_presence("x") == "indeterminate"
+    monkeypatch.setattr(probe, "run", lambda *a, **k: {"rc": 0, "stdout": "noise\n"})
+    assert probe.task_presence("x") == "indeterminate"
+    monkeypatch.setattr(probe, "run", lambda *a, **k: {"rc": 0, "stdout": '{"count":0}\n'})
+    assert probe.task_presence("x") == "absent"
+    monkeypatch.setattr(probe, "run", lambda *a, **k: {"rc": 0, "stdout": '{"count":1}\n'})
+    assert probe.task_presence("x") == "present"
+
+
+def test_pywin32_paths_come_from_the_parent_with_site():
+    probe = load()
+    assert "site = sys.argv[1]" in probe.PYWIN32_EXPLICIT and "sysconfig.get_paths" not in probe.PYWIN32_EXPLICIT
+    body = (ROOT / "tools/w0/w0_probe.py").read_text().split("def probe_pywin32")[1].split("\ndef ")[0]
+    assert 'sysconfig.get_paths()["purelib"]' in body and "PYWIN32_EXPLICIT, purelib]" in body
