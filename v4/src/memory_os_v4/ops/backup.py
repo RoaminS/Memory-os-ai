@@ -97,45 +97,67 @@ def existing_backup_key_id(path: Path, expected_identity: dict | None = None) ->
 
 
 def _check_key_directories(path: Path) -> None:
-    """Codex 4.2.0 r1 (point 8), r2 (point 3) and r3 (point 1): before a key is created, the directories that the
-    kernel will really traverse are checked; nothing is created otherwise.
+    """Codex 4.2.0 r1 (point 8) to r4 (point 1): before a key is created, every directory and every link that the
+    kernel traverses to reach its directory is checked, step by step, links resolved one at a time; nothing is
+    created otherwise.
 
-    - The path must be absolute, without ``.`` or ``..``: its lexical ancestors are then the ones traversed.
-    - A link on the path is accepted only when owned by root (``/var``, ``/tmp`` on macOS); a link of a user,
-      including one in HOME, is refused.
-    - The PHYSICAL chain of the deepest existing ancestor (``realpath``, links resolved) is checked component by
-      component: directories of this user or of root, writable by nobody else unless root-owned and sticky
-      (``/tmp``); that ancestor itself (the parent, or the directory where the missing parents will be created 0700)
-      must be a directory of this user writable by nobody else.
+    - The path must be absolute, without ``..`` (pathlib already drops ``.``).
+    - The walk starts at ``/``. Each directory traversed must belong to this user or to root and be writable by nobody
+      else, unless it is root-owned and sticky (``/tmp``). Each link met must be owned by root (``/var``, ``/tmp`` on
+      macOS). It is followed from the checked directory that holds it, and its target is walked the same way: the
+      directories of an absolute target are walked again from ``/``, and links inside the target are checked too.
+      A link of a user is refused, even one inside HOME.
+    - The deepest existing directory (the parent, or the directory where the missing parents will be created) must
+      belong to this user and be writable by nobody else.
     """
     path = Path(path)
-    if not path.is_absolute() or any(part in (".", "..") for part in path.parts):
+    if not path.is_absolute() or ".." in path.parts:
         raise SecretFileError(f"{path}: the backup key path must be absolute, without '.' or '..'; nothing created")
-    existing = None
-    for ancestor in path.parents:
-        try:
-            status = os.lstat(ancestor)
-        except FileNotFoundError:
-            continue
-        if stat.S_ISLNK(status.st_mode) and status.st_uid != 0:
-            raise SecretFileError(f"{ancestor}: a directory of the backup key path is a link not owned by root; "
-                                  "nothing created")
-        existing = existing or ancestor
-    if existing is None:
-        raise SecretFileError(f"{path}: no existing directory on the backup key path; nothing created")
-    real = Path(os.path.realpath(existing))
-    for index, component in enumerate([real, *real.parents]):
-        status = os.lstat(component)
+
+    def directory_ok(where, status, *, last):
         mode, owner = status.st_mode, status.st_uid
         if not stat.S_ISDIR(mode):
-            raise SecretFileError(f"{component}: on the backup key path, not a directory; nothing created")
-        if index == 0:
+            raise SecretFileError(f"{where}: on the backup key path, not a directory; nothing created")
+        if last:
             if owner != os.getuid() or mode & 0o022:
-                raise SecretFileError(f"{component}: the directory of the backup key is not private to this user "
+                raise SecretFileError(f"{where}: the directory of the backup key is not private to this user "
                                       f"(owner {owner}, mode {oct(stat.S_IMODE(mode))}); nothing created")
         elif owner not in (os.getuid(), 0) or (mode & 0o022 and not (owner == 0 and mode & stat.S_ISVTX)):
-            raise SecretFileError(f"{component}: a directory of the backup key path may be changed by another user "
+            raise SecretFileError(f"{where}: a directory of the backup key path may be changed by another user "
                                   f"(owner {owner}, mode {oct(stat.S_IMODE(mode))}); nothing created")
+
+    current = Path("/")
+    directory_ok(current, os.lstat(current), last=False)
+    pending, links = list(path.parent.parts[1:]), 0
+    while pending:
+        name = pending.pop(0)
+        if name in ("", "."):
+            continue
+        if name == "..":                       # only inside a link target: the parent was itself walked and checked
+            current = current.parent
+            continue
+        candidate = current / name
+        try:
+            status = os.lstat(candidate)
+        except FileNotFoundError:
+            break                              # the rest is missing: created 0700 below ``current``
+        if stat.S_ISLNK(status.st_mode):
+            if status.st_uid != 0:
+                raise SecretFileError(f"{candidate}: a directory of the backup key path is a link not owned by root; "
+                                      "nothing created")
+            links += 1
+            if links > 40:
+                raise SecretFileError(f"{path}: too many links on the backup key path; nothing created")
+            target = Path(os.readlink(candidate))
+            if target.is_absolute():
+                current = Path("/")
+                pending = list(target.parts[1:]) + pending
+            else:
+                pending = list(target.parts) + pending
+            continue
+        directory_ok(candidate, status, last=False)
+        current = candidate
+    directory_ok(current, os.lstat(current), last=True)
 
 
 def load_or_create_key(path: Path) -> bytes:

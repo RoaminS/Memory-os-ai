@@ -439,11 +439,12 @@ def test_tz_gate_admits_exactly_the_linux_case_sensitivity_skips(tmp_path):
              '</testcase>')
     assert tool.judge_p1_junit(junit(other), [*listed.get("sauts_prevus", []),
                                               *tool.TZ_EXPECTED_SKIPS])["n_blocking_skips"] == 1
-    assert tool.tz_skips_outside_their_nodes(verdict) == []
-    fifth = (f'<testcase classname="tests.test_readonly_open_413" name="test_another_case">'
-             f'<skipped message="{reason}"/></testcase>')                      # Codex r3: same file, same reason
-    stray = tool.tz_skips_outside_their_nodes(tool.judge_p1_junit(junit(fifth), [*listed.get("sauts_prevus", []),
-                                                                               *tool.TZ_EXPECTED_SKIPS]))
-    assert [s["test"] for s in stray] == ["tests.test_readonly_open_413::test_another_case"]
+    allowed = [*listed.get("sauts_prevus", []), *tool.TZ_EXPECTED_SKIPS]
+    assert tool.tz_skips_outside_their_nodes(verdict, allowed) == []
+    for fifth_reason in (reason, "x" * 201 + reason):     # Codex r3, then r4: same file, same reason, past 200 chars
+        fifth = (f'<testcase classname="tests.test_readonly_open_413" name="test_another_case">'
+                 f'<skipped message="{fifth_reason}"/></testcase>')
+        stray = tool.tz_skips_outside_their_nodes(tool.judge_p1_junit(junit(fifth), allowed), allowed)
+        assert [s["test"] for s in stray] == ["tests.test_readonly_open_413::test_another_case"], fifth_reason[:20]
     for test in ("of_the_store_share_one_identity", "keep_the_reader_engine_exclusion"):
         assert f"def test_case_variants_{test}(" in source

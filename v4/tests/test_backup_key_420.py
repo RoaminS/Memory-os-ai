@@ -244,6 +244,72 @@ def test_a_root_link_to_a_shared_directory_is_refused(tmp_path, monkeypatch):
     assert list((shared / "private").iterdir()) == []
 
 
+@nonroot
+def test_a_root_link_inside_a_shared_directory_is_refused(tmp_path, monkeypatch):
+    """Codex 4.2.0 r4, counter-example A: ``shared`` (0777, not sticky) holds a root link to a safe directory; a third
+    party could replace the link, so the walk refuses ``shared`` even though it vanishes from the realpath."""
+    shared, target = tmp_path / "shared", tmp_path / "target"
+    shared.mkdir()
+    target.mkdir(mode=0o700)
+    (shared / "alias").symlink_to(target, target_is_directory=True)
+    shared.chmod(0o777)
+    _as_root_owned(monkeypatch, shared / "alias")
+    try:
+        with pytest.raises(SecretFileError, match="may be changed by another user"):
+            backup.create_backup_key(shared / "alias" / "cfg" / "backup.key")
+    finally:
+        shared.chmod(0o700)
+    assert list(target.iterdir()) == []
+
+
+@pytest.mark.parametrize("shared_mode", [0o700, 0o777])
+def test_a_user_link_inside_the_target_of_a_root_link_is_refused(tmp_path, monkeypatch, shared_mode):
+    """Codex 4.2.0 r4, counter-example B: a root link in a safe directory points to ``shared/hop``, a USER link to a
+    safe target: the target of the root link is walked too, so ``hop`` (and a writable ``shared``) are refused."""
+    safe, shared, target = tmp_path / "safe", tmp_path / "shared", tmp_path / "target"
+    safe.mkdir(mode=0o700)
+    shared.mkdir()
+    target.mkdir(mode=0o700)
+    (shared / "hop").symlink_to(target, target_is_directory=True)
+    (safe / "alias").symlink_to(shared / "hop", target_is_directory=True)
+    shared.chmod(shared_mode)
+    _as_root_owned(monkeypatch, safe / "alias")
+    try:
+        with pytest.raises(SecretFileError, match="link not owned by root|may be changed by another user"):
+            backup.create_backup_key(safe / "alias" / "cfg" / "backup.key")
+    finally:
+        shared.chmod(0o700)
+    assert list(target.iterdir()) == []
+
+
+def test_a_relative_root_link_with_dotdot_is_walked(tmp_path, monkeypatch):
+    """A relative target with ``..`` is walked from the directory holding the link (its parent was checked)."""
+    safe, target = tmp_path / "safe", tmp_path / "target"
+    safe.mkdir(mode=0o700)
+    target.mkdir(mode=0o700)
+    (safe / "alias").symlink_to(Path("..") / "target", target_is_directory=True)
+    _as_root_owned(monkeypatch, safe / "alias")
+    assert backup.create_backup_key(safe / "alias" / "backup.key")[0] is True
+    assert (target / "backup.key").is_file()
+
+
+@pytest.mark.parametrize("umask", [0o022, 0o002, 0o000])
+def test_the_token_parents_are_created_private_too(tmp_path, umask):
+    """Codex 4.2.0 r4 (non-blocking): the token goes through the same private creation of every parent."""
+    from memory_os_v4.ops.auth import create_token
+    home = tmp_path / "home"
+    home.mkdir(mode=0o700)
+    token = home / ".config" / "memory-os" / "deep" / "http.token"
+    previous = os.umask(umask)
+    try:
+        assert create_token(token) is True
+    finally:
+        os.umask(previous)
+    for directory in (home / ".config", home / ".config" / "memory-os", token.parent):
+        assert stat.S_IMODE(directory.stat().st_mode) == 0o700, directory
+    assert stat.S_IMODE(token.stat().st_mode) == 0o600
+
+
 def test_a_root_link_to_a_safe_directory_is_accepted(tmp_path, monkeypatch):
     safe, target = tmp_path / "safe", tmp_path / "target"
     safe.mkdir(mode=0o700)

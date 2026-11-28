@@ -73,7 +73,9 @@ memory-os-admin backup-key create   # creates the 0600 key if missing; prints it
     else; a root-owned sticky directory such as `/tmp` is accepted;
   - the directory that receives the key, or the missing directories, must belong to this user and be writable by
     nobody else;
-  - each missing directory is created 0700, whatever the umask.
+  - every directory and every link traversed is checked one step at a time, including those inside the
+    target of a link;
+  - each missing directory is created with mode 0700 at most: the umask may only make it stricter.
 - When `quickstart` reuses an existing key, it must be the very file the preview recorded (device, inode, dates,
   size). A key replaced between the preview and the apply stops the apply (`backup_key_failed` or
   `preflight_changed`), and the file found is left as it is.

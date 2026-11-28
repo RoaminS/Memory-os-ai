@@ -70,18 +70,19 @@ TZ_EXPECTED_SKIPS = (
 )
 
 
-def tz_skips_outside_their_nodes(verdict) -> list:
-    """The skips that ``judge_p1_junit`` admitted through a TZ_EXPECTED_SKIPS entry for a node that the entry does not
-    name (empty: each such skip is one of its declared nodes)."""
+def tz_skips_outside_their_nodes(verdict, expected_skips) -> list:
+    """The skips admitted ONLY by TZ_EXPECTED_SKIPS entries (``matched`` indices of ``judge_p1_junit``, decided on
+    the full reason) for a node that none of those entries names (empty: each is one of its declared nodes)."""
     stray = []
     for skip in verdict.get("expected_skips", []):
-        classname, _, name = skip["test"].partition("::")
-        module = next((part for part in classname.split(".") if part.startswith("test_")), "")
-        for entry in TZ_EXPECTED_SKIPS:
-            if entry["fichier"].rsplit("/", 1)[-1] == module + ".py" and entry["raison"] in skip["reason"] \
-                    and name not in entry["noeuds"]:
+        entries = [expected_skips[index] for index in skip.get("matched", ())]
+        if entries and all("noeuds" in entry for entry in entries):
+            name = skip["test"].partition("::")[2]
+            if not any(name in entry["noeuds"] for entry in entries):
                 stray.append(skip)
     return stray
+
+
 FAISS_PIN = "faiss-cpu==1.13.2"   # the version of the qualified semantic lock
 FAISS_WHEEL_SHA256 = {"x86_64": "ab88ee287c25a119213153d033f7dd64c3ccec466ace267395872f554b648cd7",
                       "aarch64": "0ee330a284042c2480f2e90450a10378fd95655d62220159b1408f59ee83ebf1"}
@@ -234,9 +235,12 @@ def judge_p1_junit(junit: Path, expected_skips) -> dict:
         if skip is not None:
             reason = ((skip.get("message") or "") + " " + (skip.text or "")).strip()
             module = next((part for part in (case.get("classname") or "").split(".") if part.startswith("test_")), "")
-            known = any(e["fichier"].rsplit("/", 1)[-1] == module + ".py" and e["raison"] in reason
-                        for e in expected_skips)
-            (expected if known else blocking).append({"test": name, "reason": reason[:200]})
+            # Codex 4.2.0 r4: the entries that admit the skip are decided on the FULL reason, then recorded (the
+            # reason itself is kept truncated in the report).
+            matched = [index for index, e in enumerate(expected_skips)
+                       if e["fichier"].rsplit("/", 1)[-1] == module + ".py" and e["raison"] in reason]
+            (expected if matched else blocking).append({"test": name, "reason": reason[:200],
+                                                        **({"matched": matched} if matched else {})})
     return {"tests": len(cases), "failures": failures[:50], "errors": errors[:50], "expected_skips": expected,
             "blocking_skips": blocking[:50], "n_failures": len(failures), "n_errors": len(errors),
             "n_blocking_skips": len(blocking), "ok": bool(cases) and not failures and not errors and not blocking}
@@ -434,7 +438,8 @@ class Run:
         if not junit_written.is_file():
             raise Refused(f"TZ: pytest wrote no JUnit report (rc={rc}); see logs/TZ-suite.log")
         shutil.copyfile(junit_written, junit)
-        verdict = judge_p1_junit(junit, [*listed.get("sauts_prevus", []), *TZ_EXPECTED_SKIPS])
+        tz_skips = [*listed.get("sauts_prevus", []), *TZ_EXPECTED_SKIPS]
+        verdict = judge_p1_junit(junit, tz_skips)
         measured = junit_tz_properties(junit)
         props = measured["properties"]
         self.report["gates"][TZ_GATE].update(tests=verdict["tests"], junit=measured, probe=probe)
@@ -447,7 +452,7 @@ class Run:
                    {"rc": rc, **{k: verdict[k] for k in ("tests", "n_failures", "n_errors", "failures", "errors")}})
         self.check("every skip is listed with its reason (an unexpected skip blocks)", not verdict["n_blocking_skips"],
                    verdict["blocking_skips"])
-        stray = tz_skips_outside_their_nodes(verdict)
+        stray = tz_skips_outside_their_nodes(verdict, tz_skips)
         self.check("the TZ-only skips are exactly their declared nodes", not stray, stray[:20])
         shutil.rmtree(basetemp, ignore_errors=True)
 
