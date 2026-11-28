@@ -3,6 +3,8 @@
 New final comparisons must follow [protocol 1.0](protocols/v1.md) and pass the
 [frozen manifest preflight](evaluation_manifest.py). Existing results remain
 exploratory; recall, response quality and agent task success are separate claims.
+Attested measurements, their sources and their limits: [`BENCHMARKS.md`](../../BENCHMARKS.md). The LoCoMo-derived
+enrichment files (`data/enrich/locomo_*`) are not in Git (CC BY-NC 4.0): regenerate them locally with `enrich.py`.
 
 # Memory OS v4 — evaluation bench
 

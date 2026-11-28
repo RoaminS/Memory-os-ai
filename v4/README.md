@@ -226,46 +226,14 @@ store at this scale (< 100k vectors, FlatIP is brute-force regardless of thread 
 - `llm.py`/`extract.llm_facts` are inert unless `MEMORY_V4_LLM_URL` is set to a reachable
   OpenAI-compatible server; never required by tests.
 
-## Results (2026-09-13, model-free evidence recall, `PYTHONHASHSEED=0`)
+## Benchmarks
 
-Turn-level Recall@10 of the gold evidence, macro over LoCoMo categories 1-4 (1 536 questions) and
-over the 6 LongMemEval-oracle question types (stratified 150). Full ledger: `RESULTS.md`; method:
-`bench/README.md`; ablations and hardening log: `docs/ABLATIONS.md`.
-
-| system | LoCoMo R@10 | LoCoMo MRR | LongMemEval R@10 | p50 search |
-|---|---|---|---|---|
-| v3 exact replica (128-char windows, FlatL2, L2 threshold 0.8) | 0.175 | — | — | — |
-| v3-style charitable baseline (same + chunk→turn dedup, no threshold) | 0.405 | 0.279 | — | 15.6 ms |
-| BM25 over whole turns | 0.424 | 0.304 | 0.872 | 0.1 ms |
-| v4 first default (RRF, entities on) | 0.435 | 0.293 | 0.776 | 7.9 ms |
-| v4 with MiniLM (cc fusion dense 1.0 / BM25 1.5, stemming, candidates 100) | 0.527 | 0.398 | 0.832 | 26.5 ms |
-| **v4 default now** (same + `granite-embedding-97m-multilingual-r2`, 210 MB) | **0.538** | — | **0.837** | 18-30 ms |
-| v4 + Ettin-17m reranker top-30 (opt-in, `MEMORY_V4_RERANK_MODEL`) | 0.565 | — | 0.827 | 166 ms |
-| v4 + LLM-extracted facts and keywords (Sonnet 5 offline, bench-only test of the production `memory_chat_save(facts=…)` mechanism) | 0.620 | 0.459 | — | 32 ms |
-| v4 + LLM facts/keywords + Ettin-17m reranker top-30 | 0.662 | 0.541 | — | 142 ms |
-| v4 + LLM facts/keywords + LLM query planning (sub-queries + hypotheses, RRF k=20) + Ettin-68m reranker | 0.751 | 0.65 | — | 1.1 s (bench-only) |
-| v4 + all of the above + LLM listwise reranking of the top-20 (Sonnet 5, offline) | 0.777 | 0.762 | — | bench-only |
-| v4 + LLM listwise reranking of the top-50 + ensemble with the top-20 ranking | **0.815** | **0.773** | — | bench-only |
-
-**Production status**: the keywords (`0.538 → 0.620` row) and query-planning (`0.662 → 0.751`
-row) mechanisms above are now implemented in the production engine itself (`MemoryItem.keywords`
-+ `memory.index_text()`; `HybridRetriever.search_multi` RRF fusion) and exposed on
-`memory_chat_save`/`memory_add_facts` (`keywords`) and `memory_search`/`memory_get_context`
-(`queries`, `hypotheses`) — see "MCP server" above. The bench rows used an offline LLM to extract
-keywords/facts and plan sub-queries/hypotheses; production instead asks the calling MCP client's
-own model to supply them at save/search time — same retrieval-side mechanism, different (online,
-free) source for the enrichment.
-
-Known weakness: LongMemEval `temporal-reasoning` (0.51 vs 0.87 for BM25 alone); recency, BM25
-weight and a temporal-query mode were tested and refuted (see `docs/ABLATIONS.md`). Independent
-harness reference for the same metric (A-Mem, arXiv:2606.24775): LoCoMo R@10 0.859; the recall ceiling of
-v4's 50-candidate pool is 0.870, so the remaining gap is LLM reranking precision on multi-hop and
-open-domain questions — the remaining gap is
-LLM-side enrichment of memories (keywords/context per note), which the bench cannot measure but which
-the MCP protocol provides in production via client-extracted facts. Entity-based multi-hop expansion
-was tested and rejected (net negative); `cross-encoder/ms-marco-MiniLM-L6-v2` produces NaN with
-transformers 5.2 — use `tomaarsen/ms-marco-ettin-17m-reranker` (68 MB) instead. Disk footprint of
-all models: 365 MB.
+Retrieval measurements, their exact sources and their limits are in [`BENCHMARKS.md`](../BENCHMARKS.md). The table
+that used to stand here (LoCoMo and LongMemEval-oracle Recall@10 of September 2026, and a comparison with A-Mem) was
+**exploratory and not attested**: no frozen commit or manifest, part of it on LoCoMo, which had been used for tuning,
+and several rows dependent on an offline LLM. It was removed in 4.2.0. The exploratory ledger stays in
+[`RESULTS.md`](RESULTS.md) and [`docs/ABLATIONS.md`](docs/ABLATIONS.md) as a history of development, not as a
+measurement.
 
 ## Switching a client from v3 to v4
 

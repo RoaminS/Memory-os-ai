@@ -1,6 +1,6 @@
 include LICENSE LICENSE.GPL-3.0 THIRD_PARTY_NOTICES.md
 include CONTRIBUTING.md
-include AGENTS.md CLAUDE.md CHANGELOG.md
+include AGENTS.md CLAUDE.md CHANGELOG.md BENCHMARKS.md
 include server.json
 include conftest.py
 include setup.py memory_os_build.py

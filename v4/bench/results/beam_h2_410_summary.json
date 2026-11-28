@@ -1,0 +1,127 @@
+{
+ "arms": {
+  "lexical": {
+   "arm": "lexical",
+   "config_patch": {},
+   "encoder": null,
+   "engine": "memory_os_v4",
+   "engine_version": "4.1.0",
+   "ml_free": true,
+   "python": "3.11.14 (main, Oct  9 2025, 16:16:55) [Clang 17.0.0 (clang-1700.4.4.1)]",
+   "question_ids_sha256": "875598e90ed7f1249eb36a8f0a6a20d61c525971b15c6ce8fab3c90adda0ad5c",
+   "questions": 400,
+   "rankings_sha256": "a6021df03f50955371a8348a742469039a1169d405a158d90e200545b06806c6",
+   "runtime_sha256": "e2db10e7cec6868bdd0110b9677a73c00f4e978f084850ec8c0f680afa05abfa",
+   "runtime_verified": true,
+   "seconds": 16.142245541966986,
+   "usage": null
+  },
+  "semantic": {
+   "arm": "semantic",
+   "config_patch": {},
+   "encoder": {
+    "batch_size": 32,
+    "device": "mps",
+    "encoder_source_sha256": "c2c335c468d7dedf7cff0ca2ce281c83d7c12fc9c65fd2c5b93adbbfcc5d60a7",
+    "max_seq_length": 512,
+    "model": "ibm-granite/granite-embedding-97m-multilingual-r2",
+    "model_revision": "835ad14087e140460703cf0fae09f97d469d65c2",
+    "normalized": true,
+    "output_dtype": "float32",
+    "parameter_dtypes": [
+     "torch.bfloat16"
+    ],
+    "runtime": {
+     "numpy": "2.4.2",
+     "sentence-transformers": "5.2.3",
+     "torch": "2.10.0",
+     "transformers": "5.2.0"
+    }
+   },
+   "engine": "memory_os_v4",
+   "engine_version": "4.1.0",
+   "ml_free": false,
+   "python": "3.11.14 (main, Oct  9 2025, 16:16:55) [Clang 17.0.0 (clang-1700.4.4.1)]",
+   "question_ids_sha256": "875598e90ed7f1249eb36a8f0a6a20d61c525971b15c6ce8fab3c90adda0ad5c",
+   "questions": 400,
+   "rankings_sha256": "a068eee42ae7644f1fb7be83e12ad3b3b936045a8c7cce05ba4d07b63c85cd26",
+   "runtime_sha256": "e2db10e7cec6868bdd0110b9677a73c00f4e978f084850ec8c0f680afa05abfa",
+   "runtime_verified": true,
+   "seconds": 722.502223833988,
+   "usage": {
+    "encoder_calls": 16075,
+    "encoder_input_tokens": 5856026,
+    "encoder_texts": 21707,
+    "model_device": "mps",
+    "model_dtype": "torch.bfloat16",
+    "padded_input_tokens": 6299419,
+    "reranker_calls": 0
+   }
+  }
+ },
+ "bootstrap": {
+  "ci_indexes": [
+   49,
+   1949
+  ],
+  "confidence": 0.95,
+  "method": "percentile",
+  "replicates": 2000,
+  "seed": 20261010,
+  "unit": "whole conversation; question-weighted within sampled conversations"
+ },
+ "ci_criterion_met": false,
+ "claim": "retrospective parity check on BEAM 100K only; no claim of superior recall, no statistical independence, nothing about generated answers or agent tasks",
+ "clusters": 20,
+ "complete": true,
+ "dataset_sha256": "613b85b9e5eca98b88de25bedb7490f1dbf61ae4c361d544452feea19bfa18a3",
+ "decision": "semantic_stays_recommended_lexical_light_profile_gap_published",
+ "executed": 400,
+ "expected": 400,
+ "failed": 0,
+ "format": "memory-os-beam-h2-public-summary-v1",
+ "manifest_sha256": "60a957124df08838551f282b95cb8306d26944905dcd929c59111d5b139d331e",
+ "minimum_clusters": 20,
+ "paired_delta": {
+  "ci95": [
+   -0.03746807151979566,
+   0.00403903217283499
+  ],
+  "ci95_exact": [
+   "-2347/62640",
+   "79493/19681200"
+  ],
+  "definition": "lexical minus semantic",
+  "exact": "-36629/2186800",
+  "mean": -0.01675004572891897
+ },
+ "plan_sha256": "d86b1d59eb3bcb3d72682f3fb8115e944e02a727a5d431899382a9b03d6c70bf",
+ "point_criterion_met": true,
+ "private_result_sha256": "f56292f32b239e4da9f2c8dc58db33632595b789b0325ebc41e5c8f3f9d2235e",
+ "questions_sha256": "f9b3a54aabb92b4adbb7f45ddb3e1bef8f18399cb15c8e55b9fda2fba6d001e6",
+ "rankings_sha256": {
+  "lexical": "a6021df03f50955371a8348a742469039a1169d405a158d90e200545b06806c6",
+  "semantic": "a068eee42ae7644f1fb7be83e12ad3b3b936045a8c7cce05ba4d07b63c85cd26"
+ },
+ "recall_at_10": {
+  "lexical": {
+   "exact": "8677261/19681200",
+   "value": 0.44089085015141355
+  },
+  "semantic": {
+   "exact": "4503461/9840600",
+   "value": 0.4576408958803325
+  }
+ },
+ "run_id": "h2-lexical-parity-v1",
+ "scored": 355,
+ "source_commit": "60700d2881c51f377f5e707164b589e96220d417",
+ "synthetic": false,
+ "threshold": {
+  "ci_lower_margin": "3/100",
+  "point_margin": "1/50",
+  "rule": "lexical Recall@10 >= semantic Recall@10 - 2/100 AND lower bound of the paired CI95 >= -3/100; a missing interval never passes"
+ },
+ "threshold_met": false,
+ "version": "beam-h2-lexical-parity-v3"
+}

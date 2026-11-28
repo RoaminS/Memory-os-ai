@@ -395,6 +395,7 @@ data). Interrupted writes are reported as
   [−3.747, +0.404] percentage points. The pre-registered joint parity threshold (lexical ≥ semantic − 2 percentage
   points **and** lower bound of the 95% CI ≥ −3 percentage points) **is not met**: the point criterion is met, the
   CI criterion is not. Semantic remains the recommended profile and lexical is offered as the light profile.
+  Sources, hashes and limits: [`BENCHMARKS.md`](BENCHMARKS.md).
   Conditions: semantic arm with the pinned-revision Granite embedding model on MPS/bfloat16, both arms on the SQLite
   backend, 2,000 bootstrap replicates resampling whole conversations. Retrospective: BEAM 100K had been seen before,
   and no selection was made on it. This measurement is not an independent test, demonstrates no superiority, and

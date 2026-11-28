@@ -1,0 +1,161 @@
+# Benchmarks — Memory OS AI
+
+> **Not a leaderboard.** This page reports **retrieval** measurements only, each tied to a commit, a frozen
+> protocol and SHA-256 values. It says nothing about the quality of generated answers or about agent task
+> success, which are **not evaluated**. No number below is transferable to another version without a new run.
+
+| | |
+|---|---|
+| Release | 4.2.0 (this page is written before the 4.2.0 candidate is frozen) |
+| Measured on 4.2.0 | **nothing yet** — the replay R1 (§6) needs separate GOs for the download and the run |
+| Latest attested measurement | H2, lexical vs semantic on BEAM 100K, measured on **4.1.0** (commit `60700d2`) |
+| Public summary of that measurement | [`v4/bench/results/beam_h2_410_summary.json`](v4/bench/results/beam_h2_410_summary.json), SHA-256 `1d18a711988b902b9d52a20de08baf7b278c5a0bcfe4120b0c57c5b3bf19b9f4` |
+
+## 1. What is measured, what is not
+
+- **Measured:** whether the memory engine retrieves the annotated evidence of a question within a fixed context
+  budget (Recall@10 of the annotated turns after packing), with a paired, pre-registered comparison between two
+  configurations of the same engine.
+- **Not measured:** answer accuracy, LLM-judged quality, agent success, latency claims, cost, comparison with other
+  products. No LLM is called by the measurements below (0 LLM calls, no judge).
+- **Not a benchmark:** the synthetic gates P-A and P-B of the release qualification (G12/G13). They check
+  integrity and the compact brief on synthetic stores; they are not reported here.
+
+## 2. Datasets
+
+| Dataset | Source and revision | Licence | Used here | Files held in Git |
+|---|---|---|---|---|
+| BEAM, 100K split | `https://huggingface.co/datasets/Mohammadta/BEAM`, revision `3205395e897e7318c7b094ef4e6047b9b82dbb03` | CC BY-SA 4.0 | H2 (§4), historical C4 run (§7) | none (aggregate results and SHA-256 values only) |
+| LongMemEval-S | `https://huggingface.co/datasets/xiaowu0162/longmemeval` | MIT | historical run only (§7) | LLM-extracted facets (paraphrases), no verbatim turn |
+| LoCoMo | `https://github.com/snap-research/locomo` | CC BY-NC 4.0 | **excluded** (§8) | none since 4.2.0 |
+
+BEAM 100K as used by H2: the JSONL conversion `beam_100k.jsonl`, SHA-256
+`613b85b9e5eca98b88de25bedb7490f1dbf61ae4c361d544452feea19bfa18a3`. It holds 20 conversations, 5,732 messages and
+400 questions; 355 of the questions have annotated evidence and are scored. Nothing is excluded after the freeze.
+**No dataset is redistributed** by this repository or by the packages. Attributions: [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
+
+## 3. Systems compared (H2)
+
+Both arms run the same engine at the same commit, with a fresh SQLite store per arm and per conversation and recency
+disabled. The configurations differ in exactly two fields, `retrieval_profile` and `use_dense`.
+
+| Arm | Configuration | Resolved encoder | Time for 400 questions |
+|---|---|---|---|
+| `lexical` | `Config.lexical` (profile `lex-4.1.0-v1`), no embedding model, no ML module loaded | — | 16.1 s |
+| `semantic` | default profile (C4) | `ibm-granite/granite-embedding-97m-multilingual-r2`, revision `835ad14087e140460703cf0fae09f97d469d65c2`, MPS, `torch.bfloat16`, batch 32, max sequence 512, normalised; torch 2.10.0, sentence-transformers 5.2.3, transformers 5.2.0 | 722.5 s (16,075 encoder calls) |
+
+Runtime: CPython 3.11.14 on macOS arm64, the same verified runtime for both arms (`runtime.json` SHA-256
+`e2db10e7cec6868bdd0110b9677a73c00f4e978f084850ec8c0f680afa05abfa`), offline (`HF_HUB_OFFLINE=1`), one thread.
+
+## 4. Protocol (H2, frozen before any run)
+
+- **Metric:** Recall@10 of the annotated turns after packing. The top 10 results go into a 12,000-byte context,
+  with citations of 1,024 characters.
+- **Statistic:** paired delta, lexical − semantic, with a bootstrap by whole conversation (20 clusters): 2,000
+  replicates, seed `20261010`, 95% percentile interval.
+- **Threshold, pre-registered:** lexical Recall@10 ≥ semantic − 2 points **and** lower bound of the 95% CI ≥ −3
+  points, in exact arithmetic; a missing interval never passes.
+- **Exposure:** BEAM 100K had been looked at before (in-sample, observed three times before H2). H2 is a
+  **retrospective parity check**, with no tuning on this run and no claim of statistical independence.
+- **Execution:** one attempt only, by the frozen launcher, after an independent review of the freeze. Manifest
+  `60a957124df08838551f282b95cb8306d26944905dcd929c59111d5b139d331e`, plan
+  `d86b1d59eb3bcb3d72682f3fb8115e944e02a727a5d431899382a9b03d6c70bf`. Protocol and guarantees:
+  [`v4/docs/H2_RUN_v3.md`](v4/docs/H2_RUN_v3.md), freeze record: [`v4/docs/H2_FREEZE_v3.md`](v4/docs/H2_FREEZE_v3.md).
+
+## 5. Results on 4.1.0 (H2, 22 November 2026)
+
+| | Lexical | Semantic | Paired delta (lexical − semantic) |
+|---|---:|---:|---:|
+| Recall@10 (355 scored questions, 20 conversations) | **0.44089** (8677261/19681200) | **0.45764** (4503461/9840600) | **−1.675 points**, 95% CI **[−3.747, +0.404]** |
+
+- 400 of 400 questions were executed in each arm, with 0 failures.
+- The point criterion is met (−1.675 ≥ −2). The CI criterion is **not** met (−3.747 < −3). **The joint threshold is
+  not met.**
+- **Decision:** the semantic profile stays the recommended one; the lexical profile is offered as the light profile,
+  with this gap published.
+- These numbers belong to **4.1.0**. Between `60700d2` and 4.2.0 the ranking modules are identical, but
+  `extract.py`, `temporal.py` and `sqlite_store.py` changed. **H2 is therefore not claimed for 4.2.0.**
+
+## 6. Results on 4.2.0
+
+**Empty.** The planned replay **R1** re-runs H2, unchanged, on the frozen 4.2.0 candidate:
+- BEAM 100K, no LLM judge;
+- about 15 minutes on Apple silicon;
+- about 20 MB of data plus 220 MB for the Granite model.
+
+R1 requires separate GOs for the dataset download and for the run. It also requires these amendments of the bench
+tooling first, which are not done yet:
+- a dedicated runtime built from the qualified semantic lock;
+- a configurable Granite cache;
+- a versioned acquisition script that reproduces `613b85b9…` byte for byte;
+- data kept outside any production path.
+
+Until then, this table stays empty and nothing is claimed for 4.2.0.
+
+## 7. Historical measurements (other versions, kept with their limits)
+
+| Run | Version and commit | Result | Limits |
+|---|---|---|---|
+| BEAM 100K, C4 vs BM25 (`beam-c4-retrieval-v2`) | 4.0.2 cycle, `95276a8123838bfe9f7937f6325307d6be88ac39`, plan `5878e5b54d71a6d6437a42f6e637e6a79552f7fda8d99828ace427dbbb5e604e` | Recall@10 0.462 vs 0.445, Δ +0.017, CI95 [−0.004, +0.040]; MRR 0.444 vs 0.436, Δ +0.008 [+0.003, +0.015]. **Pre-registered criterion not met** (lower bound of the recall CI not > 0) | Older engine (4.0.2 cycle), Granite encoder (14,792 s of encoding for 16,075 calls, about 4.1 h in all); same in-sample corpus as H2. Summary: [`v4/bench/results/beam_c4_retrieval_v2_summary.json`](v4/bench/results/beam_c4_retrieval_v2_summary.json) (`9a15d4d6…66b0`), report [`v4/docs/BEAM_RESULT_V2.md`](v4/docs/BEAM_RESULT_V2.md) |
+| LongMemEval-S, C4 vs BM25 | `df04fc6da31010c5839f577a02355cd464c6ebe4`, recorded with the 4.0.2 qualification; plan `38c1877e3cc234107740f0587bc83b50c1e2c5ae518f0f12a948faca87a3b905`, dataset `08d8dad4be43ee2049a22ff5674eb86725d0ce5ff434cde2627e5e8e7e117894` | 500 executed, 479 with evidence, 466 clusters: Recall 0.754 [0.721, 0.785] vs 0.712, Δ +0.042 [+0.022, +0.061]; MRR 0.626 vs 0.614, Δ +0.012 | **Not independent:** the questions had been seen through the oracle split; MiniLM encoder; fixed distractors; not an official answer accuracy. Record: [`releases/4.0.2/evaluation.json`](releases/4.0.2/evaluation.json) (`3b46bce3…b80c`) |
+
+## 8. Excluded on purpose
+
+The following are **not** measurements, and are kept only as a development history ([`v4/RESULTS.md`](v4/RESULTS.md),
+[`v4/docs/ABLATIONS.md`](v4/docs/ABLATIONS.md)):
+- the LoCoMo and LongMemEval-oracle Recall@10 table of September 2026 that `v4/README.md` showed until 4.1.3,
+  together with its comparison with A-Mem. It has no frozen commit or manifest, an inaccurate `embed_model`,
+  latencies at 0.0 in `--from-dump` mode, and LoCoMo was used for tuning;
+- every number that depends on an LLM: offline enrichment, query planning, LLM reranking, answer pilots;
+- LoCoMo itself, under a non-commercial licence; no LoCoMo-derived file is in this repository since 4.2.0;
+- LongMemEval-S replays (not independent) and LongMemEval-M (not used).
+
+## 9. Reproduce
+
+The frozen H2 harness is `v4/bench/e2e/beam_h2.py`, run through `scripts/run_beam_h2.sh`. Its three steps:
+
+```bash
+bash scripts/run_beam_h2.sh prepare  --plan-dir <new plan dir> --data <beam_100k.jsonl> --source-commit <commit>
+bash scripts/run_beam_h2.sh selfcheck --plan-dir <new dir> --source-commit <commit>   # invented data only
+bash scripts/run_beam_h2.sh retrieve --plan-dir <plan dir> --manifest-sha256 <manifest SHA-256>
+```
+
+- `retrieve` returns 0 for a complete measurement, whether or not the threshold is met.
+- The public summary is derived with `python -I -B scripts/beam_h2_public_summary.py <result.json> <summary.json>`.
+  It keeps a closed list of fields, records the SHA-256 of the private result and refuses to write if a local path
+  would remain.
+- Cost of a run: 0 LLM calls, no judge. Hardware: Apple silicon with MPS for the semantic arm.
+- The lexical arm needs no ML module and runs on any cell.
+- **Reproduction from a clean clone is not possible yet:** it needs the tooling amendments listed in §6.
+
+## 10. Hashes
+
+| Object | SHA-256 |
+|---|---|
+| H2 source commit | `60700d2881c51f377f5e707164b589e96220d417` (git) |
+| H2 manifest | `60a957124df08838551f282b95cb8306d26944905dcd929c59111d5b139d331e` |
+| H2 plan | `d86b1d59eb3bcb3d72682f3fb8115e944e02a727a5d431899382a9b03d6c70bf` |
+| BEAM 100K JSONL | `613b85b9e5eca98b88de25bedb7490f1dbf61ae4c361d544452feea19bfa18a3` |
+| H2 scored questions | `f9b3a54aabb92b4adbb7f45ddb3e1bef8f18399cb15c8e55b9fda2fba6d001e6` |
+| H2 rankings, lexical / semantic | `a6021df03f50955371a8348a742469039a1169d405a158d90e200545b06806c6` / `a068eee42ae7644f1fb7be83e12ad3b3b936045a8c7cce05ba4d07b63c85cd26` |
+| H2 private `result.json` (not published: it holds local paths) | `f56292f32b239e4da9f2c8dc58db33632595b789b0325ebc41e5c8f3f9d2235e` |
+| H2 public summary | `1d18a711988b902b9d52a20de08baf7b278c5a0bcfe4120b0c57c5b3bf19b9f4` |
+
+## 11. Limits
+
+- **One dataset, in-sample.** BEAM 100K had been observed three times before H2.
+- **Few clusters.** 20 conversations make wide intervals.
+- **Annotations.** The evidence annotations are the dataset's, not reviewed here.
+- **One cell.** macOS arm64; the semantic arm on MPS/bfloat16.
+- **Not about answers.** A retrieval recall is not answer quality.
+- **Not transferable.** Each number belongs to the version and the commit it names.
+
+## 12. Attributions
+
+- BEAM: Tavakoli et al., *Beyond a Million Tokens: Benchmarking and Enhancing Long-Term Memory in LLMs*
+  (arXiv 2510.27246), CC BY-SA 4.0.
+- LongMemEval: Copyright (c) 2024 Di Wu, MIT.
+- LoCoMo: Maharana et al., *Evaluating Very Long-Term Conversational Memory of LLM Agents* (ACL 2024), CC BY-NC 4.0.
+  It is cited, not used for any figure on this page.
+
+Full notices: [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).

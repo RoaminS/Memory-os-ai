@@ -1,5 +1,9 @@
 # RESULTS — ledger des expériences v4
 
+> **4.2.0 — exploratory history, not a measurement.** Nothing below is attested: no frozen commit or manifest,
+> LoCoMo used for tuning, several rows dependent on an offline LLM. The LoCoMo-derived enrichment files these
+> rows used are no longer in Git (CC BY-NC 4.0). Attested measurements and their limits: [`BENCHMARKS.md`](../BENCHMARKS.md).
+
 Métrique pilote : LoCoMo turn-level Recall@10 (évidence = dia_id), moyenne des catégories 1-4 (cat. 5 exclue, vérité terrain absente). Secondaires : R@5, MRR, nDCG@10, latence p50 (ms/requête), tokens moyens du contexte retourné.
 Chaque ligne = un fichier `bench/results/<approche>_vN.json` jamais écrasé.
 

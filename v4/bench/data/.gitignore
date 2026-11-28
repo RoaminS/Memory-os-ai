@@ -1,3 +1,10 @@
 # Downloaded datasets: not committed (LoCoMo license + LongMemEval size).
 *.json
 longmemeval_oracle
+# 4.2.0 (D28): LoCoMo is CC BY-NC 4.0, so no LoCoMo-derived file may live in this LGPL repository (they were removed
+# from Git); regenerate them locally with bench/enrich.py. LongMemEval verbatim extracts (inputs of
+# bench/lme_facets_prepare.py) are not committed either.
+enrich/locomo_*/
+enrich/ENRICH_LOG.md
+enrich/lme_facets_in/
+enrich/lme_questions/
