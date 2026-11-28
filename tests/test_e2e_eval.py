@@ -347,8 +347,9 @@ def test_ip_tripwire_preserves_unix_socket_family(monkeypatch):
         # Type compatibility only, do not open any socket in this test.
         assert issubclass(socket.socket, original)
     finally:
-        monkeypatch.setattr(socket, "socket", original)
-        monkeypatch.setattr(socket, "getaddrinfo", dns)
+        # 4.2.0: a direct assignment. monkeypatch.setattr here would record the PATCHED value and put it back at
+        # teardown, leaking the IP tripwire into every later test of the session.
+        socket.socket, socket.getaddrinfo = original, dns
 
 
 def test_stdio_tool_contract_uses_current_sdk_api_without_starting_server(monkeypatch, tmp_path):
