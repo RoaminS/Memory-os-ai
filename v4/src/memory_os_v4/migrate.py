@@ -71,7 +71,7 @@ def read_v3_log(log_path: str, existing_items: dict) -> tuple[list[dict], list[d
     skipped = 0
 
     if not path.exists():
-        logger.warning("v3 log not found: %s", path)
+        logger.warning("v3 log not found (path withheld from the log)")   # 4.2.0 (D7)
         return episode_specs, summary_specs, skipped
 
     with path.open(encoding="utf-8") as fh:

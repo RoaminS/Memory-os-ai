@@ -280,9 +280,9 @@ def test_tz_expected_offsets_and_argument_rules(monkeypatch):
     assert argv[argv.index("tz_probe_plugin") - 1] == "-p" and argv[-1] == "--deselect=x"
 
 
-def _tz_reports(tmp_path, zones, *, tests=("t1", "t2"), offsets=None, failure=None):
+def _tz_reports(tmp_path, zones, *, tests=("t1", "t2"), offsets=None, failure=None, mutate=None):
     import hashlib
-    tool = load("linux_cell")
+    tool, aggregate = load("linux_cell"), load("tz_aggregate")
     root = tmp_path / "reports"
     for index, zone in enumerate(zones):
         folder = root / f"tz-report-{index}"
@@ -301,15 +301,54 @@ def _tz_reports(tmp_path, zones, *, tests=("t1", "t2"), offsets=None, failure=No
         junit.write_text(f'<testsuites><testsuite timestamp="{stamp}">{props}{cases}</testsuite></testsuites>')
         report = {"ok": True, "commit": "c" * 40, "cell": "ubuntu2404-x86_64-py311",
                   "artifacts": {"tz-junit.xml": hashlib.sha256(junit.read_bytes()).hexdigest()},
-                  "gates": {"TZ": {"ok": True, "zone": zone, "junit": tool.junit_tz_properties(junit)}}}
+                  "gates": {"TZ": {"ok": True, "zone": zone, "junit": tool.junit_tz_properties(junit),
+                                   "selection_sha256": "d" * 64,
+                                   "probe": {"tz": zone, "now": got, **aggregate.expected_offsets(zone)}}}}
+        if mutate:
+            mutate(zone, report, junit)
         (folder / "report.json").write_text(json.dumps(report))
     return root
+
+
+def _rehash(report, junit):
+    import hashlib
+    report["artifacts"]["tz-junit.xml"] = hashlib.sha256(junit.read_bytes()).hexdigest()
 
 
 def test_tz_aggregate_passes_only_the_exact_five_zones_with_the_same_nodes(tmp_path):
     aggregate = load("tz_aggregate")
     zones = list(aggregate.ZONES)
     assert aggregate.judge(_tz_reports(tmp_path / "ok", zones))["ok"]
+
+    def strip_properties(zone, report, junit):      # Codex r1: an XML without properties, JSON copy kept, hash updated
+        if zone == "UTC":
+            junit.write_text(junit.read_text().split("<properties>")[0] + junit.read_text().split("</properties>")[1])
+            _rehash(report, junit)
+
+    def no_identity(zone, report, junit):
+        report["commit"], report["cell"] = None, None
+
+    def duplicated(zone, report, junit):
+        junit.write_text(junit.read_text().replace("</testsuite>", '<testcase classname="v4.tests.test_x" '
+                                                   'name="t1"></testcase></testsuite>'))
+        _rehash(report, junit)
+
+    def skipped_here(zone, report, junit):
+        if zone == "Asia/Tokyo":
+            junit.write_text(junit.read_text().replace('name="t2">', 'name="t2"><skipped message="s"/>'))
+            _rehash(report, junit)
+
+    def bad_probe(zone, report, junit):
+        if zone == "Europe/Paris":
+            report["gates"]["TZ"]["probe"]["7"] = 60
+
+    def other_selection(zone, report, junit):
+        if zone == "America/New_York":
+            report["gates"]["TZ"]["selection_sha256"] = "e" * 64
+
+    def no_selection(zone, report, junit):
+        report["gates"]["TZ"].pop("selection_sha256")
+
     cases = [
         ("missing", _tz_reports(tmp_path / "a", zones[:4]), "not exactly"),
         ("twice", _tz_reports(tmp_path / "b", zones + ["UTC"]), "reported twice"),
@@ -317,6 +356,13 @@ def test_tz_aggregate_passes_only_the_exact_five_zones_with_the_same_nodes(tmp_p
         ("nodes", _tz_reports(tmp_path / "d", zones, tests={**{z: ("t1", "t2") for z in zones},
                                                              "UTC": ("t1",)}), "same test nodes"),
         ("failure", _tz_reports(tmp_path / "e", zones, failure=("Europe/Paris", "t2")), "1 failures"),
+        ("properties", _tz_reports(tmp_path / "g", zones, mutate=strip_properties), "differ from zoneinfo"),
+        ("identity", _tz_reports(tmp_path / "h", zones, mutate=no_identity), "invalid identity"),
+        ("duplicate", _tz_reports(tmp_path / "i", zones, mutate=duplicated), "duplicated"),
+        ("skips", _tz_reports(tmp_path / "j", zones, mutate=skipped_here), "same test nodes"),
+        ("probe", _tz_reports(tmp_path / "k", zones, mutate=bad_probe), "does not prove the zone"),
+        ("selection", _tz_reports(tmp_path / "l", zones, mutate=other_selection), "one attested selection"),
+        ("no selection", _tz_reports(tmp_path / "m", zones, mutate=no_selection), "no attested selection"),
     ]
     for label, root, expected in cases:
         verdict = aggregate.judge(root)
@@ -325,6 +371,21 @@ def test_tz_aggregate_passes_only_the_exact_five_zones_with_the_same_nodes(tmp_p
     junit = tampered / "tz-report-0" / "tz-junit.xml"
     junit.write_text(junit.read_text().replace('name="t2"', 'name="t3"'))
     assert any("not the one of the report" in p for p in aggregate.judge(tampered)["problems"])
+
+
+def test_the_tz_gate_runs_through_the_driver(tmp_path, monkeypatch):
+    """Codex 4.2.0 r1 (point 1): the zone attribute no longer shadows the gate method; the driver reaches tz()."""
+    tool = load("linux_cell")
+    monkeypatch.setenv("RUNNER_TEMP", str(tmp_path / "runner"))
+    run = tool.Run(tmp_path / "out", "ubuntu2404-x86_64-py311", tmp_path / "dist", "3.11.18", ("TZ",),
+                   tz="Asia/Tokyo")
+    assert callable(run.tz) and run.zone == "Asia/Tokyo"
+    calls = []
+    monkeypatch.setattr(tool.Run, "setup", lambda self: calls.append("setup"))
+    monkeypatch.setattr(tool.Run, "tz", lambda self: calls.append(("tz", self.zone)))
+    assert run.run() == 0 and calls == ["setup", ("tz", "Asia/Tokyo")]
+    report = json.loads((tmp_path / "out" / "report.json").read_text())
+    assert report["ok"] is True and report["gates"]["TZ"]["ok"] is True
 
 
 def test_tz_probe_plugin_records_the_offsets_in_the_junit(tmp_path):

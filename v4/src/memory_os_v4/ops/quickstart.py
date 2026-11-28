@@ -1555,11 +1555,13 @@ def target_identity(path, *, count_entries=False) -> dict | None:
     return identity
 
 
-def backup_key_plan(settings, backend) -> dict:
+def backup_key_plan(settings, backend, new_install=True) -> dict:
     """4.2.0 (D4, option A): the SQLite backup key of this install, announced in the preview and bound by the plan
     digest. A NEW SQLite install creates it (``create``, after the token, 0600, never printed); a valid existing key
-    is reused (``reuse``); anything else blocks the preview (``refuse``). JSONL: ``none``. Undo keeps it, like the
-    token. Only file metadata is read here, never the key."""
+    is reused (``reuse``); an unsafe file blocks the preview (``refuse``). An EXISTING installation without its key is
+    never given a new one by a reconfiguration (Codex 4.2.0 r1, point 9): ``none``, with a notice (restore the copy
+    or run ``backup-key create`` explicitly). JSONL: ``none``. Undo keeps it, like the token. Only file metadata is
+    read here, never the key."""
     identity = target_identity(settings.backup_key)
     if identity is None:
         state = "absent"
@@ -1568,7 +1570,12 @@ def backup_key_plan(settings, backend) -> dict:
         state = "ok"
     else:
         state = f"unsafe:{identity.get('kind')}:{oct(identity.get('mode') or 0)}"
-    action = "none" if backend != "sqlite" else {"absent": "create", "ok": "reuse"}.get(state, "refuse")
+    if backend != "sqlite":
+        action = "none"
+    elif state == "absent":
+        action = "create" if new_install else "none"
+    else:
+        action = "reuse" if state == "ok" else "refuse"
     return {"path": str(settings.backup_key), "state": state, "action": action}
 
 
@@ -2013,11 +2020,14 @@ def prepare(settings, *, clients=DEFAULT_CLIENTS, home=None, python=None, backen
                  settings.store_dir / ('store.sqlite3' if backend == 'sqlite' else 'items.jsonl'),
                  settings.ops_dir / 'logs/server.err'):
         _safe_path(path, home)
-    key_plan = backup_key_plan(settings, backend)
+    key_plan = backup_key_plan(settings, backend, new_install=service['state'] == 'absent')
     if key_plan['action'] == 'refuse':
         block('backup_key_unsafe', f"backup_key_unsafe: {settings.backup_key} is not a valid 0600 key file of this "
               f"user ({key_plan['state']}); it is never overwritten: fix or move it, then re-preview")
     notices = []
+    if backend == 'sqlite' and key_plan['state'] == 'absent' and key_plan['action'] == 'none':
+        notices.append(f'backup_key_missing: {settings.backup_key} is absent on this existing installation; a '
+                       'reconfiguration never creates it: restore your copy, or run memory-os-admin backup-key create')
     if 'claude-code' in clients and (Path.cwd() / '.mcp.json').exists():
         notices.append('Project .mcp.json can override user scope; inspect it before claiming a connection')
     if 'gemini-cli' in clients:

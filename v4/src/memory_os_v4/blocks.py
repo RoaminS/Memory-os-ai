@@ -82,7 +82,8 @@ class BlockStore:
             guard()
         target = self._target(project, scope)
         if len(text) > self.char_limit:
-            logger.warning("block %r exceeds char limit; truncating", name)
+            # 4.2.0 (D7): never the caller's block name.
+            logger.warning("a block exceeds the char limit (%d > %d characters); truncating", len(text), self.char_limit)
             text = text[:self.char_limit]
         block = Block(name, text, time.time(), target, scope)
         key = (target, name)

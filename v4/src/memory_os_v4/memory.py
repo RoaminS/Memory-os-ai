@@ -557,7 +557,11 @@ class MemoryV4:
                         self._rebuild_sql_indexes()
                     except BaseException:
                         self._index_error = True
-                        logger.exception("SQLite rollback source/index reload failed; engine disabled")
+                        # 4.2.0 (D7): types and frames only, never an exception message (chained ones included).
+                        import sys as _sys
+                        from .logsafe import exception_summary
+                        logger.error("SQLite rollback source/index reload failed; engine disabled: %s",
+                                     exception_summary(_sys.exc_info()[1]))
                 raise
             finally:
                 self._mutation_depth -= 1

@@ -73,9 +73,25 @@ def create_backup_key(path: Path) -> tuple[bool, str]:
     (False, its id), never overwritten. An unsafe or malformed existing file raises (SecretFileError); the key itself
     is never printed nor returned."""
     if not path.exists() and not path.is_symlink():
+        _check_key_parent(path)
         write_secret_file(path, os.urandom(32))
         return True, backup_key_id(load_key(path))
     return False, backup_key_id(load_key(path))
+
+
+def _check_key_parent(path: Path) -> None:
+    """Codex 4.2.0 r1 (point 8): an EXISTING parent of a new key must be a real directory (not a link) of this user,
+    writable by nobody else; otherwise nothing is created. A missing parent is created 0700 by write_secret_file."""
+    parent = path.parent
+    try:
+        status = os.lstat(parent)
+    except FileNotFoundError:
+        return
+    if stat.S_ISLNK(status.st_mode) or not stat.S_ISDIR(status.st_mode):
+        raise SecretFileError(f"{parent}: the directory of the backup key is a link or not a directory; nothing created")
+    if status.st_uid != os.getuid() or status.st_mode & 0o022:
+        raise SecretFileError(f"{parent}: the directory of the backup key is not private to this user "
+                              f"(owner {status.st_uid}, mode {oct(stat.S_IMODE(status.st_mode))}); nothing created")
 
 
 def load_or_create_key(path: Path) -> bytes:
@@ -109,16 +125,21 @@ def sha256(path: Path) -> str:
 
 
 def _sqlite_store_entries(store: Path) -> list[str]:
-    """Names (relative) of the SQLite files of ``store``, read from directory entries only (no link followed, no
-    content read); empty when the store is absent or holds no SQLite file."""
-    found = []
-    try:
-        for path in sorted(Path(store).rglob("*")):
-            if path.name.endswith(SQLITE_MARKERS):
-                found.append(path.relative_to(store).as_posix())
-    except OSError:
+    """Names (relative) of the SQLite files of ``store``, from directory entries only (no link followed, no content
+    read). Empty when the store is ABSENT or provably holds no SQLite file; any directory that cannot be listed
+    raises OSError (Codex 4.2.0 r1, point 7: "cannot inspect" is never "nothing found")."""
+    store = Path(store)
+    if not os.path.lexists(store):
         return []
-    return found
+
+    def refuse(error):
+        raise error
+    found = []
+    for directory, _dirs, names in os.walk(store, onerror=refuse, followlinks=False):
+        for name in names + _dirs:
+            if name.endswith(SQLITE_MARKERS):
+                found.append(Path(directory, name).relative_to(store).as_posix())
+    return sorted(found)
 
 
 # ---------------------------------------------------------------------------------------------- snapshot
@@ -566,7 +587,14 @@ def _try_writer_lock(store: Path):
 def backup(settings: OpsSettings | None = None, *, stop_service: bool = True, now: dt.datetime | None = None) -> dict:
     settings = settings or OpsSettings.from_env()
     stamp = (now or dt.datetime.now()).strftime("%Y%m%d-%H%M%S")
-    sqlite_files = _sqlite_store_entries(settings.store_dir)
+    try:
+        sqlite_files = _sqlite_store_entries(settings.store_dir)
+    except OSError as exc:
+        # Codex 4.2.0 r1 (point 7): an uninspectable store is never treated as "no SQLite file".
+        return {"stamp": stamp, "qualified": False, "verified": False, "archive_ok": False, "ok": False,
+                "code": "store_inspection_failed",
+                "error": f"the store could not be inspected ({type(exc).__name__}); no key created, no service "
+                         "stopped, nothing written"}
     if sqlite_files:
         # 4.2.0 (D4): refuse BEFORE creating the key and before any service stop (4.1.3 created the key and could
         # stop the service, then refused the SQLite store in snapshot()).

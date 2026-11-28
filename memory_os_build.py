@@ -8,8 +8,13 @@ than accepted as an attestation. The sdist carries its checked source inventory.
 ``SOURCE_DATE_EPOCH`` that contradicts it is refused, and an absent one is set to it for the wheel
 (setuptools' vendored ``wheelfile`` reads it for every zip timestamp). setuptools ignores
 ``SOURCE_DATE_EPOCH`` for the sdist, so the sdist tarball is written here: members in the same
-recursive sorted order as ``tarfile.add``, mtime = that date, owner 0/0 without names, normalised
-modes (0755 directories and executables, 0644 otherwise), gzip header mtime = that date and no name.
+recursive sorted order as ``tarfile.add``, mtime = that date, owner 0/0 without names, gzip header
+mtime = that date and no name.
+
+Modes never come from the local file system (umask, checkout, chmod): in the sdist a file is 0755
+only if the SEALED COMMIT records it executable (``executables`` of the seed, schema 2), 0644
+otherwise, directories 0755; in the wheel every file is 0644 (no shipped file is executable: the
+commands are entry points). The process umask is never changed.
 """
 from __future__ import annotations
 
@@ -26,6 +31,7 @@ import subprocess
 import tarfile
 import tomllib
 
+from setuptools.command.bdist_wheel import bdist_wheel
 from setuptools.command.build_py import build_py
 from setuptools.command.sdist import sdist
 
@@ -122,6 +128,10 @@ def seal(root: Path, version: str) -> dict:
             epoch = record.get("source_date_epoch")
             if type(epoch) is not int or epoch <= 0:
                 raise RuntimeError("Invalid sdist source date")
+            executables = record.get("executables")
+            if not isinstance(executables, list) or executables != sorted(set(executables)) \
+                    or not set(executables) <= set(files):
+                raise RuntimeError("Invalid sdist executable list")
             _declared_epoch(epoch)
         if not re.fullmatch(r"[0-9a-f]{40}", str(record.get("source_commit", ""))):
             raise RuntimeError("Invalid sdist source commit")
@@ -150,8 +160,9 @@ def seal(root: Path, version: str) -> dict:
         if archive.returncode:
             continue
         with tarfile.open(fileobj=io.BytesIO(archive.stdout)) as stream:
-            expected = {m.name: hashlib.sha256(stream.extractfile(m).read()).hexdigest()
-                        for m in stream if m.isfile() and selected(m.name, root)}
+            members = [m for m in stream if m.isfile() and selected(m.name, root)]
+            expected = {m.name: hashlib.sha256(stream.extractfile(m).read()).hexdigest() for m in members}
+            executables = sorted(m.name for m in members if m.mode & 0o111)   # the commit's modes, not the disk's
         if files == expected:
             date = subprocess.run([*git, "show", "-s", "--format=%ct", commit], cwd=root,
                                   capture_output=True, text=True, timeout=10)
@@ -159,7 +170,7 @@ def seal(root: Path, version: str) -> dict:
                 continue
             epoch = _declared_epoch(int(date.stdout.strip()))
             return {"schema_version": 2, "version": version, "source_commit": commit, "source_files": files,
-                    "source_date_epoch": epoch}
+                    "source_date_epoch": epoch, "executables": executables}
     raise RuntimeError("Build refused: source does not match an available sealed Git commit; "
                        "use a clean export with Git metadata or an unmodified attested sdist")
 
@@ -191,8 +202,11 @@ def descriptor(build_root: Path, record: dict) -> dict:
             "payload_sha256": hashlib.sha256(canonical(files)).hexdigest(), "files": files}
 
 
-def reproducible_tar_gz(base_dir: str, target: str, epoch: int) -> str:
-    """The sdist tarball, byte-identical for the same release tree and date (see the module docstring)."""
+def reproducible_tar_gz(base_dir: str, target: str, epoch: int, executables=()) -> str:
+    """The sdist tarball, byte-identical for the same release tree, date and sealed executable list (see the module
+    docstring): ``executables`` are paths relative to the release tree (``base_dir``)."""
+    executables = set(executables)
+
     def entry(path: Path, arcname: str) -> tarfile.TarInfo:
         st = path.lstat()
         info = tarfile.TarInfo(arcname)
@@ -201,7 +215,8 @@ def reproducible_tar_gz(base_dir: str, target: str, epoch: int) -> str:
             info.type, info.mode = tarfile.DIRTYPE, 0o755
         elif stat.S_ISREG(st.st_mode):
             info.type, info.size = tarfile.REGTYPE, st.st_size
-            info.mode = 0o755 if st.st_mode & 0o111 else 0o644
+            relative = arcname.split("/", 1)[1] if "/" in arcname else ""
+            info.mode = 0o755 if relative in executables else 0o644
         else:
             raise RuntimeError(f"Release tree holds a link or special file: {arcname}")
         return info
@@ -229,19 +244,13 @@ class AttestedBuildPy(build_py):
         if getattr(self, "editable_mode", False):
             return super().run()  # development checkout, no installed-release descriptor claim
         record = seal(Path.cwd(), self.distribution.get_version())
-        # 4.2.0 (D2): bdist_wheel writes WHEEL and METADATA after this step, with the process umask; fix it so the
-        # builder's umask never leaks into the modes the wheel records.
-        os.umask(0o022)
         if record.get("source_date_epoch") is not None:   # wheel zip timestamps = the sealed commit date
             os.environ["SOURCE_DATE_EPOCH"] = str(record["source_date_epoch"])
         super().run()
         root = Path(self.build_lib)
         target = root / "memory_os_v4" / DESCRIPTOR
         target.write_text(json.dumps(descriptor(root, record), sort_keys=True, indent=2) + "\n", encoding="utf-8")
-        # 4.2.0 (D2): the wheel records each file's mode; never let the builder's umask or checkout leak into it.
-        for path in sorted(root.rglob("*")):
-            if path.is_file() and not path.is_symlink():
-                path.chmod(0o755 if path.stat().st_mode & 0o111 else 0o644)
+        normalise_wheel_tree(root)
 
     def get_outputs(self, include_bytecode=1):
         if getattr(self, "editable_mode", False):
@@ -249,10 +258,28 @@ class AttestedBuildPy(build_py):
         return [*super().get_outputs(include_bytecode), str(Path(self.build_lib) / "memory_os_v4" / DESCRIPTOR)]
 
 
+def normalise_wheel_tree(root: Path) -> None:
+    """4.2.0 (D2): every file of a wheel tree 0644, every directory 0755, whatever the umask or the checkout."""
+    for path in sorted(Path(root).rglob("*")):
+        if path.is_symlink():
+            raise RuntimeError(f"Wheel tree holds a link: {path}")
+        path.chmod(0o755 if path.is_dir() else 0o644)
+
+
+class AttestedBdistWheel(bdist_wheel):
+    """Normalises the modes of the WHOLE wheel tree (package, data files, dist-info, WHEEL) right before zipping:
+    ``write_wheelfile`` runs after the install and ``egg2dist``, and the zip is written just after it."""
+
+    def write_wheelfile(self, wheelfile_base, *args, **kwargs):
+        super().write_wheelfile(wheelfile_base, *args, **kwargs)
+        normalise_wheel_tree(Path(self.bdist_dir))
+
+
 class AttestedSdist(sdist):
     def make_release_tree(self, base_dir, files):
         record = seal(Path.cwd(), self.distribution.get_version())
         self._source_date_epoch = record.get("source_date_epoch")
+        self._executables = record.get("executables", [])
         super().make_release_tree(base_dir, files)
         (Path(base_dir) / SEED).write_text(json.dumps(record, sort_keys=True, indent=2) + "\n", encoding="utf-8")
 
@@ -260,4 +287,4 @@ class AttestedSdist(sdist):
         epoch = getattr(self, "_source_date_epoch", None)
         if format != "gztar" or epoch is None or root_dir is not None or base_dir is None:
             raise RuntimeError("Build refused: only the reproducible gztar sdist of a sealed source is produced")
-        return reproducible_tar_gz(base_dir, base_name + ".tar.gz", epoch)
+        return reproducible_tar_gz(base_dir, base_name + ".tar.gz", epoch, self._executables)

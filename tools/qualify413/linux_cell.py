@@ -258,7 +258,7 @@ class Refused(RuntimeError):
 class Run:
     def __init__(self, output: Path, cell: str, dist: Path, cpython: str, gates, tz=None):
         self.output = output.resolve()
-        self.cell, self.cpython, self.gates, self.tz = cell, cpython, gates, tz
+        self.cell, self.cpython, self.gates, self.zone = cell, cpython, gates, tz
         self.R = Path(os.environ.get("RUNNER_TEMP", "/tmp")).resolve() / "qual413" / cell
         if self.R.exists() or self.output.exists():
             raise Refused("fresh run root and output required; previous evidence is never overwritten")
@@ -388,18 +388,18 @@ class Run:
         problems = p1_list_problems(listed, self.cell)
         self.check(f"selection list {P1_FORMAT} of this cell", not problems, problems[:20])
         selection = tz_selection(listed, self.cell)
-        self.report["gates"][TZ_GATE].update(zone=self.tz, readmitted=list(TZ_READMITTED),
+        self.report["gates"][TZ_GATE].update(zone=self.zone, readmitted=list(TZ_READMITTED),
                                               selection_sha256=hashlib.sha256("\n".join(selection).encode()).hexdigest())
         self.report["artifacts"][path.name] = sha256(path)
         home = self.R / "tz-home"
         home.mkdir()
-        env = {**p1_environment(venv, home), "TZ": self.tz}
+        env = {**p1_environment(venv, home), "TZ": self.zone}
         env["PYTHONPATH"] = os.pathsep.join([env["PYTHONPATH"], str(ROOT / "tools/qualify413")])
         rc, out = self.step("probe", [venv / "bin/python", "-B", "-c", TZ_PROBE], env=env, cwd=ROOT)
         probe = self.last_json(out)
-        wanted = expected_offsets(self.tz)
+        wanted = expected_offsets(self.zone)
         self.check("the zone is applied: January and July offsets of the process equal zoneinfo",
-                   probe.get("tz") == self.tz and {k: probe.get(k) for k in wanted} == wanted,
+                   probe.get("tz") == self.zone and {k: probe.get(k) for k in wanted} == wanted,
                    {"probe": probe, "expected": wanted})
         basetemp, junit_written = p1_workdir(ROOT, f"tz-{self.cell}")
         junit = self.output / "tz-junit.xml"
@@ -415,7 +415,7 @@ class Run:
         self.report["gates"][TZ_GATE].update(tests=verdict["tests"], junit=measured, probe=probe)
         self.report["artifacts"]["tz-junit.xml"] = sha256(junit)
         self.check("the suite itself ran in the zone: TZ and the start and end offsets recorded by pytest",
-                   props.get("tz_env") == self.tz and props.get("tz_gmtoff_start_min") == str(probe["now"])
+                   props.get("tz_env") == self.zone and props.get("tz_gmtoff_start_min") == str(probe["now"])
                    and props.get("tz_gmtoff_end_min") == str(probe["now"]), measured)
         self.check("suite under this zone: pytest exit 0, 0 failure, 0 error",
                    rc == 0 and verdict["tests"] and not verdict["n_failures"] and not verdict["n_errors"],

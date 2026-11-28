@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+from pathlib import Path
 import stat
 
 import pytest
@@ -115,25 +116,104 @@ def test_backup_key_plan_for_jsonl_is_none(c):
     assert qs.backup_key_plan(c.settings, "jsonl")["action"] == "none"
 
 
+# ---------------------------------------------------------------- Codex 4.2.0 r1: points 7, 8, 9
+def test_an_uninspectable_store_refuses_before_any_key_or_stop(tmp_path, monkeypatch):
+    from memory_os_v4.ops.settings import OpsSettings
+    store = tmp_path / "store"
+    (store / "locked").mkdir(parents=True)
+    (store / "items.jsonl").write_text("")
+    (store / "locked").chmod(0)
+    settings = OpsSettings("http://127.0.0.1:9/mcp/", tmp_path / "http.token", store, tmp_path / "backups",
+                           tmp_path / "cfg" / "backup.key", tmp_path / "ops", "local.memory-os-test")
+    monkeypatch.setattr(backup, "_manager", lambda: pytest.fail("no service may be inspected or stopped"))
+    try:
+        result = backup.backup(settings)
+    finally:
+        (store / "locked").chmod(0o700)
+    assert result["ok"] is False and result["code"] == "store_inspection_failed"
+    assert not (tmp_path / "cfg").exists()
+
+
+@pytest.mark.parametrize("damage", ["link", "group-writable"])
+def test_an_unsafe_key_directory_is_refused_before_creation(tmp_path, damage):
+    real = tmp_path / "real"
+    real.mkdir(mode=0o700)
+    if damage == "link":
+        (tmp_path / "cfg").symlink_to(real, target_is_directory=True)
+        parent = tmp_path / "cfg"
+    else:
+        real.chmod(0o770)
+        parent = real
+    with pytest.raises(SecretFileError, match="directory of the backup key"):
+        backup.create_backup_key(parent / "backup.key")
+    assert list(real.iterdir()) == []
+
+
+def test_a_reconfiguration_never_creates_a_key_for_an_existing_install(c):
+    result = install(c, profile="lexical")
+    assert result["ok"] is True and c.settings.backup_key.is_file()
+    c.settings.backup_key.unlink()                               # an existing install that lost (or never had) its key
+    plan = prepare(c, profile="lexical")
+    assert plan["service"]["state"] == "owned"
+    assert plan["backup_key"] == {"path": str(c.settings.backup_key), "state": "absent", "action": "none"}
+    assert any(n.startswith("backup_key_missing:") for n in plan["notices"])
+    assert qs.backup_key_plan(c.settings, "sqlite", new_install=True)["action"] == "create"
+
+
 # ---------------------------------------------------------------- D7: no value in the server logs
+def test_logsafe_keeps_only_declared_names_types_and_frames():
+    from pydantic import ValidationError
+    from memory_os_v4 import logsafe, models
+    marker = "SECRET-MARKER-9a2e"
+    try:
+        models.AddFactsIn(facts=[{"text": "x"}], expected_revisions={marker: "not-a-digest"}, **{marker + "x": 1})
+    except ValidationError as exc:
+        fields = logsafe.validation_fields(exc, models.AddFactsIn)
+    assert marker not in repr(fields)
+    assert {"loc": "expected_revisions.<key>", "type": "string_pattern_mismatch"} in fields
+    assert {"loc": "<undeclared field>", "type": "extra_forbidden"} in fields
+    try:
+        try:
+            raise KeyError(marker)
+        except KeyError as inner:
+            raise ValueError("outer " + marker) from inner
+    except ValueError as exc:
+        summary = logsafe.exception_summary(exc)
+    assert marker not in summary and "builtins.ValueError (message withheld)" in summary
+    assert "builtins.KeyError (message withheld)" in summary and "test_backup_key_420.py" in summary
+
+
 def test_validation_errors_and_forget_reasons_are_not_logged(tmp_path, monkeypatch, caplog):
+    """Lexical engine (no ML, no faiss): runs in every P1 cell (Codex 4.2.0 r1, point 3)."""
     from memory_os_v4 import server
     from memory_os_v4.config import Config
     from memory_os_v4.memory import MemoryV4
     marker = "SECRET-MARKER-4f1c"
-    engine = MemoryV4(config=Config(maintenance_mode="apply", data_dir=str(tmp_path), embed_model="hash"))
-    monkeypatch.setattr(server, "get_engine", lambda: engine)
-    caplog.set_level(logging.DEBUG, logger="memory_os_v4")
     caplog.set_level(logging.DEBUG)
-    refused = server.dispatch("memory_search", {"query": marker, "top_k": "not-a-number-" + marker})
-    assert refused["ok"] is False
-    item = engine.add_episode("a memory to forget")
-    assert server.dispatch("memory_forget", {"item_id": item.id, "reason": marker})["forgotten"] == [item.id]
-    monkeypatch.setattr(engine, "status", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("boom " + marker)))
-    failed = server.dispatch("memory_status", {})
-    assert failed["ok"] is False
+    with MemoryV4(config=Config.lexical(data_dir=str(tmp_path / "store"))) as engine:
+        monkeypatch.setattr(server, "get_engine", lambda: engine)
+        assert server.dispatch("memory_search", {"query": marker, "top_k": "not-a-number-" + marker})["ok"] is False
+        assert server.dispatch("memory_add_facts", {"facts": [{"text": "x"}], marker: 1})["ok"] is False
+        assert server.dispatch("memory_block_set", {"name": marker, "text": "y" * 5000}) is not None
+        item = engine.add_episode("a memory to forget")
+        assert server.dispatch("memory_forget", {"item_id": item.id, "reason": marker})["forgotten"] == [item.id]
+        missing_log = Path(os.environ["HOME"]) / marker / "log.jsonl"        # under HOME, absent: the not-found path
+        assert server.dispatch("memory_migrate_v3", {"log_path": str(missing_log)}) is not None
+        monkeypatch.setattr(engine, "status", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("boom " + marker)))
+        assert server.dispatch("memory_status", {})["ok"] is False
     logged = "\n".join(record.getMessage() for record in caplog.records)
     assert "validation error for tool memory_search" in logged and "top_k" in logged
-    assert "memory_forget" in logged and "reason: 18 characters" in logged
-    assert "tool memory_status failed: RuntimeError (message withheld" in logged
+    assert "<undeclared field>" in logged and "reason: 18 characters" in logged
+    assert "v3 log not found (path withheld from the log)" in logged
+    assert "tool memory_status failed: builtins.RuntimeError (message withheld)" in logged
     assert marker not in logged and all(record.exc_info is None for record in caplog.records)
+
+
+def test_a_truncated_jsonl_block_is_logged_without_its_name(tmp_path, caplog):
+    from memory_os_v4.blocks import BlockStore
+    marker = "SECRET-MARKER-b10c"
+    caplog.set_level(logging.DEBUG)
+    store = BlockStore(tmp_path / "blocks.jsonl", char_limit=10)
+    store.set(marker, "z" * 50)
+    logged = "\n".join(record.getMessage() for record in caplog.records)
+    assert "a block exceeds the char limit (50 > 10 characters); truncating" in logged and marker not in logged

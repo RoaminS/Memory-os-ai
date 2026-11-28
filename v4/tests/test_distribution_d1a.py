@@ -10,6 +10,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import stat
 import tarfile
 import tomllib
 import zipfile
@@ -177,8 +178,13 @@ version = "{VERSION}"
 [tool.setuptools.packages.find]
 where = ["v4/src"]
 include = ["memory_os_v4*"]
+[tool.setuptools.data-files]
+"share/doc/memory-os-ai" = ["DOC.md"]
 ''')
-    (sealed / "MANIFEST.in").write_text("include setup.py memory_os_build.py LICENSE LICENSE.GPL-3.0\n")
+    (sealed / "MANIFEST.in").write_text("include setup.py memory_os_build.py LICENSE LICENSE.GPL-3.0 DOC.md run.sh\n")
+    (sealed / "DOC.md").write_text("# doc\n")
+    (sealed / "run.sh").write_text("#!/bin/sh\n")
+    (sealed / "run.sh").chmod(0o755)
     (sealed / "v4/src/memory_os_v4/tool.py").write_text("#!/usr/bin/env python3\n")
     (sealed / "v4/src/memory_os_v4/tool.py").chmod(0o755)
     subprocess.run(["git", "-C", str(sealed), "add", "."], check=True, capture_output=True)
@@ -221,7 +227,9 @@ def test_sdist_and_wheel_are_byte_identical_across_mtimes_umask_and_time(sealed,
         members = archive.getmembers()
         seed = json.loads(archive.extractfile(next(m for m in members if m.name.endswith(builder.SEED))).read())
     assert all(m.mtime == epoch and (m.uid, m.gid, m.uname, m.gname) == (0, 0, "", "") for m in members)
-    assert all(m.mode == (0o755 if m.isdir() or m.name.endswith("/tool.py") else 0o644) for m in members)
+    executables = {m.name for m in members if m.isfile() and m.mode & 0o111}
+    assert {n.split("/", 1)[1] for n in executables} == {"run.sh", "v4/src/memory_os_v4/tool.py"} == set(seed["executables"])
+    assert all(m.mode == (0o755 if m.isdir() or m.name in executables else 0o644) for m in members)
     names = [m.name for m in members]
 
     def depth_first(prefix):                      # tarfile.add order: a directory, then its sorted entries
@@ -231,7 +239,35 @@ def test_sdist_and_wheel_are_byte_identical_across_mtimes_umask_and_time(sealed,
     assert seed["schema_version"] == 2 and seed["source_date_epoch"] == epoch
     with zipfile.ZipFile(next(first.glob("*.whl"))) as wheel:
         stamps = {info.date_time for info in wheel.infolist()}
+        modes = {info.filename: info.external_attr >> 16 for info in wheel.infolist()}
     assert stamps == {tuple(__import__("time").gmtime(epoch)[:6])}
+    assert any(name.endswith(".data/data/share/doc/memory-os-ai/DOC.md") for name in modes)
+    assert {mode for name, mode in modes.items() if not name.endswith("/RECORD")} == {0o100644}, modes
+
+
+def test_two_clones_with_other_modes_and_umask_give_the_same_bytes(sealed, tmp_path):
+    """Codex 4.2.0 r1 (point 4): modes never come from the disk. A second clone made under umask 077, then given a
+    lost executable bit and a private data file, builds the same sdist and wheel bytes as the first."""
+    _tiny_build_inputs(sealed)
+    other = tmp_path / "other-clone"
+    code = (f"import os, subprocess; os.umask(0o077); subprocess.run(['git', 'clone', '-q', {str(sealed)!r}, "
+            f"{str(other)!r}], check=True)")
+    subprocess.run([sys.executable, "-c", code], check=True, capture_output=True)
+    assert stat.S_IMODE((other / "DOC.md").stat().st_mode) == 0o600            # the umask did reach the checkout
+    (other / "run.sh").chmod(0o600)                                             # executable bit lost on disk
+    (other / "v4/src/memory_os_v4/tool.py").chmod(0o600)
+    first, second = tmp_path / "first", tmp_path / "second"
+    assert _build(sealed, first, umask=0o022).returncode == 0
+    result = _build(other, second, umask=0o077)
+    assert result.returncode == 0, result.stderr
+    for name in sorted(p.name for p in first.iterdir()):
+        assert (first / name).read_bytes() == (second / name).read_bytes(), name
+
+
+def test_the_build_backend_never_changes_the_umask():
+    """Codex 4.2.0 r1 (point 5): the caller's umask is never relaxed, whatever the outcome of the build."""
+    source = (ROOT / "memory_os_build.py").read_text()
+    assert "os.umask(" not in source
 
 
 def test_a_contradicting_source_date_epoch_is_refused(sealed, tmp_path):
@@ -264,7 +300,7 @@ def test_the_wheel_rebuilt_from_the_sdist_without_git_is_identical(sealed, tmp_p
 
 def test_a_4_1_seed_schema_1_still_rebuilds(sealed, tmp_path):
     record = builder.seal(sealed, VERSION)
-    legacy = {k: v for k, v in record.items() if k != "source_date_epoch"} | {"schema_version": 1}
+    legacy = {k: v for k, v in record.items() if k not in ("source_date_epoch", "executables")} | {"schema_version": 1}
     exported = tmp_path / "sdist-4.1"
     shutil.copytree(sealed, exported, ignore=shutil.ignore_patterns(".git"))
     (exported / builder.SEED).write_text(json.dumps(legacy))
@@ -275,6 +311,27 @@ def test_a_4_1_seed_schema_1_still_rebuilds(sealed, tmp_path):
     (exported / builder.SEED).write_text(json.dumps({**record, "schema_version": 3}))
     with pytest.raises(RuntimeError, match="incompatible"):
         builder.seal(exported, VERSION)
+    (exported / builder.SEED).write_text(json.dumps({**record, "executables": ["not/sealed.py"]}))
+    with pytest.raises(RuntimeError, match="executable list"):
+        builder.seal(exported, VERSION)
+
+
+def test_a_4_1_sdist_rebuilds_its_wheel_but_never_a_new_sdist(sealed, tmp_path):
+    """Codex 4.2.0 r1 (non blocking): a schema-1 seed (4.1.x sdist, no build date) still gives a wheel; producing a
+    NEW sdist from it is refused explicitly (no reproducible date), never a wall-clock tarball."""
+    _tiny_build_inputs(sealed)
+    record = builder.seal(sealed, VERSION)
+    legacy = {k: v for k, v in record.items() if k not in ("source_date_epoch", "executables")} | {"schema_version": 1}
+    exported = tmp_path / "sdist-4.1"
+    shutil.copytree(sealed, exported, ignore=shutil.ignore_patterns(".git"))
+    (exported / builder.SEED).write_text(json.dumps(legacy))
+    env = {k: v for k, v in os.environ.items() if k != "SOURCE_DATE_EPOCH"}
+    wheel = subprocess.run([sys.executable, "-B", "setup.py", "-q", "bdist_wheel", "--dist-dir", str(tmp_path / "w")],
+                           cwd=exported, capture_output=True, text=True, timeout=60, env=env)
+    assert wheel.returncode == 0, wheel.stderr
+    sdist = subprocess.run([sys.executable, "-B", "setup.py", "-q", "sdist", "--dist-dir", str(tmp_path / "s")],
+                           cwd=exported, capture_output=True, text=True, timeout=60, env=env)
+    assert sdist.returncode != 0 and "only the reproducible gztar sdist of a sealed source" in sdist.stderr
 
 
 def test_stale_build_directory_content_is_refused(sealed, tmp_path):

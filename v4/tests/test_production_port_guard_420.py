@@ -37,7 +37,10 @@ def test_urllib_to_the_production_port_is_refused():
 def test_another_port_is_not_recorded():
     violations = _violations()
     before = len(violations)
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
-        sock.settimeout(1)
-        assert sock.connect_ex(("127.0.0.1", 9)) != 0     # nothing listens on the discard port; not a violation
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as server:   # a throwaway endpoint of the test itself
+        server.bind(("127.0.0.1", 0))
+        server.listen(1)
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+            sock.settimeout(5)
+            assert sock.connect_ex(server.getsockname()) == 0
     assert violations[before:] == []

@@ -61,8 +61,12 @@ memory-os-admin backup-key create   # creates the 0600 key if missing; prints it
   overwritten; an unsafe or malformed file is refused (exit 1) and left as it is.
 - The **key id** (16 hexadecimal characters, a domain-separated SHA-256 of the key) identifies a copy without
   revealing it: run the command again on the machine that holds the copy, with `MEMORY_V4_BACKUP_KEY` pointing to it.
-- `quickstart --apply` creates it for a NEW SQLite installation: the preview announces it, the plan digest covers it,
-  and `--undo` keeps it (like the token). Copy it off the machine at once: without it, no archive can be restored.
+- `quickstart --apply` creates it for a NEW SQLite installation only: the preview announces it, the plan digest
+  covers it, and `--undo` keeps it (like the token). Copy it off the machine at once: without it, no archive can be
+  restored. On an EXISTING installation without its key, a reconfiguration never creates one: the preview says
+  `backup_key_missing`; restore your copy, or create a new key explicitly (older archives then stay unreadable).
+- A new key is refused when its existing directory is a link, or belongs to another user, or is writable by others
+  (a missing directory is created 0700).
 - The SQLite backup (`backup --backend sqlite --online --apply`) never creates the key; it refuses while it is missing.
 - On a SQLite store, the JSONL backup (`memory-os-admin backup` without `--backend sqlite`) refuses with
   `sqlite_store_needs_s4` **before** creating any key or stopping any service.

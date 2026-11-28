@@ -344,7 +344,7 @@ class ForgetIn(MutationIn):
         None, description="Query whose single best match will be soft-deleted; requires confirm=true."
     )
     confirm: bool = Field(False, description="Must be true when forgetting by query (safety guard).")
-    reason: str = Field(..., min_length=1, description="Why this item is being forgotten (logged server-side).")
+    reason: str = Field(..., min_length=1, description="Why this item is being forgotten (stored with the item; only its length is logged).")
 
 
 class IngestIn(MutationIn):

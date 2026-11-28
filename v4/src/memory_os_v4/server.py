@@ -5,8 +5,8 @@ Wires the pydantic input models in :mod:`memory_os_v4.models` and the
 ``mcp.server.Server``. Tool dispatch is a flat ``TOOL_HANDLERS`` dict (no
 if/elif chain); every handler validates its input, calls the façade, and
 returns a JSON-serializable dict. Exceptions never reach the client as a
-traceback: they are logged server-side and returned as
-``{"ok": False, "error": "<message>"}``.
+traceback: they are returned as ``{"ok": False, "error": "<message>"}``; the server log keeps only their type
+and frames, never a message or a caller value (4.2.0, D7: :mod:`memory_os_v4.logsafe`).
 """
 
 from __future__ import annotations
@@ -790,10 +790,9 @@ def _dispatch(name: str, arguments: dict | None) -> dict:
         if name == "memory_session_brief":
             logger.warning("invalid brief input")
         else:
-            # 4.2.0 (D7): where and what kind of error only; never the submitted values (str(exc) holds them).
-            fields = [{"loc": ".".join(map(str, error.get("loc", ()))), "type": error.get("type")}
-                      for error in exc.errors(include_url=False, include_context=False, include_input=False)]
-            logger.warning("validation error for tool %s: %s", name, fields)
+            # 4.2.0 (D7): declared field names and error types only; never a value, a free key or an undeclared name.
+            from .logsafe import validation_fields
+            logger.warning("validation error for tool %s: %s", name, validation_fields(exc, model_cls))
         return {"ok": False, "error": str(exc)}
     except ValueError as exc:
         return {"ok": False, "error": str(exc)}
@@ -877,10 +876,9 @@ def _dispatch(name: str, arguments: dict | None) -> dict:
         from .work_state import WorkError
         if isinstance(exc, WorkError):
             return {'ok': False, 'code': exc.code, 'outcome': 'not_started'}
-        # 4.2.0 (D7): the frames, never the message (an error may quote the caller's arguments, e.g. a query).
-        import traceback
-        logger.error("tool %s failed: %s (message withheld: it may quote caller data)\n%s", name,
-                     type(exc).__name__, "".join(traceback.format_tb(exc.__traceback__)))
+        # 4.2.0 (D7): types and frames of the whole chain, never a message (an error may quote caller data).
+        from .logsafe import exception_summary
+        logger.error("tool %s failed: %s", name, exception_summary(exc))
         return {"ok": False, "error": str(exc)}
 
 
