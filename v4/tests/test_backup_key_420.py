@@ -262,6 +262,7 @@ def test_a_root_link_inside_a_shared_directory_is_refused(tmp_path, monkeypatch)
     assert list(target.iterdir()) == []
 
 
+@nonroot                                  # under root, hop itself is a root link (Codex r5, non-blocking)
 @pytest.mark.parametrize("shared_mode", [0o700, 0o777])
 def test_a_user_link_inside_the_target_of_a_root_link_is_refused(tmp_path, monkeypatch, shared_mode):
     """Codex 4.2.0 r4, counter-example B: a root link in a safe directory points to ``shared/hop``, a USER link to a
