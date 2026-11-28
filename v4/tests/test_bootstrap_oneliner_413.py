@@ -164,6 +164,7 @@ class OneLiner:
                   "profile": "lexical", "backend": "sqlite", "python": python, "cell": {"cell_id": cell},
                   "clients": rows, "unknown_clients": [], "service": service, "port": 8765,
                   "token": {"path": str(settings.token_file), "state": "absent"},
+                  "backup_key": qs.backup_key_plan(settings, "sqlite"),
                   "client_env": {"MEMORY_V4_URL": settings.url, "MEMORY_V4_TOKEN_FILE": str(settings.token_file),
                                  "MEMORY_V4_OPS_DIR": str(settings.ops_dir)},
                   "identity": {"version": VERSION, "commit": "0" * 40}, "replace_existing": [],
@@ -697,7 +698,40 @@ def test_the_quickstart_apply_command_approves_no_download():
 
 # ---------------------------------------------------------------- terminal and /ready, for real
 
+def test_the_terminal_reads_and_writes_its_own_descriptor():
+    """4.2.0 (B413): the Terminal reads a line and writes the question on ONE descriptor, with no pseudo-terminal
+    (a socket pair stands in for the terminal device), so it runs under every confinement profile."""
+    import socket
+    ours, device = socket.socketpair()
+    try:
+        terminal = bs.Terminal(device.fileno())
+        os.write(ours.fileno(), b"yes\nignored")
+        assert terminal.readline() == "yes"                       # stops at the newline, reads nothing after
+        terminal.write(bs.CONFIRM_PROMPT)
+        seen, deadline = b"", time.monotonic() + 10
+        while len(seen) < len(bs.CONFIRM_PROMPT.encode()) and time.monotonic() < deadline:
+            if select.select([ours], [], [], 0.2)[0]:
+                seen += os.read(ours.fileno(), 200)
+        assert seen.decode() == bs.CONFIRM_PROMPT                 # exactly the question, nothing else
+        os.write(ours.fileno(), b"x" * 2000)
+        assert len(terminal.readline(limit=16)) == 16             # bounded read
+    finally:
+        ours.close()
+        device.close()
+
+
+def test_without_a_controlling_terminal_the_install_is_a_preview():
+    code = ("import importlib.util, sys; spec = importlib.util.spec_from_file_location('b', sys.argv[1]); "
+            "m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m); print(m.open_terminal() is None)")
+    done = subprocess.run([sys.executable, "-I", "-B", "-c", code, str(Path(bs.__file__))], capture_output=True,
+                          text=True, start_new_session=True, stdin=subprocess.DEVNULL, timeout=60)
+    assert done.stdout.strip() == "True"  # a process without a controlling terminal gets the preview only
+
+
+@pytest.mark.pty
 def test_the_terminal_is_read_and_written_directly(tmp_path):
+    """A real pseudo-terminal (line discipline echo). Marker ``pty``: run in CI; the local confinement profile C1
+    refuses /dev/ptmx, so the qualification harness deselects it by marker (never by an OSError skip)."""
     master, slave = os.openpty()
     try:
         terminal = bs.Terminal(slave)
@@ -714,11 +748,6 @@ def test_the_terminal_is_read_and_written_directly(tmp_path):
     finally:
         os.close(master)
         os.close(slave)
-    code = ("import importlib.util, sys; spec = importlib.util.spec_from_file_location('b', sys.argv[1]); "
-            "m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m); print(m.open_terminal() is None)")
-    done = subprocess.run([sys.executable, "-I", "-B", "-c", code, str(Path(bs.__file__))], capture_output=True,
-                          text=True, start_new_session=True, stdin=subprocess.DEVNULL, timeout=60)
-    assert done.stdout.strip() == "True"  # a process without a controlling terminal gets the preview only
 
 
 class _Ready(http.server.BaseHTTPRequestHandler):
@@ -1101,7 +1130,7 @@ def test_the_identity_of_a_file_carries_its_dates_and_a_directory_none(tmp_path)
     assert (identity["mtime_ns"], identity["ctime_ns"]) == (status.st_mtime_ns, status.st_ctime_ns)
     directory = qs.target_identity(tmp_path, count_entries=True)
     assert directory["kind"] == "directory" and not {"mtime_ns", "ctime_ns", "size", "nlink"} & set(directory)
-    assert qs.PLAN_DIGEST_VERSION == bs.PLAN_DIGEST_VERSION == 3
+    assert qs.PLAN_DIGEST_VERSION == bs.PLAN_DIGEST_VERSION == 4   # 4.2.0 (D4): the backup key joined the plan
 
 
 @pytest.mark.parametrize("field", ["mtime_ns", "ctime_ns"])
@@ -1135,6 +1164,8 @@ def test_the_semantic_manual_route_with_refs_main_removed_has_another_digest(tmp
 @pytest.mark.parametrize("label,change", [
     ("token state", lambda p: p["token"].update(state="ok")),
     ("token identity", lambda p: p["write_targets"].update(token={"kind": "file", "mode": 0o600, "ino": 1})),
+    ("backup key action", lambda p: p["backup_key"].update(action="reuse", state="ok")),
+    ("backup key identity", lambda p: p["write_targets"].update(backup_key={"kind": "file", "mode": 0o600, "ino": 2})),
     ("store", lambda p: p["write_targets"].update(store={"kind": "directory", "entries": 3})),
     ("ops dir", lambda p: p["write_targets"].update(ops_dir={"kind": "directory", "entries": 1})),
     ("journals", lambda p: p["write_targets"].update(journals={"kind": "directory", "entries": 1})),

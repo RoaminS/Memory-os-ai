@@ -1,7 +1,7 @@
 """Shared home isolation for the root test suite (tests of scripts, release tooling and evaluation).
 
-4.1.3 (D2): the synthetic v3 encoder fixture moved with the v3 package and its tests to legacy/v3/tests/; nothing
-in this suite imports the legacy ``memory_os_ai`` package any more.
+4.1.3 (D2): nothing in this suite imports the legacy ``memory_os_ai`` package; 4.2.0 (D6) removed its sources
+(``legacy/``) from the repository, the tag ``v4.1.3`` keeps them.
 """
 import importlib.util
 from pathlib import Path

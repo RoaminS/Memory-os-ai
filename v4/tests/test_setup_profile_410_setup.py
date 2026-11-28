@@ -389,7 +389,7 @@ def test_install_journal_carries_the_timing_needed_by_clause_d1(c, monkeypatch):
     timing = result["timing"]
     assert set(timing) == {"profile", "download_bytes", "steps_ms", "total_s", "clock"}
     assert timing["profile"] == "lexical" and timing["download_bytes"] == 0 and timing["clock"] == "monotonic"
-    assert timing["steps_ms"] == pytest.approx({"sqlite": 10, "resources": 2000, "token": 0, "service": 0,
+    assert timing["steps_ms"] == pytest.approx({"sqlite": 10, "resources": 2000, "token": 0, "backup-key": 0, "service": 0,
                                                 "service_ready": 3000, "clients": 40, "checks": 1200})
     assert timing["total_s"] == pytest.approx(6.25)
 

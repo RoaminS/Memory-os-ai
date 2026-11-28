@@ -2,6 +2,14 @@
 
 No model imports. A declared SHA is checked against local Git contents rather
 than accepted as an attestation. The sdist carries its checked source inventory.
+
+4.2.0 (D1, D2): reproducible artifacts. The build date is the COMMIT date of the sealed source
+(``source_date_epoch``, carried by the sdist seed, schema 2), never the wall clock: a
+``SOURCE_DATE_EPOCH`` that contradicts it is refused, and an absent one is set to it for the wheel
+(setuptools' vendored ``wheelfile`` reads it for every zip timestamp). setuptools ignores
+``SOURCE_DATE_EPOCH`` for the sdist, so the sdist tarball is written here: members in the same
+recursive sorted order as ``tarfile.add``, mtime = that date, owner 0/0 without names, normalised
+modes (0755 directories and executables, 0644 otherwise), gzip header mtime = that date and no name.
 """
 from __future__ import annotations
 
@@ -11,7 +19,9 @@ import io
 import json
 import os
 from pathlib import Path
+import gzip
 import re
+import stat
 import subprocess
 import tarfile
 import tomllib
@@ -40,7 +50,7 @@ def inventory(root: Path) -> dict[str, str]:
 
 def source_inventory(root: Path) -> dict[str, str]:
     result = {name: digest(root / name) for name in INPUTS}
-    for directory in ("src", "v4/src"):
+    for directory in ("v4/src",):
         result.update({f"{directory}/{name}": value for name, value in inventory(root / directory).items()})
     for line in (root / "MANIFEST.in").read_text().splitlines():
         words = line.split()
@@ -83,6 +93,19 @@ def selected(name: str, root: Path) -> bool:
                for p in patterns)
 
 
+SEED_SCHEMAS = (1, 2)   # 1: 4.1.x sdists (no build date); 2: 4.2.0, with source_date_epoch
+
+
+def _declared_epoch(epoch: int | None) -> int | None:
+    """``SOURCE_DATE_EPOCH`` of the environment, which may only repeat the sealed commit date."""
+    value = os.environ.get("SOURCE_DATE_EPOCH")
+    if value is None or epoch is None:
+        return epoch
+    if not re.fullmatch(r"[0-9]+", value) or int(value) != epoch:
+        raise RuntimeError("SOURCE_DATE_EPOCH contradicts the commit date of the sealed source")
+    return epoch
+
+
 def seal(root: Path, version: str) -> dict:
     files = source_inventory(root)
     for name in ("v4/src/memory_os_v4/__init__.py",):
@@ -92,8 +115,14 @@ def seal(root: Path, version: str) -> dict:
     seed = root / SEED
     if seed.exists():
         record = json.loads(seed.read_text())
-        if record.get("schema_version") != 1 or record.get("version") != version or record.get("source_files") != files:
+        if record.get("schema_version") not in SEED_SCHEMAS or record.get("version") != version \
+                or record.get("source_files") != files:
             raise RuntimeError("Modified or incompatible sdist source inventory")
+        if record["schema_version"] == 2:
+            epoch = record.get("source_date_epoch")
+            if type(epoch) is not int or epoch <= 0:
+                raise RuntimeError("Invalid sdist source date")
+            _declared_epoch(epoch)
         if not re.fullmatch(r"[0-9a-f]{40}", str(record.get("source_commit", ""))):
             raise RuntimeError("Invalid sdist source commit")
         if os.environ.get("MEMORY_OS_BUILD_SOURCE_COMMIT", record["source_commit"]) != record["source_commit"]:
@@ -124,7 +153,13 @@ def seal(root: Path, version: str) -> dict:
             expected = {m.name: hashlib.sha256(stream.extractfile(m).read()).hexdigest()
                         for m in stream if m.isfile() and selected(m.name, root)}
         if files == expected:
-            return {"schema_version": 1, "version": version, "source_commit": commit, "source_files": files}
+            date = subprocess.run([*git, "show", "-s", "--format=%ct", commit], cwd=root,
+                                  capture_output=True, text=True, timeout=10)
+            if date.returncode or not re.fullmatch(r"[0-9]+", date.stdout.strip()):
+                continue
+            epoch = _declared_epoch(int(date.stdout.strip()))
+            return {"schema_version": 2, "version": version, "source_commit": commit, "source_files": files,
+                    "source_date_epoch": epoch}
     raise RuntimeError("Build refused: source does not match an available sealed Git commit; "
                        "use a clean export with Git metadata or an unmodified attested sdist")
 
@@ -156,15 +191,57 @@ def descriptor(build_root: Path, record: dict) -> dict:
             "payload_sha256": hashlib.sha256(canonical(files)).hexdigest(), "files": files}
 
 
+def reproducible_tar_gz(base_dir: str, target: str, epoch: int) -> str:
+    """The sdist tarball, byte-identical for the same release tree and date (see the module docstring)."""
+    def entry(path: Path, arcname: str) -> tarfile.TarInfo:
+        st = path.lstat()
+        info = tarfile.TarInfo(arcname)
+        info.mtime, info.uid, info.gid, info.uname, info.gname = epoch, 0, 0, "", ""
+        if stat.S_ISDIR(st.st_mode):
+            info.type, info.mode = tarfile.DIRTYPE, 0o755
+        elif stat.S_ISREG(st.st_mode):
+            info.type, info.size = tarfile.REGTYPE, st.st_size
+            info.mode = 0o755 if st.st_mode & 0o111 else 0o644
+        else:
+            raise RuntimeError(f"Release tree holds a link or special file: {arcname}")
+        return info
+
+    def add(tar: tarfile.TarFile, path: Path, arcname: str) -> None:
+        info = entry(path, arcname)
+        if info.isdir():
+            tar.addfile(info)
+            for name in sorted(os.listdir(path)):
+                add(tar, path / name, f"{arcname}/{name}")
+        else:
+            with path.open("rb") as stream:
+                tar.addfile(info, stream)
+
+    os.makedirs(os.path.dirname(target) or ".", exist_ok=True)   # as distutils' make_tarball does
+    with open(target, "wb") as raw, \
+            gzip.GzipFile(filename="", mode="wb", fileobj=raw, compresslevel=9, mtime=epoch) as compressed, \
+            tarfile.open(fileobj=compressed, mode="w", format=tarfile.PAX_FORMAT) as tar:
+        add(tar, Path(base_dir), base_dir)
+    return target
+
+
 class AttestedBuildPy(build_py):
     def run(self):
         if getattr(self, "editable_mode", False):
             return super().run()  # development checkout, no installed-release descriptor claim
         record = seal(Path.cwd(), self.distribution.get_version())
+        # 4.2.0 (D2): bdist_wheel writes WHEEL and METADATA after this step, with the process umask; fix it so the
+        # builder's umask never leaks into the modes the wheel records.
+        os.umask(0o022)
+        if record.get("source_date_epoch") is not None:   # wheel zip timestamps = the sealed commit date
+            os.environ["SOURCE_DATE_EPOCH"] = str(record["source_date_epoch"])
         super().run()
         root = Path(self.build_lib)
         target = root / "memory_os_v4" / DESCRIPTOR
         target.write_text(json.dumps(descriptor(root, record), sort_keys=True, indent=2) + "\n", encoding="utf-8")
+        # 4.2.0 (D2): the wheel records each file's mode; never let the builder's umask or checkout leak into it.
+        for path in sorted(root.rglob("*")):
+            if path.is_file() and not path.is_symlink():
+                path.chmod(0o755 if path.stat().st_mode & 0o111 else 0o644)
 
     def get_outputs(self, include_bytecode=1):
         if getattr(self, "editable_mode", False):
@@ -175,5 +252,12 @@ class AttestedBuildPy(build_py):
 class AttestedSdist(sdist):
     def make_release_tree(self, base_dir, files):
         record = seal(Path.cwd(), self.distribution.get_version())
+        self._source_date_epoch = record.get("source_date_epoch")
         super().make_release_tree(base_dir, files)
         (Path(base_dir) / SEED).write_text(json.dumps(record, sort_keys=True, indent=2) + "\n", encoding="utf-8")
+
+    def make_archive(self, base_name, format, root_dir=None, base_dir=None, owner=None, group=None):
+        epoch = getattr(self, "_source_date_epoch", None)
+        if format != "gztar" or epoch is None or root_dir is not None or base_dir is None:
+            raise RuntimeError("Build refused: only the reproducible gztar sdist of a sealed source is produced")
+        return reproducible_tar_gz(base_dir, base_name + ".tar.gz", epoch)

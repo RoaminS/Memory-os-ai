@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=77", "wheel"]
+requires = ["setuptools>=77"]   # 4.2.0 (D1): setuptools builds the wheel itself; exact build pins: tools/build-requirements.txt
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -157,7 +157,10 @@ memory_os_v4 = ["resources/*.json", "resources/*.txt", "resources/*.tiktoken"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["v4/src", "v4"]
-markers = ["slow: loads a real sentence-transformers model"]
+markers = [
+    "slow: loads a real sentence-transformers model",
+    "pty: opens a pseudo-terminal (/dev/ptmx); run in CI, deselected by marker under the local confinement profile C1",
+]
 asyncio_mode = "auto"
 filterwarnings = [
     # faiss-cpu SWIG bindings emit harmless DeprecationWarnings

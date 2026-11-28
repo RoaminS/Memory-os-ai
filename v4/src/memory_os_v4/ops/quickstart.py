@@ -1516,7 +1516,8 @@ def undo(stamp: str, *, home: Path, journal_root: Path | None = None, run=subpro
     return result
 
 
-PLAN_DIGEST_VERSION = 3  # 3 (4.1.3, CI run 2): modification and change dates in the identity of a file
+PLAN_DIGEST_VERSION = 4  # 3 (4.1.3, CI run 2): modification and change dates in the identity of a file;
+                         # 4 (4.2.0, D4): the backup key that the apply creates or reuses
 PLAN_DIGEST_CLIENT_KEYS = ("client", "path", "file_sha256", "action", "desired_sha256", "current_class", "ownership")
 PLAN_DIGEST_SERVICE_KEYS = ("label", "path", "argv", "env", "state", "sha256", "manager", "plist", "unit",
                             "loaded_state")
@@ -1554,9 +1555,26 @@ def target_identity(path, *, count_entries=False) -> dict | None:
     return identity
 
 
+def backup_key_plan(settings, backend) -> dict:
+    """4.2.0 (D4, option A): the SQLite backup key of this install, announced in the preview and bound by the plan
+    digest. A NEW SQLite install creates it (``create``, after the token, 0600, never printed); a valid existing key
+    is reused (``reuse``); anything else blocks the preview (``refuse``). JSONL: ``none``. Undo keeps it, like the
+    token. Only file metadata is read here, never the key."""
+    identity = target_identity(settings.backup_key)
+    if identity is None:
+        state = "absent"
+    elif identity.get("kind") == "file" and identity.get("mode") == 0o600 and identity.get("nlink") == 1 \
+            and identity.get("size") == 32 and identity.get("uid") == os.getuid():
+        state = "ok"
+    else:
+        state = f"unsafe:{identity.get('kind')}:{oct(identity.get('mode') or 0)}"
+    action = "none" if backend != "sqlite" else {"absent": "create", "ok": "reuse"}.get(state, "refuse")
+    return {"path": str(settings.backup_key), "state": state, "action": action}
+
+
 def write_targets(settings, home) -> dict:
     """Identity of every location an apply may create or reuse besides clients, service and resources."""
-    return {"token": target_identity(settings.token_file),
+    return {"token": target_identity(settings.token_file), "backup_key": target_identity(settings.backup_key),
             "store": target_identity(settings.store_dir, count_entries=True),
             "ops_dir": target_identity(settings.ops_dir), "journals": target_identity(Path(home) / JOURNAL_SUBDIR)}
 
@@ -1575,6 +1593,7 @@ def plan_digest(plan: dict) -> str:
     service = plan.get("service") or {}
     body = {"version": PLAN_DIGEST_VERSION, "profile": plan.get("profile"), "backend": plan.get("backend"),
             "python": plan.get("python"), "port": plan.get("port"), "token": plan.get("token"),
+            "backup_key": plan.get("backup_key"),
             "provision": plan.get("provision"), "write_targets": plan.get("write_targets"),
             "client_env": plan.get("client_env"), "cell_id": (plan.get("cell") or {}).get("cell_id"),
             "identity": plan.get("identity"), "downloads_required_bytes": plan.get("downloads_required_bytes"),
@@ -1990,9 +2009,14 @@ def prepare(settings, *, clients=DEFAULT_CLIENTS, home=None, python=None, backen
         except ValueError:
             block('store_not_empty', 'SQLite target refused: choose a fresh non-legacy directory; no implicit migration')
     # Reject unexpected path redirects before any download/token write.
-    for path in (settings.token_file, settings.store_dir / ('store.sqlite3' if backend == 'sqlite' else 'items.jsonl'),
+    for path in (settings.token_file, settings.backup_key,
+                 settings.store_dir / ('store.sqlite3' if backend == 'sqlite' else 'items.jsonl'),
                  settings.ops_dir / 'logs/server.err'):
         _safe_path(path, home)
+    key_plan = backup_key_plan(settings, backend)
+    if key_plan['action'] == 'refuse':
+        block('backup_key_unsafe', f"backup_key_unsafe: {settings.backup_key} is not a valid 0600 key file of this "
+              f"user ({key_plan['state']}); it is never overwritten: fix or move it, then re-preview")
     notices = []
     if 'claude-code' in clients and (Path.cwd() / '.mcp.json').exists():
         notices.append('Project .mcp.json can override user scope; inspect it before claiming a connection')
@@ -2002,7 +2026,7 @@ def prepare(settings, *, clients=DEFAULT_CLIENTS, home=None, python=None, backen
     if manager is not None:
         notices += manager.notices(service['label'])
     return {**result, 'ok': not blockers, 'profile': effective, 'identity': identity, 'service': service,
-            'write_targets': write_targets(settings, home),
+            'backup_key': key_plan, 'write_targets': write_targets(settings, home),
             'blockers': blockers, 'blocker_codes': blocker_codes, 'sqlite_runtime': sqlite_report, 'notices': notices,
             'sqlite_attestation': sqlite_attestation,
             **({'sqlite_runtime_target': target_report} if target_report is not sqlite_report else {}),
@@ -2218,7 +2242,7 @@ def apply_install(plan, settings, *, download_approved=False, demo=False, home=N
     began = clock()
     progress = {'version': 1, 'stamp': journal.name, 'ok': False, 'stage': 'sqlite', 'steps': {},
                 'profile': profile,
-                'retained_on_undo': ['resources', 'token', 'service', 'store'], 'started_at': time.time(),
+                'retained_on_undo': ['resources', 'token', 'backup-key', 'service', 'store'], 'started_at': time.time(),
                 'backend': plan['backend'], 'work_state': plan['work_state'],
                 'runtime_qualification': plan['runtime_qualification'],
                 'installation_identity': installation_identity(plan['client_env']),
@@ -2271,6 +2295,13 @@ def apply_install(plan, settings, *, download_approved=False, demo=False, home=N
         started = enter('token')
         created = create_token(settings.token_file)
         leave('token', started, created=created)
+        key_plan = plan.get('backup_key') or {}
+        if key_plan.get('action') in ('create', 'reuse'):     # 4.2.0 (D4): announced in the preview, in the digest
+            failure_code = 'backup_key_failed'
+            started = enter('backup-key')
+            from .backup import create_backup_key
+            key_created, key_id = create_backup_key(settings.backup_key)
+            leave('backup-key', started, created=key_created, key_id=key_id)
         failure_code = 'service_bootstrap_failed'
         started = enter('service')
         manager = managers.manager_of(service)

@@ -54,7 +54,7 @@ def _secret(path: Path, label: str, *, required: bool, key: bool = False) -> Che
             label,
             "FAIL" if required else "WARN",
             str(exc),
-            "memory-os-admin backup creates it"
+            "memory-os-admin backup-key create"
             if (key and missing)
             else "fix permissions to 0600 or recreate",
         )

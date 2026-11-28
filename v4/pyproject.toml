@@ -9,6 +9,7 @@ pythonpath = ["src", "."]
 asyncio_mode = "auto"
 markers = [
     "slow: uses the real sentence-transformers model (still runs by default)",
+    "pty: opens a pseudo-terminal (/dev/ptmx); run in CI, deselected by marker under the local confinement profile C1",
 ]
 testpaths = ["tests"]
 

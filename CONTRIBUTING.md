@@ -7,9 +7,9 @@ python -m pip install -e ".[dev]"
 ```
 
 The production engine is `v4/src/memory_os_v4` (v4). The installed commands
-`memory-os-ai` and `memory-os-v4` start it. Since 4.1.3 the legacy v3 package is no
-longer shipped: its sources stay, not installed, under `legacy/v3/` until 4.2.0
-(see [legacy/README.md](legacy/README.md)).
+`memory-os-ai` and `memory-os-v4` start it. The legacy v3 package is no longer shipped
+since 4.1.3, and its sources were removed from the repository in 4.2.0; the tag
+`v4.1.3` keeps them. `memory_migrate_v3` still imports a v3 journal.
 
 ```bash
 ruff check tests v4/src v4/tests v4/bench scripts --select E9,F

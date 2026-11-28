@@ -15,7 +15,7 @@ Install the ops extra: `pip install 'memory-os-ai[ops]'` (adds `cryptography` fo
 | `MEMORY_V4_URL` | `http://127.0.0.1:8765/mcp/` | Server URL used by the relay, hooks and tools |
 | `MEMORY_V4_TOKEN_FILE` | `~/.config/memory-os/http.token` | Bearer token file, regular, owner-only, mode 0600; never printed |
 | `MEMORY_V4_BACKUP_DIR` | `~/memory-os-backups` | Encrypted archives (`*.mosb`) |
-| `MEMORY_V4_BACKUP_KEY` | `~/.config/memory-os/backup.key` | 32-byte AES-256-GCM key, mode 0600 — **keep a copy off the machine** |
+| `MEMORY_V4_BACKUP_KEY` | `~/.config/memory-os/backup.key` | 32-byte AES-256-GCM key, mode 0600 — created by `memory-os-admin backup-key create` (or by `quickstart --apply` on a new SQLite install); **keep a copy off the machine** |
 | `MEMORY_V4_OPS_DIR` | `~/.local/state/memory-os` | Logs, reports, hook state |
 | `MEMORY_V4_SERVICE_LABEL` | unset | launchd label; required for consistent (server-stopped) backups |
 | `MEMORY_V4_SUPERSEDE_COS` | `0.80` | Set to `1.01` to confine automatic fact supersession (INC-001) |
@@ -52,6 +52,20 @@ file itself, so no secret is ever written into a client configuration:
 
 The relay never replays a tool call after a connection loss: the result is reported as *uncertain* (the server may
 already have applied it). Do not repeat a mutation until its status is resolved.
+
+### The backup key (4.2.0)
+```bash
+memory-os-admin backup-key create   # creates the 0600 key if missing; prints its path and a key id, never the key
+```
+- An existing key is validated (regular file of this user, mode 0600, one link, exactly 32 bytes) and never
+  overwritten; an unsafe or malformed file is refused (exit 1) and left as it is.
+- The **key id** (16 hexadecimal characters, a domain-separated SHA-256 of the key) identifies a copy without
+  revealing it: run the command again on the machine that holds the copy, with `MEMORY_V4_BACKUP_KEY` pointing to it.
+- `quickstart --apply` creates it for a NEW SQLite installation: the preview announces it, the plan digest covers it,
+  and `--undo` keeps it (like the token). Copy it off the machine at once: without it, no archive can be restored.
+- The SQLite backup (`backup --backend sqlite --online --apply`) never creates the key; it refuses while it is missing.
+- On a SQLite store, the JSONL backup (`memory-os-admin backup` without `--backend sqlite`) refuses with
+  `sqlite_store_needs_s4` **before** creating any key or stopping any service.
 
 ## 3. Daily operations
 | Job | Command | Schedule (setup default) | Evidence |

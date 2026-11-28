@@ -168,6 +168,115 @@ include = ["memory_os_v4*"]
     assert rebuilt == direct
 
 
+def _tiny_build_inputs(sealed):
+    for name in ("setup.py", "memory_os_build.py"):
+        shutil.copyfile(ROOT / name, sealed / name)
+    (sealed / "pyproject.toml").write_text(f'''[project]
+name = "memory-os-ai"
+version = "{VERSION}"
+[tool.setuptools.packages.find]
+where = ["v4/src"]
+include = ["memory_os_v4*"]
+''')
+    (sealed / "MANIFEST.in").write_text("include setup.py memory_os_build.py LICENSE LICENSE.GPL-3.0\n")
+    (sealed / "v4/src/memory_os_v4/tool.py").write_text("#!/usr/bin/env python3\n")
+    (sealed / "v4/src/memory_os_v4/tool.py").chmod(0o755)
+    subprocess.run(["git", "-C", str(sealed), "add", "."], check=True, capture_output=True)
+    subprocess.run(["git", "-C", str(sealed), "-c", "user.name=Synthetic", "-c", "user.email=test@invalid",
+                    "commit", "-qm", "tiny build inputs"], check=True, capture_output=True,
+                   env={**os.environ, "GIT_COMMITTER_DATE": "2026-11-28T10:00:00+00:00"})
+    return int(subprocess.check_output(["git", "-C", str(sealed), "show", "-s", "--format=%ct", "HEAD"], text=True))
+
+
+def _build(source, out, *, umask, env_extra=()):
+    env = {k: v for k, v in os.environ.items() if k != "SOURCE_DATE_EPOCH"}
+    env.update(dict(env_extra))
+    code = (f"import os, sys, runpy; os.umask({umask}); sys.argv = ['setup.py', '-q', *sys.argv[1:]]; "
+            "runpy.run_path('setup.py', run_name='__main__')")
+    shutil.rmtree(source / "build", ignore_errors=True)
+    return subprocess.run([sys.executable, "-B", "-c", code, "sdist", "--dist-dir", str(out), "bdist_wheel",
+                           "--dist-dir", str(out)], cwd=source, capture_output=True, text=True, timeout=60, env=env)
+
+
+def test_sdist_and_wheel_are_byte_identical_across_mtimes_umask_and_time(sealed, tmp_path):
+    """4.2.0 (D1, D2): two builds of the same sealed commit, with different file mtimes, umask and wall clock, give
+    the same sdist and wheel bytes; the sdist members carry the commit date, owner 0/0 and normalised modes."""
+    epoch = _tiny_build_inputs(sealed)
+    first, second = tmp_path / "first", tmp_path / "second"
+    result = _build(sealed, first, umask=0o022)
+    assert result.returncode == 0, result.stderr
+    for path in sealed.rglob("*"):                 # touch every source file: new mtimes, same contents
+        if ".git" not in path.parts and path.is_file():
+            os.utime(path, (1_900_000_000, 1_900_000_000))
+    result = _build(sealed, second, umask=0o077)
+    assert result.returncode == 0, result.stderr
+    names = sorted(p.name for p in first.iterdir())
+    assert names == sorted(p.name for p in second.iterdir()) and len(names) == 2
+    for name in names:
+        assert (first / name).read_bytes() == (second / name).read_bytes(), name
+    sdist = next(first.glob("*.tar.gz"))
+    raw = sdist.read_bytes()
+    assert raw[:2] == b"\x1f\x8b" and int.from_bytes(raw[4:8], "little") == epoch and not raw[3] & 0x08  # no FNAME
+    with tarfile.open(sdist) as archive:
+        members = archive.getmembers()
+        seed = json.loads(archive.extractfile(next(m for m in members if m.name.endswith(builder.SEED))).read())
+    assert all(m.mtime == epoch and (m.uid, m.gid, m.uname, m.gname) == (0, 0, "", "") for m in members)
+    assert all(m.mode == (0o755 if m.isdir() or m.name.endswith("/tool.py") else 0o644) for m in members)
+    names = [m.name for m in members]
+
+    def depth_first(prefix):                      # tarfile.add order: a directory, then its sorted entries
+        children = sorted({n[len(prefix) + 1:].split("/")[0] for n in names if n.startswith(prefix + "/")})
+        return [prefix, *(name for child in children for name in depth_first(f"{prefix}/{child}"))]
+    assert names == depth_first(names[0]) and len(set(names)) == len(names)
+    assert seed["schema_version"] == 2 and seed["source_date_epoch"] == epoch
+    with zipfile.ZipFile(next(first.glob("*.whl"))) as wheel:
+        stamps = {info.date_time for info in wheel.infolist()}
+    assert stamps == {tuple(__import__("time").gmtime(epoch)[:6])}
+
+
+def test_a_contradicting_source_date_epoch_is_refused(sealed, tmp_path):
+    epoch = _tiny_build_inputs(sealed)
+    result = _build(sealed, tmp_path / "out", umask=0o022, env_extra={"SOURCE_DATE_EPOCH": str(epoch + 1)})
+    assert result.returncode != 0 and "contradicts the commit date" in result.stderr
+    result = _build(sealed, tmp_path / "ok", umask=0o022, env_extra={"SOURCE_DATE_EPOCH": str(epoch)})
+    assert result.returncode == 0, result.stderr
+
+
+def test_the_wheel_rebuilt_from_the_sdist_without_git_is_identical(sealed, tmp_path):
+    """The sdist seed carries the build date: a Git-free rebuild of the wheel gives the same bytes."""
+    _tiny_build_inputs(sealed)
+    direct = tmp_path / "direct"
+    assert _build(sealed, direct, umask=0o022).returncode == 0
+    extracted = tmp_path / "extracted"
+    extracted.mkdir()
+    with tarfile.open(next(direct.glob("*.tar.gz"))) as archive:
+        archive.extractall(extracted, filter="data")
+    source = next(extracted.iterdir())
+    rebuilt = tmp_path / "rebuilt"
+    env = {k: v for k, v in os.environ.items() if k != "SOURCE_DATE_EPOCH"}
+    code = "import os, sys, runpy; sys.argv = ['setup.py', '-q', 'bdist_wheel', '--dist-dir', sys.argv[1]]; " \
+           "runpy.run_path('setup.py', run_name='__main__')"
+    result = subprocess.run([sys.executable, "-B", "-c", code, str(rebuilt)], cwd=source, capture_output=True,
+                            text=True, timeout=60, env=env)
+    assert result.returncode == 0, result.stderr
+    assert next(rebuilt.glob("*.whl")).read_bytes() == next(direct.glob("*.whl")).read_bytes()
+
+
+def test_a_4_1_seed_schema_1_still_rebuilds(sealed, tmp_path):
+    record = builder.seal(sealed, VERSION)
+    legacy = {k: v for k, v in record.items() if k != "source_date_epoch"} | {"schema_version": 1}
+    exported = tmp_path / "sdist-4.1"
+    shutil.copytree(sealed, exported, ignore=shutil.ignore_patterns(".git"))
+    (exported / builder.SEED).write_text(json.dumps(legacy))
+    assert builder.seal(exported, VERSION) == legacy
+    (exported / builder.SEED).write_text(json.dumps({**record, "source_date_epoch": "soon"}))
+    with pytest.raises(RuntimeError, match="source date"):
+        builder.seal(exported, VERSION)
+    (exported / builder.SEED).write_text(json.dumps({**record, "schema_version": 3}))
+    with pytest.raises(RuntimeError, match="incompatible"):
+        builder.seal(exported, VERSION)
+
+
 def test_stale_build_directory_content_is_refused(sealed, tmp_path):
     """4.1.3: a stale build/lib/memory_os_ai/ (from a 4.1.2 build) is outside the inventory yet would be packed
     by setuptools: the attested build_py refuses any build-directory content outside the shipped payload."""
@@ -390,7 +499,8 @@ def test_extras_are_explicit():
 def test_legacy_v3_package_is_not_shipped():
     """4.1.3 (D2): the legacy ``memory_os_ai`` package and its ``memory-os-ai-v3`` command leave the wheel.
 
-    The sources are kept, unshipped, under ``legacy/v3/`` until 4.2.0; v3 configurations are still RECOGNISED
+    Since 4.2.0 (D6) the sources are gone from the repository too (``legacy/`` removed; tag ``v4.1.3`` keeps them);
+    v3 configurations are still RECOGNISED
     by ``quickstart``/``uninstall`` (string match only), so an old client entry can be found and removed."""
     project = tomllib.loads((ROOT / "pyproject.toml").read_text())
     assert "memory-os-ai-v3" not in project["project"]["scripts"]
@@ -398,7 +508,7 @@ def test_legacy_v3_package_is_not_shipped():
     find = project["tool"]["setuptools"]["packages"]["find"]
     assert find == {"where": ["v4/src"], "include": ["memory_os_v4*"]}
     assert builder.PACKAGES == ("memory_os_v4",)
-    assert not (ROOT / "src/memory_os_ai").exists() and (ROOT / "legacy/v3/memory_os_ai/__init__.py").is_file()
+    assert not (ROOT / "src/memory_os_ai").exists() and not (ROOT / "legacy").exists()
     assert not any(line.split()[:2] == ["recursive-include", "legacy"] for line in
                    (ROOT / "MANIFEST.in").read_text().splitlines())
     assert importlib.util.find_spec("memory_os_ai") is None

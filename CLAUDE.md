@@ -8,4 +8,4 @@ Claude Code specifics:
 - Optional hooks: `SessionStart` → `memory-os-admin hook session-start` (project brief injected at start, resume,
   `/clear` and after compaction); `Stop` → `memory-os-admin hook stop-nudge` (asks for a save with facts after
   `MEMORY_NUDGE_THRESHOLD` tool calls without one). See `v4/docs/OPERATIONS.md`.
-- Developing this repository: v4 engine in `v4/src/memory_os_v4`, tests `pytest v4/tests`, v3 in `src/memory_os_ai`.
+- Developing this repository: v4 engine in `v4/src/memory_os_v4`, tests `pytest v4/tests` and `pytest tests`.

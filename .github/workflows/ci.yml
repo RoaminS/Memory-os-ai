@@ -18,7 +18,7 @@ permissions:
 
 jobs:
   lint:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04   # 4.2.0 (D8): a fixed image, not ubuntu-latest
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -32,7 +32,7 @@ jobs:
       - run: ruff check tests scripts --output-format=github
 
   secrets-scan:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04   # 4.2.0 (D8): a fixed image, not ubuntu-latest
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4

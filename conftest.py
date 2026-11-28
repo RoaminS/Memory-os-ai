@@ -18,6 +18,9 @@ REAL_HOME = support.operator_home()
 SESSION_HOME = Path(tempfile.mkdtemp(prefix='memory-os-pytest-home-'))
 GUARD = support.HomeWriteGuard(REAL_HOME, (SESSION_HOME, ROOT / '.local-qualification', ROOT / '.pytest_cache'))
 GUARD.install()
+# 4.2.0 (D5): no test may ever reach the production service port, even outside the confinement profile.
+PORT_GUARD = support.ProductionPortGuard(GUARD.violations)
+PORT_GUARD.install()
 sys.dont_write_bytecode = True
 
 

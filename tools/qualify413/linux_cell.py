@@ -50,6 +50,22 @@ RELAY_KEYS = ("installed", "ready", "roundtrip", "failure_reported", "reconnecte
 TEST_CLIENTS = ("cursor", "gemini-cli", "codex")
 TEST_LABEL = "local.memory-os-qual413"
 ALL_GATES = ("P1", "P3", "P4", "P5", "P6", "P7")
+# 4.2.0 (D3): the CI part of the matrix of the 5 time zones, one runner job per zone (gate TZ, never run by default).
+TZ_GATE = "TZ"
+TZ_ZONES = ("UTC", "Europe/Paris", "America/New_York", "America/Los_Angeles", "Asia/Tokyo")
+# The time policy files that P1 deselects as "ML required": they need faiss only (embed_model="hash"), so the TZ gate
+# installs faiss and runs them, so that the time policy is finally exercised under Linux.
+TZ_READMITTED = ("tests/test_time_policy_413.py", "tests/test_naive_times_audit_413.py",
+                 "tests/test_readonly_open_413.py")
+FAISS_PIN = "faiss-cpu==1.13.2"   # the version of the qualified semantic lock
+FAISS_WHEEL_SHA256 = {"x86_64": "ab88ee287c25a119213153d033f7dd64c3ccec466ace267395872f554b648cd7",
+                      "aarch64": "0ee330a284042c2480f2e90450a10378fd95655d62220159b1408f59ee83ebf1"}
+TZ_PROBE = ("import calendar, json, os, time\n"
+            "out = {'tz': os.environ.get('TZ'), 'now': time.localtime().tm_gmtoff // 60}\n"
+            "for month in (1, 7):\n"
+            " t = calendar.timegm((2026, month, 15, 12, 0, 0, 0, 0, 0))\n"
+            " out[str(month)] = time.localtime(t).tm_gmtoff // 60\n"
+            "print(json.dumps(out))\n")
 CELLS = ("ubuntu2404-arm64-py311", "ubuntu2404-x86_64-py311")
 
 # ---------------------------------------------------------------- P1 (shared with the local replay and the tests)
@@ -136,10 +152,41 @@ def p1_workdir(root: Path, name: str):
     return free / name, free / f"{name}-junit.xml"
 
 
-def p1_pytest_argv(python: Path, listed, cell, basetemp: Path, junit: Path) -> list:
+def p1_pytest_argv(python: Path, listed, cell, basetemp: Path, junit: Path, selection=None, plugins=()) -> list:
     return [str(python), "-B", "-m", "pytest", "-c", "pyproject.toml", "-q", "-p", "no:cacheprovider",
+            *(arg for plugin in plugins for arg in ("-p", plugin)),
             "-o", "faulthandler_timeout=60", f"--basetemp={basetemp}", f"--junitxml={junit}", "-rs", "v4/tests",
-            "-m", "not slow", *p1_selection(listed, cell)]
+            "-m", "not slow", *(p1_selection(listed, cell) if selection is None else selection)]
+
+
+def tz_selection(listed, cell) -> list:
+    """The P1 selection, minus the deselected nodes of the time-policy files (TZ_READMITTED), which the TZ gate runs
+    with faiss installed. Ignored files stay ignored; no time-policy file may be ignored outright."""
+    common, own = listed.get("lexicale", {}), listed.get("par_cellule", {}).get(cell, {})
+    ignored = [e["fichier"] for e in common.get("ignore", []) + own.get("ignore", [])]
+    if any(f"tests/{name}" in TZ_READMITTED for name in ignored):
+        raise ValueError("a time-policy file is ignored by the P1 list: the TZ gate cannot run it")
+    kept = [e for e in common.get("deselect", []) + own.get("deselect", [])
+            if e["noeud"].split("::", 1)[0] not in TZ_READMITTED]
+    return [f"--ignore=v4/tests/{name}" for name in ignored] + [f"--deselect=v4/{e['noeud']}" for e in kept]
+
+
+def expected_offsets(zone: str) -> dict:
+    """UTC offsets (minutes) of ``zone`` on 2026-01-15 and 2026-07-15 at 12:00 UTC, from zoneinfo (independent of the
+    process TZ): the probe of the TZ gate must find exactly these, so an unknown zone silently read as UTC is refused."""
+    from datetime import datetime, timezone
+    from zoneinfo import ZoneInfo
+    return {str(month): int(datetime(2026, month, 15, 12, tzinfo=timezone.utc).astimezone(ZoneInfo(zone))
+                            .utcoffset().total_seconds() // 60) for month in (1, 7)}
+
+
+def junit_tz_properties(junit: Path) -> dict:
+    root = ET.parse(junit).getroot()
+    suites = [root] if root.tag == "testsuite" else list(root.iter("testsuite"))
+    props = {p.get("name"): p.get("value") for suite in suites for p in suite.iter("property")
+             if (p.get("name") or "").startswith("tz_")}
+    stamps = [suite.get("timestamp") for suite in suites]
+    return {"properties": props, "timestamp": stamps[0] if len(stamps) == 1 else None}
 
 
 def p1_probe_ok(probe: dict, env: dict, root: Path = ROOT) -> bool:
@@ -209,9 +256,9 @@ class Refused(RuntimeError):
 
 
 class Run:
-    def __init__(self, output: Path, cell: str, dist: Path, cpython: str, gates):
+    def __init__(self, output: Path, cell: str, dist: Path, cpython: str, gates, tz=None):
         self.output = output.resolve()
-        self.cell, self.cpython, self.gates = cell, cpython, gates
+        self.cell, self.cpython, self.gates, self.tz = cell, cpython, gates, tz
         self.R = Path(os.environ.get("RUNNER_TEMP", "/tmp")).resolve() / "qual413" / cell
         if self.R.exists() or self.output.exists():
             raise Refused("fresh run root and output required; previous evidence is never overwritten")
@@ -322,6 +369,60 @@ class Run:
             argv += ["--require-hashes"]
         self.step(f"install-{name}", [*argv, *requirements], timeout=900,
                   env={**os.environ, "UV_NO_CONFIG": "1", "UV_PYTHON_DOWNLOADS": "never"})
+
+    # ---------------------------------------------------------------- TZ (4.2.0, D3)
+    def tz(self):
+        """The portable lexical suite under ONE time zone (``--tz``), with the time-policy files readmitted (faiss).
+        The zone is proved twice: a probe beside the suite (January and July offsets equal to zoneinfo) and the
+        offsets the suite itself records (plugin ``tz_probe_plugin``, start and end of the session)."""
+        venv = self.venv("tz-lexical")
+        self.uv_install(venv, "lock", "-r", self.hashed_lock(), hashes=True)
+        self.uv_install(venv, "test-pins", "-r", ROOT / "scripts/qualify_410_pytest_pins.txt", "pytest-asyncio==1.3.0",
+                        "ruff==0.17.6", "setuptools==80.9.0", "wheel==0.48.0")
+        arch = "aarch64" if "arm64" in self.cell else "x86_64"
+        pin = self.R / "faiss-hashed.txt"
+        pin.write_text(f"{FAISS_PIN} --hash=sha256:{FAISS_WHEEL_SHA256[arch]}\n")
+        self.uv_install(venv, "faiss", "-r", pin, hashes=True, extra=("--no-deps",))
+        path = ROOT / f"tools/qualify413/p1_deselection_{self.cell}.json"
+        listed = json.loads(path.read_text())
+        problems = p1_list_problems(listed, self.cell)
+        self.check(f"selection list {P1_FORMAT} of this cell", not problems, problems[:20])
+        selection = tz_selection(listed, self.cell)
+        self.report["gates"][TZ_GATE].update(zone=self.tz, readmitted=list(TZ_READMITTED),
+                                              selection_sha256=hashlib.sha256("\n".join(selection).encode()).hexdigest())
+        self.report["artifacts"][path.name] = sha256(path)
+        home = self.R / "tz-home"
+        home.mkdir()
+        env = {**p1_environment(venv, home), "TZ": self.tz}
+        env["PYTHONPATH"] = os.pathsep.join([env["PYTHONPATH"], str(ROOT / "tools/qualify413")])
+        rc, out = self.step("probe", [venv / "bin/python", "-B", "-c", TZ_PROBE], env=env, cwd=ROOT)
+        probe = self.last_json(out)
+        wanted = expected_offsets(self.tz)
+        self.check("the zone is applied: January and July offsets of the process equal zoneinfo",
+                   probe.get("tz") == self.tz and {k: probe.get(k) for k in wanted} == wanted,
+                   {"probe": probe, "expected": wanted})
+        basetemp, junit_written = p1_workdir(ROOT, f"tz-{self.cell}")
+        junit = self.output / "tz-junit.xml"
+        argv = p1_pytest_argv(venv / "bin/python", listed, self.cell, basetemp, junit_written, selection=selection,
+                              plugins=("tz_probe_plugin",))
+        rc, _ = self.step("suite", argv, env=env, cwd=ROOT, timeout=2400, expect=(0, 1))
+        if not junit_written.is_file():
+            raise Refused(f"TZ: pytest wrote no JUnit report (rc={rc}); see logs/TZ-suite.log")
+        shutil.copyfile(junit_written, junit)
+        verdict = judge_p1_junit(junit, listed.get("sauts_prevus", []))
+        measured = junit_tz_properties(junit)
+        props = measured["properties"]
+        self.report["gates"][TZ_GATE].update(tests=verdict["tests"], junit=measured, probe=probe)
+        self.report["artifacts"]["tz-junit.xml"] = sha256(junit)
+        self.check("the suite itself ran in the zone: TZ and the start and end offsets recorded by pytest",
+                   props.get("tz_env") == self.tz and props.get("tz_gmtoff_start_min") == str(probe["now"])
+                   and props.get("tz_gmtoff_end_min") == str(probe["now"]), measured)
+        self.check("suite under this zone: pytest exit 0, 0 failure, 0 error",
+                   rc == 0 and verdict["tests"] and not verdict["n_failures"] and not verdict["n_errors"],
+                   {"rc": rc, **{k: verdict[k] for k in ("tests", "n_failures", "n_errors", "failures", "errors")}})
+        self.check("every skip is listed with its reason (an unexpected skip blocks)", not verdict["n_blocking_skips"],
+                   verdict["blocking_skips"])
+        shutil.rmtree(basetemp, ignore_errors=True)
 
     # ---------------------------------------------------------------- P1
     def hashed_lock(self) -> Path:
@@ -823,7 +924,7 @@ class Run:
     def run(self) -> int:
         try:
             self.setup()
-            for gate in ALL_GATES:
+            for gate in (*ALL_GATES, TZ_GATE):
                 if gate not in self.gates:
                     continue
                 if gate in ("P5", "P6", "P7") and not hasattr(self, "venv_path"):
@@ -851,14 +952,17 @@ def main(argv=None) -> int:
     parser.add_argument("--cpython", required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--gates", default=",".join(ALL_GATES))
+    parser.add_argument("--tz", choices=TZ_ZONES, help="the zone of the TZ gate (4.2.0, D3)")
     args = parser.parse_args(argv)
     if not sys.platform.startswith("linux"):
         print("refused: a Linux runner is required", file=sys.stderr)
         return 2
     gates = tuple(g.strip().upper() for g in args.gates.split(",") if g.strip())
-    if set(gates) - set(ALL_GATES):
+    if set(gates) - {*ALL_GATES, TZ_GATE}:
         parser.error("unknown gate")
-    return Run(args.output, args.cell, args.dist, args.cpython, gates).run()
+    if (TZ_GATE in gates) != (args.tz is not None):
+        parser.error("--tz is required with the TZ gate, and only with it")
+    return Run(args.output, args.cell, args.dist, args.cpython, gates, tz=args.tz).run()
 
 
 if __name__ == "__main__":

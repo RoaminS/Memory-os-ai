@@ -417,13 +417,19 @@ def test_doctor_run_does_not_crash_on_sqlite_errors(stopped_store, monkeypatch, 
     data, _ = stopped_store
     monkeypatch.setenv("MEMORY_V4_DIR", str(data))
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    # 4.2.0 (B413): an explicit throwaway URL, and no real HTTP at all; never the default production port 8765.
+    monkeypatch.setenv("MEMORY_V4_URL", "http://127.0.0.1:9/mcp/")
     (tmp_path / "home").mkdir()
+    seen = []
+    monkeypatch.setattr(doctor, "http_get", lambda url, *a, **k: (seen.append(url), (-1, b""))[1])
+    monkeypatch.setattr(doctor, "_get_without_token", lambda url: (seen.append(url), -1)[1])
     def broken(*args, **kwargs):
         raise sqlite3.OperationalError("attempt to write a readonly database")
     monkeypatch.setattr("memory_os_v4.sqlite_stats.scan_sqlite", broken)
     checks = {c.area: c for c in doctor.run(OpsSettings.from_env())}
     assert checks["store"].status == "FAIL"
     assert checks["journal_size"].status == "WARN" and "unavailable" in checks["journal_size"].detail
+    assert seen and all(url.startswith("http://127.0.0.1:9/") for url in seen), seen
 
 
 def test_stale_pair_without_writer_is_read_under_the_lock(stopped_store):

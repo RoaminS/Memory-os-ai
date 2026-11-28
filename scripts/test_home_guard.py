@@ -6,6 +6,7 @@ operator's home, except explicitly owned qualification/pytest output directories
 """
 from __future__ import annotations
 
+import errno
 import os
 from pathlib import Path
 import sys
@@ -18,6 +19,34 @@ def operator_home():
         return Path(pwd.getpwuid(os.getuid()).pw_dir).resolve()
     except (ImportError, KeyError):
         return Path.home().resolve()
+
+
+PRODUCTION_PORT = 8765
+
+
+class ProductionPortGuard:
+    """Test-only: every socket connection to port 8765, the port of the operator's production service, is refused
+    and recorded, whatever the host. A test that needs a server names its own throwaway URL.
+
+    Uses the ``socket.connect`` audit event (``connect`` and ``connect_ex``), so it covers urllib, http.client,
+    httpx and asyncio in this process. Declared limit: a child process is not covered (no audit hook there).
+    """
+
+    def __init__(self, violations, port=PRODUCTION_PORT):
+        self.violations = violations
+        self.port = port
+
+    def install(self):
+        sys.addaudithook(self.audit)
+
+    def audit(self, event, args):
+        if event != 'socket.connect':
+            return
+        address = args[1] if len(args) > 1 else None
+        if isinstance(address, tuple) and len(address) >= 2 and address[1] == self.port:
+            message = f'Test attempted a connection to the production port {self.port} (host {address[0]!r})'
+            self.violations.append(message)
+            raise ConnectionRefusedError(errno.ECONNREFUSED, message)
 
 
 class HomeWriteGuard:

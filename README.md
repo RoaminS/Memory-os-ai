@@ -363,8 +363,9 @@ data). Interrupted writes are reported as
   `doctor` and `health` nor the policy for dates without an offset; both are covered by the semantic test suite on
   macOS only. The cross refusal of gate P6 is checked on macOS only. The container is built and tried in CI on arm64
   only, and no image is published.
-- SQLite backup key: no command creates it. `backup --backend sqlite --online --apply` refuses while it is missing,
-  and `quickstart` does not create it; a follow-up is planned for 4.1.4.
+- SQLite backup key: `memory-os-admin backup-key create` creates it (0600, never printed; a key id identifies a copy),
+  and `quickstart --apply` creates it, announced, for a new SQLite install (since 4.2.0); `backup --backend sqlite
+  --online --apply` never creates it and refuses while it is missing. Copy it off the machine.
 - Linux clients: Windsurf and Claude Desktop are refused, as in 4.1.1 and 4.1.2. VS Code on Linux is written since
   4.1.3; the official documentation does not say whether VS Code reads that file with no setting enabled: check that
   the server appears.

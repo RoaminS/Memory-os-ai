@@ -468,7 +468,8 @@ def _h_forget(engine: MemoryV4, args: models.ForgetIn) -> dict:
             forgotten.append(item_id)
 
     engine.flush()
-    logger.info("memory_forget: %s marked deleted (reason=%s)", forgotten, args.reason)
+    # 4.2.0 (D7): the reason is caller data (it may hold anything): its length only, never its value.
+    logger.info("memory_forget: %s marked deleted (reason: %d characters)", forgotten, len(args.reason or ""))
     return {"forgotten": forgotten}
 
 
@@ -789,7 +790,10 @@ def _dispatch(name: str, arguments: dict | None) -> dict:
         if name == "memory_session_brief":
             logger.warning("invalid brief input")
         else:
-            logger.warning("validation error for tool %s: %s", name, exc)
+            # 4.2.0 (D7): where and what kind of error only; never the submitted values (str(exc) holds them).
+            fields = [{"loc": ".".join(map(str, error.get("loc", ()))), "type": error.get("type")}
+                      for error in exc.errors(include_url=False, include_context=False, include_input=False)]
+            logger.warning("validation error for tool %s: %s", name, fields)
         return {"ok": False, "error": str(exc)}
     except ValueError as exc:
         return {"ok": False, "error": str(exc)}
@@ -873,7 +877,10 @@ def _dispatch(name: str, arguments: dict | None) -> dict:
         from .work_state import WorkError
         if isinstance(exc, WorkError):
             return {'ok': False, 'code': exc.code, 'outcome': 'not_started'}
-        logger.exception("tool %s failed", name)
+        # 4.2.0 (D7): the frames, never the message (an error may quote the caller's arguments, e.g. a query).
+        import traceback
+        logger.error("tool %s failed: %s (message withheld: it may quote caller data)\n%s", name,
+                     type(exc).__name__, "".join(traceback.format_tb(exc.__traceback__)))
         return {"ok": False, "error": str(exc)}
 
 

@@ -59,6 +59,25 @@ def load_key(path: Path) -> bytes:
         raise SecretFileError(f"{path}: backup key missing (never recreated to decrypt)") from None
 
 
+KEY_ID_DOMAIN = b"memory-os backup key id v1\0"
+
+
+def backup_key_id(key: bytes) -> str:
+    """A short public identifier of a key (domain-separated SHA-256, 16 hex): to check a copy, never the key."""
+    return hashlib.sha256(KEY_ID_DOMAIN + key).hexdigest()[:16]
+
+
+def create_backup_key(path: Path) -> tuple[bool, str]:
+    """4.2.0 (D4): ``memory-os-admin backup-key create``. Create the 32-byte key when absent (exclusive, 0600, parent
+    0700, no link followed) and return (True, its id); an existing key is validated strictly and returned as
+    (False, its id), never overwritten. An unsafe or malformed existing file raises (SecretFileError); the key itself
+    is never printed nor returned."""
+    if not path.exists() and not path.is_symlink():
+        write_secret_file(path, os.urandom(32))
+        return True, backup_key_id(load_key(path))
+    return False, backup_key_id(load_key(path))
+
+
 def load_or_create_key(path: Path) -> bytes:
     """Backups only: create the key exclusively when absent, otherwise validate it strictly."""
     if not path.exists() and not path.is_symlink():
@@ -87,6 +106,19 @@ def sha256(path: Path) -> str:
         for chunk in iter(lambda: fh.read(1 << 20), b""):
             h.update(chunk)
     return h.hexdigest()
+
+
+def _sqlite_store_entries(store: Path) -> list[str]:
+    """Names (relative) of the SQLite files of ``store``, read from directory entries only (no link followed, no
+    content read); empty when the store is absent or holds no SQLite file."""
+    found = []
+    try:
+        for path in sorted(Path(store).rglob("*")):
+            if path.name.endswith(SQLITE_MARKERS):
+                found.append(path.relative_to(store).as_posix())
+    except OSError:
+        return []
+    return found
 
 
 # ---------------------------------------------------------------------------------------------- snapshot
@@ -533,8 +565,17 @@ def _try_writer_lock(store: Path):
 # ---------------------------------------------------------------------------------------------- backup
 def backup(settings: OpsSettings | None = None, *, stop_service: bool = True, now: dt.datetime | None = None) -> dict:
     settings = settings or OpsSettings.from_env()
-    key = load_or_create_key(settings.backup_key)
     stamp = (now or dt.datetime.now()).strftime("%Y%m%d-%H%M%S")
+    sqlite_files = _sqlite_store_entries(settings.store_dir)
+    if sqlite_files:
+        # 4.2.0 (D4): refuse BEFORE creating the key and before any service stop (4.1.3 created the key and could
+        # stop the service, then refused the SQLite store in snapshot()).
+        return {"stamp": stamp, "qualified": False, "verified": False, "archive_ok": False, "ok": False,
+                "code": "sqlite_store_needs_s4",
+                "error": "SQLite store: use memory-os-admin backup --backend sqlite --online --apply (ADR-001 S4); "
+                         "no key created, no service stopped, nothing written",
+                "sqlite_entries": sqlite_files[:5]}
+    key = load_or_create_key(settings.backup_key)
     record: dict = {"stamp": stamp, "qualified": False, "verified": False, "archive_ok": False, "ok": False}
     stop_sent = False       # our stop command was sent (whatever it returned): NOT a stop
     stop_confirmed = False  # the stop was observed (manager, processes, port): the only "stopped by us"

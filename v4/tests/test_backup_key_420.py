@@ -1,0 +1,139 @@
+"""4.2.0 (D4, option A; D7): the SQLite backup key and the values kept out of the server logs."""
+from __future__ import annotations
+
+import json
+import logging
+import os
+import stat
+
+import pytest
+
+from memory_os_v4.ops import backup, cli, doctor, quickstart as qs
+from memory_os_v4.ops.auth import SecretFileError
+from setup_fixture_410 import install, prepare, setup_context
+
+
+@pytest.fixture
+def c(tmp_path, monkeypatch):
+    return setup_context(tmp_path, monkeypatch)
+
+
+# ---------------------------------------------------------------- backup-key create
+def test_create_backup_key_is_exclusive_private_and_idempotent(tmp_path):
+    path = tmp_path / "cfg" / "backup.key"
+    created, key_id = backup.create_backup_key(path)
+    assert created is True and len(key_id) == 16 and int(key_id, 16) >= 0
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600 and path.stat().st_size == 32
+    assert stat.S_IMODE(path.parent.stat().st_mode) == 0o700
+    first = path.read_bytes()
+    assert backup.create_backup_key(path) == (False, key_id)          # validated, never overwritten
+    assert path.read_bytes() == first and backup.backup_key_id(first) == key_id
+    assert key_id not in first.hex()                                   # an id, not a prefix of the key
+
+
+@pytest.mark.parametrize("damage", ["mode", "size", "symlink"])
+def test_an_unsafe_existing_key_is_refused_and_kept(tmp_path, damage):
+    path = tmp_path / "backup.key"
+    if damage == "symlink":
+        (tmp_path / "elsewhere").write_bytes(os.urandom(32))
+        path.symlink_to(tmp_path / "elsewhere")
+    else:
+        path.write_bytes(os.urandom(32 if damage == "mode" else 31))
+        path.chmod(0o644 if damage == "mode" else 0o600)
+    before = path.read_bytes()
+    with pytest.raises(SecretFileError):
+        backup.create_backup_key(path)
+    assert path.read_bytes() == before
+
+
+def test_the_cli_prints_the_path_and_id_never_the_key(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("MEMORY_V4_BACKUP_KEY", str(tmp_path / "k" / "backup.key"))
+    assert cli.main(["backup-key", "create"]) == 0
+    out = capsys.readouterr().out
+    key = (tmp_path / "k" / "backup.key").read_bytes()
+    assert "created:" in out and "key id " + backup.backup_key_id(key) in out and "Copy this key off" in out
+    assert key.hex() not in out and key.hex()[:8] not in out
+    assert cli.main(["backup-key", "create"]) == 0 and "exists and is valid" in capsys.readouterr().out
+    (tmp_path / "k" / "backup.key").chmod(0o644)
+    assert cli.main(["backup-key", "create"]) == 1 and "refused" in capsys.readouterr().err
+
+
+def test_doctor_advises_the_explicit_command():
+    source = doctor.__file__ and open(doctor.__file__, encoding="utf-8").read()
+    assert "memory-os-admin backup-key create" in source and "memory-os-admin backup creates it" not in source
+
+
+# ---------------------------------------------------------------- the JSONL backup on a SQLite store
+def test_jsonl_backup_on_a_sqlite_store_refuses_before_any_key_or_stop(tmp_path, monkeypatch):
+    from memory_os_v4.ops.settings import OpsSettings
+    store = tmp_path / "store"
+    store.mkdir()
+    (store / "store.sqlite3").write_bytes(b"SQLite format 3\0")
+    settings = OpsSettings("http://127.0.0.1:9/mcp/", tmp_path / "http.token", store, tmp_path / "backups",
+                           tmp_path / "cfg" / "backup.key", tmp_path / "ops", "local.memory-os-test")
+    monkeypatch.setattr(backup, "_manager", lambda: pytest.fail("no service may be inspected or stopped"))
+    monkeypatch.setattr(backup, "_service_stop", lambda *a: pytest.fail("no service may be stopped"))
+    result = backup.backup(settings)
+    assert result["ok"] is False and result["code"] == "sqlite_store_needs_s4"
+    assert result["sqlite_entries"] == ["store.sqlite3"] and "--backend sqlite --online --apply" in result["error"]
+    assert not (tmp_path / "cfg").exists() and not (tmp_path / "backups").exists()
+
+
+# ---------------------------------------------------------------- quickstart --apply (option A)
+def test_the_plan_announces_the_key_and_its_digest_binds_it(c):
+    plan = prepare(c, profile="lexical")
+    assert plan["backup_key"] == {"path": str(c.settings.backup_key), "state": "absent", "action": "create"}
+    assert plan["write_targets"]["backup_key"] is None
+    changed = json.loads(json.dumps(plan))
+    changed["backup_key"]["action"] = "reuse"
+    assert qs.plan_digest(changed) != qs.plan_digest(plan)
+
+
+def test_a_new_sqlite_install_creates_the_key_and_undo_keeps_it(c):
+    result = install(c, profile="lexical")
+    key = c.settings.backup_key
+    assert result["ok"] is True and key.is_file() and stat.S_IMODE(key.stat().st_mode) == 0o600
+    journal = json.loads((c.home / qs.JOURNAL_SUBDIR / result["stamp"] / "install.json").read_text())
+    step = journal["steps"]["backup-key"]
+    assert step["created"] is True and step["key_id"] == backup.backup_key_id(key.read_bytes())
+    assert "backup-key" in journal["retained_on_undo"]
+    content = key.read_bytes()
+    out = qs.undo(result["stamp"], home=c.home, run=c.system, with_service=True)
+    assert key.read_bytes() == content and "backup-key" in {item["kind"] for item in out["retained"]}
+
+
+def test_an_existing_valid_key_is_reused_and_an_unsafe_one_blocks_the_preview(c):
+    created, key_id = backup.create_backup_key(c.settings.backup_key)
+    assert prepare(c, profile="lexical")["backup_key"]["action"] == "reuse"
+    c.settings.backup_key.chmod(0o640)
+    plan = prepare(c, profile="lexical")
+    assert plan["backup_key"]["action"] == "refuse" and "backup_key_unsafe" in plan["blocker_codes"]
+    assert plan["ok"] is False
+
+
+def test_backup_key_plan_for_jsonl_is_none(c):
+    assert qs.backup_key_plan(c.settings, "jsonl")["action"] == "none"
+
+
+# ---------------------------------------------------------------- D7: no value in the server logs
+def test_validation_errors_and_forget_reasons_are_not_logged(tmp_path, monkeypatch, caplog):
+    from memory_os_v4 import server
+    from memory_os_v4.config import Config
+    from memory_os_v4.memory import MemoryV4
+    marker = "SECRET-MARKER-4f1c"
+    engine = MemoryV4(config=Config(maintenance_mode="apply", data_dir=str(tmp_path), embed_model="hash"))
+    monkeypatch.setattr(server, "get_engine", lambda: engine)
+    caplog.set_level(logging.DEBUG, logger="memory_os_v4")
+    caplog.set_level(logging.DEBUG)
+    refused = server.dispatch("memory_search", {"query": marker, "top_k": "not-a-number-" + marker})
+    assert refused["ok"] is False
+    item = engine.add_episode("a memory to forget")
+    assert server.dispatch("memory_forget", {"item_id": item.id, "reason": marker})["forgotten"] == [item.id]
+    monkeypatch.setattr(engine, "status", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("boom " + marker)))
+    failed = server.dispatch("memory_status", {})
+    assert failed["ok"] is False
+    logged = "\n".join(record.getMessage() for record in caplog.records)
+    assert "validation error for tool memory_search" in logged and "top_k" in logged
+    assert "memory_forget" in logged and "reason: 18 characters" in logged
+    assert "tool memory_status failed: RuntimeError (message withheld" in logged
+    assert marker not in logged and all(record.exc_info is None for record in caplog.records)

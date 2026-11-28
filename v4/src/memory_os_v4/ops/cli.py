@@ -1,9 +1,11 @@
 """``memory-os-admin`` — operate a local memory-os-v4 ALPHA (see docs/OPERATIONS.md).
 
 token create                 create the 0600 bearer-token file if missing (never printed)
+backup-key create            create the 0600 SQLite backup key if missing (never printed; key id shown)
 health [--confined]          daily health report (exit 1 on anomaly)
 doctor [--json|--store-only]  read-only installation checks or local store counters
-backup [--no-stop]           encrypted, consistent backup (stops/restarts the launchd service)
+backup [--no-stop]           JSONL store: encrypted, consistent backup (stops/restarts the service);
+                             SQLite store: backup --backend sqlite --online --apply (S4; needs the backup key)
 restore-drill [--no-server]  decrypt latest backup in a temp dir, verify manifest, serve it on a temp port
 hook session-start|stop-nudge   Claude Code hooks (stdin JSON → stdout JSON)
 setup [--write-launchd DIR]  print client configs (Claude Code, Claude Desktop, Codex, hooks) and launchd jobs
@@ -43,6 +45,23 @@ def cmd_token(args, s: OpsSettings) -> int:
         print(f"refused: {exc}", file=sys.stderr)
         return 1
     print(f"{'created' if created else 'exists and is valid'}: {s.token_file} (mode 0600, content never printed)")
+    return 0
+
+
+def cmd_backup_key(args, s: OpsSettings) -> int:
+    """4.2.0 (D4): create the SQLite backup key explicitly (never as a side effect of a backup)."""
+    from .auth import SecretFileError
+    from .backup import create_backup_key
+
+    try:
+        created, key_id = create_backup_key(s.backup_key)
+    except (SecretFileError, ValueError, OSError) as exc:  # unsafe/malformed existing file: never overwritten
+        print(f"refused: {exc}", file=sys.stderr)
+        return 1
+    state = "created" if created else "exists and is valid"
+    print(f"{state}: {s.backup_key} (mode 0600, content never printed; key id {key_id})")
+    print("Copy this key off this machine now: without it, no backup archive can ever be restored "
+          "(compare the key id of the copy with: memory-os-admin backup-key create).")
     return 0
 
 
@@ -564,6 +583,8 @@ def main(argv: list[str] | None = None) -> int:
     pv.add_argument("--download-approved", action="store_true")
     t = sub.add_parser("token")
     t.add_argument("action", choices=["create"])
+    bk = sub.add_parser("backup-key", help="create the SQLite backup key (0600, never overwritten, never printed)")
+    bk.add_argument("action", choices=["create"])
     h = sub.add_parser("health")
     h.add_argument("--confined", action="store_true", help="Deprecated: no longer a mutation control; explicit-only policy is enforced by the engine")
     b = sub.add_parser("backup")
@@ -616,6 +637,7 @@ def main(argv: list[str] | None = None) -> int:
         "token": cmd_token,
         "health": cmd_health,
         "backup": cmd_backup,
+        "backup-key": cmd_backup_key,
         "restore-drill": cmd_restore_drill,
         "hook": cmd_hook,
         "setup": cmd_setup,

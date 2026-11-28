@@ -215,3 +215,128 @@ def test_the_write_guard_judges_every_absolute_path_and_only_those(tmp_path, mon
     finally:
         os.close(read)
         os.close(write)
+
+
+# ---------------------------------------------------------------- 4.2.0 Lot 1: reproducible build and TZ matrix
+def test_the_build_job_is_reproducible_and_uses_the_hashed_build_requirements():
+    build = WORKFLOW.split("\n  build:\n", 1)[1].split("\n  resolve-lock-x86_64:\n", 1)[0]
+    assert 'uv python install "${CPYTHON}"' in build and "--require-hashes" in build
+    assert "-r tools/build-requirements.txt" in build and "--no-deps" in build
+    assert 'export SOURCE_DATE_EPOCH="$(git log -1 --format=%ct HEAD)"' in build and "umask 022" in build
+    assert "--no-isolation" in build and 'pip install "build==' not in build and '"wheel"' not in build
+    text = (ROOT / "tools/build-requirements.txt").read_text()
+    lines = [line for line in text.splitlines() if line and not line.startswith("#")]
+    pins = {line.split("==")[0]: line for line in lines}
+    assert set(pins) == {"build", "packaging", "pyproject-hooks", "setuptools"}
+    assert all(re.fullmatch(r"[a-z-]+==[0-9.]+ --hash=sha256:[0-9a-f]{64}", line) for line in lines), lines
+    assert pins["setuptools"].startswith("setuptools==80.9.0 ")
+    import tomllib
+    assert tomllib.loads((ROOT / "pyproject.toml").read_text())["build-system"]["requires"] == ["setuptools>=77"]
+
+
+def test_the_tz_matrix_jobs():
+    matrix = WORKFLOW.split("\n  tz-matrix:\n", 1)[1].split("\n  tz-aggregate:\n", 1)[0]
+    tool = load("linux_cell")
+    for zone in tool.TZ_ZONES:
+        assert f'"{zone}"' in matrix
+    assert "fail-fast: false" in matrix and "--gates TZ --tz" in matrix and "runs-on: ubuntu-24.04\n" in matrix
+    aggregate = WORKFLOW.split("\n  tz-aggregate:\n", 1)[1].split("\n  container-arm64:\n", 1)[0]
+    assert "needs: tz-matrix" in aggregate and "tools/qualify413/tz_aggregate.py" in aggregate
+    assert "pattern: tz-report-*" in aggregate and (ROOT / "tools/qualify413/tz_aggregate.py").is_file()
+    assert "\n  container-x86_64:\n" in WORKFLOW and 'branches: ["feature/4.2.0"]' in WORKFLOW
+
+
+def test_tz_selection_readmits_only_the_time_policy_nodes():
+    tool = load("linux_cell")
+    cell = "ubuntu2404-x86_64-py311"
+    listed = p1_list(cell)
+    p1, tz = tool.p1_selection(listed, cell), tool.tz_selection(listed, cell)
+    readmitted = [s for s in p1 if s not in tz]
+    assert readmitted and set(tz) <= set(p1)
+    assert all(s.split("=", 1)[1].split("::")[0].removeprefix("v4/") in tool.TZ_READMITTED for s in readmitted)
+    assert not any(any(name in s for name in tool.TZ_READMITTED) for s in tz)
+    broken = json.loads(json.dumps(listed))
+    broken["lexicale"]["ignore"].append({"fichier": "test_time_policy_413.py", "categorie": "b", "motif": "m",
+                                        "couverture": "c"})
+    with pytest.raises(ValueError, match="time-policy file is ignored"):
+        tool.tz_selection(broken, cell)
+
+
+def test_tz_expected_offsets_and_argument_rules(monkeypatch):
+    tool = load("linux_cell")
+    assert tool.expected_offsets("UTC") == {"1": 0, "7": 0}
+    assert tool.expected_offsets("Europe/Paris") == {"1": 60, "7": 120}
+    assert tool.expected_offsets("America/Los_Angeles") == {"1": -480, "7": -420}
+    assert tool.expected_offsets("Asia/Tokyo") == {"1": 540, "7": 540}
+    monkeypatch.setattr(tool.sys, "platform", "linux")
+    base = ["--cell", "ubuntu2404-x86_64-py311", "--dist", "d", "--cpython", "3.11.18", "--output", "o"]
+    for extra in (["--gates", "TZ"], ["--gates", "P1", "--tz", "UTC"]):
+        with pytest.raises(SystemExit):
+            tool.main(base + extra)
+    with pytest.raises(SystemExit):
+        tool.main(base + ["--gates", "TZ", "--tz", "Mars/Olympus"])
+    argv = tool.p1_pytest_argv(Path("py"), {}, "c", Path("bt"), Path("j.xml"), selection=["--deselect=x"],
+                               plugins=("tz_probe_plugin",))
+    assert argv[argv.index("tz_probe_plugin") - 1] == "-p" and argv[-1] == "--deselect=x"
+
+
+def _tz_reports(tmp_path, zones, *, tests=("t1", "t2"), offsets=None, failure=None):
+    import hashlib
+    tool = load("linux_cell")
+    root = tmp_path / "reports"
+    for index, zone in enumerate(zones):
+        folder = root / f"tz-report-{index}"
+        folder.mkdir(parents=True)
+        stamp = "2026-11-28T10:00:00"
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+        wanted = int(ZoneInfo(zone).utcoffset(datetime.fromisoformat(stamp)).total_seconds() // 60)
+        got = (offsets or {}).get(zone, wanted)
+        cases = "".join(f'<testcase classname="v4.tests.test_x" name="{t}">'
+                        + ('<failure message="x"/>' if (failure == (zone, t)) else "") + "</testcase>"
+                        for t in (tests[zone] if isinstance(tests, dict) else tests))
+        props = (f'<properties><property name="tz_env" value="{zone}"/><property name="tz_gmtoff_start_min" '
+                 f'value="{got}"/><property name="tz_gmtoff_end_min" value="{got}"/></properties>')
+        junit = folder / "tz-junit.xml"
+        junit.write_text(f'<testsuites><testsuite timestamp="{stamp}">{props}{cases}</testsuite></testsuites>')
+        report = {"ok": True, "commit": "c" * 40, "cell": "ubuntu2404-x86_64-py311",
+                  "artifacts": {"tz-junit.xml": hashlib.sha256(junit.read_bytes()).hexdigest()},
+                  "gates": {"TZ": {"ok": True, "zone": zone, "junit": tool.junit_tz_properties(junit)}}}
+        (folder / "report.json").write_text(json.dumps(report))
+    return root
+
+
+def test_tz_aggregate_passes_only_the_exact_five_zones_with_the_same_nodes(tmp_path):
+    aggregate = load("tz_aggregate")
+    zones = list(aggregate.ZONES)
+    assert aggregate.judge(_tz_reports(tmp_path / "ok", zones))["ok"]
+    cases = [
+        ("missing", _tz_reports(tmp_path / "a", zones[:4]), "not exactly"),
+        ("twice", _tz_reports(tmp_path / "b", zones + ["UTC"]), "reported twice"),
+        ("offset", _tz_reports(tmp_path / "c", zones, offsets={"Asia/Tokyo": 0}), "differ from zoneinfo"),
+        ("nodes", _tz_reports(tmp_path / "d", zones, tests={**{z: ("t1", "t2") for z in zones},
+                                                             "UTC": ("t1",)}), "same test nodes"),
+        ("failure", _tz_reports(tmp_path / "e", zones, failure=("Europe/Paris", "t2")), "1 failures"),
+    ]
+    for label, root, expected in cases:
+        verdict = aggregate.judge(root)
+        assert not verdict["ok"] and any(expected in p for p in verdict["problems"]), (label, verdict["problems"])
+    tampered = _tz_reports(tmp_path / "f", zones)
+    junit = tampered / "tz-report-0" / "tz-junit.xml"
+    junit.write_text(junit.read_text().replace('name="t2"', 'name="t3"'))
+    assert any("not the one of the report" in p for p in aggregate.judge(tampered)["problems"])
+
+
+def test_tz_probe_plugin_records_the_offsets_in_the_junit(tmp_path):
+    import subprocess
+    import sys
+    (tmp_path / "test_one.py").write_text("def test_one():\n    assert True\n")
+    junit = tmp_path / "j.xml"
+    env = {**os.environ, "TZ": "Asia/Tokyo", "PYTHONPATH": str(ROOT / "tools/qualify413")}
+    done = subprocess.run([sys.executable, "-B", "-m", "pytest", "-q", "-p", "no:cacheprovider", "-p",
+                           "tz_probe_plugin", f"--junitxml={junit}", "--rootdir", str(tmp_path), "-c", os.devnull,
+                           str(tmp_path / "test_one.py")], capture_output=True, text=True, env=env, timeout=120,
+                          cwd=tmp_path)
+    assert done.returncode == 0, done.stdout + done.stderr
+    props = load("linux_cell").junit_tz_properties(junit)["properties"]
+    assert props == {"tz_env": "Asia/Tokyo", "tz_gmtoff_start_min": "540", "tz_gmtoff_end_min": "540"}

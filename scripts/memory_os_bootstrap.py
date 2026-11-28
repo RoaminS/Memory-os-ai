@@ -206,6 +206,7 @@ SERVICE_LABEL, SERVICE_PORT = "local.memory-os-v4", 8765
 SERVICE_URL = f"http://127.0.0.1:{SERVICE_PORT}/mcp/"
 READY_URL = f"http://127.0.0.1:{SERVICE_PORT}/ready"
 TOKEN_SUBPATH, STORE_SUBPATH, OPS_SUBPATH = ".config/memory-os/http.token", ".memory-os-v4", ".local/state/memory-os"
+BACKUP_KEY_SUBPATH = ".config/memory-os/backup.key"   # 4.2.0 (D4): created by quickstart --apply after y
 # quickstart.settings_for_install: a NEW SQLite install without MEMORY_V4_DIR, without a service definition and
 # without the legacy directory gets this store instead of the legacy ``STORE_SUBPATH`` (the quickstart run from the
 # venv never receives MEMORY_V4_DIR; an existing definition is refused here as an existing installation).
@@ -215,7 +216,7 @@ JOURNAL_SUBPATH = ".local/state/memory-os/quickstart"
 WRITING_ACTIONS = ("create", "replace", "unchanged")
 CONFIRM_PROMPT = "Install Memory OS AI with exactly this plan? [y/N] "
 # Same digest as ``ops/quickstart.plan_digest`` (a test compares them on a real plan).
-PLAN_DIGEST_VERSION = 3
+PLAN_DIGEST_VERSION = 4   # 4 (4.2.0, D4): the backup key is part of the plan, as in ops/quickstart.py
 PLAN_DIGEST_CLIENT_KEYS = ("client", "path", "file_sha256", "action", "desired_sha256", "current_class", "ownership")
 PLAN_DIGEST_SERVICE_KEYS = ("label", "path", "argv", "env", "state", "sha256", "manager", "plist", "unit",
                             "loaded_state")
@@ -1551,6 +1552,7 @@ def interactive_extras(options, *, host, environ, which) -> dict:
                              "written"))
     store = store_directory(home)
     token = str(PurePosixPath(home) / TOKEN_SUBPATH)
+    backup_key = str(PurePosixPath(home) / BACKUP_KEY_SUBPATH)
 
     def used(path):
         try:
@@ -1599,6 +1601,10 @@ def interactive_extras(options, *, host, environ, which) -> dict:
         "token": {"path": token, "exists": os.path.lexists(token),
                   "state": "exists: validated and reused, never printed" if os.path.lexists(token)
                   else "created (0600), never printed"},
+        "backup_key": {"path": backup_key, "exists": os.path.lexists(backup_key),
+                       "state": "exists: validated and reused, never printed" if os.path.lexists(backup_key)
+                       else "created (0600), never printed: copy it off this machine; memory-os-admin backup-key create "
+                       "shows its key id"},
         "store": store, "ops_dir": str(PurePosixPath(home) / OPS_SUBPATH),
         "resource_downloads_bytes": 0, "backend": "sqlite", "python": None,
     }
@@ -1618,6 +1624,7 @@ def quickstart_plan_digest(plan) -> str | None:
         return None
     body = {"version": PLAN_DIGEST_VERSION, "profile": plan.get("profile"), "backend": plan.get("backend"),
             "python": plan.get("python"), "port": plan.get("port"), "token": plan.get("token"),
+            "backup_key": plan.get("backup_key"),
             "provision": plan.get("provision"), "write_targets": plan.get("write_targets"),
             "client_env": plan.get("client_env"),
             "cell_id": (plan.get("cell") or {}).get("cell_id") if isinstance(plan.get("cell"), dict) else None,
@@ -1714,6 +1721,11 @@ def compare_preview(preview, announced, *, cell_id) -> list:
     if token_state != ("ok" if announced["token"]["exists"] else "absent"):
         diffs.append(f"token state {token_state!r} instead of "
                      f"{'reused (ok)' if announced['token']['exists'] else 'created (absent)'}")
+    key = preview.get("backup_key") if isinstance(preview.get("backup_key"), dict) else {}
+    wanted_key = {"path": announced["backup_key"]["path"], "state": "ok" if announced["backup_key"]["exists"]
+                  else "absent", "action": "reuse" if announced["backup_key"]["exists"] else "create"}
+    if key != wanted_key:
+        diffs.append(f"backup key {key!r} instead of {wanted_key!r}")
     targets = preview.get("write_targets") if isinstance(preview.get("write_targets"), dict) else {}
     token_target = targets.get("token")
     if (token_target is None) == announced["token"]["exists"] or (
@@ -1854,6 +1866,7 @@ def render_interactive(extras: dict) -> str:
              f"{service['manager']}, definition {service['definition']}",
              "  service program  : " + quote(service.get("argv") or []),
              f"  token            : {token['path']} ({token['state']})",
+             f"  backup key       : {announced['backup_key']['path']} ({announced['backup_key']['state']})",
              f"  store            : {announced['store']} (new SQLite store); logs and journals: {announced['ops_dir']}",
              f"  clients ({announced['mode']}), files written:"]
     lines += [f"    - {item['client']}: {item['path']} [{'; '.join(item['evidence'])}] via {item['written_by']}"
