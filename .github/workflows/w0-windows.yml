@@ -1,18 +1,28 @@
 name: W0 Windows exploration (no gate)
 
 # 4.2.0, Lot 2, W0 (contract §3, questions Q1-Q5, decisions D10, D19, D21). EXPLORATORY: no value of gate, nothing
-# here qualifies or blocks a release. Measures on windows-2025, for Romain's D10 stop before any W1:
-# - Q1: SQLite of the uv CPython 3.11.18 (and of the setup-python 3.11 for comparison);
-# - Q2: effect of a missing O_BINARY on a 32-byte key holding 0x0A/0x1A, and the product's secret-file path;
-# - deletion, replacement and renaming of an open file;
-# - Q3: CONIN$ with nobody at the console (default, CREATE_NO_WINDOW, DETACHED_PROCESS, CREATE_NEW_CONSOLE);
-# - Q4: uvicorn 0.41.0 and CTRL_BREAK (SIGBREAK), with and without a reader holding the WAL pair;
-# - Q5: a logon scheduled task for the CURRENT runner account (no account created, no password handled);
-# - D19: pywin32 312 under -I and -I -S;
-# - D21: curl.exe with --proto '=https' --proto-redir '=https', and Invoke-WebRequest with TLS 1.2+ (PowerShell 5.1, 7);
-# - costing: the portable test suite on Windows (counts of failures and errors, JUnit kept), never blocking.
-# Triggered only by a push of the branch w0/windows-explore (never by feature/4.2.0 nor main). Actions pinned by SHA,
-# tools by exact version. Never port 8765; no secret; artifacts only.
+# here qualifies or blocks a release. Measures on windows-2025, for Romain's D10 stop before any W1
+# (tools/w0/w0_probe.py, tools/w0/w0_suite.py):
+# - Q1: SQLite of the uv CPython 3.11.18 (and of the setup-python 3.11 for comparison).
+# - Q2: missing O_BINARY on a 32-byte key and a 64 KiB archive holding 0x0A/0x1A. Measured raw and through the
+#   product's own secret-file and archive paths, stage by stage.
+# - Deletion, replacement and renaming of an open file.
+# - Q3: CONIN$ opened THEN read with nobody at the console, bounded, under 4 creation flags.
+# - Q4: CTRL_BREAK from a launcher owning its console. A control child with its own handler proves the delivery,
+#   then uvicorn 0.41.0 is stopped alone and with a reader holding a populated WAL pair.
+# - Q5: a logon task for the CURRENT runner account. This is a system write, removed and checked; no account is
+#   created and no password is handled.
+# - D19: pywin32 312 under -I, under -I -S (negative witness) and under -I -S with explicit paths/DLL directory;
+#   P4 closure of the lexical environment.
+# - D21: curl.exe with --proto '=https' --proto-redir '=https', and irm | iex, against a local HTTPS fixture (full,
+#   truncated still-valid script, HTTPS->HTTP redirect); the TLS version is logged by the server.
+# - Costing: the portable suite, one file at a time, bounded, counts kept after each file.
+#
+# Trigger: only a push of the branch w0/windows-explore (never feature/4.2.0 nor main).
+# Pinning: actions by SHA, tools by exact version.
+# Writes: tools, caches and the uv Python under RUNNER_TEMP. Two declared exceptions: setup-python's tool cache
+# (preinstalled on the image) and the scheduled task of Q5.
+# Never the production port; no secret; checkout without persisted credentials; artifacts only.
 
 on:
   push:
@@ -31,47 +41,54 @@ env:
 jobs:
   w0:
     runs-on: windows-2025
-    timeout-minutes: 60
+    timeout-minutes: 90
     defaults:
       run:
         shell: pwsh
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: "3.11"
-      - name: Reference interpreter (setup-python 3.11)
-        run: python -I -c "import sys, sqlite3; print(sys.version); print('sqlite', sqlite3.sqlite_version)"
-      - run: python -m pip install "uv==$env:UV_VERSION"
-      - name: Probe environment (uv CPython, uvicorn 0.41.0, pywin32 312)
+      - name: Confine tool writes under RUNNER_TEMP
         run: |
-          uv python install "$env:CPYTHON"
-          uv venv --python "$env:CPYTHON" "$env:RUNNER_TEMP\w0env"
-          uv pip install --python "$env:RUNNER_TEMP\w0env\Scripts\python.exe" "uvicorn==0.41.0" "pywin32==312"
-          uv pip freeze --python "$env:RUNNER_TEMP\w0env\Scripts\python.exe" | Tee-Object "$env:RUNNER_TEMP\w0-freeze.txt"
+          $t = $env:RUNNER_TEMP
+          "UV_CACHE_DIR=$t\uv-cache", "UV_PYTHON_INSTALL_DIR=$t\uv-python", "UV_TOOL_DIR=$t\uv-tools",
+            "PIP_CACHE_DIR=$t\pip-cache", "PIP_DISABLE_PIP_VERSION_CHECK=1" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+          New-Item -ItemType Directory -Force w0-out | Out-Null
+      - name: Environment (uv in a temporary venv; uv CPython; lexical closure, uvicorn 0.41.0, pywin32 312)
+        run: |
+          function Native([string]$label, [scriptblock]$block) {
+            & $block 2>&1 | Out-File -Append -Encoding utf8 "w0-out/$label.txt"
+            "$label rc=$LASTEXITCODE" | Out-File -Append -Encoding utf8 w0-out/native-rc.txt
+          }
+          $t = $env:RUNNER_TEMP
+          python -I -c "import sys, sqlite3; print(sys.version); print('sqlite', sqlite3.sqlite_version)" | Out-File -Encoding utf8 w0-out/reference-python.txt
+          Native "uv-tool-venv" { python -m venv "$t\uvtool" }
+          Native "uv-tool-install" { & "$t\uvtool\Scripts\python.exe" -m pip install "uv==$env:UV_VERSION" }
+          $uv = "$t\uvtool\Scripts\uv.exe"
+          Native "uv-python-install" { & $uv python install "$env:CPYTHON" }
+          Native "w0-venv" { & $uv venv --python "$env:CPYTHON" "$t\w0env" }
+          $py = "$t\w0env\Scripts\python.exe"
+          & $py -I -c "import tomllib, pathlib; p = tomllib.loads(pathlib.Path('pyproject.toml').read_text(encoding='utf-8'))['project']; pathlib.Path('w0-out/lexical-requirements.txt').write_text('\n'.join(p['dependencies'] + p['optional-dependencies']['ops'] + p['optional-dependencies']['brief']) + '\n', encoding='utf-8')"
+          Native "w0-install" { & $uv pip install --python $py -r w0-out/lexical-requirements.txt -r scripts/qualify_410_pytest_pins.txt "pytest-asyncio==1.3.0" "uvicorn==0.41.0" "pywin32==312" }
+          Native "w0-freeze" { & $uv pip freeze --python $py }
+          Get-Content w0-out/native-rc.txt
       - name: W0 probes
         continue-on-error: true
+        timeout-minutes: 20
         run: |
-          New-Item -ItemType Directory -Force w0-out | Out-Null
           & "$env:RUNNER_TEMP\w0env\Scripts\python.exe" -I -B tools/w0/w0_probe.py --output w0-out/w0-probes.json
-          Copy-Item "$env:RUNNER_TEMP\w0-freeze.txt" w0-out/
-      - name: Portable suite on Windows (costing only, never blocking)
+          "w0-probe rc=$LASTEXITCODE" | Out-File -Append -Encoding utf8 w0-out/native-rc.txt
+      - name: Portable suite on Windows, file by file (costing only, never blocking)
         continue-on-error: true
-        timeout-minutes: 35
+        timeout-minutes: 55
         run: |
-          uv venv --python "$env:CPYTHON" "$env:RUNNER_TEMP\suiteenv"
-          $py = "$env:RUNNER_TEMP\suiteenv\Scripts\python.exe"
-          # As P1: the sources of the checkout on PYTHONPATH (no build), the dependencies of the lexical profile
-          # (core + ops + brief, from pyproject.toml) and the pytest pins of the qualification.
-          & $py -I -c "import tomllib, pathlib; p = tomllib.loads(pathlib.Path('pyproject.toml').read_text(encoding='utf-8'))['project']; pathlib.Path('w0-out/suite-requirements.txt').write_text('\n'.join(p['dependencies'] + p['optional-dependencies']['ops'] + p['optional-dependencies']['brief']) + '\n')"
-          uv pip install --python $py -r w0-out/suite-requirements.txt -r scripts/qualify_410_pytest_pins.txt "pytest-asyncio==1.3.0" 2>&1 | Tee-Object w0-out/suite-install.txt
-          uv pip freeze --python $py | Out-File w0-out/suite-freeze.txt
-          $env:PYTHONPATH = "$PWD\v4\src;$PWD\v4"
-          $env:MEMORY_V4_EMBED_MODEL = "hash"
-          $env:MEMORY_TEST_HASH_V3 = "1"
-          & $py -B -m pytest -c pyproject.toml -q -p no:cacheprovider -o faulthandler_timeout=120 `
-            "--junitxml=w0-out/suite-junit.xml" -m "not slow" v4/tests 2>&1 | Select-Object -Last 120 | Out-File w0-out/suite-tail.txt
-          "pytest exit: $LASTEXITCODE" | Tee-Object -Append w0-out/suite-tail.txt
+          & "$env:RUNNER_TEMP\w0env\Scripts\python.exe" -I -B tools/w0/w0_suite.py `
+            --python "$env:RUNNER_TEMP\w0env\Scripts\python.exe" --output w0-out/suite --budget 2700 --per-file 240
+          "w0-suite rc=$LASTEXITCODE" | Out-File -Append -Encoding utf8 w0-out/native-rc.txt
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
