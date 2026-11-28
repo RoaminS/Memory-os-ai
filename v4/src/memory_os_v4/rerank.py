@@ -8,6 +8,8 @@ import logging
 import math
 import os
 
+from .logsafe import exception_types
+
 logger = logging.getLogger("memory_os_v4")
 
 
@@ -59,7 +61,7 @@ class CrossEncoderReranker:
                     logger.warning(
                         "cross-encoder %s unavailable (%s); continuing without rerank",
                         self.model_name,
-                        exc,
+                        exception_types(exc),
                     )
                     self._warned = True
         return self._model
@@ -83,7 +85,7 @@ class CrossEncoderReranker:
             scores = self._predict(pairs)
         except Exception as exc:  # noqa: BLE001
             self._failed = True
-            logger.warning("cross-encoder inference failed (%s); continuing without rerank", exc)
+            logger.warning("cross-encoder inference failed (%s); continuing without rerank", exception_types(exc))
             return None
         if not all(math.isfinite(s) for s in scores) and not self._cpu_fallback_done:
             self._cpu_fallback_done = True
@@ -97,7 +99,7 @@ class CrossEncoderReranker:
                 scores = self._predict(pairs)
             except Exception as exc:  # noqa: BLE001
                 self._failed = True
-                logger.warning("cross-encoder cpu fallback failed (%s); continuing without rerank", exc)
+                logger.warning("cross-encoder cpu fallback failed (%s); continuing without rerank", exception_types(exc))
                 return None
             if not all(math.isfinite(s) for s in scores):
                 self._failed = True

@@ -18,6 +18,8 @@ from pathlib import Path
 
 import numpy as np
 
+from .logsafe import exception_types
+
 logger = logging.getLogger("memory_os_v4")
 
 VALID_KINDS = {"episode", "fact", "summary", "procedure", "doc", "belief"}
@@ -129,7 +131,7 @@ class Store:
                         rec = json.loads(line)
                         item = MemoryItem.from_dict(rec)
                     except (json.JSONDecodeError, TypeError) as exc:
-                        logger.warning("skipping malformed items.jsonl line: %s", exc)
+                        logger.warning("skipping malformed items.jsonl line: %s", exception_types(exc))
                         continue
                     self.items[item.id] = item
         if self.meta_path.exists():
@@ -233,7 +235,7 @@ class Store:
             vecs = np.load(self.emb_path)
             ids = json.loads(self.ids_path.read_text(encoding="utf-8"))
         except (OSError, ValueError, json.JSONDecodeError) as exc:
-            logger.warning("failed to load embedding cache: %s", exc)
+            logger.warning("failed to load embedding cache: %s", exception_types(exc))
             return None, None
         return ids, vecs
 
@@ -255,5 +257,5 @@ class Store:
         try:
             self.chunk_owner = json.loads(self.chunk_map_path.read_text(encoding="utf-8"))
         except (OSError, ValueError, json.JSONDecodeError) as exc:
-            logger.warning("failed to load chunk map: %s", exc)
+            logger.warning("failed to load chunk map: %s", exception_types(exc))
             self.chunk_owner = {}

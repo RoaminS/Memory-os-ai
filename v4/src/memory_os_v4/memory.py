@@ -1156,8 +1156,8 @@ class MemoryV4:
             self.bm25.remove(item_id)
             self.entities.remove(item_id)
             self.facet_index.remove(item_id)
-            # 4.2.0 (D7): the reason is caller data: its length only, never its value.
-            logger.info("forget: %s marked deleted (reason: %d characters)", item_id, len(reason or ""))
+            # 4.2.0 (D7): the id may be caller-chosen and the reason is caller data: neither is logged.
+            logger.info("forget: one item marked deleted (id withheld; reason: %d characters)", len(reason or ""))
             return True
 
     @_requires_open

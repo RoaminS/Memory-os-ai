@@ -134,6 +134,99 @@ def test_an_uninspectable_store_refuses_before_any_key_or_stop(tmp_path, monkeyp
     assert not (tmp_path / "cfg").exists()
 
 
+def test_a_store_behind_an_untraversable_directory_is_never_absent(tmp_path, monkeypatch):
+    """Codex 4.2.0 r2 (point 2): lstat fails with EACCES, not ENOENT: refused before any key or service stop."""
+    from memory_os_v4.ops.settings import OpsSettings
+    gate = tmp_path / "gate"
+    (gate / "store").mkdir(parents=True)
+    (gate / "store" / "store.sqlite3").write_bytes(b"")
+    gate.chmod(0)
+    settings = OpsSettings("http://127.0.0.1:9/mcp/", tmp_path / "http.token", gate / "store", tmp_path / "backups",
+                           tmp_path / "cfg" / "backup.key", tmp_path / "ops", "local.memory-os-test")
+    monkeypatch.setattr(backup, "_manager", lambda: pytest.fail("no service may be inspected or stopped"))
+    try:
+        assert os.path.lexists(gate / "store") is False                 # what the r2 code mistook for absence
+        result = backup.backup(settings)
+    finally:
+        gate.chmod(0o700)
+    assert result["ok"] is False and result["code"] == "store_inspection_failed"
+    assert not (tmp_path / "cfg").exists()
+
+
+@pytest.mark.parametrize("layout", ["linked-ancestor", "missing-parent-in-shared", "shared-sticky-not-root"])
+def test_unsafe_ancestors_of_the_key_are_refused_before_creation(tmp_path, layout):
+    """Codex 4.2.0 r2 (point 3): every existing directory on the path is checked, not only the parent."""
+    real = tmp_path / "real"
+    real.mkdir(mode=0o700)
+    if layout == "linked-ancestor":                 # alias -> real, then a genuine private directory below it
+        (tmp_path / "alias").symlink_to(real, target_is_directory=True)
+        (real / "private").mkdir(mode=0o700)
+        path = tmp_path / "alias" / "private" / "backup.key"
+    else:
+        real.chmod(0o777 if layout == "missing-parent-in-shared" else 0o1777)
+        path = real / "missing" / "backup.key"     # its parent would be created inside the shared directory
+    with pytest.raises(SecretFileError, match="backup key"):
+        backup.create_backup_key(path)
+    real.chmod(0o700)
+    assert sorted(p.name for p in real.rglob("*")) == (["private"] if layout == "linked-ancestor" else [])
+
+
+def test_safe_missing_parents_are_created_private(tmp_path):
+    path = tmp_path / "home" / ".config" / "memory-os" / "backup.key"
+    (tmp_path / "home").mkdir(mode=0o700)
+    assert backup.create_backup_key(path)[0] is True
+    assert stat.S_IMODE(path.parent.stat().st_mode) == 0o700 and stat.S_IMODE(path.stat().st_mode) == 0o600
+
+
+def test_new_key_never_replaces_and_reuse_never_creates(tmp_path):
+    path = tmp_path / "cfg" / "backup.key"
+    with pytest.raises(SecretFileError, match="missing"):
+        backup.existing_backup_key_id(path)
+    assert not path.exists()
+    key_id = backup.new_backup_key(path)
+    with pytest.raises(FileExistsError):
+        backup.new_backup_key(path)
+    assert backup.existing_backup_key_id(path) == key_id
+
+
+def test_a_key_lost_after_the_preview_stops_the_apply(c):
+    """Codex 4.2.0 r2 (point 4): a reconfiguration planned as ``reuse`` never creates a key; the revalidation
+    sees the change, and the apply step itself refuses a missing key."""
+    backup.create_backup_key(c.settings.backup_key)
+    plan = prepare(c, profile="lexical")
+    assert plan["backup_key"]["action"] == "reuse"
+    c.settings.backup_key.unlink()
+    with pytest.raises(qs.QuickstartError) as refused:
+        qs.apply_install(plan, c.settings, home=c.home, run=c.system, clock=c.clock)
+    assert refused.value.code == "preflight_changed" and not c.settings.backup_key.exists()
+
+
+def test_the_reuse_step_refuses_a_key_gone_after_the_revalidation(c, monkeypatch):
+    from memory_os_v4.ops import auth
+    backup.create_backup_key(c.settings.backup_key)
+    real_create_token = auth.create_token
+
+    def create_token_then_lose_the_key(path):          # between the revalidation and the backup-key step
+        created = real_create_token(path)
+        c.settings.backup_key.unlink()
+        return created
+    monkeypatch.setattr(auth, "create_token", create_token_then_lose_the_key)
+    result = install(c, profile="lexical")              # previewed as ``reuse``
+    assert result["ok"] is False and result["code"] == "backup_key_failed"
+    assert "backup-key" not in result["steps"] or "created" not in result["steps"]["backup-key"]
+    assert not c.settings.backup_key.exists()
+
+
+def test_the_revalidation_sees_a_replaced_key(c):
+    backup.create_backup_key(c.settings.backup_key)
+    plan = prepare(c, profile="lexical")
+    c.settings.backup_key.unlink()
+    backup.create_backup_key(c.settings.backup_key)              # another valid key: same state, other identity
+    with pytest.raises(qs.QuickstartError) as refused:
+        qs.apply_install(plan, c.settings, home=c.home, run=c.system, clock=c.clock)
+    assert refused.value.code == "preflight_changed"
+
+
 @pytest.mark.parametrize("damage", ["link", "group-writable"])
 def test_an_unsafe_key_directory_is_refused_before_creation(tmp_path, damage):
     real = tmp_path / "real"
@@ -195,7 +288,7 @@ def test_validation_errors_and_forget_reasons_are_not_logged(tmp_path, monkeypat
         assert server.dispatch("memory_search", {"query": marker, "top_k": "not-a-number-" + marker})["ok"] is False
         assert server.dispatch("memory_add_facts", {"facts": [{"text": "x"}], marker: 1})["ok"] is False
         assert server.dispatch("memory_block_set", {"name": marker, "text": "y" * 5000}) is not None
-        item = engine.add_episode("a memory to forget")
+        item = engine.add_episode("a memory to forget", item_id=marker + "-id")     # caller-chosen id (Codex r2)
         assert server.dispatch("memory_forget", {"item_id": item.id, "reason": marker})["forgotten"] == [item.id]
         missing_log = Path(os.environ["HOME"]) / marker / "log.jsonl"        # under HOME, absent: the not-found path
         assert server.dispatch("memory_migrate_v3", {"log_path": str(missing_log)}) is not None
@@ -204,6 +297,7 @@ def test_validation_errors_and_forget_reasons_are_not_logged(tmp_path, monkeypat
     logged = "\n".join(record.getMessage() for record in caplog.records)
     assert "validation error for tool memory_search" in logged and "top_k" in logged
     assert "<undeclared field>" in logged and "reason: 18 characters" in logged
+    assert "memory_forget: 1 item(s) marked deleted (ids withheld" in logged
     assert "v3 log not found (path withheld from the log)" in logged
     assert "tool memory_status failed: builtins.RuntimeError (message withheld)" in logged
     assert marker not in logged and all(record.exc_info is None for record in caplog.records)
@@ -217,3 +311,36 @@ def test_a_truncated_jsonl_block_is_logged_without_its_name(tmp_path, caplog):
     store.set(marker, "z" * 50)
     logged = "\n".join(record.getMessage() for record in caplog.records)
     assert "a block exceeds the char limit (50 > 10 characters); truncating" in logged and marker not in logged
+
+
+def test_engine_warnings_never_quote_an_exception_message(tmp_path, monkeypatch, caplog):
+    """Codex 4.2.0 r2 (point 5): rerank, store and LLM failures log the exception TYPES only."""
+    from memory_os_v4 import llm, rerank
+    from memory_os_v4.store import Store
+    marker = "SECRET-MARKER-77e2"
+    caplog.set_level(logging.DEBUG)
+
+    def boom(*args, **kwargs):
+        raise ValueError("query or text " + marker)
+    unavailable = rerank.CrossEncoderReranker("model", device="cpu")
+    monkeypatch.setattr(unavailable, "_load", boom)
+    assert unavailable.score(marker, [marker]) is None
+    failing = rerank.CrossEncoderReranker("model", device="cpu")
+    monkeypatch.setattr(failing, "_load", lambda device: object())
+    monkeypatch.setattr(failing, "_predict", boom)
+    assert failing.score(marker, [marker]) is None
+    fallback = rerank.CrossEncoderReranker("model", device="cpu")
+    loads = iter([object()])
+    monkeypatch.setattr(fallback, "_load", lambda device: next(loads) if device != "cpu" else boom())
+    monkeypatch.setattr(fallback, "_predict", lambda pairs: [float("nan")])
+    assert fallback.score(marker, [marker]) is None
+    client = llm.LLMClient(base_url="http://127.0.0.1:9/v1")
+    client._available_cache = True
+    monkeypatch.setattr(llm.urllib.request, "urlopen", boom)
+    assert client.extract_facts(marker) == []
+    (tmp_path / "items.jsonl").write_text(json.dumps({"id": "x", marker: 1}) + "\n")
+    Store(tmp_path).load()
+    logged = "\n".join(record.getMessage() for record in caplog.records)
+    assert logged.count("builtins.ValueError (message withheld)") >= 4
+    assert "skipping malformed items.jsonl line: builtins.TypeError" in logged
+    assert marker not in logged and all(record.exc_info is None for record in caplog.records)

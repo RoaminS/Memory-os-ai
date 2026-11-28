@@ -468,8 +468,9 @@ def _h_forget(engine: MemoryV4, args: models.ForgetIn) -> dict:
             forgotten.append(item_id)
 
     engine.flush()
-    # 4.2.0 (D7): the reason is caller data (it may hold anything): its length only, never its value.
-    logger.info("memory_forget: %s marked deleted (reason: %d characters)", forgotten, len(args.reason or ""))
+    # 4.2.0 (D7): ids may be caller-chosen and the reason is caller data: counts and lengths only.
+    logger.info("memory_forget: %d item(s) marked deleted (ids withheld; reason: %d characters)", len(forgotten),
+                len(args.reason or ""))
     return {"forgotten": forgotten}
 
 

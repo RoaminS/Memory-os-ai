@@ -57,6 +57,14 @@ TZ_ZONES = ("UTC", "Europe/Paris", "America/New_York", "America/Los_Angeles", "A
 # installs faiss and runs them, so that the time policy is finally exercised under Linux.
 TZ_READMITTED = ("tests/test_time_policy_413.py", "tests/test_naive_times_audit_413.py",
                  "tests/test_readonly_open_413.py")
+# Codex 4.2.0 r2 (point 6): the skips that the readmitted files produce on Linux (case-sensitive ext4), which no P1
+# list declares because P1 deselects these files. Same fields as ``sauts_prevus``; any other skip still blocks.
+TZ_EXPECTED_SKIPS = (
+    {"fichier": "tests/test_readonly_open_413.py", "raison": "case-sensitive volume: two case variants are two files",
+     "motif": "test_case_variants_* (test_readonly_open_413.py:751 et :771, 2 tests x 2 variantes) : la casse ne "
+              "désigne deux fois le même fichier que sur un volume insensible à la casse (APFS par défaut) ; ext4 "
+              "est sensible à la casse, le comportement est couvert par la matrice locale macOS"},
+)
 FAISS_PIN = "faiss-cpu==1.13.2"   # the version of the qualified semantic lock
 FAISS_WHEEL_SHA256 = {"x86_64": "ab88ee287c25a119213153d033f7dd64c3ccec466ace267395872f554b648cd7",
                       "aarch64": "0ee330a284042c2480f2e90450a10378fd95655d62220159b1408f59ee83ebf1"}
@@ -409,7 +417,7 @@ class Run:
         if not junit_written.is_file():
             raise Refused(f"TZ: pytest wrote no JUnit report (rc={rc}); see logs/TZ-suite.log")
         shutil.copyfile(junit_written, junit)
-        verdict = judge_p1_junit(junit, listed.get("sauts_prevus", []))
+        verdict = judge_p1_junit(junit, [*listed.get("sauts_prevus", []), *TZ_EXPECTED_SKIPS])
         measured = junit_tz_properties(junit)
         props = measured["properties"]
         self.report["gates"][TZ_GATE].update(tests=verdict["tests"], junit=measured, probe=probe)

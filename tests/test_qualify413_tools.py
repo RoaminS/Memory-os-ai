@@ -349,7 +349,17 @@ def test_tz_aggregate_passes_only_the_exact_five_zones_with_the_same_nodes(tmp_p
     def no_selection(zone, report, junit):
         report["gates"]["TZ"].pop("selection_sha256")
 
+    def anonymous(zone, report, junit):                 # Codex r2 (point 7): <testcase/> in every zone
+        junit.write_text(junit.read_text().replace("</testsuite>", "<testcase/></testsuite>"))
+        _rehash(report, junit)
+
+    def blank(zone, report, junit):
+        junit.write_text(junit.read_text().replace("</testsuite>", '<testcase classname=" " name="t9"/></testsuite>'))
+        _rehash(report, junit)
+
     cases = [
+        ("anonymous", _tz_reports(tmp_path / "n", zones, mutate=anonymous), "without a classname or a name"),
+        ("blank", _tz_reports(tmp_path / "o", zones, mutate=blank), "without a classname or a name"),
         ("missing", _tz_reports(tmp_path / "a", zones[:4]), "not exactly"),
         ("twice", _tz_reports(tmp_path / "b", zones + ["UTC"]), "reported twice"),
         ("offset", _tz_reports(tmp_path / "c", zones, offsets={"Asia/Tokyo": 0}), "differ from zoneinfo"),
@@ -401,3 +411,31 @@ def test_tz_probe_plugin_records_the_offsets_in_the_junit(tmp_path):
     assert done.returncode == 0, done.stdout + done.stderr
     props = load("linux_cell").junit_tz_properties(junit)["properties"]
     assert props == {"tz_env": "Asia/Tokyo", "tz_gmtoff_start_min": "540", "tz_gmtoff_end_min": "540"}
+
+
+def test_tz_gate_admits_exactly_the_linux_case_sensitivity_skips(tmp_path):
+    """Codex 4.2.0 r2 (point 6): the 4 parametrised skips of test_readonly_open_413.py on a case-sensitive volume are
+    declared for the TZ gate; any other skip still blocks."""
+    tool = load("linux_cell")
+    source = (ROOT / "v4/tests/test_readonly_open_413.py").read_text()
+    reason = tool.TZ_EXPECTED_SKIPS[0]["raison"]
+    assert source.count(f'pytest.skip("{reason}")') == 2
+    assert all(all(isinstance(e[k], str) and e[k].strip() for k in tool.P1_REQUIRED["sauts_prevus"])
+               for e in tool.TZ_EXPECTED_SKIPS)
+
+    def junit(extra=""):
+        cases = "".join(f'<testcase classname="tests.test_readonly_open_413" name="test_case_variants_{n}[{v}]">'
+                        f'<skipped message="{reason}"/></testcase>'
+                        for n in ("share_one_identity", "keep_the_reader_engine_exclusion") for v in ("file", "directory"))
+        path = tmp_path / f"j{len(extra)}.xml"
+        path.write_text(f'<testsuites><testsuite>{cases}{extra}<testcase classname="tests.test_time_policy_413" '
+                        f'name="ok"/></testsuite></testsuites>')
+        return path
+    listed = json.loads((ROOT / "tools/qualify413/p1_deselection_ubuntu2404-x86_64-py311.json").read_text())
+    assert tool.judge_p1_junit(junit(), listed.get("sauts_prevus", []))["n_blocking_skips"] == 4
+    verdict = tool.judge_p1_junit(junit(), [*listed.get("sauts_prevus", []), *tool.TZ_EXPECTED_SKIPS])
+    assert verdict["n_blocking_skips"] == 0 and verdict["ok"]
+    other = ('<testcase classname="tests.test_readonly_open_413" name="x"><skipped message="something else"/>'
+             '</testcase>')
+    assert tool.judge_p1_junit(junit(other), [*listed.get("sauts_prevus", []),
+                                              *tool.TZ_EXPECTED_SKIPS])["n_blocking_skips"] == 1

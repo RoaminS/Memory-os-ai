@@ -131,3 +131,26 @@ sur un petit paquet synthétique ; les deux wheels sont vérifiés. La qualifica
 complète applique cette même garde avant la première installation. Preuve locale :
 31 tests D1a réussis, sans modèle ; preuve finale du projet à refaire dans un
 dossier neuf `distribution-d1b-artifacts-claude-v1`.
+
+## 7. Build reproductible (4.2.0, D1–D2)
+
+- **Date.** La date des membres est celle du commit scellé (`git show -s --format=%ct`). Un `SOURCE_DATE_EPOCH`
+  différent est refusé.
+- **Graine v2.** Le sdist porte une graine v2 (`_memory_os_build_source.json`) avec `source_date_epoch` et
+  `executables`.
+  - `executables` est la liste des fichiers en mode `100755` dans les **objets d'arbre** du commit (`git ls-tree`).
+  - Cette liste ne dépend ni du disque ni de `git archive`, dont les modes suivent `tar.umask`.
+- **Archive sdist.** L'ordre est en profondeur et trié, le propriétaire est 0/0 et la date gzip est l'époque.
+  Il n'y a pas de nom de fichier gzip et le format est PAX.
+  - Modes : 0755 pour les répertoires et les exécutables déclarés, 0644 pour le reste.
+- **Wheel.** Tous les fichiers sont en 0644, `data-files` compris.
+  - Seule exception : le `RECORD`, en 0664, une valeur fixée par l'écrivain de wheel de setuptools et indépendante
+    de l'umask.
+- **Umask.** Le backend ne change jamais l'umask de l'appelant.
+- **Recette de build.** Elle est hachée dans `tools/build-requirements.txt` (incluse dans le sdist) et suivie par le
+  job CI `build`.
+- **Limite des sdists 4.1.x (graine v1, sans époque).** Ce backend reconstruit leur wheel, mais refuse d'en produire
+  un nouveau sdist. Aucune identité à l'octet n'est revendiquée pour eux. Les sdists déjà publiés embarquent leur
+  propre backend et ne sont pas modifiés rétroactivement.
+- **Hors preuve locale.** L'identité complète entre macOS et Linux (compression, METADATA) reste à établir en P2 par
+  le job `build`.

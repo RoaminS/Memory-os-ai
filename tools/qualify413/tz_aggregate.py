@@ -4,8 +4,8 @@
 
 ``<dir>`` holds one sub-directory per zone job (``report.json`` and ``tz-junit.xml`` of ``linux_cell.py --gates TZ``).
 PASS requires: exactly the five zones, once each, all for the same commit and cell; every job report ok, with the TZ
-gate ok; each JUnit identical to its recorded SHA-256; the SAME set of test nodes in the five zones, more than zero,
-with no failure and no error; the offsets recorded by pytest equal to zoneinfo for that zone at the run date.
+gate ok; each JUnit identical to its recorded SHA-256; the SAME set of test nodes, each with a classname and a name,
+in the five zones, more than zero, with no failure and no error; the offsets recorded by pytest equal to zoneinfo for that zone at the run date.
 """
 from __future__ import annotations
 
@@ -33,9 +33,12 @@ def read_junit(junit: Path) -> dict:
     suites = [root] if root.tag == "testsuite" else list(root.iter("testsuite"))
     cases = [c for s in suites for c in s.iter("testcase")]
     names = [f"{c.get('classname')}::{c.get('name')}" for c in cases]
+    # Codex 4.2.0 r2 (point 7): a node without a real identity (missing or blank classname/name) is never a test.
+    anonymous = sum(1 for c in cases if not all(isinstance(c.get(k), str) and c.get(k).strip()
+                                                for k in ("classname", "name")))
     props = {p.get("name"): p.get("value") for s in suites for p in s.iter("property")
              if (p.get("name") or "").startswith("tz_")}
-    return {"names": names, "failures": sum(1 for c in cases if c.find("failure") is not None),
+    return {"names": names, "anonymous": anonymous, "failures": sum(1 for c in cases if c.find("failure") is not None),
             "errors": sum(1 for c in cases if c.find("error") is not None),
             "skipped": sorted(n for n, c in zip(names, cases, strict=True) if c.find("skipped") is not None),
             "timestamp": suites[0].get("timestamp") if len(suites) == 1 else None, "properties": props}
@@ -93,6 +96,8 @@ def judge(reports: Path) -> dict:
         if not names or len(set(names)) != len(names) or measured["failures"] or measured["errors"]:
             problems.append(f"{zone}: {len(names)} tests ({len(names) - len(set(names))} duplicated), "
                             f"{measured['failures']} failures, {measured['errors']} errors")
+        if measured["anonymous"]:
+            problems.append(f"{zone}: {measured['anonymous']} test nodes without a classname or a name")
         seen[zone] = (frozenset(names), tuple(measured["skipped"]))
         props, stamp = measured["properties"], measured["timestamp"]
         try:

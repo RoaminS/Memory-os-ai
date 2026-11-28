@@ -12,6 +12,8 @@ import os
 import urllib.error
 import urllib.request
 
+from .logsafe import exception_types
+
 logger = logging.getLogger("memory_os_v4")
 
 _SYSTEM_PROMPT = (
@@ -88,5 +90,5 @@ class LLMClient:
                 return []
             return [f for f in facts if isinstance(f, dict) and f.get("text")]
         except (urllib.error.URLError, TimeoutError, KeyError, ValueError, json.JSONDecodeError) as exc:
-            logger.warning("LLM fact extraction failed: %s", exc)
+            logger.warning("LLM fact extraction failed: %s", exception_types(exc))
             return []

@@ -70,33 +70,65 @@ def backup_key_id(key: bytes) -> str:
 def create_backup_key(path: Path) -> tuple[bool, str]:
     """4.2.0 (D4): ``memory-os-admin backup-key create``. Create the 32-byte key when absent (exclusive, 0600, parent
     0700, no link followed) and return (True, its id); an existing key is validated strictly and returned as
-    (False, its id), never overwritten. An unsafe or malformed existing file raises (SecretFileError); the key itself
-    is never printed nor returned."""
+    (False, its id), never overwritten. An unsafe or malformed existing file, or an unsafe directory on its path,
+    raises (SecretFileError); the key itself is never printed nor returned."""
     if not path.exists() and not path.is_symlink():
-        _check_key_parent(path)
-        write_secret_file(path, os.urandom(32))
-        return True, backup_key_id(load_key(path))
-    return False, backup_key_id(load_key(path))
+        return True, new_backup_key(path)
+    return False, existing_backup_key_id(path)
 
 
-def _check_key_parent(path: Path) -> None:
-    """Codex 4.2.0 r1 (point 8): an EXISTING parent of a new key must be a real directory (not a link) of this user,
-    writable by nobody else; otherwise nothing is created. A missing parent is created 0700 by write_secret_file."""
-    parent = path.parent
-    try:
-        status = os.lstat(parent)
-    except FileNotFoundError:
-        return
-    if stat.S_ISLNK(status.st_mode) or not stat.S_ISDIR(status.st_mode):
-        raise SecretFileError(f"{parent}: the directory of the backup key is a link or not a directory; nothing created")
-    if status.st_uid != os.getuid() or status.st_mode & 0o022:
-        raise SecretFileError(f"{parent}: the directory of the backup key is not private to this user "
-                              f"(owner {status.st_uid}, mode {oct(stat.S_IMODE(status.st_mode))}); nothing created")
+def new_backup_key(path: Path) -> str:
+    """Create a NEW key (exclusive: an existing file, even a valid key, raises) and return its id."""
+    _check_key_directories(path)
+    write_secret_file(path, os.urandom(32))
+    return backup_key_id(load_key(path))
+
+
+def existing_backup_key_id(path: Path) -> str:
+    """The id of an EXISTING valid key; a missing key raises and is never created (Codex 4.2.0 r2, point 4)."""
+    return backup_key_id(load_key(path))
+
+
+def _check_key_directories(path: Path) -> None:
+    """Codex 4.2.0 r1 (point 8) and r2 (point 3): before a key is created, every EXISTING directory on its path is
+    checked; nothing is created otherwise.
+
+    - The first existing ancestor (the parent, or the directory in which the missing parents will be created 0700)
+      must be a real directory of this user, not a link, writable by nobody else.
+    - Higher ancestors must be directories of this user or of root, writable by nobody else unless root-owned and
+      sticky (``/tmp``); a link is accepted only when owned by root (``/var``, ``/tmp`` on macOS).
+    """
+    first = True
+    for ancestor in Path(os.path.abspath(path)).parents:
+        try:
+            status = os.lstat(ancestor)
+        except FileNotFoundError:
+            continue
+        mode, owner = status.st_mode, status.st_uid
+        if first:
+            first = False
+            if stat.S_ISLNK(mode) or not stat.S_ISDIR(mode):
+                raise SecretFileError(f"{ancestor}: the directory of the backup key is a link or not a directory; "
+                                      "nothing created")
+            if owner != os.getuid() or mode & 0o022:
+                raise SecretFileError(f"{ancestor}: the directory of the backup key is not private to this user "
+                                      f"(owner {owner}, mode {oct(stat.S_IMODE(mode))}); nothing created")
+            continue
+        if stat.S_ISLNK(mode):
+            if owner != 0:
+                raise SecretFileError(f"{ancestor}: a directory of the backup key path is a link not owned by root; "
+                                      "nothing created")
+            continue
+        if not stat.S_ISDIR(mode) or owner not in (os.getuid(), 0) \
+                or (mode & 0o022 and not (owner == 0 and mode & stat.S_ISVTX)):
+            raise SecretFileError(f"{ancestor}: a directory of the backup key path may be changed by another user "
+                                  f"(owner {owner}, mode {oct(stat.S_IMODE(mode))}); nothing created")
 
 
 def load_or_create_key(path: Path) -> bytes:
     """Backups only: create the key exclusively when absent, otherwise validate it strictly."""
     if not path.exists() and not path.is_symlink():
+        _check_key_directories(path)
         write_secret_file(path, os.urandom(32))
     return load_key(path)
 
@@ -129,7 +161,9 @@ def _sqlite_store_entries(store: Path) -> list[str]:
     read). Empty when the store is ABSENT or provably holds no SQLite file; any directory that cannot be listed
     raises OSError (Codex 4.2.0 r1, point 7: "cannot inspect" is never "nothing found")."""
     store = Path(store)
-    if not os.path.lexists(store):
+    try:
+        os.lstat(store)                 # Codex 4.2.0 r2 (point 2): only ENOENT is absence; EACCES, ENOTDIR… raise
+    except FileNotFoundError:
         return []
 
     def refuse(error):

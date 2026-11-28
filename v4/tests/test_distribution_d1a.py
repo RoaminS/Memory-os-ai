@@ -242,7 +242,9 @@ def test_sdist_and_wheel_are_byte_identical_across_mtimes_umask_and_time(sealed,
         modes = {info.filename: info.external_attr >> 16 for info in wheel.infolist()}
     assert stamps == {tuple(__import__("time").gmtime(epoch)[:6])}
     assert any(name.endswith(".data/data/share/doc/memory-os-ai/DOC.md") for name in modes)
-    assert {mode for name, mode in modes.items() if not name.endswith("/RECORD")} == {0o100644}, modes
+    record = [name for name in modes if name.endswith(".dist-info/RECORD")]
+    assert len(record) == 1 and modes[record[0]] == 0o100664       # fixed by setuptools' wheel writer, not the umask
+    assert {mode for name, mode in modes.items() if name not in record} == {0o100644}, modes
 
 
 def test_two_clones_with_other_modes_and_umask_give_the_same_bytes(sealed, tmp_path):
@@ -259,6 +261,23 @@ def test_two_clones_with_other_modes_and_umask_give_the_same_bytes(sealed, tmp_p
     first, second = tmp_path / "first", tmp_path / "second"
     assert _build(sealed, first, umask=0o022).returncode == 0
     result = _build(other, second, umask=0o077)
+    assert result.returncode == 0, result.stderr
+    for name in sorted(p.name for p in first.iterdir()):
+        assert (first / name).read_bytes() == (second / name).read_bytes(), name
+
+
+def test_git_archive_configuration_cannot_change_the_executable_list(sealed, tmp_path):
+    """Codex 4.2.0 r2 (point 1): tar.umask rewrites the modes of git archive; the executable list comes from the
+    commit's tree objects, so the seed and the sdist stay identical."""
+    _tiny_build_inputs(sealed)
+    first, second = tmp_path / "first", tmp_path / "second"
+    assert _build(sealed, first, umask=0o022).returncode == 0
+    subprocess.run(["git", "-C", str(sealed), "config", "tar.umask", "0111"], check=True)
+    archived = subprocess.run(["git", "-C", str(sealed), "archive", "HEAD", "run.sh"], check=True,
+                              capture_output=True).stdout
+    with tarfile.open(fileobj=io.BytesIO(archived)) as archive:
+        assert not archive.getmember("run.sh").mode & 0o111            # the configuration did reach git archive
+    result = _build(sealed, second, umask=0o022)
     assert result.returncode == 0, result.stderr
     for name in sorted(p.name for p in first.iterdir()):
         assert (first / name).read_bytes() == (second / name).read_bytes(), name

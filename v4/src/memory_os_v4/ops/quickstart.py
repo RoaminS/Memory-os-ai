@@ -2235,7 +2235,9 @@ def apply_install(plan, settings, *, download_approved=False, demo=False, home=N
                       python=plan['python'], backend=plan['backend'], run=run, profile=profile,
                       replace_existing=tuple(plan.get('replace_existing', ())),
                       which=lambda name: cli_paths.get(name))
-    if not current['ok'] or any(current[k] != plan[k] for k in ('identity', 'service', 'client_env')):
+    if not current['ok'] or any(current.get(k) != plan.get(k) for k in ('identity', 'service', 'client_env',
+                                                                         'backup_key')) \
+            or (current.get('write_targets') or {}).get('backup_key') != (plan.get('write_targets') or {}).get('backup_key'):
         raise QuickstartError('Preflight changed; re-preview, nothing activated', code='preflight_changed')
     if any(a['file_sha256'] != b['file_sha256'] for a, b in zip(current['clients'], plan['clients'])):
         raise QuickstartError('Client file changed; re-preview before apply', code='preflight_changed')
@@ -2309,8 +2311,11 @@ def apply_install(plan, settings, *, download_approved=False, demo=False, home=N
         if key_plan.get('action') in ('create', 'reuse'):     # 4.2.0 (D4): announced in the preview, in the digest
             failure_code = 'backup_key_failed'
             started = enter('backup-key')
-            from .backup import create_backup_key
-            key_created, key_id = create_backup_key(settings.backup_key)
+            from .backup import existing_backup_key_id, new_backup_key
+            # Codex 4.2.0 r2 (point 4): ``create`` only creates (an existing file raises), ``reuse`` only reuses
+            # (a key gone since the preview raises, never replaced).
+            key_created = key_plan['action'] == 'create'
+            key_id = new_backup_key(settings.backup_key) if key_created else existing_backup_key_id(settings.backup_key)
             leave('backup-key', started, created=key_created, key_id=key_id)
         failure_code = 'service_bootstrap_failed'
         started = enter('service')

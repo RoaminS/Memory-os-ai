@@ -37,3 +37,13 @@ def exception_summary(exc: BaseException) -> str:
         lines.extend(traceback.format_tb(current.__traceback__))
         current = current.__cause__ or (None if current.__suppress_context__ else current.__context__)
     return "".join(line if line.endswith("\n") else line + "\n" for line in lines)
+
+
+def exception_types(exc: BaseException) -> str:
+    """One line: the exception TYPE chain (``A <- B``), never a message (4.2.0, D7; Codex r2, point 5)."""
+    names, seen, current = [], set(), exc
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        names.append(f"{type(current).__module__}.{type(current).__qualname__}")
+        current = current.__cause__ or (None if current.__suppress_context__ else current.__context__)
+    return " <- ".join(names) + " (message withheld)"

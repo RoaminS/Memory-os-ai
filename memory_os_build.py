@@ -162,8 +162,21 @@ def seal(root: Path, version: str) -> dict:
         with tarfile.open(fileobj=io.BytesIO(archive.stdout)) as stream:
             members = [m for m in stream if m.isfile() and selected(m.name, root)]
             expected = {m.name: hashlib.sha256(stream.extractfile(m).read()).hexdigest() for m in members}
-            executables = sorted(m.name for m in members if m.mode & 0o111)   # the commit's modes, not the disk's
         if files == expected:
+            # Codex 4.2.0 r2 (point 4): the executable bits come from the commit's tree objects, never from the
+            # archive (its modes follow tar.umask and other Git configuration) nor from the disk.
+            tree = subprocess.run([*git, "ls-tree", "-r", "-z", "--full-tree", commit], cwd=root,
+                                  capture_output=True, timeout=10)
+            if tree.returncode:
+                continue
+            modes = {}
+            for entry in tree.stdout.split(b"\0"):
+                if entry:
+                    meta, _, name = entry.partition(b"\t")
+                    modes[name.decode("utf-8", "surrogateescape")] = meta.split(b" ", 1)[0]
+            if not set(expected) <= set(modes) or any(modes[n] not in (b"100644", b"100755") for n in expected):
+                continue
+            executables = sorted(n for n in expected if modes[n] == b"100755")
             date = subprocess.run([*git, "show", "-s", "--format=%ct", commit], cwd=root,
                                   capture_output=True, text=True, timeout=10)
             if date.returncode or not re.fullmatch(r"[0-9]+", date.stdout.strip()):
