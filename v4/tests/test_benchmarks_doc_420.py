@@ -127,6 +127,12 @@ def test_the_public_summary_holds_no_local_path():
 
 
 # ---------------------------------------------------------------- the tool (synthetic inputs)
+def run(tool, result, plan, result_sha, plan_sha):
+    """The schema checks on SYNTHETIC inputs: their own pair is declared approved for this call only (the command
+    line always requires the reviewed pair of APPROVED_INPUTS)."""
+    return tool.summarize(result, plan, result_sha, plan_sha, approved_inputs={(result_sha, plan_sha)})
+
+
 def _inputs():
     tool = load_tool()
     s = summary()
@@ -153,7 +159,7 @@ def _inputs():
 
 def test_the_tool_keeps_the_closed_schema_and_withholds_the_private_fields():
     tool, result, plan, plan_sha = _inputs()
-    out = tool.summarize(result, plan, "ab" * 32, plan_sha)
+    out = run(tool, result, plan, "ab" * 32, plan_sha)
     text = json.dumps(out)
     assert "/Users/" not in text and "engine_file" not in text and "supervisor" not in out
     assert "attested_paths" not in text and out["plan_withheld"] == ["spec.model_cache"]
@@ -172,12 +178,12 @@ def test_prose_that_was_not_reviewed_refuses_whatever_it_contains(claim):
     tool, result, plan, plan_sha = _inputs()
     result["claim"] = claim
     with pytest.raises(ValueError, match="not a text"):
-        tool.summarize(result, plan, "00" * 32, plan_sha)
+        run(tool, result, plan, "00" * 32, plan_sha)
 
 
 def test_reviewed_prose_is_published_exactly():
     tool, result, plan, plan_sha = _inputs()
-    out = tool.summarize(result, plan, "00" * 32, plan_sha)
+    out = run(tool, result, plan, "00" * 32, plan_sha)
     assert out["claim"] == summary()["claim"] and out["claim"] in tool.REVIEWED_TEXT
     assert len(tool.REVIEWED_TEXT) == 15
 
@@ -210,7 +216,7 @@ def test_a_well_formed_value_that_was_not_reviewed_for_its_field_refuses(where, 
             plan["arms"][arm]["data_dir"] = value
         plan_sha = result["plan_sha256"] = hashlib.sha256(json.dumps(plan).encode()).hexdigest()
     with pytest.raises(ValueError, match="approved value|not a text|not a"):
-        tool.summarize(result, plan, "00" * 32, plan_sha)
+        run(tool, result, plan, "00" * 32, plan_sha)
 
 
 def test_every_published_string_is_an_approved_value_of_its_field():
@@ -257,7 +263,7 @@ def test_a_typed_field_cannot_hold_a_path(where, leak):
                 plan["arms"][arm]["data_dir"] = leak
         plan_sha = result["plan_sha256"] = hashlib.sha256(json.dumps(plan).encode()).hexdigest()
     with pytest.raises(ValueError):
-        tool.summarize(result, plan, "00" * 32, plan_sha)
+        run(tool, result, plan, "00" * 32, plan_sha)
 
 
 @pytest.mark.parametrize("key, value", [("candidates", "alice"), ("candidates", 1.5), ("use_dense", 1),
@@ -271,7 +277,7 @@ def test_each_configuration_field_has_its_own_type(key, value):
         plan["arms"][arm][key] = value
     plan_sha = result["plan_sha256"] = hashlib.sha256(json.dumps(plan).encode()).hexdigest()
     with pytest.raises(ValueError):
-        tool.summarize(result, plan, "00" * 32, plan_sha)
+        run(tool, result, plan, "00" * 32, plan_sha)
 
 
 @pytest.mark.parametrize("field, value", [("exact", "1/0"), ("exact", "-3/00"), ("mean", float("inf")),
@@ -280,18 +286,14 @@ def test_numbers_must_be_finite_and_fractions_well_formed(field, value):
     tool, result, plan, plan_sha = _inputs()
     result["paired_delta"][field] = value
     with pytest.raises(ValueError):
-        tool.summarize(result, plan, "00" * 32, plan_sha)
+        run(tool, result, plan, "00" * 32, plan_sha)
 
 
-def test_an_infinity_parsed_from_json_refuses(tmp_path):
-    tool, result, plan, _ = _inputs()
-    plan_file, source = tmp_path / "plan.json", tmp_path / "result.json"
-    plan_file.write_bytes(json.dumps(plan).encode())
-    result["plan_sha256"] = hashlib.sha256(plan_file.read_bytes()).hexdigest()
-    text = json.dumps(result).replace(json.dumps(result["paired_delta"]["mean"]), "1e309", 1)
-    source.write_text(text)
+def test_an_infinity_parsed_from_json_refuses():
+    tool, result, plan, plan_sha = _inputs()
+    parsed = json.loads(json.dumps(result).replace(json.dumps(result["paired_delta"]["mean"]), "1e309", 1))
     with pytest.raises(ValueError):
-        tool.main([str(source), str(plan_file), str(tmp_path / "out.json")])
+        run(tool, parsed, plan, "00" * 32, plan_sha)
 
 
 @pytest.mark.parametrize("where", ["threshold", "bootstrap", "encoder_runtime", "config", "spec", "paired_delta"])
@@ -305,7 +307,7 @@ def test_an_extra_field_inside_a_closed_block_refuses(where):
         plan_sha = hashlib.sha256(json.dumps(plan).encode()).hexdigest()
         result["plan_sha256"] = plan_sha
     with pytest.raises(ValueError, match="closed schema"):
-        tool.summarize(result, plan, "00" * 32, plan_sha)
+        run(tool, result, plan, "00" * 32, plan_sha)
 
 
 @pytest.mark.parametrize("damage", ["plan_mismatch", "arm_names", "arm_diff", "patch", "synthetic", "incomplete",
@@ -330,19 +332,51 @@ def test_inconsistent_inputs_refuse(damage):
     else:
         result["paired_delta"]["exact"] = "one third"
     with pytest.raises(ValueError):
-        tool.summarize(result, plan, "00" * 32, plan_sha)
+        run(tool, result, plan, "00" * 32, plan_sha)
 
 
 def test_the_tool_output_is_deterministic(tmp_path):
+    tool, result, plan, plan_sha = _inputs()
+    first = json.dumps(run(tool, result, plan, "ab" * 32, plan_sha), indent=1, sort_keys=True, ensure_ascii=False)
+    second = json.dumps(run(tool, result, plan, "ab" * 32, plan_sha), indent=1, sort_keys=True, ensure_ascii=False)
+    assert first == second
+
+
+def test_the_command_line_publishes_only_the_reviewed_pair_of_files(tmp_path):
+    """Codex Lot 3 r8: a private value may be all digits or hex. Changing one number, one fraction or one hash of a
+    valid result changes its SHA-256, and the command line (APPROVED_INPUTS only) refuses before writing."""
     tool, result, plan, _ = _inputs()
-    source, plan_file = tmp_path / "result.json", tmp_path / "plan.json"
+    plan_file = tmp_path / "plan.json"
     plan_file.write_bytes(json.dumps(plan).encode())
     result["plan_sha256"] = hashlib.sha256(plan_file.read_bytes()).hexdigest()
-    source.write_text(json.dumps(result))
-    first, second = tmp_path / "a.json", tmp_path / "b.json"
-    assert tool.main([str(source), str(plan_file), str(first)]) == 0
-    assert tool.main([str(source), str(plan_file), str(second)]) == 0
-    assert first.read_bytes() == second.read_bytes() and first.read_bytes().endswith(b"}\n")
+    for change in ("seed", "fraction", "hash", "none"):
+        variant = copy.deepcopy(result)
+        if change == "seed":
+            variant["bootstrap"]["seed"] = 33612345678                  # a phone number, all digits
+        elif change == "fraction":
+            variant["paired_delta"]["exact"] = "-33612345/678"
+        elif change == "hash":
+            variant["dataset_sha256"] = "5ec7e7" * 10 + "abcd"           # a 64-hex secret
+        source, out = tmp_path / f"{change}.json", tmp_path / f"{change}-out.json"
+        source.write_text(json.dumps(variant))
+        with pytest.raises(ValueError, match="reviewed pair"):
+            tool.main([str(source), str(plan_file), str(out)])
+        assert not out.exists()
+
+
+def test_the_approved_pair_is_the_one_the_published_summary_names():
+    tool, s = load_tool(), summary()
+    assert tool.APPROVED_INPUTS == frozenset({(s["private_result_sha256"], s["private_plan_sha256"])})
+
+
+def test_an_infinity_or_a_changed_number_never_reaches_the_schema_through_the_command_line(tmp_path):
+    tool, result, plan, _ = _inputs()
+    plan_file, source = tmp_path / "plan.json", tmp_path / "result.json"
+    plan_file.write_bytes(json.dumps(plan).encode())
+    result["plan_sha256"] = hashlib.sha256(plan_file.read_bytes()).hexdigest()
+    source.write_text(json.dumps(result).replace(json.dumps(result["paired_delta"]["mean"]), "1e309", 1))
+    with pytest.raises(ValueError):
+        tool.main([str(source), str(plan_file), str(tmp_path / "out.json")])
 
 
 # ---------------------------------------------------------------- D28: licence and claim debts stay closed

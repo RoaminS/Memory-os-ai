@@ -25,14 +25,13 @@ import sys
 
 FORMAT = "memory-os-beam-h2-public-summary-v2"
 ARMS = ("lexical", "semantic")
-# No heuristic path filter (Codex Lot 3 r1 to r6: a filter over free text is never right both ways). The guarantee
-# is by construction instead:
-# - every structured string has an exact type that cannot hold a path: identifiers, versions, devices, dtypes,
-#   Python version strings, and Hub model ids "org/name" (one "/" between two names that start with a letter or a
-#   digit, so never absolute, never "~", never a drive, never a backslash);
-# - every prose string must be EXACTLY one of the reviewed texts below, pinned in this file (the H2 freeze v3,
-#   plan d86b1d59). Any other text is refused by policy, whatever it contains: publishing new prose takes a reviewed
-#   change of this list.
+# How nothing private can be published (Codex Lot 3 r1 to r8). Syntax never establishes confidentiality, so the
+# guarantee is a chain of reviewed values, not a filter:
+# 1. the two private INPUT FILES must be the reviewed pair (APPROVED_INPUTS: SHA-256 of result.json and plan.json);
+#    a single changed byte, including in a number or a hash, changes the digest and refuses;
+# 2. every published string must be one of the values reviewed for its field (APPROVED below);
+# 3. the prose values are the reviewed texts below (REVIEWED_TEXT);
+# 4. the types (identifiers, versions, Hub model ids, hashes, fractions, finite numbers) check the syntax only.
 REVIEWED_TEXT = frozenset((
     "lexical Recall@10 >= semantic Recall@10 - 2/100 AND lower bound of the paired CI95 >= -3/100; a missing interval never passes",
     "whole conversation; question-weighted within sampled conversations",
@@ -50,11 +49,10 @@ REVIEWED_TEXT = frozenset((
     "semantic stays recommended, lexical is offered as the light profile and the gap is published",
     "no claim of superior recall",
 ))
-# Codex Lot 3 r7: a regex checks syntax, not confidentiality ("client-alice-confidentiel" is a valid identifier,
-# "secret/alice" a valid Hub id). So EVERY published string, structured or prose, must be exactly one of the values
-# reviewed FOR ITS FIELD, pinned below from the H2 freeze v3 (plan d86b1d59, result f56292f3). Only hashes, commit
-# ids and exact fractions are judged by their type alone (digits and hex carry no name). A new run (the replay R1)
-# publishes only after a reviewed change of this table; anything else refuses.
+# Every published string, structured or prose, must be exactly one of the values reviewed FOR ITS FIELD, pinned
+# below from the H2 freeze v3 (plan d86b1d59, result f56292f3). Numbers, hashes, commit ids and exact fractions are
+# NOT judged here: they are bound by APPROVED_INPUTS (the digests of the reviewed input files). A new run (the
+# replay R1) publishes only after a reviewed change of APPROVED_INPUTS and of this table.
 APPROVED = {
     "$plan.arm_order[]": frozenset(("lexical", "semantic",)),
     "$plan.arms.lexical.bm25_profile": frozenset(("scoped_literal",)),
@@ -326,7 +324,20 @@ def project(value, schema, where="$"):
     return value
 
 
-def summarize(result: dict, plan: dict, result_sha256: str, plan_sha256: str) -> dict:
+# The reviewed pair of private input files (H2 freeze v3, retrieval of 22 November 2026): (result.json, plan.json).
+APPROVED_INPUTS = frozenset({
+    ("f56292f32b239e4da9f2c8dc58db33632595b789b0325ebc41e5c8f3f9d2235e",
+     "d86b1d59eb3bcb3d72682f3fb8115e944e02a727a5d431899382a9b03d6c70bf"),
+})
+
+
+def summarize(result: dict, plan: dict, result_sha256: str, plan_sha256: str,
+              approved_inputs=APPROVED_INPUTS) -> dict:
+    """``approved_inputs`` is a parameter only so that the tests can exercise the schema on synthetic inputs; the
+    command line always uses APPROVED_INPUTS."""
+    if (result_sha256, plan_sha256) not in approved_inputs:
+        raise ValueError("the input files are not the reviewed pair (APPROVED_INPUTS): numbers, hashes and fractions "
+                         "are published only from reviewed files; nothing written")
     if not isinstance(result, dict) or "run_id" not in result or "arms" not in result:
         raise ValueError("not an H2 result")
     if result.get("synthetic") is not False or result.get("complete") is not True:
