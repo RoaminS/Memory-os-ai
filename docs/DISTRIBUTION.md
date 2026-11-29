@@ -39,8 +39,8 @@ artifacts that are published: locally for the macOS cells, on GitHub Actions for
   disposable GitHub-hosted runners for the Ubuntu cells since 4.1.3 (in a virtual machine for Ubuntu 24.04 arm64 up to
   4.1.2);
 - since 4.1.2, gate P10-a: an MCP client (the official Python SDK) launches the registry command of `server.json`,
-  `uvx --from memory-os-ai[ops,brief]==4.1.3 memory-os-relay memory-os-ai` (its runtime arguments plus the
-  package identifier the consumer appends, here for 4.1.3), offline, confined, against
+  `uvx --from memory-os-ai[ops,brief]==4.2.0 memory-os-relay memory-os-ai` (its runtime arguments plus the
+  package identifier the consumer appends, here for 4.2.0), offline, confined, against
   a throwaway service on macOS arm64 with Python 3.11; since 4.1.3 it also requires the compact brief through the
   relay, without `MEMORY_V4_CL100K_PATH`;
 - a P9 manifest that records the per-cell gates, their artifacts and their SHA-256 values. It is not signed. Gates

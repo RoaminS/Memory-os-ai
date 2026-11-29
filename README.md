@@ -13,7 +13,7 @@ Connected assistants — Claude Code, Codex, Cursor, VS Code Copilot, Gemini CLI
 the same project state on your machine: dated decisions, open tasks and verifiable history.
 
 > **Status: ALPHA.** Five [platform cells](#platform-cells) are retained; every other platform is refused. Local
-> clients on the same machine; remote/cloud agents are not qualified. Current release: **4.1.3**.
+> clients on the same machine; remote/cloud agents are not qualified. Current release: **4.2.0**.
 > Limits and evaluation results: [see below](#limits-and-evaluations).
 >
 > **Repository and release assets.** `RoaminS/Memory-os-ai` is the active repository; it replaces the frozen
@@ -43,8 +43,8 @@ No account, no telemetry, no cloud service of ours.
 
 ## Platform cells
 
-A cell is a system, an architecture and a Python minor version. 4.1.3 retains five cells: the four of 4.1.1 and
-4.1.2, and Ubuntu 24.04 x86_64.
+A cell is a system, an architecture and a Python minor version. 4.2.0 retains the five cells of 4.1.3: the four of
+4.1.1 and 4.1.2, and Ubuntu 24.04 x86_64. There is no Windows cell yet: Windows is planned for a later version.
 
 | Cell | Install profiles | Gates P1 and P3–P7 |
 |---|---|---|
@@ -53,9 +53,10 @@ A cell is a system, an architecture and a Python minor version. 4.1.3 retains fi
 | Ubuntu 24.04 arm64, Python 3.11 | lexical only; the service runs under `systemd --user` | qualified on GitHub Actions (`ubuntu-24.04-arm`) |
 | Ubuntu 24.04 x86_64, Python 3.11 | lexical only; the service runs under `systemd --user` | qualified on GitHub Actions (`ubuntu-24.04`) |
 
-The two Ubuntu cells are qualified on GitHub-hosted runners (maintainer decision D6): gates P1 and P3–P7 passed on
-both, on the 4.1.3 candidate (commit `e858ed7`, before the version was frozen at 4.1.3). Like the local macOS gates,
-they are run on the exact 4.1.3 artifact before its publication. The limits of the Linux qualification are
+The two Ubuntu cells are qualified on GitHub-hosted runners (maintainer decision D6). For 4.2.0, gates P1 and P3–P7
+passed on Ubuntu 24.04 arm64 in the push CI of the candidate (commit `ab56eb8`, before the version was frozen at
+4.2.0); on x86_64 they run on manual dispatch only. Like the local macOS gates, they are run on both Ubuntu cells with
+the exact 4.2.0 artifact before its publication. The limits of the Linux qualification are
 [below](#limits-and-evaluations).
 
 Every other platform is refused before anything is written: macOS on Intel, another Linux distribution or version,
@@ -75,7 +76,7 @@ it reports `non testé` ("not tested").
 downloaded for you, `python3` and `bash`:
 
 ```bash
-env -u BASH_ENV bash -o pipefail -c "unset SSLKEYLOGFILE; curl -q -fsSL --proto '=https' --proto-redir '=https' https://github.com/RoaminS/Memory-os-ai/releases/download/v4.1.3/install.sh | sh"
+env -u BASH_ENV bash -o pipefail -c "unset SSLKEYLOGFILE; curl -q -fsSL --proto '=https' --proto-redir '=https' https://github.com/RoaminS/Memory-os-ai/releases/download/v4.2.0/install.sh | sh"
 ```
 
 Why this form: `env -u BASH_ENV` keeps `bash` from running a startup file named by `BASH_ENV` before anything
@@ -128,7 +129,7 @@ the service listens on the container's own loopback; `--container-listen-all` (t
 default) lets the port published on the host loopback, with the same number on both sides, reach it.
 
 ```bash
-docker build --build-arg WHEEL=memory_os_ai-4.1.3-py3-none-any.whl -t memory-os-ai:local . && docker run --rm -p 127.0.0.1:8765:8765 -v memory-os-data:/data -v /path/to/http.token:/run/memory-os/http.token:ro memory-os-ai:local --container-listen-all
+docker build --build-arg WHEEL=memory_os_ai-4.2.0-py3-none-any.whl -t memory-os-ai:local . && docker run --rm -p 127.0.0.1:8765:8765 -v memory-os-data:/data -v /path/to/http.token:/run/memory-os/http.token:ro memory-os-ai:local --container-listen-all
 ```
 
 <details>
@@ -181,8 +182,8 @@ kept the same as before.
 ```bash
 python3.11 -m venv ~/.memory-os/venv
 V=~/.memory-os/venv/bin
-$V/pip install --no-deps "memory-os-ai==4.1.3"
-$V/pip install -c "$($V/memory-os-constraints lexical)" "memory-os-ai[ops,brief]==4.1.3"
+$V/pip install --no-deps "memory-os-ai==4.2.0"
+$V/pip install -c "$($V/memory-os-constraints lexical)" "memory-os-ai[ops,brief]==4.2.0"
 $V/memory-os-admin quickstart --profile lexical --clients claude-code,codex          # preview: writes nothing
 $V/memory-os-admin quickstart --profile lexical --clients claude-code,codex --apply --download-approved --demo
 ```
@@ -193,8 +194,8 @@ $V/memory-os-admin quickstart --profile lexical --clients claude-code,codex --ap
 ```bash
 python3.11 -m venv ~/.memory-os/venv
 V=~/.memory-os/venv/bin
-$V/pip install --no-deps "memory-os-ai==4.1.3"
-$V/pip install -c "$($V/memory-os-constraints semantic)" "memory-os-ai[ops,brief,semantic]==4.1.3"
+$V/pip install --no-deps "memory-os-ai==4.2.0"
+$V/pip install -c "$($V/memory-os-constraints semantic)" "memory-os-ai[ops,brief,semantic]==4.2.0"
 $V/memory-os-admin quickstart --profile semantic --clients claude-code,codex         # preview: writes nothing
 $V/memory-os-admin quickstart --profile semantic --clients claude-code,codex --apply --download-approved --demo
 ```
@@ -287,10 +288,10 @@ One-click alternatives (they add only the **relay**; the service, token and toke
 they need [`uv`](https://docs.astral.sh/uv/) on the PATH of the app and reinstall the package in uv's own environment,
 under a Python 3.11 that `uv` must already find, whatever the Python of the service environment):
 
-[![Add to Cursor](https://cursor.com/deeplink/mcp-install-dark.svg)](https://cursor.com/link/mcp/install?name=memory-os-ai&config=eyJjb21tYW5kIjoidXZ4IiwiYXJncyI6WyItLXB5dGhvbiIsIjMuMTEiLCItLW5vLXB5dGhvbi1kb3dubG9hZHMiLCItLWZyb20iLCJtZW1vcnktb3MtYWlbb3BzLGJyaWVmXT09NC4xLjMiLCJtZW1vcnktb3MtcmVsYXkiXX0%3D)
-[![Install in VS Code](https://img.shields.io/badge/VS_Code-Install_memory--os--ai-0098FF)](https://vscode.dev/redirect/mcp/install?name=memory-os-ai&config=%7B%22command%22%3A%22uvx%22%2C%22args%22%3A%5B%22--python%22%2C%223.11%22%2C%22--no-python-downloads%22%2C%22--from%22%2C%22memory-os-ai%5Bops%2Cbrief%5D%3D%3D4.1.3%22%2C%22memory-os-relay%22%5D%7D)
+[![Add to Cursor](https://cursor.com/deeplink/mcp-install-dark.svg)](https://cursor.com/link/mcp/install?name=memory-os-ai&config=eyJjb21tYW5kIjoidXZ4IiwiYXJncyI6WyItLXB5dGhvbiIsIjMuMTEiLCItLW5vLXB5dGhvbi1kb3dubG9hZHMiLCItLWZyb20iLCJtZW1vcnktb3MtYWlbb3BzLGJyaWVmXT09NC4yLjAiLCJtZW1vcnktb3MtcmVsYXkiXX0%3D)
+[![Install in VS Code](https://img.shields.io/badge/VS_Code-Install_memory--os--ai-0098FF)](https://vscode.dev/redirect/mcp/install?name=memory-os-ai&config=%7B%22command%22%3A%22uvx%22%2C%22args%22%3A%5B%22--python%22%2C%223.11%22%2C%22--no-python-downloads%22%2C%22--from%22%2C%22memory-os-ai%5Bops%2Cbrief%5D%3D%3D4.2.0%22%2C%22memory-os-relay%22%5D%7D)
 
-VS Code fallback: `code --add-mcp '{"name":"memory-os-ai","command":"uvx","args":["--python","3.11","--no-python-downloads","--from","memory-os-ai[ops,brief]==4.1.3","memory-os-relay"]}'`
+VS Code fallback: `code --add-mcp '{"name":"memory-os-ai","command":"uvx","args":["--python","3.11","--no-python-downloads","--from","memory-os-ai[ops,brief]==4.2.0","memory-os-relay"]}'`
 
 | Client | quickstart | Notes |
 |---|---|---|
@@ -314,7 +315,7 @@ Where each client is configured, per system (`--clients` name in the first colum
 | `windsurf` | `~/.codeium/windsurf/mcp_config.json` | refused |
 | `claude-desktop` | `~/Library/Application Support/Claude/claude_desktop_config.json` | refused |
 
-- **Refused on Linux in 4.1.3** (as in 4.1.1 and 4.1.2): Windsurf and Claude Desktop. The refusal is explicit
+- **Refused on Linux in 4.2.0** (as in 4.1.1 to 4.1.3): Windsurf and Claude Desktop. The refusal is explicit
   (`client_unsupported_on_os`): no path is guessed and nothing is written. Since 4.1.3, VS Code on Linux (refused in
   4.1.1 and 4.1.2) is configured through the Copilot user configuration `~/.copilot/mcp-config.json`, the location the official VS Code
   documentation names (`mcpServers`; `COPILOT_HOME` set, even empty, refuses it); see [docs/CLIENTS.md](docs/CLIENTS.md).
@@ -362,11 +363,11 @@ data). Interrupted writes are reported as
 - Linux qualification on GitHub Actions (decision D6): gate P1 on Linux covers neither the read-only store opening of
   `doctor` and `health` nor the policy for dates without an offset; both are covered by the semantic test suite on
   macOS only. The cross refusal of gate P6 is checked on macOS only. The container is built and tried in CI on arm64
-  only, and no image is published.
+  and, since 4.2.0, x86_64; no image is published.
 - SQLite backup key: `memory-os-admin backup-key create` creates it (0600, never printed; a key id identifies a copy),
   and `quickstart --apply` creates it, announced, for a new SQLite install (since 4.2.0); `backup --backend sqlite
   --online --apply` never creates it and refuses while it is missing. Copy it off the machine.
-- Linux clients: Windsurf and Claude Desktop are refused, as in 4.1.1 and 4.1.2. VS Code on Linux is written since
+- Linux clients: Windsurf and Claude Desktop are refused, as in 4.1.1 to 4.1.3. VS Code on Linux is written since
   4.1.3; the official documentation does not say whether VS Code reads that file with no setting enabled: check that
   the server appears.
 - Package metadata: the `Operating System :: POSIX :: Linux` classifier (declared since 4.1.2) covers the two
@@ -374,9 +375,9 @@ data). Interrupted writes are reported as
 - Legacy package: since 4.1.3 the wheel no longer ships the legacy v3 package `memory_os_ai` nor its command
   `memory-os-ai-v3`; up to 4.1.2 they were shipped, not qualified and not supported.
 - Registry command: the release gate P10-a requires the official MCP Python SDK, as client, to launch the registry
-  command `uvx --from memory-os-ai[ops,brief]==4.1.3 memory-os-relay memory-os-ai` (the runtime arguments of `server.json` plus the package identifier
-  the consumer appends), confined, offline, against a throwaway service, on macOS arm64 with Python 3.11; for 4.1.3
-  it also requires the compact brief through the relay, without `MEMORY_V4_CL100K_PATH`. For 4.1.3 the gate runs on
+  command `uvx --from memory-os-ai[ops,brief]==4.2.0 memory-os-relay memory-os-ai` (the runtime arguments of `server.json` plus the package identifier
+  the consumer appends), confined, offline, against a throwaway service, on macOS arm64 with Python 3.11; since 4.1.3
+  it also requires the compact brief through the relay, without `MEMORY_V4_CL100K_PATH`. For 4.2.0 the gate runs on
   the exact artifact before publication, and its result is not written here. For 4.1.2, P10-a
   passed (30/30 criteria, P2 wheel resolved offline). P10-c, the same check with the wheel downloaded from PyPI,
   passed (32/32 criteria; the wheel uv downloaded has the qualified SHA-256). These results are **not** in the P9
@@ -389,7 +390,7 @@ data). Interrupted writes are reported as
   in the P9 manifest of the GitHub Release; it is not. The PyPI description keeps that former wording (a published
   release cannot be edited, and 4.1.2 is not rebuilt).
 - Lexical vs semantic profile, measured for 4.1.0 in November 2026 (manifest frozen on 22 November 2026; not
-  re-measured for 4.1.1, 4.1.2 or 4.1.3), frozen BEAM 100K: this retrospective measurement covers 400 questions
+  re-measured for 4.1.1 to 4.2.0; the R1 replay on the frozen 4.2.0 candidate is planned, `BENCHMARKS.md` §6), frozen BEAM 100K: this retrospective measurement covers 400 questions
   executed per arm, 355 of them scored, in 20 conversations. Mean Recall@10 is 44.089% for lexical and 45.764% for
   semantic: a lexical − semantic gap of −1.675 percentage points, 95% bootstrap CI by conversation
   [−3.747, +0.404] percentage points. The pre-registered joint parity threshold (lexical ≥ semantic − 2 percentage
@@ -405,7 +406,7 @@ data). Interrupted writes are reported as
   candidate as oracle, query-forget ranking is not independently scored, and authenticity is conditional on the local
   attested sources/runtime. At the 4.0.7 release, RC evidence transfer and installed/copy qualification of these gates were still pending.
 - 4.1.0 qualification scope: macOS Apple Silicon (arm64) with Python 3.11 only; the P-A and P-B evaluations were not
-  re-run for 4.1.0 ([release notes](#release-notes)). Their earlier results are not claimed for 4.1.1, 4.1.2 or 4.1.3 either.
+  re-run for 4.1.0 ([release notes](#release-notes)). Their earlier results are not claimed for 4.1.1 to 4.2.0 either (4.2.0: waiver D27, in its release notes).
 - No productivity gain is claimed: cross-assistant handoff has not been measured on users yet.
 - Local storage does not stop a cloud assistant from receiving the snippets it reads.
 - 4.0.4 / 4.0.5 fresh installs can resolve an incompatible MCP 2.x: use ≥ 4.0.6 (fully pinned dependencies).
@@ -416,6 +417,21 @@ Loopback-only service, bearer token in a 0600 file (never written into client co
 policy, dated append-only history, compare-and-set on tasks and core blocks.
 
 ## Release notes
+
+**4.2.0**: an explicit SQLite backup key, redacted logs, a reproducible build and a public benchmarks document; no
+Windows cell (planned for a later version). `memory-os-admin backup-key create` creates the SQLite backup key (0600,
+never printed; a key id is shown); `quickstart --apply` creates it, announced in the preview and in the plan digest
+(version 4), for a new SQLite install only, and `--undo` keeps it; `backup` in `jsonl` mode on a SQLite store now
+refuses before creating any key or stopping the service. Server and engine logs carry no caller value: only declared
+field names, lengths and exception types. The build is reproducible (date of the sealed commit, deterministic tar and
+gzip, fixed permissions); the timezone matrix runs in the Linux CI and the container is tried on arm64 and x86_64.
+[`BENCHMARKS.md`](BENCHMARKS.md) publishes the frozen H2 measurement of 4.1.0 and the historical ones with their
+limits; its 4.2.0 table stays empty until the R1 replay on the frozen candidate. The LoCoMo-derived files (CC BY-NC)
+and the unattested LoCoMo / LongMemEval-oracle table are removed; dataset attributions are in
+`THIRD_PARTY_NOTICES.md`. The legacy v3 sources are removed from the repository (the tag `v4.1.3` keeps them).
+[`SECURITY.md`](SECURITY.md) explains private vulnerability reporting. The P-A and P-B evaluations were not run for
+4.2.0 (waiver D27). No measured gain is claimed. Declared limits: [above](#limits-and-evaluations) and
+`docs/releases/v4.2.0.md`.
 
 **4.1.3**: engine hygiene, a one-command install and a fifth platform cell. Dates without an offset follow one
 policy (a date alone is midnight UTC, a naive date-time is read as UTC with a `naive_time_assumed_utc` notice); stored

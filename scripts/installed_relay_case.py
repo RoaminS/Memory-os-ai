@@ -23,7 +23,8 @@ from mcp.client.stdio import stdio_client
 # 4.0.8/4.0.9 keep both (4.0.9 adds no relay change); the 4.0.8 qualification ran from another checkout.
 # 4.1.0 keeps both and adds an explicit retrieval profile, attested in every case (QUALIFY_4_1_0 G14).
 COMPACT_BRIEF_AND_LOCAL_STATUS_VERSIONS = frozenset({'4.0.4', '4.0.5', '4.0.6', '4.0.7rc1', '4.0.7', '4.0.8', '4.0.9',
-                                                     '4.1.0', '4.1.1', '4.1.2', '4.1.3'})
+                                                     '4.1.0', '4.1.1', '4.1.2', '4.1.3',
+                                                     '4.2.0'})
 ML_MODULES = ('torch', 'sentence_transformers', 'transformers', 'faiss')
 
 

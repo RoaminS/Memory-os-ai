@@ -71,12 +71,21 @@ def test_the_one_command_urls_name_the_release_tag(document):
 
 
 def test_no_documentation_names_another_install_sh_release():
-    """Every ``releases/download/<tag>/install.sh`` of the shipped documentation is the current tag."""
-    seen = {}
+    """Every ``releases/download/<tag>/install.sh`` of the shipped documentation is the current tag, except in the
+    frozen notes of an earlier release (``docs/releases/vX.Y.Z.md``), which may name ONLY their own tag (4.2.0
+    freeze: the 4.1.3 notes keep the 4.1.3 command they shipped with)."""
+    seen, foreign = {}, []
+    release_notes = ROOT / "docs" / "releases"
     for path in [ROOT / "README.md", ROOT / "CHANGELOG.md", *sorted((ROOT / "docs").rglob("*.md"))]:
+        own = path.stem if path.parent == release_notes and path.stem != TAG else None
         for tag in ONE_COMMAND_URL.findall(path.read_text()):
+            if own is not None:
+                if tag != own:
+                    foreign.append((path.relative_to(ROOT).as_posix(), tag))
+                continue
             seen.setdefault(tag, []).append(path.relative_to(ROOT).as_posix())
     assert set(seen) == {TAG}, seen
+    assert not foreign, foreign
 
 
 def test_the_readme_docker_line_builds_the_wheel_of_this_version():

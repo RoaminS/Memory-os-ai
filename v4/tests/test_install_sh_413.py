@@ -31,7 +31,7 @@ PROTO_LINE = re.compile(r'^  CURL_PROTO="[^"\n]*"$', re.M)
 README = (REPO / "README.md").read_text()
 ONE_LINER = ("env -u BASH_ENV bash -o pipefail -c \"unset SSLKEYLOGFILE; "
              "curl -q -fsSL --proto '=https' --proto-redir '=https' "
-             "https://github.com/RoaminS/Memory-os-ai/releases/download/v4.1.3/install.sh | sh\"")
+             "https://github.com/RoaminS/Memory-os-ai/releases/download/v4.2.0/install.sh | sh\"")
 pytestmark = pytest.mark.skipif(MINOR not in ((3, 11), (3, 12), (3, 13)), reason="needs a Python of a retained cell")
 # install.sh takes the first NAME of this list found on the PATH (names in order, then the PATH): the test interpreter
 # is installed under every name, so that no python3.13/python3.12 of the host is chosen before it (Ubuntu 24.04 has
@@ -115,7 +115,7 @@ def test_the_shipped_script_is_posix_pinned_to_its_release_and_has_no_override()
         assert subprocess.run([shell, "-n", str(INSTALL)], capture_output=True).returncode == 0, shell
     assert TEXT.startswith("#!/bin/sh\n") and os.access(INSTALL, os.X_OK)
     tags = re.findall(r'^  RELEASE_TAG="(v[0-9]+\.[0-9]+\.[0-9]+)"$', TEXT, re.M)
-    assert tags == ["v4.1.3"] and TEXT.count("RELEASE_TAG=") == 1
+    assert tags == ["v4.2.0"] and TEXT.count("RELEASE_TAG=") == 1
     assert BASE_LINE.findall(TEXT) == [
         '  RELEASE_BASE="https://github.com/RoaminS/Memory-os-ai/releases/download/$RELEASE_TAG"']
     assert PROTO_LINE.findall(TEXT) == ['  CURL_PROTO="=https"']
@@ -139,7 +139,7 @@ def test_the_shipped_script_is_posix_pinned_to_its_release_and_has_no_override()
     assert "in your TMPDIR, nothing but the private temporary directory itself" in flat
     # the README one-liner: curlrc ignored, HTTPS only for the request and its redirects, failure propagated
     assert README.count(ONE_LINER) == 1
-    assert ONE_LINER.replace("https://github.com/RoaminS/Memory-os-ai/releases/download/v4.1.3",
+    assert ONE_LINER.replace("https://github.com/RoaminS/Memory-os-ai/releases/download/v4.2.0",
                              "<release-asset-url>") in header
 
 
@@ -237,7 +237,7 @@ def test_the_readme_one_liner_fails_when_the_download_fails(tmp_path):
     if not bash:
         pytest.skip("no bash")
     inner = ONE_LINER[len('env -u BASH_ENV bash -o pipefail -c "'):-1].replace(
-        "https://github.com/RoaminS/Memory-os-ai/releases/download/v4.1.3/install.sh", f"file://{tmp_path}/absent.sh")
+        "https://github.com/RoaminS/Memory-os-ai/releases/download/v4.2.0/install.sh", f"file://{tmp_path}/absent.sh")
     environ = {"HOME": str(tmp_path), "PATH": "/usr/bin:/bin"}
     for protocols, label in (("'=https'", "shipped: file refused"), ("'=https,file'", "file allowed, absent")):
         line = inner.replace("'=https'", protocols)
@@ -504,7 +504,7 @@ def test_the_readme_command_runs_its_first_curl_without_sslkeylogfile(tmp_path):
     _recording_curl(shims, log)
     (tmp_path / "install.sh").write_text("exit 0\n")
     inner = ONE_LINER[len('env -u BASH_ENV bash -o pipefail -c "'):-1].replace(
-        "https://github.com/RoaminS/Memory-os-ai/releases/download/v4.1.3/install.sh",
+        "https://github.com/RoaminS/Memory-os-ai/releases/download/v4.2.0/install.sh",
         f"file://{tmp_path}/install.sh").replace("'=https'", "'=https,file'")
     keys = tmp_path / "home" / "tls.keys"
     environ = {"HOME": str(tmp_path / "home"), "PATH": f"{shims}:/usr/bin:/bin", "SSLKEYLOGFILE": str(keys)}
@@ -632,7 +632,7 @@ def test_the_readme_command_never_runs_bash_env(tmp_path):
     startup = tmp_path / "bash-env.sh"
     startup.write_text(f': > "{home}/bash-start.log"\n')
     (tmp_path / "install.sh").write_text("exit 0\n")
-    command = ONE_LINER.replace("https://github.com/RoaminS/Memory-os-ai/releases/download/v4.1.3/install.sh",
+    command = ONE_LINER.replace("https://github.com/RoaminS/Memory-os-ai/releases/download/v4.2.0/install.sh",
                                 f"file://{tmp_path}/install.sh").replace("'=https'", "'=https,file'")
     environ = {"HOME": str(home), "PATH": "/usr/bin:/bin", "BASH_ENV": str(startup)}
     done = subprocess.run(["/bin/sh", "-c", command], capture_output=True, text=True, env=environ, timeout=60,

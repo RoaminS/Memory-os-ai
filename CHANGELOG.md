@@ -1,5 +1,33 @@
 # Changelog
 
+## 4.2.0 — clé de sauvegarde explicite, journaux expurgés, build reproductible, benchmarks publics (sans Windows)
+
+- Entrée figée au gel de la version, avant la qualification de l'artefact exact 4.2.0 : elle décrit un périmètre et
+  n'annonce aucun résultat sur cet artefact. Aucun gain mesuré ; P-A et P-B non lancés (dérogation D27, motif dans
+  `docs/releases/v4.2.0.md`).
+- Clé de sauvegarde SQLite (D4, option A) : `memory-os-admin backup-key create` (0600, contenu jamais affiché,
+  identifiant de clé affiché ; chemin résolu pas à pas, parents en 0700 au plus) ; `quickstart --apply` la crée pour
+  une nouvelle installation SQLite seulement, annoncée dans l'aperçu et dans l'empreinte du plan (version 4), et
+  `--undo` la conserve ; `backup` en `jsonl` sur un magasin SQLite refuse avant toute clé et tout arrêt du service.
+- Journaux (D7) : aucune valeur de l'appelant dans les journaux du serveur et du moteur, seulement des noms de champs
+  déclarés, des longueurs et des types d'exception (`logsafe.py`) ; sans changement fonctionnel.
+- Build reproductible (D1, D2) : date du commit scellé, tar et gzip déterministes, permissions fixes, recette hachée.
+- CI (D3, D8) : matrice des fuseaux sous Linux (5 zones, agrégateur strict), conteneur essayé sur arm64 et x86_64,
+  actions épinglées par SHA ; `.github/dependabot.yml` (épingles des Actions, aucune PR de version pip).
+- `BENCHMARKS.md` public (Lot 3, D22) : mesure H2 figée de 4.1.0 et historiques avec leurs limites ; tableau 4.2.0
+  vide jusqu'au rejeu R1 sur le candidat gelé. Outillage R1 : runtime dédié construit hors ligne depuis le verrou
+  sémantique qualifié et admis seulement par un enregistrement relu (`v4/bench/e2e/r1_runtimes/`), acquisitions
+  BEAM et Granite épinglées et vérifiées.
+- Licences (D28) : dérivés LoCoMo (CC BY-NC 4.0) et tableau LoCoMo / LongMemEval-oracle non attesté retirés ;
+  attributions dans `THIRD_PARTY_NOTICES.md` ; sources héritées v3 (`legacy/`) retirées du dépôt (le tag `v4.1.3` les
+  garde) ; `SECURITY.md` (signalement privé).
+- Windows retiré de 4.2.0 (D10, option B) : exploration W0 conservée hors de la branche, cellule Windows reportée.
+- Version 4.2.0 : deux `pyproject.toml`, `memory_os_v4.__version__`, `server.json`, `install.sh`
+  (`RELEASE_TAG="v4.2.0"`), README, liens Cursor / VS Code, messages de refus qui nomment la version.
+- Limites déclarées : cellule `ubuntu2404-x86_64-py311` sans P1/P3–P7 sur le candidat (déclenchement manuel
+  seulement) ; volet macOS de la matrice des fuseaux en local seulement ; rejeu R1 non encore exécuté.
+  Détail : `docs/releases/v4.2.0.md`.
+
 ## 4.1.3 — moteur, installation en une commande, cinquième cellule (Ubuntu 24.04 x86_64)
 
 - Entrée figée au gel de la version, avant la qualification de l'artefact exact 4.1.3 : elle décrit un périmètre et

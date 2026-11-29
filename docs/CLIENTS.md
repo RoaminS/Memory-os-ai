@@ -1,6 +1,6 @@
 # Connecting your assistants to Memory OS AI
 
-Applies to releases **4.0.6 and later** (current release: **4.1.3**). At its introduction in 4.0.6 (October 2026),
+Applies to releases **4.0.6 and later** (current release: **4.2.0**). At its introduction in 4.0.6 (October 2026),
 `quickstart` was covered by synthetic tests; this sentence says nothing about 4.1.x.
 New quickstart installations default to SQLite + tasks; `--backend jsonl` is available.
 An existing service/store is never migrated by quickstart. Relay configurations stay the same for both backends.
