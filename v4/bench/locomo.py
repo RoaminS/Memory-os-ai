@@ -18,13 +18,13 @@ Category mapping — VERIFIED EMPIRICALLY (not just asserted from the prompt) by
 reading examples and computing evidence-count statistics over the full corpus
 (2825 questions total):
 
-    cat  n     avg_len(evidence)  frac(len>=2)   examples read
-    1   282    3.13               97.9%          "What did Caroline research?" (multi-fact) -> MULTI-HOP
-    2   321    1.17               12.5%          "When did Caroline go to the LGBTQ support group?" -> TEMPORAL
-    3    96    2.08               49.0%          "Would Caroline still want to pursue counseling...if she
-                                                   hadn't received support growing up?" (inference beyond
-                                                   any single stated fact) -> OPEN-DOMAIN (commonsense/inference)
-    4   841    1.07               5.5%           "What did the charity race raise awareness for?" (one direct
+    cat  n     avg_len(evidence)  frac(len>=2)   shape (INVENTED examples: LoCoMo, CC BY-NC 4.0, is not quoted)
+    1   282    3.13               97.9%          "What did Ada research?" (multi-fact) -> MULTI-HOP
+    2   321    1.17               12.5%          "When did Ada go to the book club?" -> TEMPORAL
+    3    96    2.08               49.0%          "Would Ada still take up teaching if she had not been
+                                                   mentored?" (inference beyond any single stated
+                                                   fact) -> OPEN-DOMAIN (commonsense/inference)
+    4   841    1.07               5.5%           "What did the town fair raise money for?" (one direct
                                                    fact) -> SINGLE-HOP
     5   446    1.03               3.1%           answer is always null, `adversarial_answer` is the plausible-
                                                    but-false claim, evidence is the fact the false claim

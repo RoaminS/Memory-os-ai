@@ -122,24 +122,24 @@ def test_entity_index_search_skips_overly_common_entities():
     discriminative and must not contribute score at all."""
     idx = EntityIndex()
     for i in range(20):
-        idx.add(f"d{i}", ["caroline"])  # present in 100% of docs
-    idx.add("d0", ["caroline", "rare_topic"])
-    result = idx.search(["caroline", "rare_topic"], top_k=5)
+        idx.add(f"d{i}", ["ada"])  # present in 100% of docs
+    idx.add("d0", ["ada", "rare_topic"])
+    result = idx.search(["ada", "rare_topic"], top_k=5)
     assert result  # rare_topic alone still yields a result
     assert result[0][0] == "d0"
     # a query on the overly-common entity alone yields nothing (fully skipped)
-    assert idx.search(["caroline"], top_k=5) == []
+    assert idx.search(["ada"], top_k=5) == []
 
 
 def test_extract_entities_drops_junk_question_words():
     """Adversarial review, 2026-09-12: a query is almost always one
     sentence, so the single-sentence branch of `_capitalized_spans` used to
     keep sentence-start capitals unconditionally — turning "What did
-    Caroline research?" into entities ["what", "caroline"] and polluting
+    Ada research?" into entities ["what", "ada"] and polluting
     every query with a near-universal non-entity."""
-    ents = extract_entities("What did Caroline research?")
+    ents = extract_entities("What did Ada research?")
     assert "what" not in ents
-    assert "caroline" in ents
+    assert "ada" in ents
     ents2 = extract_entities("How did the plan work out? Wow, thanks!")
     assert "how" not in ents2
     assert "wow" not in ents2
@@ -183,10 +183,10 @@ def test_entity_index_score_doc_respects_common_entity_skip():
     test_entity_index_search_skips_overly_common_entities)."""
     idx = EntityIndex()
     for i in range(20):
-        idx.add(f"d{i}", ["caroline"])
-    idx.add("d0", ["caroline", "rare_topic"])
-    assert idx.score_doc(["caroline"], "d0") == 0.0  # fully skipped, not just downweighted
-    assert idx.score_doc(["caroline", "rare_topic"], "d0") > 0.0
+        idx.add(f"d{i}", ["ada"])
+    idx.add("d0", ["ada", "rare_topic"])
+    assert idx.score_doc(["ada"], "d0") == 0.0  # fully skipped, not just downweighted
+    assert idx.score_doc(["ada", "rare_topic"], "d0") > 0.0
 
 
 def test_entity_index_score_doc_unknown_doc_returns_zero():

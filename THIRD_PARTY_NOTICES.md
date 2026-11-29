@@ -94,5 +94,8 @@ SOFTWARE.
   (`https://creativecommons.org/licenses/by-nc/4.0/`).
 - Cited by the exploratory history of the bench (`v4/RESULTS.md`, `v4/docs/ABLATIONS.md`, per-question metrics under
   `v4/bench/results/`, which hold question ids and scores, no LoCoMo text). **No LoCoMo text and no file derived
-  from it is in the repository since 4.2.0.** The enrichment files derived from LoCoMo were removed from Git; they
-  remain in the history of versions up to 4.1.3. `v4/bench/data/.gitignore` keeps them out.
+  from it is in the repository since 4.2.0.** The enrichment files derived from LoCoMo were removed from Git;
+  `v4/bench/data/.gitignore` keeps them out.
+- **Git history.** The commits up to and including 4.1.3 contain LoCoMo-derived enrichment files
+  (`v4/bench/data/enrich/locomo_*`), licensed CC BY-NC 4.0. The history is not rewritten. These files are **absent from
+  every artefact published on PyPI** (wheels and sdists), which never shipped `v4/bench/data/`.

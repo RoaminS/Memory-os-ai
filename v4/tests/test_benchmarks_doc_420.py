@@ -1,19 +1,25 @@
-"""4.2.0 (Lot 3, D22, D28): BENCHMARKS.md agrees with its hashed public summary, the summary tool never publishes a
-local path, and the licence debts stay closed (no LoCoMo-derived file, no unattested table in v4/README.md)."""
+"""4.2.0 (Lot 3, D22, D28): BENCHMARKS.md agrees with its hashed public summary, the summary tool publishes only a
+closed, typed schema without any path, and the licence and claim debts stay closed (no LoCoMo text, no unattested
+figure presented as a measurement). Every check works from a git checkout and from the sdist."""
 from __future__ import annotations
 
+import copy
 from fractions import Fraction
 import hashlib
 import importlib.util
 import json
 from pathlib import Path
 import re
+import subprocess
 
 import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 SUMMARY = ROOT / "v4/bench/results/beam_h2_410_summary.json"
 DOC = (ROOT / "BENCHMARKS.md").read_text(encoding="utf-8")
+LOCOMO_SPEAKERS = ("Caroline", "Melanie", "Gina", "Joanna", "Nate", "Audrey", "Deborah", "Jolene", "Calvin",
+                   "Samantha")
+LOCOMO_PHRASES = ("Smoky Mountains", "LGBTQ support group", "charity race", "named it Ned", "pursue counseling")
 
 
 def load_tool():
@@ -27,13 +33,24 @@ def summary() -> dict:
     return json.loads(SUMMARY.read_text(encoding="utf-8"))
 
 
+def tracked_files() -> list[str]:
+    """Git's tracked files in a checkout; every file of the tree in an sdist (no .git)."""
+    if (ROOT / ".git").exists():
+        out = subprocess.run(["git", "-C", str(ROOT), "ls-files"], capture_output=True, text=True, check=True)
+        return out.stdout.splitlines()
+    return [str(p.relative_to(ROOT)) for p in ROOT.rglob("*") if p.is_file()]
+
+
+# ---------------------------------------------------------------- the page and its summary
 def test_the_page_cites_the_exact_bytes_of_its_summary():
     digest = hashlib.sha256(SUMMARY.read_bytes()).hexdigest()
     assert DOC.count(digest) >= 2                                   # header and hash table
     s = summary()
+    assert s["format"] == "memory-os-beam-h2-public-summary-v2" and s["plan_withheld"] == ["spec.model_cache"]
     for key in ("source_commit", "manifest_sha256", "plan_sha256", "dataset_sha256", "questions_sha256",
                 "private_result_sha256"):
         assert s[key] in DOC, key
+    assert s["private_plan_sha256"] == s["plan_sha256"]
     for arm in ("lexical", "semantic"):
         assert s["rankings_sha256"][arm] in DOC, arm
 
@@ -49,12 +66,20 @@ def test_the_published_numbers_are_the_exact_fractions_of_the_summary():
     assert s["recall_at_10"]["lexical"]["exact"] in DOC and s["recall_at_10"]["semantic"]["exact"] in DOC
     assert f"−{abs(float(delta)) * 100:.3f} points" in DOC
     assert f"[−{abs(float(low)) * 100:.3f}, +{float(high) * 100:.3f}]" in DOC
-    # the pre-registered rule, recomputed in exact arithmetic
     point = lexical >= semantic - Fraction(s["threshold"]["point_margin"])
     ci = low >= -Fraction(s["threshold"]["ci_lower_margin"])
     assert (point, ci, point and ci) == (s["point_criterion_met"], s["ci_criterion_met"], s["threshold_met"]) == (
         True, False, False)
     assert (s["executed"], s["expected"], s["failed"], s["scored"], s["clusters"]) == (400, 400, 0, 355, 20)
+
+
+def test_the_resolved_configurations_are_published_and_differ_in_two_fields_only():
+    configs = summary()["plan_public"]["arms"]
+    assert len(configs["lexical"]) == len(configs["semantic"]) == 61
+    assert {k for k in configs["lexical"] if configs["lexical"][k] != configs["semantic"][k]} == {
+        "use_dense", "retrieval_profile"}
+    for key, value in (("fusion", "cc"), ("w_bm25", 1.5), ("candidates", 100), ("bm25_profile", "scoped_literal")):
+        assert configs["semantic"][key] == value and f"`{value}`" in DOC or str(value) in DOC, key
 
 
 def test_nothing_is_claimed_for_4_2_0_without_a_replay():
@@ -63,64 +88,155 @@ def test_nothing_is_claimed_for_4_2_0_without_a_replay():
     assert "H2 is therefore not claimed for 4.2.0" in DOC
 
 
+def test_every_relative_link_of_the_page_resolves():
+    links = re.findall(r"\]\(([^)#]+)\)", DOC)
+    relative = [link for link in links if not re.match(r"https?://", link)]
+    assert relative, links
+    missing = [link for link in relative if not (ROOT / link).is_file()]
+    assert not missing, missing
+
+
 def test_the_public_summary_holds_no_local_path():
-    text = SUMMARY.read_text(encoding="utf-8")
-    assert not load_tool().FORBIDDEN.search(text)
-    assert "/Users/" not in text and "engine_file" not in text and "sys_path" not in text
-
-
-def _result(**changes) -> dict:
-    base = {key: None for key in load_tool().TOP}
-    base.update(synthetic=False, complete=True, claim="retrieval only",
-                arms={"lexical": {"arm": "lexical", "engine_file": "/Users/someone/src/memory_os_v4/__init__.py",
-                                  "sys_path": ["/Users/someone/x"], "encoder": None},
-                      "semantic": {"arm": "semantic", "encoder": {"model": "m", "cache": "/Users/someone/.cache"},
-                                   "usage": {"encoder_calls": 3, "path": "/Users/someone/u"}}})
-    base.update(changes)
-    return base
-
-
-def test_the_tool_keeps_a_closed_list_and_drops_every_path():
     tool = load_tool()
-    out = tool.summarize(_result(), "ab" * 32)
-    assert out["private_result_sha256"] == "ab" * 32 and out["format"] == "memory-os-beam-h2-public-summary-v1"
-    assert "engine_file" not in out["arms"]["lexical"] and "sys_path" not in out["arms"]["lexical"]
-    assert "cache" not in out["arms"]["semantic"]["encoder"] and "path" not in out["arms"]["semantic"]["usage"]
-    assert "/Users/" not in json.dumps(out)
+    text = SUMMARY.read_text(encoding="utf-8")
+    assert "/Users/" not in text and "engine_file" not in text and "sys_path" not in text
+    assert "model_cache\"" not in text.replace('"spec.model_cache"', "")
+
+    def walk(value):
+        if isinstance(value, dict):
+            for key, item in value.items():
+                assert not tool.PATH_LIKE.search(key)
+                walk(item)
+        elif isinstance(value, list):
+            for item in value:
+                walk(item)
+        elif isinstance(value, str):
+            assert not tool.PATH_LIKE.search(value), value
+    walk(summary())
 
 
-@pytest.mark.parametrize("bad", [{"claim": "see /Users/someone/run"}, {"claim": "C:\\Users\\x"},
-                                 {"claim": "under ~/memory"}, {"synthetic": True}, {"complete": False}])
-def test_the_tool_refuses_a_path_left_in_a_kept_field_or_a_partial_run(bad):
+# ---------------------------------------------------------------- the tool (synthetic inputs)
+def _inputs():
+    tool = load_tool()
+    s = summary()
+    config = dict(s["plan_public"]["arms"]["lexical"])
+    plan = copy.deepcopy(s["plan_public"])
+    plan["spec"]["model_cache"] = "/Users/someone/.cache/huggingface/hub/models--x"
+    plan["attested_paths"] = ["/Users/someone/plan"]
+    plan["arms"] = {"lexical": config, "semantic": dict(config, use_dense=True, retrieval_profile="semantic")}
+    plan_bytes = json.dumps(plan).encode()
+    result = {key: copy.deepcopy(s[key]) for key in tool.RESULT if key != "arms"}
+    result["plan_sha256"] = hashlib.sha256(plan_bytes).hexdigest()
+    result["supervisor"] = {"isolation": {"path": "/Users/someone/x"}}
+    result["arms"] = {}
+    for name in ("lexical", "semantic"):
+        arm = copy.deepcopy(s["arms"][name])
+        arm.update(engine_file="/Users/someone/src/memory_os_v4/__init__.py", sys_path=["/Users/someone/x"])
+        if arm["encoder"] is not None:
+            arm["encoder"]["cache"] = "/Users/someone/.cache"
+        if arm["usage"] is None:
+            del arm["usage"]
+        result["arms"][name] = arm
+    return tool, result, plan, hashlib.sha256(plan_bytes).hexdigest()
+
+
+def test_the_tool_keeps_the_closed_schema_and_withholds_the_private_fields():
+    tool, result, plan, plan_sha = _inputs()
+    out = tool.summarize(result, plan, "ab" * 32, plan_sha)
+    text = json.dumps(out)
+    assert "/Users/" not in text and "engine_file" not in text and "supervisor" not in out
+    assert "attested_paths" not in text and out["plan_withheld"] == ["spec.model_cache"]
+    assert "cache" not in out["arms"]["semantic"]["encoder"] and out["arms"]["lexical"]["usage"] is None
+
+
+@pytest.mark.parametrize("leak", ["/srv/alice/run", "C:/Users/alice/run", "C:\\Users\\alice", "\\\\server\\share",
+                                  "~alice/run", "~/run", "../alice/run", "./alice", "file:///x", "/home"])
+def test_every_path_form_in_a_kept_field_refuses(leak):
+    tool, result, plan, plan_sha = _inputs()
+    result["claim"] = f"retrieval only, see {leak}"
+    with pytest.raises(ValueError, match="path-like"):
+        tool.summarize(result, plan, "00" * 32, plan_sha)
+
+
+@pytest.mark.parametrize("where", ["threshold", "bootstrap", "encoder_runtime", "config", "spec", "paired_delta"])
+def test_an_extra_field_inside_a_closed_block_refuses(where):
+    tool, result, plan, plan_sha = _inputs()
+    target = {"threshold": result["threshold"], "bootstrap": result["bootstrap"],
+              "encoder_runtime": result["arms"]["semantic"]["encoder"]["runtime"],
+              "config": plan["arms"]["semantic"], "spec": plan["spec"], "paired_delta": result["paired_delta"]}[where]
+    target["username"] = "alice"
+    if where in ("config", "spec"):
+        plan_sha = hashlib.sha256(json.dumps(plan).encode()).hexdigest()
+        result["plan_sha256"] = plan_sha
+    with pytest.raises(ValueError, match="closed schema"):
+        tool.summarize(result, plan, "00" * 32, plan_sha)
+
+
+@pytest.mark.parametrize("damage", ["plan_mismatch", "arm_names", "arm_diff", "patch", "synthetic", "incomplete",
+                                    "bad_sha", "bad_fraction"])
+def test_inconsistent_inputs_refuse(damage):
+    tool, result, plan, plan_sha = _inputs()
+    if damage == "plan_mismatch":
+        plan_sha = "11" * 32
+    elif damage == "arm_names":
+        result["arms"] = {"lexical": result["arms"]["lexical"], "other": result["arms"]["semantic"]}
+    elif damage == "arm_diff":
+        plan["arms"]["semantic"]["candidates"] = 50
+        plan_sha = result["plan_sha256"] = hashlib.sha256(json.dumps(plan).encode()).hexdigest()
+    elif damage == "patch":
+        result["arms"]["lexical"]["config_patch"] = {"candidates": 50}
+    elif damage == "synthetic":
+        result["synthetic"] = True
+    elif damage == "incomplete":
+        result["complete"] = False
+    elif damage == "bad_sha":
+        result["dataset_sha256"] = "not-a-hash"
+    else:
+        result["paired_delta"]["exact"] = "one third"
     with pytest.raises(ValueError):
-        load_tool().summarize(_result(**bad), "00" * 32)
-
-
-def test_the_tool_refuses_a_file_that_is_not_an_h2_result():
-    with pytest.raises(ValueError, match="not an H2 result"):
-        load_tool().summarize({"run_id": "x"}, "00" * 32)
+        tool.summarize(result, plan, "00" * 32, plan_sha)
 
 
 def test_the_tool_output_is_deterministic(tmp_path):
-    tool = load_tool()
-    source = tmp_path / "result.json"
-    source.write_text(json.dumps(_result()))
+    tool, result, plan, _ = _inputs()
+    source, plan_file = tmp_path / "result.json", tmp_path / "plan.json"
+    plan_file.write_bytes(json.dumps(plan).encode())
+    result["plan_sha256"] = hashlib.sha256(plan_file.read_bytes()).hexdigest()
+    source.write_text(json.dumps(result))
     first, second = tmp_path / "a.json", tmp_path / "b.json"
-    assert tool.main([str(source), str(first)]) == 0 and tool.main([str(source), str(second)]) == 0
+    assert tool.main([str(source), str(plan_file), str(first)]) == 0
+    assert tool.main([str(source), str(plan_file), str(second)]) == 0
     assert first.read_bytes() == second.read_bytes() and first.read_bytes().endswith(b"}\n")
 
 
 # ---------------------------------------------------------------- D28: licence and claim debts stay closed
-def test_no_locomo_derived_file_and_no_verbatim_longmemeval_extract():
-    enrich = ROOT / "v4/bench/data/enrich"
-    if enrich.is_dir():
-        names = {p.name for p in enrich.iterdir()}
-        assert not {n for n in names if n.startswith("locomo_")}, names
-        assert not names & {"lme_facets_in", "lme_questions", "ENRICH_LOG.md"}, names
-    ignore = (ROOT / "v4/bench/data/.gitignore").read_text() if (ROOT / "v4/bench/data/.gitignore").is_file() else None
-    if ignore is not None:
+def test_no_locomo_derived_file_and_no_verbatim_longmemeval_extract_is_tracked():
+    files = tracked_files()
+    enrich = [f for f in files if f.startswith("v4/bench/data/enrich/")]
+    assert not [f for f in enrich if f.split("/")[4].startswith("locomo_")], enrich
+    assert not [f for f in enrich if f.split("/")[4] in ("lme_facets_in", "lme_questions", "ENRICH_LOG.md")]
+    ignore = ROOT / "v4/bench/data/.gitignore"
+    if ignore.is_file():
         for pattern in ("enrich/locomo_*/", "enrich/lme_facets_in/", "enrich/lme_questions/"):
-            assert pattern in ignore, pattern
+            assert pattern in ignore.read_text(), pattern
+
+
+def test_no_locomo_text_in_any_tracked_text_file():
+    """Codex 4.2.0 Lot 3 r1 (point 1): the speakers and quoted turns of LoCoMo (CC BY-NC 4.0) appear nowhere; the
+    only allowed mentions are this test's own lists."""
+    words = re.compile(r"\b(" + "|".join(LOCOMO_SPEAKERS) + r")\b")
+    found = []
+    for name in tracked_files():
+        if name == "v4/tests/test_benchmarks_doc_420.py" or not name.endswith((".md", ".py", ".json", ".jsonl", ".txt",
+                                                                               ".toml", ".sh", ".yml")):
+            continue
+        try:
+            text = (ROOT / name).read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        if words.search(text) or any(phrase in text for phrase in LOCOMO_PHRASES):
+            found.append(name)
+    assert not found, found
 
 
 def test_the_unattested_table_and_the_a_mem_comparison_are_gone_from_the_v4_readme():
@@ -128,6 +244,14 @@ def test_the_unattested_table_and_the_a_mem_comparison_are_gone_from_the_v4_read
     assert "arXiv:2606.24775" not in readme and "0.859" not in readme              # the A-Mem comparison itself
     assert "0.538" not in readme and "0.815" not in readme
     assert "## Results (2026-09-13" not in readme and "../BENCHMARKS.md" in readme
+
+
+@pytest.mark.parametrize("name", ["v4/RESULTS.md", "v4/docs/ROADMAP.md", "v4/docs/IDEAS.md", "v4/docs/ABLATIONS.md"])
+def test_every_exploratory_history_document_carries_its_status(name):
+    """Codex 4.2.0 Lot 3 r1 (point 4): the shipped documents that hold the old figures say they are not attested."""
+    head = (ROOT / name).read_text(encoding="utf-8")[:1200]
+    assert "BENCHMARKS.md" in head and ("non attesté" in head or "not attested" in head or "not a measurement" in head)
+    assert "Point de départ mesuré" not in (ROOT / name).read_text(encoding="utf-8")
 
 
 def test_the_three_datasets_are_attributed():

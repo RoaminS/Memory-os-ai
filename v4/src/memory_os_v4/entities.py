@@ -18,7 +18,7 @@ from pathlib import Path
 from .text import STOPWORDS, split_sentences, strip_accents
 
 # Adversarial review, 2026-09-12: a single-word capitalized span whose
-# normalized form is a stopword or interrogative ("What did Caroline
+# normalized form is a stopword or interrogative ("What did Ada
 # research?" -> "What" is sentence-start-capitalized) is not an entity — it
 # pollutes both indexing and, worse, every query (queries are almost always
 # one sentence, so the single-sentence branch below keeps sentence-start

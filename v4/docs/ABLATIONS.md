@@ -1,5 +1,9 @@
 # Ablations — LoCoMo/LongMemEval retrieval campaign (2026-09-12)
 
+> **4.2.0 — exploratory history, not attested.** The figures of this document (LoCoMo, LongMemEval-oracle, the
+> comparison with A-Mem) are not measurements: no frozen commit or manifest, LoCoMo used for tuning, several rows
+> dependent on an offline LLM. Attested measurements and limits: [`BENCHMARKS.md`](../../BENCHMARKS.md).
+
 Competition-mode campaign on `memory_os_v4`'s retrieval stack (`src/memory_os_v4/{text,retrieval,vector_index,memory,config,bm25,entities,store}.py`),
 per `PLAN.md` phase P5. Pilot metric: LoCoMo turn-level macro Recall@10 (mean
 of categories 1-4); secondary R@5, MRR, nDCG@10; guardrail: p50 search
@@ -45,8 +49,8 @@ behaviour to A/B):
 2. **Entity signal quality.** `extract_entities` kept sentence-start
    capitalized words unconditionally in its single-sentence branch — and a
    query is almost always one sentence — so every question polluted its own
-   entity list with its interrogative ("What did Caroline research?" ->
-   `["what", "caroline"]"). **Fix**: single-word spans matching `STOPWORDS`
+   entity list with its interrogative ("What did Ada research?" ->
+   `["what", "ada"]"; invented example). **Fix**: single-word spans matching `STOPWORDS`
    or a small extra set (`how`, `why`, `wow`, `thanks`, `however`) are
    dropped in `extract_entities` (`entities.py`). Additionally,
    `EntityIndex.search` now skips any query entity present in >10% of the

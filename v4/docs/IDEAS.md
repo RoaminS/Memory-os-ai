@@ -1,5 +1,9 @@
 # Idées inter-disciplines pour élever le plafond multi-hop / open-domain (2026-09-14)
 
+> **4.2.0 — historique exploratoire, non attesté.** Les chiffres de ce document (LoCoMo, LongMemEval-oracle, comparaison
+> avec A-Mem) ne sont pas des mesures : aucun commit ni manifeste figé, LoCoMo ayant servi au réglage, plusieurs
+> lignes dépendant d'un LLM hors ligne. Mesures attestées et limites : [`BENCHMARKS.md`](../../BENCHMARKS.md).
+
 Diagnostic : après enrichissement, planification et reranking LLM, v4 est à 0,815 de R@10 sur LoCoMo ;
 single-hop (0,97) et temporel (0,93) sont au plafond, l'écart est dans le multi-hop (0,77, plafond 0,86
 avec 50 candidats) et l'open-domain (0,59, plafond 0,69). Les mécanismes « lien » testés (voisins,
@@ -31,22 +35,20 @@ nouvelle évidence (plafonds @20/@50 inchangés). Le levier est donc à l'écrit
 Analyse des 121 questions multi-hop/open-domain dont au moins un tour d'évidence manque dans les 50
 candidats (241 tours perdus) : les tours perdus sont des **mentions incidentes** — le fait attendu
 apparaît en passant dans un tour consacré à autre chose :
-- « How many pets does James have? » → « By the way, my dogs [photo] », « I adopted a pup… named it Ned »
-- « Which geographical locations has Tim been to? » → « my trip to the Smoky Mountains last year », « a Harry Potter fan in California »
-- « What people has Maria met while volunteering? » → « Cindy wrote it », « a conversation with someone named David »
-- « How many children does Melanie have? » → « my son got into an accident »
-- « Was James feeling lonely before meeting Samantha? » (inférence) → « My pets, computer games, travel and pizza are all that bring me happiness »
-Aucune similarité avec la question ne peut faire remonter ces tours parmi 700 ; les faits Sonnet les
-décrivent bien, mais avec le vocabulaire de l'instance (Ned, Smoky Mountains), pas de l'attribut (pet, lieu visité).
+- exemples **inventés** du motif observé (le texte de LoCoMo, CC BY-NC 4.0, n'est pas cité) : « Combien d'animaux
+  a Léo ? » → « au fait, le chiot a encore mangé mes chaussures » ; « Où Ada a-t-elle voyagé ? » → « les photos de
+  notre randonnée dans les Vosges » ; « Qui Ada a-t-elle rencontré au club ? » → « c'est Inès qui l'a écrit ».
+Aucune similarité avec la question ne peut faire remonter ces tours parmi 700 ; les faits extraits les
+décrivent bien, mais avec le vocabulaire de l'instance (le chiot, les Vosges), pas de l'attribut (animal, lieu visité).
 
 ### Idée 8 — Classification à facettes (bibliothéconomie, Ranganathan) + encodage élaboratif (psychologie de la mémoire, Craik & Tulving)
-Analogie : une bibliothèque ne retrouve pas « tous les livres sur les voyages de Tim » par similarité de
+Analogie : une bibliothèque ne retrouve pas « tous les livres sur les voyages d'Ada » par similarité de
 titre mais par **facettes** (sujet, lieu, temps, personne) ; et la mémoire humaine retient mieux ce qui a
 été **élaboré** à l'encodage (implications, liens) qu'un enregistrement brut.
 Mécanisme dans v4, à l'écriture (côté client, gratuit en production ; une passe Sonnet dans le banc) :
 chaque fait reçoit (a) un triplet à facettes `{subject, predicate ∈ vocabulaire fermé (~40 : pet,
 child, location_visited, person_met, hobby, job, possession, event_attended, health, feeling…), object}`
-et (b) 0-2 **implications** en langage naturel (« suggère que James se sentait seul avant Samantha »).
+et (b) 0-2 **implications** en langage naturel (« suggère que Léo se sentait seul avant d'adopter le chiot », exemple inventé).
 À la lecture : le planificateur émet aussi des facettes `{subject, predicate}` ; les faits partageant
 (subject, predicate) entrent dans le pool **quel que soit leur texte** (agrégation « combien / quels »),
 et les implications sont indexées comme des faits (inférence).

@@ -9,7 +9,7 @@
 | Release | 4.2.0 (this page is written before the 4.2.0 candidate is frozen) |
 | Measured on 4.2.0 | **nothing yet** — the replay R1 (§6) needs separate GOs for the download and the run |
 | Latest attested measurement | H2, lexical vs semantic on BEAM 100K, measured on **4.1.0** (commit `60700d2`) |
-| Public summary of that measurement | [`v4/bench/results/beam_h2_410_summary.json`](v4/bench/results/beam_h2_410_summary.json), SHA-256 `1d18a711988b902b9d52a20de08baf7b278c5a0bcfe4120b0c57c5b3bf19b9f4` |
+| Public summary of that measurement | [`v4/bench/results/beam_h2_410_summary.json`](v4/bench/results/beam_h2_410_summary.json), SHA-256 `43410e41e782a60e20eaca29d7008c1ddb628f87d71df63c6b3749ebf9f7fa15` |
 
 ## 1. What is measured, what is not
 
@@ -37,7 +37,11 @@ BEAM 100K as used by H2: the JSONL conversion `beam_100k.jsonl`, SHA-256
 ## 3. Systems compared (H2)
 
 Both arms run the same engine at the same commit, with a fresh SQLite store per arm and per conversation and recency
-disabled. The configurations differ in exactly two fields, `retrieval_profile` and `use_dense`.
+disabled. The configurations differ in exactly two fields, `retrieval_profile` and `use_dense`. **The complete resolved
+configuration of each arm** is published in the summary, under `plan_public.arms`. These are the 61 fields of the frozen
+plan: fusion `cc`, weights dense 1.0 / BM25 1.5 / entity 0.5, 100 candidates, BM25 profile `scoped_literal`, lexical
+guard 3, stemming, no rerank, recency off, store `sqlite_s1`, and so on. The tool checks that the arms differ in
+exactly those two fields.
 
 | Arm | Configuration | Resolved encoder | Time for 400 questions |
 |---|---|---|---|
@@ -73,8 +77,9 @@ Runtime: CPython 3.11.14 on macOS arm64, the same verified runtime for both arms
   not met.**
 - **Decision:** the semantic profile stays the recommended one; the lexical profile is offered as the light profile,
   with this gap published.
-- These numbers belong to **4.1.0**. Between `60700d2` and 4.2.0 the ranking modules are identical, but
-  `extract.py`, `temporal.py` and `sqlite_store.py` changed. **H2 is therefore not claimed for 4.2.0.**
+- These numbers belong to **4.1.0**. Between `60700d2` and 4.2.0 the ranking algorithms are unchanged
+  (`rerank.py` changed only in log lines, for D7), but `extract.py`, `temporal.py` and `sqlite_store.py` changed.
+  **H2 is therefore not claimed for 4.2.0.**
 
 ## 6. Results on 4.2.0
 
@@ -121,9 +126,13 @@ bash scripts/run_beam_h2.sh retrieve --plan-dir <plan dir> --manifest-sha256 <ma
 ```
 
 - `retrieve` returns 0 for a complete measurement, whether or not the threshold is met.
-- The public summary is derived with `python -I -B scripts/beam_h2_public_summary.py <result.json> <summary.json>`.
-  It keeps a closed list of fields, records the SHA-256 of the private result and refuses to write if a local path
-  would remain.
+- The public summary is derived with
+  `python -I -B scripts/beam_h2_public_summary.py <result.json> <plan.json> <summary.json>`.
+  - It keeps a closed, typed schema: extra or missing keys refuse.
+  - The plan must be the one the result names.
+  - Every string and key name is checked against path forms.
+  - It records the SHA-256 of both private files, and lists the fields withheld by name (`spec.model_cache`, a local
+    model cache path).
 - Cost of a run: 0 LLM calls, no judge. Hardware: Apple silicon with MPS for the semantic arm.
 - The lexical arm needs no ML module and runs on any cell.
 - **Reproduction from a clean clone is not possible yet:** it needs the tooling amendments listed in §6.
@@ -134,12 +143,12 @@ bash scripts/run_beam_h2.sh retrieve --plan-dir <plan dir> --manifest-sha256 <ma
 |---|---|
 | H2 source commit | `60700d2881c51f377f5e707164b589e96220d417` (git) |
 | H2 manifest | `60a957124df08838551f282b95cb8306d26944905dcd929c59111d5b139d331e` |
-| H2 plan | `d86b1d59eb3bcb3d72682f3fb8115e944e02a727a5d431899382a9b03d6c70bf` |
+| H2 plan (private; its configurations are published in the summary) | `d86b1d59eb3bcb3d72682f3fb8115e944e02a727a5d431899382a9b03d6c70bf` |
 | BEAM 100K JSONL | `613b85b9e5eca98b88de25bedb7490f1dbf61ae4c361d544452feea19bfa18a3` |
 | H2 scored questions | `f9b3a54aabb92b4adbb7f45ddb3e1bef8f18399cb15c8e55b9fda2fba6d001e6` |
 | H2 rankings, lexical / semantic | `a6021df03f50955371a8348a742469039a1169d405a158d90e200545b06806c6` / `a068eee42ae7644f1fb7be83e12ad3b3b936045a8c7cce05ba4d07b63c85cd26` |
 | H2 private `result.json` (not published: it holds local paths) | `f56292f32b239e4da9f2c8dc58db33632595b789b0325ebc41e5c8f3f9d2235e` |
-| H2 public summary | `1d18a711988b902b9d52a20de08baf7b278c5a0bcfe4120b0c57c5b3bf19b9f4` |
+| H2 public summary | `43410e41e782a60e20eaca29d7008c1ddb628f87d71df63c6b3749ebf9f7fa15` |
 
 ## 11. Limits
 

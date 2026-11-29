@@ -1,7 +1,12 @@
 # Memory OS v5 — plan pour devenir la référence (2026-09-19)
 
-Point de départ mesuré : LoCoMo R@10 0,175 (v3) → 0,538 brut local → 0,815 avec LLM hors ligne ; 493 tests ;
-20-30 ms par recherche ; tout local, 365 Mo de modèles. Référence indépendante : A-Mem 0,86.
+> **4.2.0 — historique exploratoire, non attesté.** Les chiffres de ce document (LoCoMo, LongMemEval-oracle, comparaison
+> avec A-Mem) ne sont pas des mesures : aucun commit ni manifeste figé, LoCoMo ayant servi au réglage, plusieurs
+> lignes dépendant d'un LLM hors ligne. Mesures attestées et limites : [`BENCHMARKS.md`](../../BENCHMARKS.md).
+
+Point de départ exploratoire (non attesté, voir le bandeau) : LoCoMo R@10 0,175 (v3) → 0,538 brut local → 0,815 avec
+LLM hors ligne ; 493 tests ; 20-30 ms par recherche ; tout local, 365 Mo de modèles. Chiffre publié par A-Mem, sur un
+harnais différent et non rejoué ici : 0,86 (aucune comparaison n'est revendiquée).
 Contraintes : MacBook 16 Go (runs séquentiels, nice 15, garde-fou swap), disque > 3 Go, budget tokens explicite
 par étape, aucun fichier v3 modifié, chaque expérience versionnée dans RESULTS.md, revue adverse à chaque phase.
 
