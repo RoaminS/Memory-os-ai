@@ -7,19 +7,22 @@ closure of everything the runtime can load, and admits it only if that closure i
 records committed in the repository (``v4/bench/e2e/r1_runtimes/*.json``, data, like the summary approvals). A
 receipt planted next to a foreign interpreter is therefore irrelevant: without a reviewed record, nothing runs.
 
-The closure (Codex round 2, point 2), every part computed without following anything unverified:
+The closure, every part computed without following anything unverified:
 - ``runtime``: the whole runtime tree (each regular file's content and executable bit, each directory, each link's
-  text). A link must resolve INSIDE the runtime, except ``bin/python*``, which must resolve to the base executable.
-  ``pyvenv.cfg`` must say ``include-system-site-packages = false`` and ``home/pythonX.Y`` must resolve to the base
-  executable.
+  text). ``pyvenv.cfg`` must say ``include-system-site-packages = false``, name the base version, and
+  ``home/pythonX.Y`` must resolve to the base executable; it is opened only after every link was checked.
 - ``base``: the whole installation prefix of the base interpreter (stdlib, ``lib-dynload``, framework library,
   headers, ...), except ``lib/pythonX.Y/site-packages``, which a venv without system site packages never imports.
-  Every link must resolve inside the prefix.
-- ``libraries``: every Mach-O dependency outside the two trees that is not the operating system's (``/usr/lib/``,
-  ``/System/``), followed recursively, by real path and SHA-256.
+- Coverage is decided BY IDENTITY, from what was actually hashed (``TreeIndex``; Codex rounds 3 to 5): a link of
+  either tree must designate a hashed regular file, or a walked directory with nothing excluded below it, by
+  (device, inode) - so no spelling (case, ``..``, firmlink) can reach excluded or foreign content.
+- ``libraries``: every Mach-O dependency that the trees did not hash and that is not the operating system's
+  (``/usr/lib/``, ``/System/Library/``, strictly: ``is_system``), followed recursively, by real path and SHA-256.
+  Paths are resolved component by component as the kernel does (``resolve``: links before ``..``).
 - Dependency locations that could be PLANTED later refuse: a missing absolute or ``@loader_path`` /
-  ``@executable_path`` dependency (dyld would then search fallback directories), and an ``@rpath`` dependency for
-  which an EARLIER candidate of the search order lies outside the two trees.
+  ``@executable_path`` dependency (dyld would then search fallback directories), a dangling link, and an ``@rpath``
+  candidate EARLIER in the search order whose creation would not change a digest (``TreeIndex.plant_safe``: its
+  deepest existing directory walked, plain names below it, not excluded whatever the case).
 - ``__pycache__`` directories are not part of the closure: the launcher sets a fresh, empty ``PYTHONPYCACHEPREFIX``,
   so CPython never reads them (and the supervisor proves it).
 Paths are refused under production (``r1_guard``: every prefix resolved, no ``..``, roots under the REAL home).
@@ -70,29 +73,79 @@ def file_sha256(path) -> str:
     return digest.hexdigest()
 
 
-def _inside(path: Path, root: Path) -> bool:
-    return path == root or root in path.parents
+def _identity(path) -> tuple:
+    """(device, inode) of what ``path`` designates, links followed: the file system's own notion of "the same file",
+    whatever the spelling (case, links, firmlinks)."""
+    info = os.stat(path)
+    return info.st_dev, info.st_ino
 
 
-def excluded(relative: str, skip=()) -> bool:
-    """THE one rule of what a tree digest leaves out, used both to hash and to decide what is covered (Codex, R1
-    tooling round 4, point 1): the receipt at the root, every ``__pycache__``, and the ``skip`` parts."""
-    parts = Path(relative).parts
-    return relative == RECEIPT or "__pycache__" in parts \
-        or any(relative == part or relative.startswith(part + "/") for part in skip)
+def excluded(relative: str, skip=(), *, casefold: bool = False) -> bool:
+    """What a tree digest leaves out: the receipt at the root, every ``__pycache__``, the ``skip`` parts. Hashing
+    uses the exact names (CPython's own); judging a PLANTABLE location uses ``casefold`` (APFS ignores case), so a
+    future ``r1_runtime.json`` or ``Site-Packages`` is never mistaken for covered."""
+    fold = (lambda text: text.casefold()) if casefold else (lambda text: text)
+    relative = fold(relative)
+    parts = relative.split("/")
+    return relative == fold(RECEIPT) or fold("__pycache__") in parts \
+        or any(relative == fold(part) or relative.startswith(fold(part) + "/") for part in skip)
 
 
-def covered(path, trees) -> bool:
-    """True when the REAL path is content that a tree digest covers: inside one of ``trees`` (``(root, skip)``
-    pairs) and not ``excluded``. Being a descendant is not enough: an excluded part is never treated as verified."""
-    real = Path(os.path.realpath(path))
-    for root, skip in trees:
-        root = Path(os.path.realpath(root))
-        if real == root:
-            return True
-        if _inside(real, root):
-            return not excluded(real.relative_to(root).as_posix(), skip)
-    return False
+class TreeIndex:
+    """What the tree digests ACTUALLY hashed, by identity (Codex, R1 tooling rounds 3 to 5: coverage decided by path
+    rules was refused three times; it is now derived from the hashing itself, by construction).
+
+    - ``files``: (device, inode) of every hashed regular file;
+    - ``walked``: (device, inode) of every walked directory -> (relative path, skip parts);
+    - ``partial``: walked directories with an excluded entry somewhere below them."""
+
+    def __init__(self):
+        self.files, self.walked, self.partial, self.links = set(), {}, set(), []
+
+    def file_covered(self, path) -> bool:
+        return os.path.isfile(path) and _identity(path) in self.files
+
+    def directory_covered(self, path) -> bool:
+        if not os.path.isdir(path):
+            return False
+        identity = _identity(path)
+        return identity in self.walked and identity not in self.partial
+
+    def plant_safe(self, raw: str) -> bool:
+        """A MISSING location is safe only if creating it would change a digest: its deepest existing directory was
+        walked, and the names below it are plain (no ``.``/``..``) and not excluded (case ignored)."""
+        existing, remaining = resolve(raw)
+        if not remaining or not os.path.isdir(existing):
+            return False
+        identity = _identity(existing)
+        if identity not in self.walked or any(part in (".", "..") for part in remaining):
+            return False
+        relative, skip = self.walked[identity]
+        below = "/".join(remaining) if not relative else relative + "/" + "/".join(remaining)
+        return not excluded(below, skip, casefold=True)
+
+
+def resolve(raw: str) -> tuple:
+    """(real existing prefix, remaining components) of an absolute path, resolved component by component as the
+    kernel does: each existing component's links are followed BEFORE a following ``..`` applies (no lexical
+    normalization, Codex round 5, point 2). A dangling link refuses: its target could be planted."""
+    if not raw.startswith("/"):
+        raise RuntimeRefused(f"{raw}: not an absolute path (dyld would search fallback directories)")
+    parts = raw.split("/")[1:]
+    current = "/"
+    for index, part in enumerate(parts):
+        if part in ("", "."):
+            continue
+        if part == "..":
+            current = os.path.dirname(current) or "/"
+            continue
+        candidate = os.path.join(current, part)
+        if not os.path.lexists(candidate):
+            return current, [p for p in parts[index:] if p != ""]
+        if os.path.islink(candidate) and not os.path.exists(candidate):
+            raise RuntimeRefused(f"{candidate}: a dangling link (its target could be planted)")
+        current = os.path.realpath(candidate)
+    return current, []
 
 
 def is_system(path: str) -> bool:
@@ -105,40 +158,68 @@ def is_system(path: str) -> bool:
     return not os.path.lexists(path) or os.path.realpath(path).startswith(OS_PREFIXES)
 
 
-def tree_entries(root, *, skip=(), allow_link=None) -> tuple[str, list[Path]]:
-    """(digest, regular files) of ``root``, walked WITHOUT following links, ``__pycache__`` and ``skip`` (relative
-    POSIX paths) left out. A link must resolve inside ``root`` unless ``allow_link(relative, real)`` admits it."""
+def tree_entries(root, *, skip=(), index=None) -> tuple:
+    """(digest, regular files, index) of ``root``, walked WITHOUT following links, the ``excluded`` parts left out.
+    Links are recorded (their text is hashed) and CHECKED LATER by ``check_links``, once every tree is indexed."""
     root = Path(root)
-    entries, files = [], []
+    index = index if index is not None else TreeIndex()
+    entries, files, walked_relative = [], [], {"": _identity(root)}
+    index.walked[_identity(root)] = ("", tuple(skip))
+
+    def mark_partial(relative: str) -> None:
+        parts = relative.split("/")
+        for depth in range(len(parts)):
+            ancestor = "/".join(parts[:depth])
+            if ancestor in walked_relative:
+                index.partial.add(walked_relative[ancestor])
+
     for directory, directories, names in os.walk(root, followlinks=False):
-        directories[:] = sorted(d for d in directories
-                                if not excluded((Path(directory) / d).relative_to(root).as_posix(), skip))
+        kept = []
         for name in sorted(directories + names):
             path = Path(directory) / name
             relative = path.relative_to(root).as_posix()
             if excluded(relative, skip):
+                mark_partial(relative)
                 if relative in skip:
                     entries.append(["skipped", relative])
                 continue
             mode = os.lstat(path).st_mode
             if stat.S_ISLNK(mode):
-                real = Path(os.path.realpath(path))
-                if not covered(path, [(root, skip)]) and not (allow_link and allow_link(relative, real)):
-                    raise RuntimeRefused(f"{path}: a link to content its tree digest does not cover ({real})")
+                index.links.append((root, relative, path))
                 entries.append(["link", relative, os.readlink(path)])
             elif stat.S_ISDIR(mode):
                 entries.append(["dir", relative])
+                walked_relative[relative] = _identity(path)
+                index.walked[_identity(path)] = (relative, tuple(skip))
+                kept.append(name)
             elif stat.S_ISREG(mode):
                 entries.append(["file", relative, file_sha256(path), bool(mode & stat.S_IXUSR)])
+                index.files.add(_identity(path))
                 files.append(path)
             else:
                 raise RuntimeRefused(f"{relative}: special file")
+        directories[:] = [d for d in sorted(directories) if d in kept]
     digest = hashlib.sha256(json.dumps(sorted(entries), separators=(",", ":")).encode()).hexdigest()
-    return digest, files
+    return digest, files, index
 
 
-def tree_digest(root, **kwargs) -> str:
-    return tree_entries(root, **kwargs)[0]
+def check_links(index: TreeIndex, allow_link=None) -> None:
+    """Every link of the indexed trees must designate hashed content: a hashed regular file, or a walked directory
+    with nothing excluded below it, by identity; ``allow_link(root, relative, real)`` admits ``bin/python*``."""
+    for root, relative, path in index.links:
+        if not os.path.exists(path):
+            raise RuntimeRefused(f"{path}: a dangling link (its target could be planted)")
+        real = Path(os.path.realpath(path))
+        if allow_link and allow_link(root, relative, real):
+            continue
+        if not (index.file_covered(path) or index.directory_covered(path)):
+            raise RuntimeRefused(f"{path}: a link to content its tree digest does not cover ({real})")
+
+
+def tree_digest(root, *, skip=()) -> str:
+    digest, _, index = tree_entries(root, skip=skip)
+    check_links(index)
+    return digest
 
 
 def is_macho(path: Path) -> bool:
@@ -168,12 +249,13 @@ def otool_load_commands(path: Path) -> tuple[list[str], list[str]]:
     return deps, rpaths
 
 
-def _expand(text: str, loader: Path, executable: Path) -> Path:
+def _expand(text: str, loader: Path, executable: Path) -> str:
+    """dyld's substitution, as a RAW string: no lexical normalization (``resolve`` applies ``..`` after links)."""
     if text.startswith("@loader_path"):
-        return Path(os.path.normpath(str(loader.parent) + text[len("@loader_path"):]))
+        return str(loader.parent) + text[len("@loader_path"):]
     if text.startswith("@executable_path"):
-        return Path(os.path.normpath(str(executable.parent) + text[len("@executable_path"):]))
-    return Path(os.path.normpath(text))
+        return str(executable.parent) + text[len("@executable_path"):]
+    return text
 
 
 MAX_IMAGES = 200_000
@@ -190,12 +272,22 @@ def _ordered_unique(paths) -> tuple:
     return tuple(order)
 
 
+def index_of(trees) -> TreeIndex:
+    """The index of ``trees`` (roots or ``(root, skip)`` pairs), their links checked."""
+    index = TreeIndex()
+    for tree in trees:
+        root, skip = tree if isinstance(tree, tuple) else (tree, ())
+        tree_entries(root, skip=skip, index=index)
+    check_links(index)
+    return index
+
+
 def library_closure(roots, trees, executable: Path, *, inspect=otool_load_commands, chain_rpaths=()) -> dict:
-    """{real path: SHA-256} of every non-OS Mach-O dependency not covered by ``trees`` (``(root, skip)`` pairs, or
-    bare roots), recursively, from ``roots`` (the Mach-O files of the trees); refuses any dependency location that
-    could be planted later. Bounded: cycles terminate, and more than MAX_IMAGES visits refuses."""
-    trees = [t if isinstance(t, tuple) else (t, ()) for t in trees]
-    verified = lambda p: covered(p, trees)  # noqa: E731
+    """{real path: SHA-256} of every non-OS Mach-O dependency that the trees did not hash (by identity),
+    recursively, from ``roots`` (the Mach-O files of the trees). ``trees`` is a ``TreeIndex`` or a list of roots /
+    ``(root, skip)`` pairs. Refuses any dependency location that could be planted later. Bounded: cycles terminate,
+    and more than MAX_IMAGES visits refuses."""
+    index = trees if isinstance(trees, TreeIndex) else index_of(trees)
     libraries, seen, visits = {}, set(), 0
     pending = [(Path(r), _ordered_unique(chain_rpaths)) for r in roots]
     while pending:
@@ -213,27 +305,28 @@ def library_closure(roots, trees, executable: Path, *, inspect=otool_load_comman
             if is_system(dep):                  # checked BEFORE any exemption (Codex, R1 tooling round 4, point 2)
                 continue
             if dep.startswith("@rpath/"):
-                candidates = [rp / dep[len("@rpath/"):] for rp in search]
-                found = next((c for c in candidates if os.path.exists(c)), None)
-                before = candidates[:candidates.index(found)] if found is not None else candidates
-                if found is None:
+                real = None
+                for candidate in (rp.rstrip("/") + "/" + dep[len("@rpath/"):] for rp in search):
+                    existing, remaining = resolve(candidate)
+                    if not remaining:
+                        real = existing
+                        break
+                    if not index.plant_safe(candidate):
+                        raise RuntimeRefused(f"{image}: {dep} is searched first at {candidate}, outside the verified "
+                                             "trees (a later plant would win)")
+                if real is None:
                     raise RuntimeRefused(f"{image}: {dep} resolves nowhere (a later plant would be loaded)")
-                for missing in before:
-                    if not verified(missing.parent):
-                        raise RuntimeRefused(f"{image}: {dep} is searched first in {missing.parent}, outside the "
-                                             "verified trees (a later plant would win)")
-                target = found
             else:
-                target = _expand(dep, image, executable)
-                if not os.path.exists(target):
+                existing, remaining = resolve(_expand(dep, image, executable))
+                if remaining:
                     raise RuntimeRefused(f"{image}: {dep} is missing (dyld would search fallback directories)")
-            real = Path(os.path.realpath(target))
-            if is_system(real.as_posix()):
+                real = existing
+            if is_system(real):
                 continue
-            if not verified(real):
+            if not index.file_covered(real):    # not hashed by a tree: hashed here, never trusted
                 refuse_production(real, what="runtime library")
-                libraries[str(real)] = file_sha256(real)
-            pending.append((real, search))
+                libraries[real] = file_sha256(real)
+            pending.append((Path(real), search))
     return dict(sorted(libraries.items()))
 
 
@@ -255,31 +348,33 @@ def closure(runtime_dir, python, *, home=None, inspect=otool_load_commands) -> d
     if python != runtime / "bin" / "python" or not os.path.islink(python):
         raise RuntimeRefused("the interpreter must be bin/python of the R1 runtime (a link to its base)")
     executable = refuse_production(Path(os.path.realpath(python)), what="R1 base interpreter", home=home)
-    if not os.path.isfile(executable):
-        raise RuntimeRefused(f"{python}: no base interpreter behind it")
-    # The runtime tree is walked FIRST (nothing followed, every link checked): only then is any file in it opened,
-    # so pyvenv.cfg cannot be a link into production (Codex, R1 tooling round 3, point 2).
-    runtime_digest, runtime_files = tree_entries(
-        runtime, allow_link=lambda rel, real: rel.startswith("bin/python") and real == executable)
+    named_version = re.fullmatch(r"python(3\.\d+)", executable.name)
+    if not os.path.isfile(executable) or not named_version:
+        raise RuntimeRefused(f"{python}: no CPython 3 base interpreter (pythonX.Y) behind it")
+    version, prefix = named_version.group(1), executable.parent.parent
+    refuse_production(prefix, what="R1 base prefix", home=home)
+    skip = (f"lib/python{version}/site-packages",)
+    # Both trees are walked and indexed (nothing followed), then EVERY link is checked against what was actually
+    # hashed; only then is any file opened by name (pyvenv.cfg): a link into production is refused, never read.
+    index = TreeIndex()
+    runtime_digest, runtime_files, _ = tree_entries(runtime, index=index)
+    base_digest, base_files, _ = tree_entries(prefix, skip=skip, index=index)
+    check_links(index)
     cfg = runtime / "pyvenv.cfg"
     if not stat.S_ISREG(os.lstat(cfg).st_mode):
         raise RuntimeRefused("pyvenv.cfg must be a regular file of the runtime")
     config = _pyvenv(runtime)
-    version = ".".join(config.get("version", config.get("version_info", "")).split(".")[:2])
-    if config.get("include-system-site-packages") != "false" or not re.fullmatch(r"3\.\d+", version):
-        raise RuntimeRefused("pyvenv.cfg must exclude system site packages and name a CPython 3 version")
+    if config.get("include-system-site-packages") != "false" \
+            or ".".join(config.get("version", "").split(".")[:2]) != version:
+        raise RuntimeRefused("pyvenv.cfg must exclude system site packages and name the base interpreter's version")
     named = refuse_production(Path(config.get("home", "/nonexistent")) / f"python{version}",
                               what="pyvenv.cfg home", home=home)
     if Path(os.path.realpath(named)) != executable:
         raise RuntimeRefused("pyvenv.cfg home/pythonX.Y must be the base interpreter")
-    prefix = executable.parent.parent
-    refuse_production(prefix, what="R1 base prefix", home=home)
-    if not (prefix / "lib" / f"python{version}" / "os.py").is_file():
-        raise RuntimeRefused("the base prefix has no standard library for the venv's version")
-    skip = (f"lib/python{version}/site-packages",)
-    base_digest, base_files = tree_entries(prefix, skip=skip)
+    if not index.file_covered(prefix / "lib" / f"python{version}" / "os.py"):
+        raise RuntimeRefused("the base prefix has no hashed standard library for the venv's version")
     roots = [p for p in (*runtime_files, *base_files) if is_macho(p)]
-    libraries = library_closure(roots, ((runtime, ()), (prefix, skip)), executable, inspect=inspect)
+    libraries = library_closure(roots, index, executable, inspect=inspect)
     return {"format": CLOSURE_FORMAT, "python_version": version,
             "runtime": {"path": str(runtime), "tree_sha256": runtime_digest},
             "base": {"executable": str(executable), "prefix": str(prefix), "tree_sha256": base_digest},

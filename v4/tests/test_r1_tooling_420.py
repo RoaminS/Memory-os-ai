@@ -697,11 +697,14 @@ def test_the_receipt_is_excluded_from_the_digest_and_therefore_never_covered(tmp
     (site / "module.py").symlink_to(runtime / r1_verify.RECEIPT)
     with pytest.raises(ValueError, match="does not cover"):
         verify(runtime, python, tmp_path, records)
-    assert not r1_verify.covered(runtime / r1_verify.RECEIPT, [(runtime, ())])
+    (site / "module.py").unlink()
+    (site / "module.py").write_text("X = 1\n")
+    trees = [(runtime, ()), (base.parent.parent, ("lib/python3.11/site-packages",))]   # bin/python -> the base
+    assert not r1_verify.index_of(trees).file_covered(runtime / r1_verify.RECEIPT)
     ext = site / "_x.so"
     ext.write_bytes(b"x")
     table = {ext: ([str(runtime / r1_verify.RECEIPT)], []), Path(os.path.realpath(runtime / r1_verify.RECEIPT)): ([], [])}
-    libraries = r1_verify.library_closure([ext], [(runtime, ())], runtime / "bin" / "python",
+    libraries = r1_verify.library_closure([ext], trees, runtime / "bin" / "python",
                                           inspect=lambda path: table[Path(path)])
     assert libraries == {str(Path(os.path.realpath(runtime / r1_verify.RECEIPT))): sha(b"{}")}
 
@@ -722,8 +725,8 @@ def test_a_disguised_system_path_is_resolved_hashed_and_checked(tmp_path):
     lib.write_bytes(b"libx")
     real = Path(os.path.realpath(lib))
     disguised = "/usr/lib/" + "../" * 2 + str(real).lstrip("/")
-    data_volume = "/System/Volumes/Data" + str(real)
-    for dep in (disguised, data_volume):
+    data_volume = "/System/Volumes/Data" + str(real)                    # the data volume's firmlink (macOS only)
+    for dep in (disguised, data_volume) if sys.platform == "darwin" else (disguised,):
         table[ext] = ([dep], [])
         table[real] = ([], [])
         table[Path(os.path.realpath(dep))] = ([], [])
@@ -733,6 +736,83 @@ def test_a_disguised_system_path_is_resolved_hashed_and_checked(tmp_path):
     (Path.home() / ".memory-os-v4").mkdir(exist_ok=True)            # the harness HOME is shared by the tests
     (Path.home() / ".memory-os-v4" / "libz.dylib").write_bytes(b"z")
     with pytest.raises(ValueError, match="production path"):
+        r1_verify.library_closure([ext], [tree], tree / "bin" / "python", inspect=inspect)
+
+
+def test_a_receipt_shaped_directory_is_not_covered(tmp_path):
+    """Codex round 5, point 1: ``R1_RUNTIME.json/payload.py`` is excluded with its parent: never covered."""
+    runtime, python, base, records = runtime_with_record(tmp_path)
+    (runtime / r1_verify.RECEIPT).mkdir()
+    (runtime / r1_verify.RECEIPT / "payload.py").write_text("X = 3\n")
+    site = runtime / "lib" / "python3.11" / "site-packages"
+    (site / "module.py").unlink()
+    (site / "module.py").symlink_to(runtime / r1_verify.RECEIPT / "payload.py")
+    with pytest.raises(ValueError, match="does not cover"):
+        verify(runtime, python, tmp_path, records)
+
+
+def case_insensitive(directory: Path) -> bool:
+    probe = directory / "CaseProbe"
+    probe.write_text("")
+    try:
+        return (directory / "caseprobe").exists()
+    finally:
+        probe.unlink()
+
+
+def test_a_case_variant_of_the_receipt_is_not_covered(tmp_path):
+    """On a case-insensitive volume (APFS default), ``r1_runtime.json`` IS the unhashed receipt: identity decides."""
+    runtime, python, base, records = runtime_with_record(tmp_path)
+    if not case_insensitive(runtime):
+        pytest.skip("case-sensitive volume: the variant is another (hashed) file")
+    (runtime / r1_verify.RECEIPT).write_text("{}")
+    site = runtime / "lib" / "python3.11" / "site-packages"
+    (site / "module.py").unlink()
+    (site / "module.py").symlink_to(runtime / r1_verify.RECEIPT.lower())
+    with pytest.raises(ValueError, match="does not cover"):
+        verify(runtime, python, tmp_path, records)
+
+
+def test_a_planted_location_named_like_an_exclusion_in_another_case_refuses(tmp_path):
+    tree, outside, table, inspect = macho_world(tmp_path)
+    ext = tree / "lib" / "_x.so"
+    ext.write_bytes(b"x")
+    (tree / "lib" / "libz.dylib").write_bytes(b"z")
+    table[tree / "lib" / "libz.dylib"] = ([], [])
+    for first in (str(tree), str(tree / "lib" / "__PYCACHE__")):           # root/<receipt name>, an excluded part
+        name = r1_verify.RECEIPT.lower() if first == str(tree) else "libz.dylib"
+        table[ext] = ([f"@rpath/{name}"], [first, "@loader_path"])
+        with pytest.raises(ValueError, match="outside the verified trees|resolves nowhere"):
+            r1_verify.library_closure([ext], [tree], tree / "bin" / "python", inspect=inspect)
+
+
+def test_dotdot_after_a_link_is_resolved_as_the_kernel_does(tmp_path):
+    """Codex round 5, point 2: ``/outside/link/../libx.dylib`` with ``link -> ~/.memory-os-v4/sub`` designates
+    ``~/.memory-os-v4/libx.dylib``; a lexical normalization would have checked ``/outside/libx.dylib``."""
+    tree, outside, table, inspect = macho_world(tmp_path)
+    production = Path.home() / ".memory-os-v4" / "r5"
+    (production / "sub").mkdir(parents=True, exist_ok=True)
+    (production / "libx.dylib").write_bytes(b"production")
+    (outside / "libx.dylib").write_bytes(b"decoy")
+    (outside / "link").symlink_to(production / "sub", target_is_directory=True)
+    ext = tree / "lib" / "_x.so"
+    ext.write_bytes(b"x")
+    for deps, rpaths in (([f"{outside}/link/../libx.dylib"], []),                       # a direct dependency
+                         (["@rpath/libx.dylib"], [f"{outside}/link/.."])):               # an rpath
+        table[ext] = (deps, rpaths)
+        table[Path(os.path.realpath(production / "libx.dylib"))] = ([], [])
+        with pytest.raises(ValueError, match="production path"):
+            r1_verify.library_closure([ext], [tree], tree / "bin" / "python", inspect=inspect)
+    assert r1_verify.resolve(f"{outside}/link/../libx.dylib") == (os.path.realpath(production / "libx.dylib"), [])
+
+
+def test_a_dangling_link_on_the_way_refuses(tmp_path):
+    tree, outside, table, inspect = macho_world(tmp_path)
+    (outside / "gone").symlink_to(outside / "not-yet")
+    ext = tree / "lib" / "_x.so"
+    ext.write_bytes(b"x")
+    table[ext] = ([f"{outside}/gone/libx.dylib"], [])
+    with pytest.raises(ValueError, match="dangling"):
         r1_verify.library_closure([ext], [tree], tree / "bin" / "python", inspect=inspect)
 
 
