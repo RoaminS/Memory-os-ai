@@ -656,7 +656,7 @@ def test_dependency_locations_that_could_be_planted_later_refuse(tmp_path, case)
         table[ext] = (["@rpath/libz.dylib"], [str(outside), "@loader_path/inner"])
     else:
         library = Path.home() / ".memory-os-runtime" / "lib" / "libz.dylib"
-        library.parent.mkdir(parents=True)
+        library.parent.mkdir(parents=True, exist_ok=True)
         library.write_bytes(b"z")
         table[ext] = ([str(library)], [])
         table[library] = ([], [])
@@ -687,6 +687,55 @@ def test_a_link_to_content_the_digest_does_not_cover_refuses(tmp_path):
         verify(runtime, python, tmp_path, records)
 
 
+def test_the_receipt_is_excluded_from_the_digest_and_therefore_never_covered(tmp_path):
+    """Codex round 4, point 1: one exclusion rule for hashing and coverage; a link or a native dependency to the
+    (unhashed) receipt is not covered content."""
+    runtime, python, base, records = runtime_with_record(tmp_path)
+    (runtime / r1_verify.RECEIPT).write_text("{}")
+    site = runtime / "lib" / "python3.11" / "site-packages"
+    (site / "module.py").unlink()
+    (site / "module.py").symlink_to(runtime / r1_verify.RECEIPT)
+    with pytest.raises(ValueError, match="does not cover"):
+        verify(runtime, python, tmp_path, records)
+    assert not r1_verify.covered(runtime / r1_verify.RECEIPT, [(runtime, ())])
+    ext = site / "_x.so"
+    ext.write_bytes(b"x")
+    table = {ext: ([str(runtime / r1_verify.RECEIPT)], []), Path(os.path.realpath(runtime / r1_verify.RECEIPT)): ([], [])}
+    libraries = r1_verify.library_closure([ext], [(runtime, ())], runtime / "bin" / "python",
+                                          inspect=lambda path: table[Path(path)])
+    assert libraries == {str(Path(os.path.realpath(runtime / r1_verify.RECEIPT))): sha(b"{}")}
+
+
+@pytest.mark.parametrize("path, system", [("/usr/lib/libSystem.B.dylib", True),
+                                          ("/System/Library/Frameworks/Accelerate.framework/Accelerate", True),
+                                          ("/usr/lib/../../tmp/r1/libx.dylib", False), ("/usr/lib/./libx.dylib", False),
+                                          ("/usr/lib//libx.dylib", False), ("/System/Volumes/Data/Users/x/libz.dylib", False),
+                                          ("/usr/local/lib/libz.dylib", False), ("@rpath/libz.dylib", False)])
+def test_only_sip_protected_locations_are_system_libraries(path, system):
+    assert r1_verify.is_system(path) is system
+
+
+def test_a_disguised_system_path_is_resolved_hashed_and_checked(tmp_path):
+    tree, outside, table, inspect = macho_world(tmp_path)
+    ext, lib = tree / "lib" / "_x.so", outside / "libx.dylib"
+    ext.write_bytes(b"x")
+    lib.write_bytes(b"libx")
+    real = Path(os.path.realpath(lib))
+    disguised = "/usr/lib/" + "../" * 2 + str(real).lstrip("/")
+    data_volume = "/System/Volumes/Data" + str(real)
+    for dep in (disguised, data_volume):
+        table[ext] = ([dep], [])
+        table[real] = ([], [])
+        table[Path(os.path.realpath(dep))] = ([], [])
+        libraries = r1_verify.library_closure([ext], [tree], tree / "bin" / "python", inspect=inspect)
+        assert list(libraries.values()) == [sha(b"libx")], dep
+    table[ext] = (["/usr/lib/../../" + str(Path.home() / ".memory-os-v4" / "libz.dylib").lstrip("/")], [])
+    (Path.home() / ".memory-os-v4").mkdir(exist_ok=True)            # the harness HOME is shared by the tests
+    (Path.home() / ".memory-os-v4" / "libz.dylib").write_bytes(b"z")
+    with pytest.raises(ValueError, match="production path"):
+        r1_verify.library_closure([ext], [tree], tree / "bin" / "python", inspect=inspect)
+
+
 def test_a_dependency_inside_an_excluded_part_is_hashed_not_trusted(tmp_path):
     tree, outside, table, inspect = macho_world(tmp_path)
     site = tree / "lib" / "site-packages"
@@ -709,7 +758,7 @@ def test_a_dependency_inside_an_excluded_part_is_hashed_not_trusted(tmp_path):
 def test_a_pyvenv_cfg_linked_into_production_is_refused_without_being_opened(tmp_path):
     runtime, python, base, records = runtime_with_record(tmp_path)
     secret = Path.home() / ".config" / "memory-os" / "pyvenv.cfg"               # production, under the test HOME
-    secret.parent.mkdir(parents=True)
+    secret.parent.mkdir(parents=True, exist_ok=True)
     secret.write_text((runtime / "pyvenv.cfg").read_text())
     secret.chmod(0)                                                             # opening it would raise PermissionError
     (runtime / "pyvenv.cfg").unlink()

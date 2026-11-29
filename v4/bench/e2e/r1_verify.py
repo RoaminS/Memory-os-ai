@@ -52,7 +52,8 @@ CLOSURE_FORMAT = "memory-os-r1-runtime-closure-v1"
 RECORD_FORMAT = "memory-os-r1-runtime-record-v1"
 RECORDS_DIR = Path(__file__).with_name("r1_runtimes")
 OTOOL = "/usr/bin/otool"
-OS_PREFIXES = ("/usr/lib/", "/System/")
+# Only the SIP-protected system locations (``/System/Volumes/Data`` is the user data volume, never exempt).
+OS_PREFIXES = ("/usr/lib/", "/System/Library/")
 MACHO_MAGIC = {b"\xfe\xed\xfa\xce", b"\xfe\xed\xfa\xcf", b"\xce\xfa\xed\xfe", b"\xcf\xfa\xed\xfe", b"\xca\xfe\xba\xbe",
                b"\xbe\xba\xfe\xca"}
 
@@ -73,21 +74,35 @@ def _inside(path: Path, root: Path) -> bool:
     return path == root or root in path.parents
 
 
+def excluded(relative: str, skip=()) -> bool:
+    """THE one rule of what a tree digest leaves out, used both to hash and to decide what is covered (Codex, R1
+    tooling round 4, point 1): the receipt at the root, every ``__pycache__``, and the ``skip`` parts."""
+    parts = Path(relative).parts
+    return relative == RECEIPT or "__pycache__" in parts \
+        or any(relative == part or relative.startswith(part + "/") for part in skip)
+
+
 def covered(path, trees) -> bool:
     """True when the REAL path is content that a tree digest covers: inside one of ``trees`` (``(root, skip)``
-    pairs) and neither in a ``__pycache__`` directory nor under a skipped part. Being a descendant is not enough
-    (Codex, R1 tooling round 3, point 1): an excluded part is never treated as verified."""
+    pairs) and not ``excluded``. Being a descendant is not enough: an excluded part is never treated as verified."""
     real = Path(os.path.realpath(path))
     for root, skip in trees:
         root = Path(os.path.realpath(root))
-        if _inside(real, root):
-            relative = real.relative_to(root)
-            if "__pycache__" in relative.parts:
-                return False
-            if any(relative.as_posix() == part or relative.as_posix().startswith(part + "/") for part in skip):
-                return False
+        if real == root:
             return True
+        if _inside(real, root):
+            return not excluded(real.relative_to(root).as_posix(), skip)
     return False
+
+
+def is_system(path: str) -> bool:
+    """An operating-system library: an absolute path without ``.``/``..`` components, under a SIP-protected
+    location, whose real path (when it exists on disk; most live only in the dyld shared cache) stays there."""
+    if not path.startswith("/") or any(part in (".", "..") for part in path.split("/")[1:]) or "//" in path:
+        return False
+    if not path.startswith(OS_PREFIXES):
+        return False
+    return not os.path.lexists(path) or os.path.realpath(path).startswith(OS_PREFIXES)
 
 
 def tree_entries(root, *, skip=(), allow_link=None) -> tuple[str, list[Path]]:
@@ -96,12 +111,12 @@ def tree_entries(root, *, skip=(), allow_link=None) -> tuple[str, list[Path]]:
     root = Path(root)
     entries, files = [], []
     for directory, directories, names in os.walk(root, followlinks=False):
-        directories[:] = sorted(d for d in directories if d != "__pycache__"
-                                and (Path(directory) / d).relative_to(root).as_posix() not in skip)
+        directories[:] = sorted(d for d in directories
+                                if not excluded((Path(directory) / d).relative_to(root).as_posix(), skip))
         for name in sorted(directories + names):
             path = Path(directory) / name
             relative = path.relative_to(root).as_posix()
-            if relative == RECEIPT or relative in skip:
+            if excluded(relative, skip):
                 if relative in skip:
                     entries.append(["skipped", relative])
                 continue
@@ -195,7 +210,7 @@ def library_closure(roots, trees, executable: Path, *, inspect=otool_load_comman
         deps, rpaths = inspect(image)
         search = _ordered_unique([_expand(r, image, executable) for r in rpaths] + list(inherited))  # own, then chain
         for dep in deps:
-            if dep.startswith(OS_PREFIXES):
+            if is_system(dep):                  # checked BEFORE any exemption (Codex, R1 tooling round 4, point 2)
                 continue
             if dep.startswith("@rpath/"):
                 candidates = [rp / dep[len("@rpath/"):] for rp in search]
@@ -213,7 +228,7 @@ def library_closure(roots, trees, executable: Path, *, inspect=otool_load_comman
                 if not os.path.exists(target):
                     raise RuntimeRefused(f"{image}: {dep} is missing (dyld would search fallback directories)")
             real = Path(os.path.realpath(target))
-            if real.as_posix().startswith(OS_PREFIXES):
+            if is_system(real.as_posix()):
                 continue
             if not verified(real):
                 refuse_production(real, what="runtime library")

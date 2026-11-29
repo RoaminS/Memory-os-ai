@@ -11,9 +11,10 @@ if [ -z "${MEMORY_EVAL_PYTHON:-}" ]; then
 fi
 task_python="$MEMORY_EVAL_PYTHON"
 runtime_dir="$(dirname "$(dirname "$task_python")")"
-# By construction (Codex, R1 tooling round 1): the candidate never judges itself. The INDEPENDENT system interpreter
-# runs r1_verify.py (standard library only) BEFORE the candidate is executed: runtime outside production, receipt of
-# the frozen lock, bound to the base interpreter and to the digest of the whole runtime tree.
+# By construction: the candidate never judges itself. The INDEPENDENT system interpreter runs r1_verify.py (standard
+# library only) BEFORE the candidate is executed. It computes the closure of what the runtime can load (runtime tree,
+# base installation, non-system libraries) and admits it only if it is exactly a REVIEWED record committed in
+# v4/bench/e2e/r1_runtimes/; nothing the runtime carries (its receipt included) is trusted.
 verifier=/usr/bin/python3
 if [ ! -x "$verifier" ]; then
   echo "STOP: the independent verifier $verifier is missing; the runtime cannot be checked, nothing is run" >&2
