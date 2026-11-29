@@ -79,6 +79,22 @@ def refuse_production(path, *, what: str, home: Path | None = None) -> Path:
     return absolute
 
 
+def refuse_tree_containing_production(path, *, what: str, home: Path | None = None) -> Path:
+    """A tree that will be WALKED must neither lie in production (``refuse_production``) nor CONTAIN a production
+    root (e.g. a base prefix computed as ``~``): checked before the walk, so nothing of production is ever listed
+    or opened (Codex, R1 tooling round 8, point 3)."""
+    tree = refuse_production(path, what=what, home=home)
+    real = Path(os.path.realpath(tree))
+    roots = production_roots(home)
+    real_roots = tuple(Path(os.path.realpath(deepest_existing(root))) / root.relative_to(deepest_existing(root))
+                       for root in roots)
+    for candidate in (tree, real):
+        for root in (*roots, *real_roots):
+            if _under(root, candidate):
+                raise ConfinementRefused(f"{what}: {tree} contains the production path {root}; refused")
+    return tree
+
+
 def _no_link_on_the_way(path: Path, what: str) -> None:
     for prefix in (path, *path.parents):
         if os.path.islink(prefix):
@@ -97,7 +113,7 @@ def confined_file(path, *, what: str, home: Path | None = None) -> Path:
 def confined_tree(path, *, what: str, home: Path | None = None) -> Path:
     """An existing directory, outside production, with no link on its path and, inside it, only regular files and
     directories (no symbolic link, no special file), checked without following anything."""
-    path = refuse_production(path, what=what, home=home)
+    path = refuse_tree_containing_production(path, what=what, home=home)
     _no_link_on_the_way(path, what)
     if not stat.S_ISDIR(os.lstat(path).st_mode):
         raise ConfinementRefused(f"{what}: {path} is not a directory")

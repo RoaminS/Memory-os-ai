@@ -42,13 +42,14 @@ import subprocess
 import sys
 
 try:                                                     # in the package (builder, tests)
-    from .r1_guard import ConfinementRefused, refuse_production
+    from .r1_guard import ConfinementRefused, refuse_production, refuse_tree_containing_production
 except ImportError:                                      # standalone under /usr/bin/python3 (launcher)
     import importlib.util
     _spec = importlib.util.spec_from_file_location("r1_guard", Path(__file__).with_name("r1_guard.py"))
     _guard = importlib.util.module_from_spec(_spec)
     _spec.loader.exec_module(_guard)
     ConfinementRefused, refuse_production = _guard.ConfinementRefused, _guard.refuse_production
+    refuse_tree_containing_production = _guard.refuse_tree_containing_production
 
 PYLOCK_SHA256 = "4549a711fc3fe04e4e45fc67390a8277dba9d89de529451b41fb265313ae67d3"
 PACKAGES, WHEELS = 65, 71
@@ -60,8 +61,12 @@ RECORDS_DIR = Path(__file__).with_name("r1_runtimes")
 OTOOL = "/usr/bin/otool"
 # Only the SIP-protected system locations (``/System/Volumes/Data`` is the user data volume, never exempt).
 OS_PREFIXES = ("/usr/lib/", "/System/Library/")
-MACHO_MAGIC = {b"\xfe\xed\xfa\xce", b"\xfe\xed\xfa\xcf", b"\xce\xfa\xed\xfe", b"\xcf\xfa\xed\xfe", b"\xca\xfe\xba\xbe",
-               b"\xbe\xba\xfe\xca"}
+# THE one table of Mach-O formats: recognition (``is_macho``) and slice reading (``macho_slices``) both use it, so no
+# format can be read by one and missed by the other (Codex, R1 tooling round 8, point 1).
+MACHO_FORMATS = {b"\xcf\xfa\xed\xfe": ("thin", "<"), b"\xce\xfa\xed\xfe": ("thin", "<"),
+                 b"\xfe\xed\xfa\xcf": ("thin", ">"), b"\xfe\xed\xfa\xce": ("thin", ">"),
+                 b"\xca\xfe\xba\xbe": ("fat", 20), b"\xca\xfe\xba\xbf": ("fat", 32)}
+MACHO_MAGIC = frozenset(MACHO_FORMATS)
 
 
 class RuntimeRefused(ValueError):
@@ -227,32 +232,29 @@ HOST_ARCH = "arm64"                 # the R1 cell: Apple silicon, CPython arm64
 
 
 def macho_slices(path) -> set:
-    """{(cputype, cpusubtype without capability bits)} of a Mach-O file, read from its header (thin or fat)."""
+    """{(cputype, cpusubtype without capability bits)} of a Mach-O file, read from its header (``MACHO_FORMATS``)."""
     with open(path, "rb") as handle:
         head = handle.read(8)
-        if len(head) < 8:
+        if len(head) < 8 or head[:4] not in MACHO_FORMATS:
             return set()
-        magic = head[:4]
-        if magic in (b"\xcf\xfa\xed\xfe", b"\xce\xfa\xed\xfe"):          # thin, little-endian
-            cputype, subtype = struct.unpack("<iI", head[4:8] + handle.read(4))
-            return {(cputype & 0xFFFFFFFF, subtype & 0x00FFFFFF)}
-        if magic in (b"\xfe\xed\xfa\xcf", b"\xfe\xed\xfa\xce"):          # thin, big-endian
-            cputype, subtype = struct.unpack(">iI", head[4:8] + handle.read(4))
-            return {(cputype & 0xFFFFFFFF, subtype & 0x00FFFFFF)}
-        if magic in (b"\xca\xfe\xba\xbe", b"\xca\xfe\xba\xbf"):          # fat (32- or 64-bit entries)
-            count = struct.unpack(">I", head[4:8])[0]
-            size = 20 if magic == b"\xca\xfe\xba\xbe" else 32
-            if count > 64:
+        kind, detail = MACHO_FORMATS[head[:4]]
+        if kind == "thin":
+            rest = handle.read(4)
+            if len(rest) < 4:
                 return set()
-            slices = set()
-            for _ in range(count):
-                entry = handle.read(size)
-                if len(entry) < 8:
-                    return set()
-                cputype, subtype = struct.unpack(">iI", entry[:8])
-                slices.add((cputype & 0xFFFFFFFF, subtype & 0x00FFFFFF))
-            return slices
-    return set()
+            cputype, subtype = struct.unpack(detail + "iI", head[4:8] + rest)
+            return {(cputype & 0xFFFFFFFF, subtype & 0x00FFFFFF)}
+        count = struct.unpack(">I", head[4:8])[0]
+        if count > 64:
+            return set()
+        slices = set()
+        for _ in range(count):
+            entry = handle.read(detail)
+            if len(entry) < detail:
+                return set()
+            cputype, subtype = struct.unpack(">iI", entry[:8])
+            slices.add((cputype & 0xFFFFFFFF, subtype & 0x00FFFFFF))
+        return slices
 
 
 def loadable(path) -> bool:
@@ -314,7 +316,8 @@ def index_of(trees) -> TreeIndex:
     return index
 
 
-def library_closure(roots, trees, executable: Path, *, inspect=otool_load_commands, chain_rpaths=()) -> dict:
+def library_closure(roots, trees, executable: Path, *, inspect=otool_load_commands, chain_rpaths=(),
+                    home=None) -> dict:
     """{real path: SHA-256} of every non-OS Mach-O dependency that the trees did not hash (by identity),
     recursively, from ``roots`` (the Mach-O files of the trees). ``trees`` is a ``TreeIndex`` or a list of roots /
     ``(root, skip)`` pairs. Refuses any dependency location that could be planted later. Bounded: cycles terminate,
@@ -356,14 +359,16 @@ def library_closure(roots, trees, executable: Path, *, inspect=otool_load_comman
                 targets = [existing]
             if is_system(targets[0]):
                 continue
+            # Every target passes the production guard BEFORE it is opened, inspected or exempted as covered
+            # (Codex, R1 tooling round 8, point 2): a production library is refused, never read.
+            targets = [real for real in targets if not is_system(real)]
+            for real in targets:
+                refuse_production(real, what="runtime library", home=home)
             if not loadable(targets[0]):
                 raise RuntimeRefused(f"{image}: {dep} resolves to {targets[0]}, which has no arm64 slice (dyld would "
                                      "skip it and load another file)")
             for real in targets:
-                if is_system(real):
-                    continue
                 if not index.file_covered(real):    # not hashed by a tree: hashed here, never trusted
-                    refuse_production(real, what="runtime library")
                     libraries[real] = file_sha256(real)
                 pending.append((Path(real), search))
     return dict(sorted(libraries.items()))
@@ -382,7 +387,7 @@ def closure(runtime_dir, python, *, home=None, inspect=otool_load_commands) -> d
     """What the runtime can load, computed from the files alone (the candidate is never executed)."""
     if inspect is otool_load_commands and (sys.platform != "darwin" or os.uname().machine != HOST_ARCH):
         raise RuntimeRefused("the R1 runtime is verified on macOS arm64 only (the R1 cell)")
-    runtime = refuse_production(runtime_dir, what="R1 runtime", home=home)
+    runtime = refuse_tree_containing_production(runtime_dir, what="R1 runtime", home=home)   # walked below
     python = refuse_production(python, what="R1 interpreter", home=home)
     if python != runtime / "bin" / "python" or not os.path.islink(python):
         raise RuntimeRefused("the interpreter must be bin/python of the R1 runtime (a link to its base)")
@@ -393,7 +398,7 @@ def closure(runtime_dir, python, *, home=None, inspect=otool_load_commands) -> d
     if inspect is otool_load_commands and not loadable(executable):
         raise RuntimeRefused(f"{executable}: the base interpreter has no arm64 slice")
     version, prefix = named_version.group(1), executable.parent.parent
-    refuse_production(prefix, what="R1 base prefix", home=home)
+    refuse_tree_containing_production(prefix, what="R1 base prefix", home=home)   # before it is walked
     skip = (f"lib/python{version}/site-packages",)
     # Both trees are walked and indexed (nothing followed), then EVERY link is checked against what was actually
     # hashed; only then is any file opened by name (pyvenv.cfg): a link into production is refused, never read.
@@ -415,7 +420,7 @@ def closure(runtime_dir, python, *, home=None, inspect=otool_load_commands) -> d
     if not index.file_covered(prefix / "lib" / f"python{version}" / "os.py"):
         raise RuntimeRefused("the base prefix has no hashed standard library for the venv's version")
     roots = [p for p in (*runtime_files, *base_files) if is_macho(p)]
-    libraries = library_closure(roots, index, executable, inspect=inspect)
+    libraries = library_closure(roots, index, executable, inspect=inspect, home=home)
     return {"format": CLOSURE_FORMAT, "python_version": version,
             "runtime": {"path": str(runtime), "tree_sha256": runtime_digest},
             "base": {"executable": str(executable), "prefix": str(prefix), "tree_sha256": base_digest},

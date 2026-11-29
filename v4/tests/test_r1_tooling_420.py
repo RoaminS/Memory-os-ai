@@ -934,7 +934,8 @@ def test_a_first_candidate_dyld_would_skip_refuses(tmp_path, second):
     other.mkdir(parents=True, exist_ok=True)
     (other / "libx.dylib").write_bytes(arm64(b"apple"))
     table[ext] = (["@rpath/libx.dylib"], [str(first), str(other)])
-    with pytest.raises(ValueError, match="no arm64 slice"):
+    # a production second candidate is refused even before the architecture check (guard first, round 8)
+    with pytest.raises(ValueError, match="no arm64 slice" if second == "outside" else "production path"):
         r1_verify.library_closure([ext], [tree], tree / "bin" / "python", inspect=inspect)
 
 
@@ -969,6 +970,79 @@ def test_the_slice_reader(tmp_path, content, expected):
             + struct.pack(">iIIII", r1_verify.CPU_TYPE_ARM64, 0, 0, 0, 0), "text": b"#!/bin/sh\n"}[content]
     (tmp_path / "f").write_bytes(data)
     assert r1_verify.loadable(tmp_path / "f") is expected
+
+
+def fat64_arm64(tag: bytes) -> bytes:
+    import struct
+    return (b"\xca\xfe\xba\xbf" + struct.pack(">I", 1)
+            + struct.pack(">iIQQII", r1_verify.CPU_TYPE_ARM64, 0, 64, len(tag), 0, 0) + tag)
+
+
+def test_a_fat64_extension_is_a_root_of_the_full_closure(tmp_path):
+    """Codex round 8, point 1: one format table; a FAT64 extension is inspected, its external dependency hashed,
+    a change of it changes the closure, and the same dependency in production refuses."""
+    base = fake_base(tmp_path / "base")
+    runtime = tmp_path / "r1" / "runtime"
+    python = make_venv(runtime, base)
+    site = runtime / "lib" / "python3.11" / "site-packages"
+    site.mkdir(parents=True)
+    ext = site / "_fat.so"
+    ext.write_bytes(fat64_arm64(b"extension"))
+    assert r1_verify.is_macho(ext) and r1_verify.loadable(ext)
+    lib = tmp_path / "outside" / "libdep.dylib"
+    lib.parent.mkdir()
+    lib.write_bytes(arm64(b"v1"))
+    table = {ext: ([str(lib)], []), Path(os.path.realpath(lib)): ([], [])}
+    inspect = lambda path: table[Path(path)]  # noqa: E731
+    first = r1_verify.closure(runtime, python, home=tmp_path, inspect=inspect)
+    assert first["libraries"] == {os.path.realpath(lib): sha(arm64(b"v1"))}
+    lib.write_bytes(arm64(b"v2"))
+    assert r1_verify.closure(runtime, python, home=tmp_path, inspect=inspect)["libraries"] != first["libraries"]
+    production = tmp_path / ".memory-os-v4" / "libdep.dylib"
+    production.parent.mkdir()
+    production.write_bytes(arm64(b"prod"))
+    table[ext] = ([str(production)], [])
+    with pytest.raises(ValueError, match="production path"):
+        r1_verify.closure(runtime, python, home=tmp_path, inspect=inspect)
+
+
+def test_a_production_library_is_refused_without_ever_being_opened(tmp_path):
+    """Codex round 8, point 2: the guard runs BEFORE any open; a mode-000 file would raise PermissionError."""
+    tree, outside, table, inspect = macho_world(tmp_path)
+    ext = tree / "lib" / "_x.so"
+    ext.write_bytes(arm64(b"x"))
+    production = Path.home() / ".memory-os-v4" / "r8"
+    production.mkdir(parents=True, exist_ok=True)
+    (production / "libz.dylib").write_bytes(arm64(b"z"))
+    (production / "libz.dylib").chmod(0)
+    try:
+        for deps, rpaths in (([str(production / "libz.dylib")], []), (["@rpath/libz.dylib"], [str(production)])):
+            table[ext] = (deps, rpaths)
+            with pytest.raises(r1_guard.ConfinementRefused, match="production path"):
+                r1_verify.library_closure([ext], [tree], tree / "bin" / "python", inspect=inspect)
+    finally:
+        (production / "libz.dylib").chmod(0o600)
+
+
+def test_a_tree_that_contains_production_is_refused_before_it_is_walked(tmp_path):
+    """Codex round 8, point 3: a base interpreter in ``~/bin`` makes the prefix ``~``; it contains production, so it
+    is refused before any listing (an unreadable production file would otherwise raise PermissionError)."""
+    home = tmp_path / "home"
+    secret = home / ".memory-os-v4" / "store.db"
+    secret.parent.mkdir(parents=True)
+    secret.write_bytes(b"production")
+    secret.chmod(0)
+    try:
+        executable = fake_base(home)                     # ~/bin/python3.11, prefix = ~
+        runtime = tmp_path / "r1" / "runtime"
+        python = make_venv(runtime, executable)
+        with pytest.raises(r1_guard.ConfinementRefused, match="contains the production path"):
+            r1_verify.closure(runtime, python, home=home, inspect=no_macho)
+        with pytest.raises(r1_guard.ConfinementRefused, match="contains the production path"):
+            r1_guard.confined_tree(home, what="x", home=home)
+        assert r1_guard.refuse_tree_containing_production(tmp_path / "r1", what="x", home=home) == tmp_path / "r1"
+    finally:
+        secret.chmod(0o600)
 
 
 BASE_PYTHON = Path(os.path.realpath(sys.executable))
