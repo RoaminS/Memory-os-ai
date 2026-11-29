@@ -79,7 +79,8 @@ def test_the_resolved_configurations_are_published_and_differ_in_two_fields_only
     assert {k for k in configs["lexical"] if configs["lexical"][k] != configs["semantic"][k]} == {
         "use_dense", "retrieval_profile"}
     for key, value in (("fusion", "cc"), ("w_bm25", 1.5), ("candidates", 100), ("bm25_profile", "scoped_literal")):
-        assert configs["semantic"][key] == value and f"`{value}`" in DOC or str(value) in DOC, key
+        assert configs["semantic"][key] == value, key                       # Codex Lot 3 r2 (point 3): no "or"
+        assert str(value) in DOC, key
 
 
 def test_nothing_is_claimed_for_4_2_0_without_a_replay():
@@ -149,13 +150,58 @@ def test_the_tool_keeps_the_closed_schema_and_withholds_the_private_fields():
     assert "cache" not in out["arms"]["semantic"]["encoder"] and out["arms"]["lexical"]["usage"] is None
 
 
-@pytest.mark.parametrize("leak", ["/srv/alice/run", "C:/Users/alice/run", "C:\\Users\\alice", "\\\\server\\share",
-                                  "~alice/run", "~/run", "../alice/run", "./alice", "file:///x", "/home"])
-def test_every_path_form_in_a_kept_field_refuses(leak):
+@pytest.mark.parametrize("claim", [
+    "see /srv/alice/run", "see C:/Users/alice/run", "see C:\\Users\\alice", "see \\\\server\\share",
+    "see ~alice/run", "see ~/run", "see ../alice/run", "see ./alice", "see file:///x", "see /home",
+    # Codex Lot 3 r2 (point 1): no space before the path
+    "voir `/srv/alice/run`", "voir(/srv/x)", "see:/srv/x", "~alice", "//srv/alice/run", "x=//srv", "[/home]"])
+def test_every_path_form_in_a_kept_field_refuses(claim):
     tool, result, plan, plan_sha = _inputs()
-    result["claim"] = f"retrieval only, see {leak}"
+    result["claim"] = claim
     with pytest.raises(ValueError, match="path-like"):
         tool.summarize(result, plan, "00" * 32, plan_sha)
+
+
+@pytest.mark.parametrize("claim", ["threshold 2/100", "and/or", "see v4/docs/H2_RUN_v3.md", "8677261/19681200",
+                                  "Recall@10 >= 0.45", "lexical − semantic"])
+def test_ordinary_text_is_not_mistaken_for_a_path(claim):
+    tool, result, plan, plan_sha = _inputs()
+    result["claim"] = claim
+    assert tool.summarize(result, plan, "00" * 32, plan_sha)["claim"] == claim
+
+
+@pytest.mark.parametrize("key, value", [("candidates", "alice"), ("candidates", 1.5), ("use_dense", 1),
+                                        ("data_dir", "/Users/alice/store"), ("data_dir", "store"),
+                                        ("embed_dtype", "fp8"), ("fusion", "Has Space"), ("project_registry", "x"),
+                                        ("embed_model", "not a model"), ("w_bm25", float("inf"))])
+def test_each_configuration_field_has_its_own_type(key, value):
+    """Codex Lot 3 r2 (point 2): a value of the wrong type in BOTH arms (plan hash updated) still refuses."""
+    tool, result, plan, plan_sha = _inputs()
+    for arm in ("lexical", "semantic"):
+        plan["arms"][arm][key] = value
+    plan_sha = result["plan_sha256"] = hashlib.sha256(json.dumps(plan).encode()).hexdigest()
+    with pytest.raises(ValueError):
+        tool.summarize(result, plan, "00" * 32, plan_sha)
+
+
+@pytest.mark.parametrize("field, value", [("exact", "1/0"), ("exact", "-3/00"), ("mean", float("inf")),
+                                          ("mean", float("nan")), ("mean", "1e309")])
+def test_numbers_must_be_finite_and_fractions_well_formed(field, value):
+    tool, result, plan, plan_sha = _inputs()
+    result["paired_delta"][field] = value
+    with pytest.raises(ValueError):
+        tool.summarize(result, plan, "00" * 32, plan_sha)
+
+
+def test_an_infinity_parsed_from_json_refuses(tmp_path):
+    tool, result, plan, _ = _inputs()
+    plan_file, source = tmp_path / "plan.json", tmp_path / "result.json"
+    plan_file.write_bytes(json.dumps(plan).encode())
+    result["plan_sha256"] = hashlib.sha256(plan_file.read_bytes()).hexdigest()
+    text = json.dumps(result).replace(json.dumps(result["paired_delta"]["mean"]), "1e309", 1)
+    source.write_text(text)
+    with pytest.raises(ValueError):
+        tool.main([str(source), str(plan_file), str(tmp_path / "out.json")])
 
 
 @pytest.mark.parametrize("where", ["threshold", "bootstrap", "encoder_runtime", "config", "spec", "paired_delta"])
@@ -221,22 +267,29 @@ def test_no_locomo_derived_file_and_no_verbatim_longmemeval_extract_is_tracked()
             assert pattern in ignore.read_text(), pattern
 
 
-def test_no_locomo_text_in_any_tracked_text_file():
-    """Codex 4.2.0 Lot 3 r1 (point 1): the speakers and quoted turns of LoCoMo (CC BY-NC 4.0) appear nowhere; the
-    only allowed mentions are this test's own lists."""
-    words = re.compile(r"\b(" + "|".join(LOCOMO_SPEAKERS) + r")\b")
-    found = []
+BINARY_SUFFIXES = (".png", ".jpg", ".jpeg", ".gif", ".ico", ".icns", ".webp", ".pdf", ".gz", ".zip", ".whl", ".tar",
+                   ".sqlite3", ".db", ".npy", ".bin", ".parquet")
+
+
+def test_no_locomo_text_in_any_tracked_file():
+    """Codex 4.2.0 Lot 3 r1 (point 1) and r2 (point 4): EVERY tracked file is read, whatever its extension, and
+    searched without regard to case for the speakers and quoted turns of LoCoMo (CC BY-NC 4.0). A file that cannot be
+    decoded as UTF-8 is listed, and must be a known binary type; the only allowed mentions are this test's lists."""
+    words = re.compile(r"\b(" + "|".join(LOCOMO_SPEAKERS) + r")\b", re.I)
+    phrases = [phrase.lower() for phrase in LOCOMO_PHRASES]
+    found, undecodable = [], []
     for name in tracked_files():
-        if name == "v4/tests/test_benchmarks_doc_420.py" or not name.endswith((".md", ".py", ".json", ".jsonl", ".txt",
-                                                                               ".toml", ".sh", ".yml")):
+        if name == "v4/tests/test_benchmarks_doc_420.py":
             continue
         try:
-            text = (ROOT / name).read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError):
+            text = (ROOT / name).read_bytes().decode("utf-8")
+        except UnicodeDecodeError:
+            undecodable.append(name)
             continue
-        if words.search(text) or any(phrase in text for phrase in LOCOMO_PHRASES):
+        if words.search(text) or any(phrase in text.lower() for phrase in phrases):
             found.append(name)
     assert not found, found
+    assert all(name.lower().endswith(BINARY_SUFFIXES) for name in undecodable), undecodable
 
 
 def test_the_unattested_table_and_the_a_mem_comparison_are_gone_from_the_v4_readme():
