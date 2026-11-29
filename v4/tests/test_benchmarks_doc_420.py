@@ -29,6 +29,13 @@ def load_tool():
     return module
 
 
+def reviewed_record(tool=None) -> dict:
+    """The one reviewed approval record (v4/bench/results/approvals/beam_h2_410_v3.json), as the tool loads it."""
+    tool = tool or load_tool()
+    s = summary()
+    return tool.load_approvals()[(s["private_result_sha256"], s["private_plan_sha256"])]
+
+
 def summary() -> dict:
     return json.loads(SUMMARY.read_text(encoding="utf-8"))
 
@@ -117,20 +124,21 @@ def test_the_public_summary_holds_no_local_path():
         elif isinstance(value, list):
             for item in value:
                 walk(item)
-        elif isinstance(value, str) and value not in tool.REVIEWED_TEXT and value != "spec.model_cache" \
+        elif isinstance(value, str) and value not in reviewed_record(tool)["reviewed_text"] \
+                and value != "spec.model_cache" \
                 and value != tool.FORMAT and not any(pattern.fullmatch(value) for pattern in typed):
             strays.append(value)
     walk(summary())
     assert not strays, strays
-    for value in tool.REVIEWED_TEXT:                 # the reviewed prose itself holds no local path
+    for value in reviewed_record(tool)["reviewed_text"]:   # the reviewed prose itself holds no local path
         assert "/Users" not in value and "\\" not in value and "~/" not in value and not value.startswith("/")
 
 
 # ---------------------------------------------------------------- the tool (synthetic inputs)
 def run(tool, result, plan, result_sha, plan_sha):
     """The schema checks on SYNTHETIC inputs: their own pair is declared approved for this call only (the command
-    line always requires the reviewed pair of APPROVED_INPUTS)."""
-    return tool.summarize(result, plan, result_sha, plan_sha, approved_inputs={(result_sha, plan_sha)})
+    line always loads the reviewed records of APPROVALS_DIR)."""
+    return tool.summarize(result, plan, result_sha, plan_sha, approvals={(result_sha, plan_sha): reviewed_record(tool)})
 
 
 def _inputs():
@@ -184,8 +192,8 @@ def test_prose_that_was_not_reviewed_refuses_whatever_it_contains(claim):
 def test_reviewed_prose_is_published_exactly():
     tool, result, plan, plan_sha = _inputs()
     out = run(tool, result, plan, "00" * 32, plan_sha)
-    assert out["claim"] == summary()["claim"] and out["claim"] in tool.REVIEWED_TEXT
-    assert len(tool.REVIEWED_TEXT) == 15
+    assert out["claim"] == summary()["claim"] and out["claim"] in reviewed_record(tool)["reviewed_text"]
+    assert len(reviewed_record(tool)["reviewed_text"]) == 15
 
 
 @pytest.mark.parametrize("where, value", [
@@ -233,7 +241,7 @@ def test_every_published_string_is_an_approved_value_of_its_field():
                 walk(item, f"{where}[]")
         elif isinstance(value, str):
             field = where.replace("$s.plan_public", "$plan").replace("$s", "$result")
-            if value not in tool.APPROVED.get(field, ()):
+            if value not in reviewed_record(tool)["values"].get(field, ()):
                 free.append((field, value))
     walk({k: s[k] for k in tool.RESULT}, "$s")
     walk(s["plan_public"], "$s.plan_public")
@@ -344,7 +352,7 @@ def test_the_tool_output_is_deterministic(tmp_path):
 
 def test_the_command_line_publishes_only_the_reviewed_pair_of_files(tmp_path):
     """Codex Lot 3 r8: a private value may be all digits or hex. Changing one number, one fraction or one hash of a
-    valid result changes its SHA-256, and the command line (APPROVED_INPUTS only) refuses before writing."""
+    valid result changes its SHA-256, and the command line (reviewed records only) refuses before writing."""
     tool, result, plan, _ = _inputs()
     plan_file = tmp_path / "plan.json"
     plan_file.write_bytes(json.dumps(plan).encode())
@@ -366,7 +374,7 @@ def test_the_command_line_publishes_only_the_reviewed_pair_of_files(tmp_path):
 
 def test_the_approved_pair_is_the_one_the_published_summary_names():
     tool, s = load_tool(), summary()
-    assert tool.APPROVED_INPUTS == frozenset({(s["private_result_sha256"], s["private_plan_sha256"])})
+    assert set(tool.load_approvals()) == {(s["private_result_sha256"], s["private_plan_sha256"])}
 
 
 def test_an_infinity_or_a_changed_number_never_reaches_the_schema_through_the_command_line(tmp_path):
@@ -444,11 +452,11 @@ def test_each_input_digest_is_checked_on_its_own():
     plan digest alone refuses."""
     tool, result, plan, plan_sha = _inputs()
     result_sha = "ab" * 32
-    approved = {(result_sha, plan_sha)}
-    assert tool.summarize(result, plan, result_sha, plan_sha, approved_inputs=approved)["run_id"] == result["run_id"]
+    approved = {(result_sha, plan_sha): reviewed_record(tool)}
+    assert tool.summarize(result, plan, result_sha, plan_sha, approvals=approved)["run_id"] == result["run_id"]
     with pytest.raises(ValueError, match="reviewed pair"):
-        tool.summarize(result, plan, "cd" * 32, plan_sha, approved_inputs=approved)          # result digest only
+        tool.summarize(result, plan, "cd" * 32, plan_sha, approvals=approved)                # result digest only
     with pytest.raises(ValueError, match="reviewed pair"):
-        tool.summarize(result, plan, result_sha, "ef" * 32, approved_inputs=approved)        # plan digest only
+        tool.summarize(result, plan, result_sha, "ef" * 32, approvals=approved)              # plan digest only
     with pytest.raises(ValueError, match="reviewed pair"):
         tool.summarize(result, plan, result_sha, plan_sha)                                  # the CLI's default pair

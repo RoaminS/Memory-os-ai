@@ -4,6 +4,8 @@ include AGENTS.md CLAUDE.md CHANGELOG.md BENCHMARKS.md
 # 4.2.0 (Lot 3): every file BENCHMARKS.md links to, and the files its tests read, travel with the sdist.
 include v4/README.md v4/RESULTS.md releases/4.0.2/evaluation.json
 include v4/bench/results/beam_h2_410_summary.json v4/bench/results/beam_c4_retrieval_v2_summary.json
+include v4/bench/e2e/r1_granite_snapshot_v1.json
+recursive-include v4/bench/results/approvals *.json
 include server.json
 include conftest.py
 include setup.py memory_os_build.py

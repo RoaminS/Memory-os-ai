@@ -16,6 +16,7 @@ during scoring leaves an explicit invalid result.
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import asyncio
 from collections import Counter
 from contextlib import contextmanager
@@ -393,7 +394,8 @@ def worker_environment(plan: dict, arm: str, clone: Path, output: Path) -> dict:
            'PYTHONPATH': os.pathsep.join([str(clone / 'v4/src'), str(clone / 'v4')]),
            'PYTHONPYCACHEPREFIX': str(output / 'pycache')}  # never read a stale or foreign bytecode cache
     if plan['spec']['model_cache']:
-        hub = Path(plan['spec']['model_cache']).parent
+        from .r1_guard import refuse_production    # 4.2.0 (R1): no worker ever reads a production model cache
+        hub = refuse_production(plan['spec']['model_cache'], what='model cache of the plan').parent
         env.update(HF_HOME=str(hub.parent), HF_HUB_CACHE=str(hub))
     return env
 
@@ -1328,12 +1330,26 @@ def main(argv=None) -> int:
     parser.add_argument('--manifest-sha256', help='retrieve: SHA-256 of the reviewed frozen manifest.json')
     parser.add_argument('--arm', choices=ARMS, help='selfcheck: run this arm only')
     parser.add_argument('--synthetic', action='store_true', help=argparse.SUPPRESS)
+    parser.add_argument('--model-cache', type=Path,
+                        help='prepare/selfcheck (4.2.0, R1): the DEDICATED Granite model cache, '
+                             'models--ibm-granite--...; never the shared ~/.cache/huggingface')
     args = parser.parse_args(argv)
     try:
+        if args.operation in ('prepare', 'selfcheck'):
+            # 4.2.0 (R1): no default model cache and no production path (r1_guard), for the data, the plan and
+            # the model; the 4.1.0 freeze read the shared cache, the replay never does.
+            if not args.model_cache:
+                parser.error('--model-cache required (a dedicated cache outside production)')
+            from .r1_guard import refuse_production
+            model_cache = str(refuse_production(args.model_cache, what='model cache'))
+            refuse_production(args.plan_dir, what='plan directory')
+            if args.data:
+                refuse_production(args.data, what='data')
         if args.operation == 'prepare':
             if not args.source_commit or not args.data:
                 parser.error('--data and --source-commit required')
-            done = prepare(args.plan_dir, args.data, args.source_commit)
+            done = prepare(args.plan_dir, args.data, args.source_commit,
+                           spec=dataclasses.replace(SPEC, model_cache=model_cache))
             print(json.dumps({'plan_dir': str(args.plan_dir.resolve()),
                               'manifest_sha256': done['manifest_sha256'],
                               'audit': {key: done['plan']['audit'][key] for key in (
@@ -1342,13 +1358,16 @@ def main(argv=None) -> int:
         if args.operation == 'selfcheck':
             if not args.source_commit:
                 parser.error('--source-commit required')
-            result = selfcheck(args.plan_dir, args.source_commit, arms=(args.arm,) if args.arm else ARMS)
+            result = selfcheck(args.plan_dir, args.source_commit, arms=(args.arm,) if args.arm else ARMS,
+                               model_cache=model_cache)
             print(json.dumps({'result': str(args.plan_dir.resolve() / 'plan/retrieval/result.json'),
                               'synthetic': result['synthetic'], 'complete': result['complete'],
                               'invalid_reasons': result['invalid_reasons']}))
             return 0 if result['complete'] or args.arm else 1
         if not args.manifest_sha256:
             parser.error('--manifest-sha256 required')
+        from .r1_guard import refuse_production
+        refuse_production(args.plan_dir, what='plan directory')
         if args.operation == '_worker':
             if not args.arm:
                 parser.error('--arm required')

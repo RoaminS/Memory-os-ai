@@ -1,0 +1,247 @@
+{
+ "format": "memory-os-beam-h2-approval-v1",
+ "inputs": {
+  "plan_sha256": "d86b1d59eb3bcb3d72682f3fb8115e944e02a727a5d431899382a9b03d6c70bf",
+  "result_sha256": "f56292f32b239e4da9f2c8dc58db33632595b789b0325ebc41e5c8f3f9d2235e"
+ },
+ "reviewed_by": "Codex gpt-6-astra, Lot 3 rounds 1-9 (accepted round 9, 2026-11-29); Claude",
+ "reviewed_text": [
+  "A rerun of the same C4 arm on MPS over BEAM 100K was observed as well (mps-beam-reuse-v1, Recall@10 0.4625, v4/bench/results/mps_beam_reuse_v1_summary.json).",
+  "BEAM 100K was already observed before the H2 threshold was set: C4 Recall@10 0.462 versus same-arm BM25 0.445 (v4/docs/BEAM_RESULT_V2.md, plan beam-c4-retrieval-v2).",
+  "Recall@10 of annotated turns after packing to the shared context budget",
+  "The arms move from private JSONL stores behind MCP stdio (v2 campaign) to fresh sqlite_s1 stores driven in process; the measure holds on this frozen corpus only and is not an independent test.",
+  "by the supervisor, after BOTH arms completed AND every final gate passed (freeze, runtime, resources, time, worker attestations); workers never read annotations into their output; any error leaves an explicit invalid result and no score",
+  "lexical Recall@10 >= semantic Recall@10 - 2/100 AND lower bound of the paired CI95 >= -3/100; a missing interval never passes",
+  "lexical minus semantic",
+  "memory_chat_save of observable chat content/role/session/id and explicit time_anchor only; lossless 1,024-character quotes; no metadata or gold enrichment",
+  "no claim of superior recall",
+  "paired delta lexical minus semantic over scored questions",
+  "questions without annotated evidence are executed in both arms and excluded from the recall denominator only",
+  "retrospective parity check on BEAM 100K only; no claim of superior recall, no statistical independence, nothing about generated answers or agent tasks",
+  "semantic stays recommended, lexical is offered as the light profile and the gap is published",
+  "threshold met with every question executed in both arms and 0 failure: the lexical profile may become the recommended default",
+  "whole conversation; question-weighted within sampled conversations"
+ ],
+ "run": "beam_h2_410_v3",
+ "values": {
+  "$plan.arm_order[]": [
+   "lexical",
+   "semantic"
+  ],
+  "$plan.arms.lexical.bm25_profile": [
+   "scoped_literal"
+  ],
+  "$plan.arms.lexical.data_dir": [
+   "<fresh private sqlite_s1 store per arm and per conversation>"
+  ],
+  "$plan.arms.lexical.dense_norm": [
+   "minmax"
+  ],
+  "$plan.arms.lexical.device": [
+   "auto"
+  ],
+  "$plan.arms.lexical.embed_dtype": [
+   "native"
+  ],
+  "$plan.arms.lexical.embed_model": [
+   "ibm-granite/granite-embedding-97m-multilingual-r2"
+  ],
+  "$plan.arms.lexical.fusion": [
+   "cc"
+  ],
+  "$plan.arms.lexical.maintenance_mode": [
+   "disabled"
+  ],
+  "$plan.arms.lexical.rerank_device": [
+   "auto"
+  ],
+  "$plan.arms.lexical.retrieval_profile": [
+   "lexical"
+  ],
+  "$plan.arms.lexical.sqlite_embedding_namespace": [
+   "v1"
+  ],
+  "$plan.arms.lexical.store_backend": [
+   "sqlite_s1"
+  ],
+  "$plan.arms.lexical.temporal_query_mode": [
+   "off"
+  ],
+  "$plan.arms.lexical.write_mode": [
+   "read_write"
+  ],
+  "$plan.arms.semantic.bm25_profile": [
+   "scoped_literal"
+  ],
+  "$plan.arms.semantic.data_dir": [
+   "<fresh private sqlite_s1 store per arm and per conversation>"
+  ],
+  "$plan.arms.semantic.dense_norm": [
+   "minmax"
+  ],
+  "$plan.arms.semantic.device": [
+   "auto"
+  ],
+  "$plan.arms.semantic.embed_dtype": [
+   "native"
+  ],
+  "$plan.arms.semantic.embed_model": [
+   "ibm-granite/granite-embedding-97m-multilingual-r2"
+  ],
+  "$plan.arms.semantic.fusion": [
+   "cc"
+  ],
+  "$plan.arms.semantic.maintenance_mode": [
+   "disabled"
+  ],
+  "$plan.arms.semantic.rerank_device": [
+   "auto"
+  ],
+  "$plan.arms.semantic.retrieval_profile": [
+   "semantic"
+  ],
+  "$plan.arms.semantic.sqlite_embedding_namespace": [
+   "v1"
+  ],
+  "$plan.arms.semantic.store_backend": [
+   "sqlite_s1"
+  ],
+  "$plan.arms.semantic.temporal_query_mode": [
+   "off"
+  ],
+  "$plan.arms.semantic.write_mode": [
+   "read_write"
+  ],
+  "$plan.capture": [
+   "memory_chat_save of observable chat content/role/session/id and explicit time_anchor only; lossless 1,024-character quotes; no metadata or gold enrichment"
+  ],
+  "$plan.decision.always": [
+   "no claim of superior recall"
+  ],
+  "$plan.decision.met": [
+   "threshold met with every question executed in both arms and 0 failure: the lexical profile may become the recommended default"
+  ],
+  "$plan.decision.not_met": [
+   "semantic stays recommended, lexical is offered as the light profile and the gap is published"
+  ],
+  "$plan.metric": [
+   "Recall@10 of annotated turns after packing to the shared context budget"
+  ],
+  "$plan.missing_evidence": [
+   "questions without annotated evidence are executed in both arms and excluded from the recall denominator only"
+  ],
+  "$plan.model.expected.device": [
+   "mps"
+  ],
+  "$plan.model.expected.parameter_devices[]": [
+   "mps"
+  ],
+  "$plan.model.expected.parameter_dtypes[]": [
+   "torch.bfloat16"
+  ],
+  "$plan.model.id": [
+   "ibm-granite/granite-embedding-97m-multilingual-r2"
+  ],
+  "$plan.retrospective.prior_exposure[]": [
+   "A rerun of the same C4 arm on MPS over BEAM 100K was observed as well (mps-beam-reuse-v1, Recall@10 0.4625, v4/bench/results/mps_beam_reuse_v1_summary.json).",
+   "BEAM 100K was already observed before the H2 threshold was set: C4 Recall@10 0.462 versus same-arm BM25 0.445 (v4/docs/BEAM_RESULT_V2.md, plan beam-c4-retrieval-v2).",
+   "The arms move from private JSONL stores behind MCP stdio (v2 campaign) to fresh sqlite_s1 stores driven in process; the measure holds on this frozen corpus only and is not an independent test."
+  ],
+  "$plan.run_id": [
+   "h2-lexical-parity-v1"
+  ],
+  "$plan.scoring": [
+   "by the supervisor, after BOTH arms completed AND every final gate passed (freeze, runtime, resources, time, worker attestations); workers never read annotations into their output; any error leaves an explicit invalid result and no score"
+  ],
+  "$plan.search.kinds[]": [
+   "fact"
+  ],
+  "$plan.search.tool": [
+   "memory_search"
+  ],
+  "$plan.statistic": [
+   "paired delta lexical minus semantic over scored questions"
+  ],
+  "$plan.version": [
+   "beam-h2-lexical-parity-v3"
+  ],
+  "$result.arms.lexical.arm": [
+   "lexical"
+  ],
+  "$result.arms.lexical.engine": [
+   "memory_os_v4"
+  ],
+  "$result.arms.lexical.engine_version": [
+   "4.1.0"
+  ],
+  "$result.arms.lexical.python": [
+   "3.11.14 (main, Oct  9 2025, 16:16:55) [Clang 17.0.0 (clang-1700.4.4.1)]"
+  ],
+  "$result.arms.semantic.arm": [
+   "semantic"
+  ],
+  "$result.arms.semantic.encoder.device": [
+   "mps"
+  ],
+  "$result.arms.semantic.encoder.model": [
+   "ibm-granite/granite-embedding-97m-multilingual-r2"
+  ],
+  "$result.arms.semantic.encoder.output_dtype": [
+   "float32"
+  ],
+  "$result.arms.semantic.encoder.parameter_dtypes[]": [
+   "torch.bfloat16"
+  ],
+  "$result.arms.semantic.encoder.runtime.numpy": [
+   "2.4.2"
+  ],
+  "$result.arms.semantic.encoder.runtime.sentence-transformers": [
+   "5.2.3"
+  ],
+  "$result.arms.semantic.encoder.runtime.torch": [
+   "2.10.0"
+  ],
+  "$result.arms.semantic.encoder.runtime.transformers": [
+   "5.2.0"
+  ],
+  "$result.arms.semantic.engine": [
+   "memory_os_v4"
+  ],
+  "$result.arms.semantic.engine_version": [
+   "4.1.0"
+  ],
+  "$result.arms.semantic.python": [
+   "3.11.14 (main, Oct  9 2025, 16:16:55) [Clang 17.0.0 (clang-1700.4.4.1)]"
+  ],
+  "$result.arms.semantic.usage.model_device": [
+   "mps"
+  ],
+  "$result.arms.semantic.usage.model_dtype": [
+   "torch.bfloat16"
+  ],
+  "$result.bootstrap.method": [
+   "percentile"
+  ],
+  "$result.bootstrap.unit": [
+   "whole conversation; question-weighted within sampled conversations"
+  ],
+  "$result.claim": [
+   "retrospective parity check on BEAM 100K only; no claim of superior recall, no statistical independence, nothing about generated answers or agent tasks"
+  ],
+  "$result.decision": [
+   "semantic_stays_recommended_lexical_light_profile_gap_published"
+  ],
+  "$result.paired_delta.definition": [
+   "lexical minus semantic"
+  ],
+  "$result.run_id": [
+   "h2-lexical-parity-v1"
+  ],
+  "$result.threshold.rule": [
+   "lexical Recall@10 >= semantic Recall@10 - 2/100 AND lower bound of the paired CI95 >= -3/100; a missing interval never passes"
+  ],
+  "$result.version": [
+   "beam-h2-lexical-parity-v3"
+  ]
+ }
+}

@@ -88,14 +88,20 @@ Runtime: CPython 3.11.14 on macOS arm64, the same verified runtime for both arms
 - about 15 minutes on Apple silicon;
 - about 20 MB of data plus 220 MB for the Granite model.
 
-R1 requires separate GOs for the dataset download and for the run. It also requires these amendments of the bench
-tooling first, which are not done yet:
-- a dedicated runtime built from the qualified semantic lock;
-- a configurable Granite cache;
-- a versioned acquisition script that reproduces `613b85b9…` byte for byte;
-- data kept outside any production path.
+R1 requires separate GOs for the dataset download and for the run. The bench tooling it needs exists since 4.2.0;
+each piece is checked by construction and refuses otherwise:
+- `scripts/build_r1_runtime.py`: a dedicated runtime built offline (`uv pip install --offline --no-index
+  --require-hashes`) from the qualified semantic lock (`pylock.semantic-macos-arm64-py311.toml`, SHA-256
+  `4549a711…`, 65 packages, 71 wheels); it must then hold exactly the locked distributions, and it carries a
+  receipt (`R1_RUNTIME.json`) without which `scripts/run_beam_h2.sh` refuses the interpreter;
+- `scripts/acquire_granite_r1.py`: the Granite snapshot of the 4.1.0 run (`835ad140…`, 10 files, 220,227,876 bytes)
+  into a dedicated cache, each file checked against [`v4/bench/e2e/r1_granite_snapshot_v1.json`](v4/bench/e2e/r1_granite_snapshot_v1.json);
+  `prepare` and `selfcheck` take that cache with `--model-cache`, never a default;
+- `scripts/acquire_beam_100k.py`: the frozen revision, the parquet chosen by its SHA-256 and the JSONL converted with
+  pyarrow 23.0.0, kept only if it is exactly `613b85b9…`;
+- data, cache and runtime are refused under any production path, and the resource thresholds are checked first.
 
-Until then, this table stays empty and nothing is claimed for 4.2.0.
+Until R1 has run and been reviewed, this table stays empty and nothing is claimed for 4.2.0.
 
 ## 7. Historical measurements (other versions, kept with their limits)
 
@@ -120,8 +126,9 @@ The following are **not** measurements, and are kept only as a development histo
 The frozen H2 harness is `v4/bench/e2e/beam_h2.py`, run through `scripts/run_beam_h2.sh`. Its three steps:
 
 ```bash
-bash scripts/run_beam_h2.sh prepare  --plan-dir <new plan dir> --data <beam_100k.jsonl> --source-commit <commit>
-bash scripts/run_beam_h2.sh selfcheck --plan-dir <new dir> --source-commit <commit>   # invented data only
+bash scripts/run_beam_h2.sh prepare  --plan-dir <new plan dir> --data <beam_100k.jsonl> --source-commit <commit> \
+    --model-cache <cache root>/models--ibm-granite--granite-embedding-97m-multilingual-r2
+bash scripts/run_beam_h2.sh selfcheck --plan-dir <new dir> --source-commit <commit> --model-cache <same>  # invented data only
 bash scripts/run_beam_h2.sh retrieve --plan-dir <plan dir> --manifest-sha256 <manifest SHA-256>
 ```
 
@@ -130,15 +137,19 @@ bash scripts/run_beam_h2.sh retrieve --plan-dir <plan dir> --manifest-sha256 <ma
   `python -I -B scripts/beam_h2_public_summary.py <result.json> <plan.json> <summary.json>`.
   - It keeps a closed, typed schema: extra or missing keys refuse.
   - The plan must be the one the result names.
-  - Nothing is filtered by guesswork. The tool publishes only from the reviewed pair of private files: their SHA-256
-    must be the pair pinned in the tool (`APPROVED_INPUTS`), so a single changed byte refuses. Every published
-    string must also be one of the values reviewed for its field (`APPROVED`). Publishing another run (such as R1)
-    takes a reviewed change of both.
+  - Nothing is filtered by guesswork. The tool publishes only from a reviewed pair of private files: their SHA-256
+    must be the pair of an approval record in `v4/bench/results/approvals/` (for H2 on 4.1.0:
+    [`beam_h2_410_v3.json`](v4/bench/results/approvals/beam_h2_410_v3.json)), so a
+    single changed byte refuses. Every published string must also be one of the values that record reviewed for its
+    field, and the prose is the record's closed list of reviewed texts. Publishing another run (such as R1) takes a
+    new reviewed record, as data; the code does not change.
   - It records the SHA-256 of both private files, and lists the fields withheld by name (`spec.model_cache`, a local
     model cache path).
 - Cost of a run: 0 LLM calls, no judge. Hardware: Apple silicon with MPS for the semantic arm.
 - The lexical arm needs no ML module and runs on any cell.
-- **Reproduction from a clean clone is not possible yet:** it needs the tooling amendments listed in §6.
+- From a clean clone: build the runtime, acquire Granite and BEAM with the scripts of §6, then run
+  set `MEMORY_EVAL_PYTHON=<runtime>/bin/python` for the three commands above.
+  Without their GO flags the three scripts only print their plan and touch nothing.
 
 ## 10. Hashes
 

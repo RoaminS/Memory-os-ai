@@ -9,16 +9,18 @@ model cache, attested files). This tool publishes only what a CLOSED, TYPED sche
 - from the plan: the protocol fields and the full resolved configuration of each arm (the 61 fields of H2).
 
 Every mapping must have exactly the keys of its schema: an extra or a missing key refuses. There is NO heuristic
-path filter. First, the two private input files must be the reviewed pair (APPROVED_INPUTS: their SHA-256), so
-every number, hash, commit id and fraction comes from reviewed bytes. Then every published string, structured or
-prose, must be exactly one of the values reviewed for ITS field (APPROVED, pinned from the H2 freeze v3); any other
-value refuses by policy. A new run publishes only after a reviewed change of both APPROVED_INPUTS and APPROVED. The plan must be the one the result names (SHA-256). The output
-records the SHA-256 of both private files, and is deterministic: sorted keys, LF line ends, a final newline.
+path filter. The reviewed values are DATA: one approval record per run in v4/bench/results/approvals/<run>.json.
+First, the two private input files must be the pair a record names (their SHA-256), so every number, hash, commit
+id and fraction comes from reviewed bytes. Then every published string, structured or prose, must be exactly one of
+the values that record reviewed for ITS field; any other value refuses by policy. A new run (R1) publishes only
+after its own reviewed record is added. The plan must be the one the result names (SHA-256). The output records
+the SHA-256 of both private files, and is deterministic: sorted keys, LF line ends, a final newline.
 """
 from __future__ import annotations
 
 import hashlib
 import json
+import contextvars
 import math
 from pathlib import Path
 import re
@@ -26,117 +28,56 @@ import sys
 
 FORMAT = "memory-os-beam-h2-public-summary-v2"
 ARMS = ("lexical", "semantic")
-# How nothing private can be published (Codex Lot 3 r1 to r8). Syntax never establishes confidentiality, so the
-# guarantee is a chain of reviewed values, not a filter:
-# 1. the two private INPUT FILES must be the reviewed pair (APPROVED_INPUTS: SHA-256 of result.json and plan.json);
-#    a single changed byte, including in a number or a hash, changes the digest and refuses;
-# 2. every published string must be one of the values reviewed for its field (APPROVED below);
-# 3. the prose values are the reviewed texts below (REVIEWED_TEXT);
-# 4. the types (identifiers, versions, Hub model ids, hashes, fractions, finite numbers) check the syntax only.
-REVIEWED_TEXT = frozenset((
-    "lexical Recall@10 >= semantic Recall@10 - 2/100 AND lower bound of the paired CI95 >= -3/100; a missing interval never passes",
-    "whole conversation; question-weighted within sampled conversations",
-    "lexical minus semantic",
-    "retrospective parity check on BEAM 100K only; no claim of superior recall, no statistical independence, nothing about generated answers or agent tasks",
-    "Recall@10 of annotated turns after packing to the shared context budget",
-    "paired delta lexical minus semantic over scored questions",
-    "memory_chat_save of observable chat content/role/session/id and explicit time_anchor only; lossless 1,024-character quotes; no metadata or gold enrichment",
-    "by the supervisor, after BOTH arms completed AND every final gate passed (freeze, runtime, resources, time, worker attestations); workers never read annotations into their output; any error leaves an explicit invalid result and no score",
-    "questions without annotated evidence are executed in both arms and excluded from the recall denominator only",
-    "BEAM 100K was already observed before the H2 threshold was set: C4 Recall@10 0.462 versus same-arm BM25 0.445 (v4/docs/BEAM_RESULT_V2.md, plan beam-c4-retrieval-v2).",
-    "The arms move from private JSONL stores behind MCP stdio (v2 campaign) to fresh sqlite_s1 stores driven in process; the measure holds on this frozen corpus only and is not an independent test.",
-    "A rerun of the same C4 arm on MPS over BEAM 100K was observed as well (mps-beam-reuse-v1, Recall@10 0.4625, v4/bench/results/mps_beam_reuse_v1_summary.json).",
-    "threshold met with every question executed in both arms and 0 failure: the lexical profile may become the recommended default",
-    "semantic stays recommended, lexical is offered as the light profile and the gap is published",
-    "no claim of superior recall",
-))
-# Every published string, structured or prose, must be exactly one of the values reviewed FOR ITS FIELD, pinned
-# below from the H2 freeze v3 (plan d86b1d59, result f56292f3). Numbers, hashes, commit ids and exact fractions are
-# NOT judged here: they are bound by APPROVED_INPUTS (the digests of the reviewed input files). A new run (the
-# replay R1) publishes only after a reviewed change of APPROVED_INPUTS and of this table.
-APPROVED = {
-    "$plan.arm_order[]": frozenset(("lexical", "semantic",)),
-    "$plan.arms.lexical.bm25_profile": frozenset(("scoped_literal",)),
-    "$plan.arms.lexical.data_dir": frozenset(("<fresh private sqlite_s1 store per arm and per conversation>",)),
-    "$plan.arms.lexical.dense_norm": frozenset(("minmax",)),
-    "$plan.arms.lexical.device": frozenset(("auto",)),
-    "$plan.arms.lexical.embed_dtype": frozenset(("native",)),
-    "$plan.arms.lexical.embed_model": frozenset(("ibm-granite/granite-embedding-97m-multilingual-r2",)),
-    "$plan.arms.lexical.fusion": frozenset(("cc",)),
-    "$plan.arms.lexical.maintenance_mode": frozenset(("disabled",)),
-    "$plan.arms.lexical.rerank_device": frozenset(("auto",)),
-    "$plan.arms.lexical.retrieval_profile": frozenset(("lexical",)),
-    "$plan.arms.lexical.sqlite_embedding_namespace": frozenset(("v1",)),
-    "$plan.arms.lexical.store_backend": frozenset(("sqlite_s1",)),
-    "$plan.arms.lexical.temporal_query_mode": frozenset(("off",)),
-    "$plan.arms.lexical.write_mode": frozenset(("read_write",)),
-    "$plan.arms.semantic.bm25_profile": frozenset(("scoped_literal",)),
-    "$plan.arms.semantic.data_dir": frozenset(("<fresh private sqlite_s1 store per arm and per conversation>",)),
-    "$plan.arms.semantic.dense_norm": frozenset(("minmax",)),
-    "$plan.arms.semantic.device": frozenset(("auto",)),
-    "$plan.arms.semantic.embed_dtype": frozenset(("native",)),
-    "$plan.arms.semantic.embed_model": frozenset(("ibm-granite/granite-embedding-97m-multilingual-r2",)),
-    "$plan.arms.semantic.fusion": frozenset(("cc",)),
-    "$plan.arms.semantic.maintenance_mode": frozenset(("disabled",)),
-    "$plan.arms.semantic.rerank_device": frozenset(("auto",)),
-    "$plan.arms.semantic.retrieval_profile": frozenset(("semantic",)),
-    "$plan.arms.semantic.sqlite_embedding_namespace": frozenset(("v1",)),
-    "$plan.arms.semantic.store_backend": frozenset(("sqlite_s1",)),
-    "$plan.arms.semantic.temporal_query_mode": frozenset(("off",)),
-    "$plan.arms.semantic.write_mode": frozenset(("read_write",)),
-    "$plan.capture": frozenset(("memory_chat_save of observable chat content/role/session/id and explicit time_anchor only; lossless 1,024-character quotes; no metadata or gold enrichment",)),
-    "$plan.decision.always": frozenset(("no claim of superior recall",)),
-    "$plan.decision.met": frozenset(("threshold met with every question executed in both arms and 0 failure: the lexical profile may become the recommended default",)),
-    "$plan.decision.not_met": frozenset(("semantic stays recommended, lexical is offered as the light profile and the gap is published",)),
-    "$plan.metric": frozenset(("Recall@10 of annotated turns after packing to the shared context budget",)),
-    "$plan.missing_evidence": frozenset(("questions without annotated evidence are executed in both arms and excluded from the recall denominator only",)),
-    "$plan.model.expected.device": frozenset(("mps",)),
-    "$plan.model.expected.parameter_devices[]": frozenset(("mps",)),
-    "$plan.model.expected.parameter_dtypes[]": frozenset(("torch.bfloat16",)),
-    "$plan.model.id": frozenset(("ibm-granite/granite-embedding-97m-multilingual-r2",)),
-    "$plan.retrospective.prior_exposure[]": frozenset(("A rerun of the same C4 arm on MPS over BEAM 100K was observed as well (mps-beam-reuse-v1, Recall@10 0.4625, v4/bench/results/mps_beam_reuse_v1_summary.json).", "BEAM 100K was already observed before the H2 threshold was set: C4 Recall@10 0.462 versus same-arm BM25 0.445 (v4/docs/BEAM_RESULT_V2.md, plan beam-c4-retrieval-v2).", "The arms move from private JSONL stores behind MCP stdio (v2 campaign) to fresh sqlite_s1 stores driven in process; the measure holds on this frozen corpus only and is not an independent test.",)),
-    "$plan.run_id": frozenset(("h2-lexical-parity-v1",)),
-    "$plan.scoring": frozenset(("by the supervisor, after BOTH arms completed AND every final gate passed (freeze, runtime, resources, time, worker attestations); workers never read annotations into their output; any error leaves an explicit invalid result and no score",)),
-    "$plan.search.kinds[]": frozenset(("fact",)),
-    "$plan.search.tool": frozenset(("memory_search",)),
-    "$plan.statistic": frozenset(("paired delta lexical minus semantic over scored questions",)),
-    "$plan.version": frozenset(("beam-h2-lexical-parity-v3",)),
-    "$result.arms.lexical.arm": frozenset(("lexical",)),
-    "$result.arms.lexical.engine": frozenset(("memory_os_v4",)),
-    "$result.arms.lexical.engine_version": frozenset(("4.1.0",)),
-    "$result.arms.lexical.python": frozenset(("3.11.14 (main, Oct  9 2025, 16:16:55) [Clang 17.0.0 (clang-1700.4.4.1)]",)),
-    "$result.arms.semantic.arm": frozenset(("semantic",)),
-    "$result.arms.semantic.encoder.device": frozenset(("mps",)),
-    "$result.arms.semantic.encoder.model": frozenset(("ibm-granite/granite-embedding-97m-multilingual-r2",)),
-    "$result.arms.semantic.encoder.output_dtype": frozenset(("float32",)),
-    "$result.arms.semantic.encoder.parameter_dtypes[]": frozenset(("torch.bfloat16",)),
-    "$result.arms.semantic.encoder.runtime.numpy": frozenset(("2.4.2",)),
-    "$result.arms.semantic.encoder.runtime.sentence-transformers": frozenset(("5.2.3",)),
-    "$result.arms.semantic.encoder.runtime.torch": frozenset(("2.10.0",)),
-    "$result.arms.semantic.encoder.runtime.transformers": frozenset(("5.2.0",)),
-    "$result.arms.semantic.engine": frozenset(("memory_os_v4",)),
-    "$result.arms.semantic.engine_version": frozenset(("4.1.0",)),
-    "$result.arms.semantic.python": frozenset(("3.11.14 (main, Oct  9 2025, 16:16:55) [Clang 17.0.0 (clang-1700.4.4.1)]",)),
-    "$result.arms.semantic.usage.model_device": frozenset(("mps",)),
-    "$result.arms.semantic.usage.model_dtype": frozenset(("torch.bfloat16",)),
-    "$result.bootstrap.method": frozenset(("percentile",)),
-    "$result.bootstrap.unit": frozenset(("whole conversation; question-weighted within sampled conversations",)),
-    "$result.claim": frozenset(("retrospective parity check on BEAM 100K only; no claim of superior recall, no statistical independence, nothing about generated answers or agent tasks",)),
-    "$result.decision": frozenset(("semantic_stays_recommended_lexical_light_profile_gap_published",)),
-    "$result.paired_delta.definition": frozenset(("lexical minus semantic",)),
-    "$result.run_id": frozenset(("h2-lexical-parity-v1",)),
-    "$result.threshold.rule": frozenset(("lexical Recall@10 >= semantic Recall@10 - 2/100 AND lower bound of the paired CI95 >= -3/100; a missing interval never passes",)),
-    "$result.version": frozenset(("beam-h2-lexical-parity-v3",)),
-}
+# How nothing private can be published (Codex Lot 3 r1 to r9). Syntax never establishes confidentiality, so the
+# guarantee is a chain of reviewed values, not a filter, and the reviewed values are DATA, not code (Romain,
+# 2026-11-29): one approval record per run in v4/bench/results/approvals/<run>.json, reviewed like code. Each record:
+# 1. names the reviewed pair of private INPUT FILES (SHA-256 of result.json and plan.json); a single changed byte,
+#    including in a number or a hash, changes the digest and finds no record;
+# 2. lists, for each text-valued field, the values reviewed for that field (``values``);
+# 3. lists the reviewed prose texts (``reviewed_text``), each also approved for its own field.
+# The types (identifiers, versions, Hub model ids, hashes, fractions, finite numbers) check the syntax only.
+# Publishing the replay R1 = adding its reviewed record; this file does not change.
+APPROVALS_DIR = Path(__file__).resolve().parents[1] / "v4" / "bench" / "results" / "approvals"
+APPROVAL_FORMAT = "memory-os-beam-h2-approval-v1"
+_CURRENT = contextvars.ContextVar("beam_h2_approval")
 FREE_TYPES = ("sha256", "hex40", "frac")
-assert REVIEWED_TEXT <= frozenset().union(*APPROVED.values())     # every reviewed prose text is approved per field
 
 
 def _approved(value: str, where: str) -> str:
     field = re.sub(r"\[\d+\]", "[]", where)
-    if value not in APPROVED.get(field, ()):
-        raise ValueError(f"{field}: not an approved value for this field (a reviewed change of APPROVED is required)")
+    if value not in _CURRENT.get()["values"].get(field, ()):
+        raise ValueError(f"{field}: not an approved value for this field (a reviewed approval record is required)")
     return value
+
+
+def load_approvals(directory: Path = APPROVALS_DIR) -> dict:
+    """{(result_sha256, plan_sha256): record} from the reviewed approval records; any malformed record refuses."""
+    records = {}
+    for path in sorted(Path(directory).glob("*.json")):
+        record = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(record, dict) or set(record) != {"format", "run", "reviewed_by", "inputs", "values",
+                                                            "reviewed_text"}:
+            raise ValueError(f"{path.name}: not an approval record (closed keys)")
+        if record["format"] != APPROVAL_FORMAT or record["run"] != path.stem or not IDENT.fullmatch(record["run"]) \
+                or not isinstance(record["reviewed_by"], str) or not record["reviewed_by"].strip():
+            raise ValueError(f"{path.name}: wrong format, run name or reviewer")
+        inputs, values, texts = record["inputs"], record["values"], record["reviewed_text"]
+        if not isinstance(inputs, dict) or set(inputs) != {"result_sha256", "plan_sha256"} \
+                or not all(isinstance(v, str) and SHA256.fullmatch(v) for v in inputs.values()):
+            raise ValueError(f"{path.name}: inputs must be the two SHA-256 of the reviewed files")
+        if not isinstance(values, dict) or not values or not all(
+                isinstance(k, str) and k.startswith(("$result.", "$plan.")) and isinstance(v, list) and v
+                and all(isinstance(x, str) for x in v) and len(set(v)) == len(v) for k, v in values.items()):
+            raise ValueError(f"{path.name}: values must map each field to a non-empty list of distinct strings")
+        allowed = frozenset(x for v in values.values() for x in v)
+        if not isinstance(texts, list) or len(set(texts)) != len(texts) or not set(texts) <= allowed:
+            raise ValueError(f"{path.name}: every reviewed text must also be an approved value of its field")
+        pair = (inputs["result_sha256"], inputs["plan_sha256"])
+        if pair in records:
+            raise ValueError(f"{path.name}: the input pair is approved twice")
+        records[pair] = {"run": record["run"], "values": {k: frozenset(v) for k, v in values.items()},
+                         "reviewed_text": frozenset(texts)}
+    return records
 
 
 SHA256, HEX40 = re.compile(r"[0-9a-f]{64}"), re.compile(r"[0-9a-f]{40}")
@@ -152,7 +93,7 @@ VERSION = re.compile(r"[0-9][0-9A-Za-z.+-]*")
 # a dict = a mapping with EXACTLY these keys; ("select", dict) = only these keys are KEPT (the others are not
 # published), each then checked exactly. Selection is used only where the private file holds fields that are
 # deliberately withheld (paths, environment, supervisor traces); every nested block below is exact.
-INT, FLOAT, BOOL, NONE = "int", "float", "bool", "none"          # no generic string type: see REVIEWED_TEXT
+INT, FLOAT, BOOL, NONE = "int", "float", "bool", "none"          # no generic string type: see the approvals
 ENCODER = {"model": "model_id", "model_revision": "hex40", "device": "ident", "parameter_dtypes": ("list", "ident"),
            "output_dtype": "ident", "normalized": BOOL, "batch_size": INT, "max_seq_length": INT,
            "runtime": {"torch": "version", "sentence-transformers": "version", "transformers": "version",
@@ -309,7 +250,7 @@ def project(value, schema, where="$"):
               "model_id": lambda v: type(v) is str and MODEL_ID.fullmatch(v),
               "placeholder": lambda v: type(v) is str and PLACEHOLDER.fullmatch(v),
               "pyversion": lambda v: type(v) is str and PYVERSION.fullmatch(v),
-              "text": lambda v: type(v) is str and v in REVIEWED_TEXT,
+              "text": lambda v: type(v) is str and v in _CURRENT.get()["reviewed_text"],
               "sha256": lambda v: type(v) is str and SHA256.fullmatch(v),
               "hex40": lambda v: type(v) is str and HEX40.fullmatch(v),
               "frac": lambda v: type(v) is str and FRACTION.fullmatch(v),
@@ -325,20 +266,22 @@ def project(value, schema, where="$"):
     return value
 
 
-# The reviewed pair of private input files (H2 freeze v3, retrieval of 22 November 2026): (result.json, plan.json).
-APPROVED_INPUTS = frozenset({
-    ("f56292f32b239e4da9f2c8dc58db33632595b789b0325ebc41e5c8f3f9d2235e",
-     "d86b1d59eb3bcb3d72682f3fb8115e944e02a727a5d431899382a9b03d6c70bf"),
-})
-
-
-def summarize(result: dict, plan: dict, result_sha256: str, plan_sha256: str,
-              approved_inputs=APPROVED_INPUTS) -> dict:
-    """``approved_inputs`` is a parameter only so that the tests can exercise the schema on synthetic inputs; the
-    command line always uses APPROVED_INPUTS."""
-    if (result_sha256, plan_sha256) not in approved_inputs:
-        raise ValueError("the input files are not the reviewed pair (APPROVED_INPUTS): numbers, hashes and fractions "
+def summarize(result: dict, plan: dict, result_sha256: str, plan_sha256: str, approvals=None) -> dict:
+    """``approvals`` is a parameter only so that the tests can exercise the schema on synthetic inputs; the command
+    line always loads the reviewed records of APPROVALS_DIR."""
+    approvals = load_approvals() if approvals is None else approvals
+    record = approvals.get((result_sha256, plan_sha256))
+    if record is None:
+        raise ValueError("the input files are not a reviewed pair (no approval record): numbers, hashes and fractions "
                          "are published only from reviewed files; nothing written")
+    token = _CURRENT.set(record)
+    try:
+        return _summarize(result, plan, result_sha256, plan_sha256)
+    finally:
+        _CURRENT.reset(token)
+
+
+def _summarize(result: dict, plan: dict, result_sha256: str, plan_sha256: str) -> dict:
     if not isinstance(result, dict) or "run_id" not in result or "arms" not in result:
         raise ValueError("not an H2 result")
     if result.get("synthetic") is not False or result.get("complete") is not True:
