@@ -130,9 +130,10 @@ bash scripts/run_beam_h2.sh retrieve --plan-dir <plan dir> --manifest-sha256 <ma
   `python -I -B scripts/beam_h2_public_summary.py <result.json> <plan.json> <summary.json>`.
   - It keeps a closed, typed schema: extra or missing keys refuse.
   - The plan must be the one the result names.
-  - No string is filtered by guesswork. Every structured string has an exact type that cannot hold a local path
-    (identifier, version, device, Hub model id). Every prose string must be one of the reviewed texts pinned in the
-    tool. Any other text refuses.
+  - No string is filtered by guesswork. Every published string, structured or prose, must be exactly one of the
+    values reviewed for its field, pinned in the tool from this run (`APPROVED`); any other value refuses. Only
+    hashes, commit ids and exact fractions are checked by type alone. Publishing another run (such as R1) takes a
+    reviewed change of that table.
   - It records the SHA-256 of both private files, and lists the fields withheld by name (`spec.model_cache`, a local
     model cache path).
 - Cost of a run: 0 LLM calls, no judge. Hardware: Apple silicon with MPS for the semantic arm.

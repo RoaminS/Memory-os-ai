@@ -9,9 +9,9 @@ model cache, attested files). This tool publishes only what a CLOSED, TYPED sche
 - from the plan: the protocol fields and the full resolved configuration of each arm (the 61 fields of H2).
 
 Every mapping must have exactly the keys of its schema: an extra or a missing key refuses. There is NO heuristic
-path filter: every structured string has an exact type that cannot hold a path (identifier, version, device, dtype,
-Python version string, Hub model id), and every prose string must be one of the reviewed texts pinned in
-REVIEWED_TEXT; any other text refuses by policy. The plan must be the one the result names (SHA-256). The output
+path filter: every published string, structured or prose, must be exactly one of the values reviewed for ITS field
+(APPROVED, pinned from the H2 freeze v3); any other value refuses by policy. Only hashes, commit ids and exact
+fractions are judged by type alone. A new run publishes only after a reviewed change of APPROVED. The plan must be the one the result names (SHA-256). The output
 records the SHA-256 of both private files, and is deterministic: sorted keys, LF line ends, a final newline.
 """
 from __future__ import annotations
@@ -50,6 +50,96 @@ REVIEWED_TEXT = frozenset((
     "semantic stays recommended, lexical is offered as the light profile and the gap is published",
     "no claim of superior recall",
 ))
+# Codex Lot 3 r7: a regex checks syntax, not confidentiality ("client-alice-confidentiel" is a valid identifier,
+# "secret/alice" a valid Hub id). So EVERY published string, structured or prose, must be exactly one of the values
+# reviewed FOR ITS FIELD, pinned below from the H2 freeze v3 (plan d86b1d59, result f56292f3). Only hashes, commit
+# ids and exact fractions are judged by their type alone (digits and hex carry no name). A new run (the replay R1)
+# publishes only after a reviewed change of this table; anything else refuses.
+APPROVED = {
+    "$plan.arm_order[]": frozenset(("lexical", "semantic",)),
+    "$plan.arms.lexical.bm25_profile": frozenset(("scoped_literal",)),
+    "$plan.arms.lexical.data_dir": frozenset(("<fresh private sqlite_s1 store per arm and per conversation>",)),
+    "$plan.arms.lexical.dense_norm": frozenset(("minmax",)),
+    "$plan.arms.lexical.device": frozenset(("auto",)),
+    "$plan.arms.lexical.embed_dtype": frozenset(("native",)),
+    "$plan.arms.lexical.embed_model": frozenset(("ibm-granite/granite-embedding-97m-multilingual-r2",)),
+    "$plan.arms.lexical.fusion": frozenset(("cc",)),
+    "$plan.arms.lexical.maintenance_mode": frozenset(("disabled",)),
+    "$plan.arms.lexical.rerank_device": frozenset(("auto",)),
+    "$plan.arms.lexical.retrieval_profile": frozenset(("lexical",)),
+    "$plan.arms.lexical.sqlite_embedding_namespace": frozenset(("v1",)),
+    "$plan.arms.lexical.store_backend": frozenset(("sqlite_s1",)),
+    "$plan.arms.lexical.temporal_query_mode": frozenset(("off",)),
+    "$plan.arms.lexical.write_mode": frozenset(("read_write",)),
+    "$plan.arms.semantic.bm25_profile": frozenset(("scoped_literal",)),
+    "$plan.arms.semantic.data_dir": frozenset(("<fresh private sqlite_s1 store per arm and per conversation>",)),
+    "$plan.arms.semantic.dense_norm": frozenset(("minmax",)),
+    "$plan.arms.semantic.device": frozenset(("auto",)),
+    "$plan.arms.semantic.embed_dtype": frozenset(("native",)),
+    "$plan.arms.semantic.embed_model": frozenset(("ibm-granite/granite-embedding-97m-multilingual-r2",)),
+    "$plan.arms.semantic.fusion": frozenset(("cc",)),
+    "$plan.arms.semantic.maintenance_mode": frozenset(("disabled",)),
+    "$plan.arms.semantic.rerank_device": frozenset(("auto",)),
+    "$plan.arms.semantic.retrieval_profile": frozenset(("semantic",)),
+    "$plan.arms.semantic.sqlite_embedding_namespace": frozenset(("v1",)),
+    "$plan.arms.semantic.store_backend": frozenset(("sqlite_s1",)),
+    "$plan.arms.semantic.temporal_query_mode": frozenset(("off",)),
+    "$plan.arms.semantic.write_mode": frozenset(("read_write",)),
+    "$plan.capture": frozenset(("memory_chat_save of observable chat content/role/session/id and explicit time_anchor only; lossless 1,024-character quotes; no metadata or gold enrichment",)),
+    "$plan.decision.always": frozenset(("no claim of superior recall",)),
+    "$plan.decision.met": frozenset(("threshold met with every question executed in both arms and 0 failure: the lexical profile may become the recommended default",)),
+    "$plan.decision.not_met": frozenset(("semantic stays recommended, lexical is offered as the light profile and the gap is published",)),
+    "$plan.metric": frozenset(("Recall@10 of annotated turns after packing to the shared context budget",)),
+    "$plan.missing_evidence": frozenset(("questions without annotated evidence are executed in both arms and excluded from the recall denominator only",)),
+    "$plan.model.expected.device": frozenset(("mps",)),
+    "$plan.model.expected.parameter_devices[]": frozenset(("mps",)),
+    "$plan.model.expected.parameter_dtypes[]": frozenset(("torch.bfloat16",)),
+    "$plan.model.id": frozenset(("ibm-granite/granite-embedding-97m-multilingual-r2",)),
+    "$plan.retrospective.prior_exposure[]": frozenset(("A rerun of the same C4 arm on MPS over BEAM 100K was observed as well (mps-beam-reuse-v1, Recall@10 0.4625, v4/bench/results/mps_beam_reuse_v1_summary.json).", "BEAM 100K was already observed before the H2 threshold was set: C4 Recall@10 0.462 versus same-arm BM25 0.445 (v4/docs/BEAM_RESULT_V2.md, plan beam-c4-retrieval-v2).", "The arms move from private JSONL stores behind MCP stdio (v2 campaign) to fresh sqlite_s1 stores driven in process; the measure holds on this frozen corpus only and is not an independent test.",)),
+    "$plan.run_id": frozenset(("h2-lexical-parity-v1",)),
+    "$plan.scoring": frozenset(("by the supervisor, after BOTH arms completed AND every final gate passed (freeze, runtime, resources, time, worker attestations); workers never read annotations into their output; any error leaves an explicit invalid result and no score",)),
+    "$plan.search.kinds[]": frozenset(("fact",)),
+    "$plan.search.tool": frozenset(("memory_search",)),
+    "$plan.statistic": frozenset(("paired delta lexical minus semantic over scored questions",)),
+    "$plan.version": frozenset(("beam-h2-lexical-parity-v3",)),
+    "$result.arms.lexical.arm": frozenset(("lexical",)),
+    "$result.arms.lexical.engine": frozenset(("memory_os_v4",)),
+    "$result.arms.lexical.engine_version": frozenset(("4.1.0",)),
+    "$result.arms.lexical.python": frozenset(("3.11.14 (main, Oct  9 2025, 16:16:55) [Clang 17.0.0 (clang-1700.4.4.1)]",)),
+    "$result.arms.semantic.arm": frozenset(("semantic",)),
+    "$result.arms.semantic.encoder.device": frozenset(("mps",)),
+    "$result.arms.semantic.encoder.model": frozenset(("ibm-granite/granite-embedding-97m-multilingual-r2",)),
+    "$result.arms.semantic.encoder.output_dtype": frozenset(("float32",)),
+    "$result.arms.semantic.encoder.parameter_dtypes[]": frozenset(("torch.bfloat16",)),
+    "$result.arms.semantic.encoder.runtime.numpy": frozenset(("2.4.2",)),
+    "$result.arms.semantic.encoder.runtime.sentence-transformers": frozenset(("5.2.3",)),
+    "$result.arms.semantic.encoder.runtime.torch": frozenset(("2.10.0",)),
+    "$result.arms.semantic.encoder.runtime.transformers": frozenset(("5.2.0",)),
+    "$result.arms.semantic.engine": frozenset(("memory_os_v4",)),
+    "$result.arms.semantic.engine_version": frozenset(("4.1.0",)),
+    "$result.arms.semantic.python": frozenset(("3.11.14 (main, Oct  9 2025, 16:16:55) [Clang 17.0.0 (clang-1700.4.4.1)]",)),
+    "$result.arms.semantic.usage.model_device": frozenset(("mps",)),
+    "$result.arms.semantic.usage.model_dtype": frozenset(("torch.bfloat16",)),
+    "$result.bootstrap.method": frozenset(("percentile",)),
+    "$result.bootstrap.unit": frozenset(("whole conversation; question-weighted within sampled conversations",)),
+    "$result.claim": frozenset(("retrospective parity check on BEAM 100K only; no claim of superior recall, no statistical independence, nothing about generated answers or agent tasks",)),
+    "$result.decision": frozenset(("semantic_stays_recommended_lexical_light_profile_gap_published",)),
+    "$result.paired_delta.definition": frozenset(("lexical minus semantic",)),
+    "$result.run_id": frozenset(("h2-lexical-parity-v1",)),
+    "$result.threshold.rule": frozenset(("lexical Recall@10 >= semantic Recall@10 - 2/100 AND lower bound of the paired CI95 >= -3/100; a missing interval never passes",)),
+    "$result.version": frozenset(("beam-h2-lexical-parity-v3",)),
+}
+FREE_TYPES = ("sha256", "hex40", "frac")
+assert REVIEWED_TEXT <= frozenset().union(*APPROVED.values())     # every reviewed prose text is approved per field
+
+
+def _approved(value: str, where: str) -> str:
+    field = re.sub(r"\[\d+\]", "[]", where)
+    if value not in APPROVED.get(field, ()):
+        raise ValueError(f"{field}: not an approved value for this field (a reviewed change of APPROVED is required)")
+    return value
+
+
 SHA256, HEX40 = re.compile(r"[0-9a-f]{64}"), re.compile(r"[0-9a-f]{40}")
 FRACTION = re.compile(r"-?\d+(?:/[1-9]\d*)?")              # never a zero denominator
 IDENT = re.compile(r"[a-z0-9][a-z0-9_.-]{0,63}")
@@ -228,9 +318,11 @@ def project(value, schema, where="$"):
     if isinstance(schema, tuple) and schema[0] == "enum":
         if type(value) is not str or value not in schema[1:]:
             raise ValueError(f"{where}: not one of {list(schema[1:])}")
-        return value
+        return _approved(value, where)
     if not checks[schema](value):
         raise ValueError(f"{where}: not a {schema}")
+    if isinstance(value, str) and schema not in FREE_TYPES:
+        return _approved(value, where)
     return value
 
 

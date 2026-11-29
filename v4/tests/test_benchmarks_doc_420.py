@@ -182,6 +182,59 @@ def test_reviewed_prose_is_published_exactly():
     assert len(tool.REVIEWED_TEXT) == 15
 
 
+@pytest.mark.parametrize("where, value", [
+    ("model", "secret/alice"), ("run_id", "client-alice-confidentiel"), ("data_dir", "<dossier medical alice>"),
+    ("device", "cuda"), ("engine_version", "9.9.9"), ("python", "3.11.99 (main, Jan  1 2030, 00:00:00) [Clang 1.0]"),
+    ("claim_from_another_field", None), ("decision_met_as_not_met", None)])
+def test_a_well_formed_value_that_was_not_reviewed_for_its_field_refuses(where, value):
+    """Codex Lot 3 r7: syntax is not confidentiality. Every published string must be one of the values reviewed for
+    ITS field (APPROVED), so a valid-looking private value, or a reviewed text moved to another field, refuses."""
+    tool, result, plan, plan_sha = _inputs()
+    if where == "model":
+        result["arms"]["semantic"]["encoder"]["model"] = value
+    elif where == "run_id":
+        result["run_id"] = value
+    elif where == "device":
+        result["arms"]["semantic"]["encoder"]["device"] = value
+    elif where == "engine_version":
+        result["arms"]["lexical"]["engine_version"] = value
+    elif where == "python":
+        result["arms"]["lexical"]["python"] = value
+    elif where == "claim_from_another_field":
+        result["claim"] = plan["decision"]["met"]                  # a reviewed text, but not reviewed as a claim
+    elif where == "decision_met_as_not_met":
+        plan["decision"]["not_met"] = plan["decision"]["met"]
+        plan_sha = result["plan_sha256"] = hashlib.sha256(json.dumps(plan).encode()).hexdigest()
+    else:
+        for arm in ("lexical", "semantic"):
+            plan["arms"][arm]["data_dir"] = value
+        plan_sha = result["plan_sha256"] = hashlib.sha256(json.dumps(plan).encode()).hexdigest()
+    with pytest.raises(ValueError, match="approved value|not a text|not a"):
+        tool.summarize(result, plan, "00" * 32, plan_sha)
+
+
+def test_every_published_string_is_an_approved_value_of_its_field():
+    tool = load_tool()
+    s = summary()
+    free = []
+
+    def walk(value, where):
+        if isinstance(value, dict):
+            for key, item in value.items():
+                walk(item, f"{where}.{key}")
+        elif isinstance(value, list):
+            for item in value:
+                walk(item, f"{where}[]")
+        elif isinstance(value, str):
+            field = where.replace("$s.plan_public", "$plan").replace("$s", "$result")
+            if value not in tool.APPROVED.get(field, ()):
+                free.append((field, value))
+    walk({k: s[k] for k in tool.RESULT}, "$s")
+    walk(s["plan_public"], "$s.plan_public")
+    hashes = [(f, v) for f, v in free if tool.SHA256.fullmatch(v) or tool.HEX40.fullmatch(v) or tool.FRACTION.fullmatch(v)]
+    assert free == hashes, [item for item in free if item not in hashes]
+
+
 @pytest.mark.parametrize("leak", LEAKS + ("a/b/c", "a b", "UPPER", ""))
 @pytest.mark.parametrize("where", ["run_id", "decision", "engine", "device", "python", "model", "kinds", "data_dir"])
 def test_a_typed_field_cannot_hold_a_path(where, leak):
