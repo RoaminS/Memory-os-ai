@@ -96,7 +96,8 @@ each piece is checked by construction and refuses otherwise:
   `4549a711…`, 65 packages, 71 wheels); it must then hold exactly the locked distributions. The launcher starts a
   runtime only if the system interpreter (`/usr/bin/python3`, [`v4/bench/e2e/r1_verify.py`](v4/bench/e2e/r1_verify.py))
   finds its closure (runtime tree, base installation, non-system libraries) to be exactly a reviewed record
-  committed in `v4/bench/e2e/r1_runtimes/`; none is committed before the build, so no runtime runs yet;
+  committed in `v4/bench/e2e/r1_runtimes/`; one is committed, `runtime-r1.json` (built offline on 2026-11-29, closure
+  reviewed by Codex), and no other runtime runs;
 - `scripts/acquire_granite_r1.py`: the Granite snapshot of the 4.1.0 run (`835ad140…`, 10 files, 220,227,876 bytes)
   into a dedicated cache, each file checked against [`v4/bench/e2e/r1_granite_snapshot_v1.json`](v4/bench/e2e/r1_granite_snapshot_v1.json);
   `prepare` and `selfcheck` take that cache with `--model-cache`, never a default, and every later check compares it

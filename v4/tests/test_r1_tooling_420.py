@@ -608,7 +608,9 @@ def test_a_coherent_receipt_planted_next_to_a_foreign_interpreter_admits_nothing
     (tmp_path / "records").mkdir()
     with pytest.raises(ValueError, match="not a reviewed R1 runtime record"):
         verify(runtime, python, tmp_path, tmp_path / "records")
-    assert r1_verify.load_records(r1_verify.RECORDS_DIR) == []          # the repository admits no runtime yet
+    # the repository admits exactly the reviewed R1 runtime, never the planted one
+    records = r1_verify.load_records(r1_verify.RECORDS_DIR)
+    assert [r["name"] for r in records] == ["runtime-r1"] and all(r["closure"] != computed for r in records)
 
 
 @pytest.mark.parametrize("damage", ["system_site", "home", "link_out", "not_a_link", "production", "dotdot",

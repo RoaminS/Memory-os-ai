@@ -1,0 +1,26 @@
+{
+  "closure": {
+    "base": {
+      "executable": "/opt/homebrew/Cellar/python@3.11/3.11.14_1/Frameworks/Python.framework/Versions/3.11/bin/python3.11",
+      "prefix": "/opt/homebrew/Cellar/python@3.11/3.11.14_1/Frameworks/Python.framework/Versions/3.11",
+      "tree_sha256": "7a789e8c056fb3076f9ada4040c3256de5ea0b9d2199e9877fe53d5599c0fb03"
+    },
+    "format": "memory-os-r1-runtime-closure-v1",
+    "libraries": {
+      "/opt/homebrew/Cellar/mpdecimal/4.0.1/lib/libmpdec.4.0.1.dylib": "30a40206c5b075e7b92f11aead6e937559e7a418914fd01dc925e92894c1796d",
+      "/opt/homebrew/Cellar/openssl@3/3.6.5/lib/libcrypto.3.dylib": "0dfbc51bc6cb8f24a75a3a719567839f14dd3d95dd25efaf6eccad05ab56a55a",
+      "/opt/homebrew/Cellar/openssl@3/3.6.5/lib/libssl.3.dylib": "cded6b86d2235f6e6495710583aeaaa164673a02726bbb0bcbb66cfd60465394",
+      "/opt/homebrew/Cellar/sqlite/3.54.1/lib/libsqlite3.3.54.1.dylib": "7f43e0c08f615e3708ac9ea85bbe01803a91bbc113a23a50c54f8e0eca450c51",
+      "/opt/homebrew/Cellar/xz/5.8.4/lib/liblzma.5.dylib": "fc4cae4e7c25f76aa374d957dfdec687a944677f9add784c196b20b5484636cc"
+    },
+    "python_version": "3.11",
+    "runtime": {
+      "path": "/Users/romain/memory-os-local/r1/runtime-r1",
+      "tree_sha256": "f01488a127cc59d47f59c70158324cf8eb1639bb4bf0fcac4e9df2a40cf04cdc"
+    }
+  },
+  "format": "memory-os-r1-runtime-record-v1",
+  "name": "runtime-r1",
+  "pylock_sha256": "4549a711fc3fe04e4e45fc67390a8277dba9d89de529451b41fb265313ae67d3",
+  "reviewed_by": "Codex CLI (read-only; model requested: gpt-6-astra), R1 record review round 1, 2026-11-29, thread 01a228c8-7cf0-7b03-89fc-1ae9c435bc09, VERDICT: ACCEPTE; built by Claude Opus 5.5 under Romain's GO of 2026-11-29"
+}
