@@ -243,6 +243,50 @@ def test_a_threshold_breach_during_the_conversion_stops_it_and_publishes_nothing
     assert not destination.exists() and len(resources.calls) == 5
 
 
+class FakeBatch:
+    def __init__(self, row):
+        self.row = row
+
+    def to_pylist(self):
+        return [self.row]
+
+
+def fake_pyarrow(monkeypatch, rows):
+    """A stand-in ``pyarrow.parquet`` (pyarrow is not in the test runtime): the REAL converter loop runs on it."""
+    import types
+    parquet_module = types.ModuleType("pyarrow.parquet")
+
+    class ParquetFile:
+        def __init__(self, path):
+            assert Path(path).read_bytes() == PARQUET
+
+        def iter_batches(self, batch_size):
+            assert batch_size == 1
+            return (FakeBatch(row) for row in rows)
+    parquet_module.ParquetFile = ParquetFile
+    package = types.ModuleType("pyarrow")
+    package.parquet = parquet_module
+    monkeypatch.setitem(sys.modules, "pyarrow", package)
+    monkeypatch.setitem(sys.modules, "pyarrow.parquet", parquet_module)
+
+
+def test_the_real_converter_checks_the_thresholds_before_every_row(tmp_path, monkeypatch):
+    fake_pyarrow(monkeypatch, ROWS)
+    (tmp_path / "in.parquet").write_bytes(PARQUET)
+    ticks = []
+    rows = r1_acquire.convert_with_pyarrow(tmp_path / "in.parquet", tmp_path / "out.jsonl", lambda: ticks.append(1))
+    assert rows == len(ROWS) == len(ticks) and (tmp_path / "out.jsonl").read_bytes() == JSONL
+    calls = []
+
+    def breach():
+        calls.append(1)
+        if len(calls) == 3:
+            raise ResourceStop("swap 9000000000 > 8500000000 bytes")
+    with pytest.raises(ResourceStop):
+        r1_acquire.convert_with_pyarrow(tmp_path / "in.parquet", tmp_path / "out2.jsonl", breach)
+    assert len(calls) == 3 and (tmp_path / "out2.jsonl").read_text().count("\n") == 2   # stopped at the 3rd row
+
+
 def test_the_beam_command_line_without_go_only_prints_the_plan(tmp_path):
     done = subprocess.run([sys.executable, "-I", "-B", str(ROOT / "scripts/acquire_beam_100k.py"),
                            "--data-dir", str(tmp_path / "beam")], capture_output=True, text=True, timeout=60)
@@ -629,6 +673,79 @@ def test_an_rpath_resolved_inside_the_trees_first_is_admitted(tmp_path):
     table[ext] = (["@rpath/libz.dylib"], ["@loader_path/absent-dir", "@loader_path/inner", str(outside)])
     table[tree / "lib" / "inner" / "libz.dylib"] = ([], [])
     assert r1_verify.library_closure([ext], [tree], tree / "bin" / "python", inspect=inspect) == {}
+
+
+def test_a_link_to_content_the_digest_does_not_cover_refuses(tmp_path):
+    """Codex round 3, point 1: ``module.py -> __pycache__/payload.py`` would let an uncovered file be loaded."""
+    runtime, python, base, records = runtime_with_record(tmp_path)
+    site = runtime / "lib" / "python3.11" / "site-packages"
+    (site / "__pycache__").mkdir()
+    (site / "__pycache__" / "payload.py").write_text("X = 3\n")
+    (site / "module.py").unlink()
+    (site / "module.py").symlink_to(site / "__pycache__" / "payload.py")
+    with pytest.raises(ValueError, match="does not cover"):
+        verify(runtime, python, tmp_path, records)
+
+
+def test_a_dependency_inside_an_excluded_part_is_hashed_not_trusted(tmp_path):
+    tree, outside, table, inspect = macho_world(tmp_path)
+    site = tree / "lib" / "site-packages"
+    site.mkdir()
+    ext, hidden = tree / "lib" / "_x.so", site / "libhidden.dylib"
+    ext.write_bytes(b"x")
+    hidden.write_bytes(b"hidden")
+    table[ext] = ([str(hidden)], [])
+    table[hidden] = ([], [])
+    libraries = r1_verify.library_closure([ext], [(tree, ("lib/site-packages",))], tree / "bin" / "python",
+                                          inspect=inspect)
+    assert libraries == {str(hidden): sha(b"hidden")}
+    table[ext] = (["@rpath/libz.dylib"], [str(site), "@loader_path"])          # first candidate: excluded part
+    (tree / "lib" / "libz.dylib").write_bytes(b"z")
+    table[tree / "lib" / "libz.dylib"] = ([], [])
+    with pytest.raises(ValueError, match="outside the verified trees"):
+        r1_verify.library_closure([ext], [(tree, ("lib/site-packages",))], tree / "bin" / "python", inspect=inspect)
+
+
+def test_a_pyvenv_cfg_linked_into_production_is_refused_without_being_opened(tmp_path):
+    runtime, python, base, records = runtime_with_record(tmp_path)
+    secret = Path.home() / ".config" / "memory-os" / "pyvenv.cfg"               # production, under the test HOME
+    secret.parent.mkdir(parents=True)
+    secret.write_text((runtime / "pyvenv.cfg").read_text())
+    secret.chmod(0)                                                             # opening it would raise PermissionError
+    (runtime / "pyvenv.cfg").unlink()
+    (runtime / "pyvenv.cfg").symlink_to(secret)
+    try:
+        with pytest.raises(r1_verify.RuntimeRefused, match="does not cover"):
+            verify(runtime, python, tmp_path, records)
+    finally:
+        secret.chmod(0o600)
+
+
+def test_a_dependency_cycle_terminates_and_keeps_the_resolution_order(tmp_path):
+    tree, outside, table, inspect = macho_world(tmp_path)
+    a, b = outside / "liba.dylib", outside / "libb.dylib"
+    root = tree / "lib" / "_x.so"
+    for path in (a, b, root):
+        path.write_bytes(path.name.encode())
+    table[root] = ([str(a)], [])
+    table[a] = (["@rpath/libb.dylib"], [str(outside)])
+    table[b] = (["@rpath/liba.dylib"], [str(outside)])                         # A -> B -> A, each with an rpath
+    libraries = r1_verify.library_closure([root], [tree], tree / "bin" / "python", inspect=inspect)
+    assert libraries == {str(a): sha(b"liba.dylib"), str(b): sha(b"libb.dylib")}
+
+
+def test_the_traversal_is_bounded(tmp_path, monkeypatch):
+    tree, outside, table, inspect = macho_world(tmp_path)
+    images = [outside / f"lib{i}.dylib" for i in range(5)]
+    for index, image in enumerate(images):
+        image.write_bytes(str(index).encode())
+        table[image] = ([str(images[index + 1])] if index + 1 < len(images) else [], [])
+    root = tree / "lib" / "_x.so"
+    root.write_bytes(b"x")
+    table[root] = ([str(images[0])], [])
+    monkeypatch.setattr(r1_verify, "MAX_IMAGES", 3)
+    with pytest.raises(ValueError, match="refused, not truncated"):
+        r1_verify.library_closure([root], [tree], tree / "bin" / "python", inspect=inspect)
 
 
 BASE_PYTHON = Path(os.path.realpath(sys.executable))

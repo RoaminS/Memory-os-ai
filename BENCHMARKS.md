@@ -149,7 +149,8 @@ bash scripts/run_beam_h2.sh retrieve --plan-dir <plan dir> --manifest-sha256 <ma
   - It records the SHA-256 of both private files, and lists the fields withheld by name (`spec.model_cache`, a local
     model cache path).
 - Cost of a run: 0 LLM calls, no judge. Hardware: Apple silicon with MPS for the semantic arm.
-- The lexical arm needs no ML module and runs on any cell.
+- The lexical arm needs no ML module. The R1 launcher, however, verifies its runtime on macOS only (the R1 cell:
+  `/usr/bin/python3` and `otool`), so R1 itself runs on Apple silicon.
 - From a clean clone: build the runtime, have its record (`record_to_review`, printed by the build) reviewed and
   committed in `v4/bench/e2e/r1_runtimes/`, acquire Granite and BEAM with the scripts of §6, then run
   `export MEMORY_EVAL_PYTHON=<runtime>/bin/python` before the three commands above.

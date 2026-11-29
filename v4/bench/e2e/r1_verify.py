@@ -73,6 +73,23 @@ def _inside(path: Path, root: Path) -> bool:
     return path == root or root in path.parents
 
 
+def covered(path, trees) -> bool:
+    """True when the REAL path is content that a tree digest covers: inside one of ``trees`` (``(root, skip)``
+    pairs) and neither in a ``__pycache__`` directory nor under a skipped part. Being a descendant is not enough
+    (Codex, R1 tooling round 3, point 1): an excluded part is never treated as verified."""
+    real = Path(os.path.realpath(path))
+    for root, skip in trees:
+        root = Path(os.path.realpath(root))
+        if _inside(real, root):
+            relative = real.relative_to(root)
+            if "__pycache__" in relative.parts:
+                return False
+            if any(relative.as_posix() == part or relative.as_posix().startswith(part + "/") for part in skip):
+                return False
+            return True
+    return False
+
+
 def tree_entries(root, *, skip=(), allow_link=None) -> tuple[str, list[Path]]:
     """(digest, regular files) of ``root``, walked WITHOUT following links, ``__pycache__`` and ``skip`` (relative
     POSIX paths) left out. A link must resolve inside ``root`` unless ``allow_link(relative, real)`` admits it."""
@@ -91,8 +108,8 @@ def tree_entries(root, *, skip=(), allow_link=None) -> tuple[str, list[Path]]:
             mode = os.lstat(path).st_mode
             if stat.S_ISLNK(mode):
                 real = Path(os.path.realpath(path))
-                if not _inside(real, Path(os.path.realpath(root))) and not (allow_link and allow_link(relative, real)):
-                    raise RuntimeRefused(f"{path}: a link leaving its tree ({real})")
+                if not covered(path, [(root, skip)]) and not (allow_link and allow_link(relative, real)):
+                    raise RuntimeRefused(f"{path}: a link to content its tree digest does not cover ({real})")
                 entries.append(["link", relative, os.readlink(path)])
             elif stat.S_ISDIR(mode):
                 entries.append(["dir", relative])
@@ -144,21 +161,39 @@ def _expand(text: str, loader: Path, executable: Path) -> Path:
     return Path(os.path.normpath(text))
 
 
+MAX_IMAGES = 200_000
+
+
+def _ordered_unique(paths) -> tuple:
+    """The search order with repeats removed, the FIRST occurrence kept: dyld's result is unchanged (the first
+    match wins), and a cycle A -> B -> A now yields an order already seen, so the traversal terminates."""
+    seen, order = set(), []
+    for path in paths:
+        if path not in seen:
+            seen.add(path)
+            order.append(path)
+    return tuple(order)
+
+
 def library_closure(roots, trees, executable: Path, *, inspect=otool_load_commands, chain_rpaths=()) -> dict:
-    """{real path: SHA-256} of every non-OS Mach-O dependency outside ``trees``, recursively, from ``roots`` (the
-    Mach-O files of the trees); refuses any dependency location that could be planted later."""
-    trees = [Path(os.path.realpath(t)) for t in trees]
-    verified = lambda p: any(_inside(Path(os.path.realpath(p)), t) for t in trees)  # noqa: E731
-    libraries, seen = {}, set()
-    pending = [(Path(r), list(chain_rpaths)) for r in roots]
+    """{real path: SHA-256} of every non-OS Mach-O dependency not covered by ``trees`` (``(root, skip)`` pairs, or
+    bare roots), recursively, from ``roots`` (the Mach-O files of the trees); refuses any dependency location that
+    could be planted later. Bounded: cycles terminate, and more than MAX_IMAGES visits refuses."""
+    trees = [t if isinstance(t, tuple) else (t, ()) for t in trees]
+    verified = lambda p: covered(p, trees)  # noqa: E731
+    libraries, seen, visits = {}, set(), 0
+    pending = [(Path(r), _ordered_unique(chain_rpaths)) for r in roots]
     while pending:
         image, inherited = pending.pop()
-        key = (str(image), tuple(inherited))
+        key = (str(image), inherited)
         if key in seen:
             continue
         seen.add(key)
+        visits += 1
+        if visits > MAX_IMAGES:
+            raise RuntimeRefused(f"more than {MAX_IMAGES} Mach-O visits: the closure is refused, not truncated")
         deps, rpaths = inspect(image)
-        search = [_expand(r, image, executable) for r in rpaths] + list(inherited)   # dyld: own, then the chain
+        search = _ordered_unique([_expand(r, image, executable) for r in rpaths] + list(inherited))  # own, then chain
         for dep in deps:
             if dep.startswith(OS_PREFIXES):
                 continue
@@ -207,20 +242,29 @@ def closure(runtime_dir, python, *, home=None, inspect=otool_load_commands) -> d
     executable = refuse_production(Path(os.path.realpath(python)), what="R1 base interpreter", home=home)
     if not os.path.isfile(executable):
         raise RuntimeRefused(f"{python}: no base interpreter behind it")
+    # The runtime tree is walked FIRST (nothing followed, every link checked): only then is any file in it opened,
+    # so pyvenv.cfg cannot be a link into production (Codex, R1 tooling round 3, point 2).
+    runtime_digest, runtime_files = tree_entries(
+        runtime, allow_link=lambda rel, real: rel.startswith("bin/python") and real == executable)
+    cfg = runtime / "pyvenv.cfg"
+    if not stat.S_ISREG(os.lstat(cfg).st_mode):
+        raise RuntimeRefused("pyvenv.cfg must be a regular file of the runtime")
     config = _pyvenv(runtime)
     version = ".".join(config.get("version", config.get("version_info", "")).split(".")[:2])
-    if config.get("include-system-site-packages") != "false" or not re.fullmatch(r"3\.\d+", version) \
-            or Path(os.path.realpath(Path(config.get("home", "/nonexistent")) / f"python{version}")) != executable:
-        raise RuntimeRefused("pyvenv.cfg must exclude system site packages, and home/pythonX.Y must be the base")
+    if config.get("include-system-site-packages") != "false" or not re.fullmatch(r"3\.\d+", version):
+        raise RuntimeRefused("pyvenv.cfg must exclude system site packages and name a CPython 3 version")
+    named = refuse_production(Path(config.get("home", "/nonexistent")) / f"python{version}",
+                              what="pyvenv.cfg home", home=home)
+    if Path(os.path.realpath(named)) != executable:
+        raise RuntimeRefused("pyvenv.cfg home/pythonX.Y must be the base interpreter")
     prefix = executable.parent.parent
     refuse_production(prefix, what="R1 base prefix", home=home)
     if not (prefix / "lib" / f"python{version}" / "os.py").is_file():
         raise RuntimeRefused("the base prefix has no standard library for the venv's version")
-    runtime_digest, runtime_files = tree_entries(
-        runtime, allow_link=lambda rel, real: rel.startswith("bin/python") and real == executable)
-    base_digest, base_files = tree_entries(prefix, skip=(f"lib/python{version}/site-packages",))
+    skip = (f"lib/python{version}/site-packages",)
+    base_digest, base_files = tree_entries(prefix, skip=skip)
     roots = [p for p in (*runtime_files, *base_files) if is_macho(p)]
-    libraries = library_closure(roots, (runtime, prefix), executable, inspect=inspect)
+    libraries = library_closure(roots, ((runtime, ()), (prefix, skip)), executable, inspect=inspect)
     return {"format": CLOSURE_FORMAT, "python_version": version,
             "runtime": {"path": str(runtime), "tree_sha256": runtime_digest},
             "base": {"executable": str(executable), "prefix": str(prefix), "tree_sha256": base_digest},
