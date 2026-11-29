@@ -24,13 +24,17 @@ import sys
 
 FORMAT = "memory-os-beam-h2-public-summary-v2"
 ARMS = ("lexical", "semantic")
-# Path forms (Codex Lot 3 r1, r2, r3). The only characters allowed right before a "/" or a "~" are an ASCII letter, a
-# digit or a dot, so "2/100", "and/or" and "v4/docs/X.md" stay allowed while "/srv/x", "`/srv/x`", "_/srv/x_",
-# "//srv/x", "~alice" and "_~alice_" refuse (an underscore is NOT a word boundary here). Also refused: "./" or
-# "../" not glued to a letter or digit, a Windows drive, any backslash (Windows and UNC paths), and "file:" as a word
-# of its own (so "profile:" stays allowed).
-PATH_LIKE = re.compile(r"(?<![A-Za-z0-9.])[/~]|(?<![A-Za-z0-9])\.\.?/|(?<![A-Za-z0-9])[A-Za-z]:[\\/]|\\"
-                       r"|(?<![A-Za-z0-9])file:", re.I)
+# Path forms, defined by the STRUCTURE of a path (Codex Lot 3 r1 to r4), ASCII only (re.ASCII: no Unicode letter such
+# as the Kelvin sign counts as a letter):
+# - a "/" or "~" that OPENS a name (followed by a letter, a digit, ".", "_", "-", "~" or "/") and is not glued after
+#   a letter, a digit or a dot: "/srv/x", "`/srv/x`", "_/srv/x_", "//srv", "file:///x", "~alice", "~/x" refuse, while
+#   "2/100", "and/or", "v4/docs/X.md" and a spaced separator such as "lexical / semantic" stay allowed;
+# - "./" or "../" opening a name, not glued after a letter or a digit;
+# - a Windows drive ("C:/", "C:\\") not glued after a letter or a digit;
+# - any backslash (Windows and UNC paths).
+# A label such as "profile:" or "input_file: absent" holds no path and is allowed.
+PATH_LIKE = re.compile(r"(?<![A-Za-z0-9.])[/~](?=[A-Za-z0-9._~/-])|(?<![A-Za-z0-9])\.\.?/(?=[A-Za-z0-9._~-])"
+                       r"|(?<![A-Za-z0-9])[A-Za-z]:[\\/]|\\", re.ASCII)
 SHA256, HEX40 = re.compile(r"[0-9a-f]{64}"), re.compile(r"[0-9a-f]{40}")
 FRACTION = re.compile(r"-?\d+(?:/[1-9]\d*)?")              # never a zero denominator
 IDENT = re.compile(r"[a-z0-9][a-z0-9_.-]{0,63}")

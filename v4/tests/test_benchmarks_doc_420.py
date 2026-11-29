@@ -159,7 +159,9 @@ def test_the_tool_keeps_the_closed_schema_and_withholds_the_private_fields():
     # Codex Lot 3 r2 (point 1): no space before the path
     "voir `/srv/alice/run`", "voir(/srv/x)", "see:/srv/x", "~alice", "//srv/alice/run", "x=//srv", "[/home]",
     # Codex Lot 3 r3 (point 1): an underscore is not a word boundary (markdown emphasis)
-    "voir _/srv/alice/run_", "_~alice_", "_./alice_", "*~/x*", "voir _C:/Users/alice_", "see _file:///x_"])
+    "voir _/srv/alice/run_", "_~alice_", "_./alice_", "*~/x*", "voir _C:/Users/alice_", "see _file:///x_",
+    # Codex Lot 3 r4: ASCII only, a Unicode "letter" is no boundary
+    "\u212a~alice", "\u0130/srv/x", "\u017f~/x"])
 def test_every_path_form_in_a_kept_field_refuses(claim):
     tool, result, plan, plan_sha = _inputs()
     result["claim"] = claim
@@ -171,7 +173,10 @@ def test_every_path_form_in_a_kept_field_refuses(claim):
                                   "Recall@10 >= 0.45", "lexical − semantic",
                                   # Codex Lot 3 r3 (point 1): no false refusal
                                   "retrieval profile: semantic", "profile:semantic", "lexical_first: false",
-                                  "e.g. 4/5 of the arms", "read_write/read_only", "v1.2/v1.3"])
+                                  "e.g. 4/5 of the arms", "read_write/read_only", "v1.2/v1.3",
+                                  # Codex Lot 3 r4: separators and labels hold no path
+                                  "Recall@10 lexical / semantic", "input_file: absent", "a / b", "ratio ~ 0.5",
+                                  "x ~= y", "end with a slash /"])
 def test_ordinary_text_is_not_mistaken_for_a_path(claim):
     tool, result, plan, plan_sha = _inputs()
     result["claim"] = claim
