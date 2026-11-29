@@ -24,17 +24,19 @@ import sys
 
 FORMAT = "memory-os-beam-h2-public-summary-v2"
 ARMS = ("lexical", "semantic")
-# Path forms, defined by the STRUCTURE of a path (Codex Lot 3 r1 to r4), ASCII only (re.ASCII: no Unicode letter such
-# as the Kelvin sign counts as a letter):
-# - a "/" or "~" that OPENS a name (followed by a letter, a digit, ".", "_", "-", "~" or "/") and is not glued after
-#   a letter, a digit or a dot: "/srv/x", "`/srv/x`", "_/srv/x_", "//srv", "file:///x", "~alice", "~/x" refuse, while
-#   "2/100", "and/or", "v4/docs/X.md" and a spaced separator such as "lexical / semantic" stay allowed;
-# - "./" or "../" opening a name, not glued after a letter or a digit;
-# - a Windows drive ("C:/", "C:\\") not glued after a letter or a digit;
-# - any backslash (Windows and UNC paths).
+# Path forms (Codex Lot 3 r1 to r5). A path is recognised by how it STARTS, whatever its name is made of (Unicode,
+# "@", ...); the context before it is judged in ASCII only (no Unicode letter, such as the Kelvin sign, counts):
+# - a "/" not glued after an ASCII letter, a digit or a dot, and followed by any non-blank character:
+#   "/srv/x", "/équipe/run", "/@cache", "`/srv/x`", "_/srv/x_", "//srv", "see:/x", "file:///x" refuse; "2/100",
+#   "and/or", "v4/docs/X.md" and a spaced separator ("lexical / semantic", "a slash /") stay allowed;
+# - a "~" not glued after an ASCII letter, a digit, a dot or another "~", and followed by a letter (Unicode), an
+#   underscore, a dot or a separator: "~alice", "~équipe", "~_www/x", "~.cache", "~/x", "_~alice_" refuse;
+#   "~0.45", "~= 1", "~~struck~~" stay allowed;
+# - "./" or "../" not glued after an ASCII letter or digit, followed by any non-blank character ("./équipe");
+# - a Windows drive ("C:/", "C:\\") not glued after an ASCII letter or digit; any backslash (Windows, UNC).
 # A label such as "profile:" or "input_file: absent" holds no path and is allowed.
-PATH_LIKE = re.compile(r"(?<![A-Za-z0-9.])[/~](?=[A-Za-z0-9._~/-])|(?<![A-Za-z0-9])\.\.?/(?=[A-Za-z0-9._~-])"
-                       r"|(?<![A-Za-z0-9])[A-Za-z]:[\\/]|\\", re.ASCII)
+PATH_LIKE = re.compile(r"(?<![A-Za-z0-9.])/(?=\S)|(?<![A-Za-z0-9.~])~(?=[^\W\d]|[./\\])"
+                       r"|(?<![A-Za-z0-9])\.\.?/(?=\S)|(?<![A-Za-z0-9])[A-Za-z]:[\\/]|\\")
 SHA256, HEX40 = re.compile(r"[0-9a-f]{64}"), re.compile(r"[0-9a-f]{40}")
 FRACTION = re.compile(r"-?\d+(?:/[1-9]\d*)?")              # never a zero denominator
 IDENT = re.compile(r"[a-z0-9][a-z0-9_.-]{0,63}")
