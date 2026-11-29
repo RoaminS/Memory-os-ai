@@ -38,7 +38,10 @@ def tracked_files() -> list[str]:
     if (ROOT / ".git").exists():
         out = subprocess.run(["git", "-C", str(ROOT), "ls-files"], capture_output=True, text=True, check=True)
         return out.stdout.splitlines()
-    return [str(p.relative_to(ROOT)) for p in ROOT.rglob("*") if p.is_file()]
+    # In an sdist: every file of the tree, except the bytecode caches that running the tests generates (never
+    # distributed: the sealed inventory excludes them). Codex Lot 3 r3 (point 2).
+    return [str(p.relative_to(ROOT)) for p in ROOT.rglob("*")
+            if p.is_file() and not ("__pycache__" in p.parts and p.suffix in (".pyc", ".pyo"))]
 
 
 # ---------------------------------------------------------------- the page and its summary
@@ -154,7 +157,9 @@ def test_the_tool_keeps_the_closed_schema_and_withholds_the_private_fields():
     "see /srv/alice/run", "see C:/Users/alice/run", "see C:\\Users\\alice", "see \\\\server\\share",
     "see ~alice/run", "see ~/run", "see ../alice/run", "see ./alice", "see file:///x", "see /home",
     # Codex Lot 3 r2 (point 1): no space before the path
-    "voir `/srv/alice/run`", "voir(/srv/x)", "see:/srv/x", "~alice", "//srv/alice/run", "x=//srv", "[/home]"])
+    "voir `/srv/alice/run`", "voir(/srv/x)", "see:/srv/x", "~alice", "//srv/alice/run", "x=//srv", "[/home]",
+    # Codex Lot 3 r3 (point 1): an underscore is not a word boundary (markdown emphasis)
+    "voir _/srv/alice/run_", "_~alice_", "_./alice_", "*~/x*", "voir _C:/Users/alice_", "see _file:///x_"])
 def test_every_path_form_in_a_kept_field_refuses(claim):
     tool, result, plan, plan_sha = _inputs()
     result["claim"] = claim
@@ -163,7 +168,10 @@ def test_every_path_form_in_a_kept_field_refuses(claim):
 
 
 @pytest.mark.parametrize("claim", ["threshold 2/100", "and/or", "see v4/docs/H2_RUN_v3.md", "8677261/19681200",
-                                  "Recall@10 >= 0.45", "lexical − semantic"])
+                                  "Recall@10 >= 0.45", "lexical − semantic",
+                                  # Codex Lot 3 r3 (point 1): no false refusal
+                                  "retrieval profile: semantic", "profile:semantic", "lexical_first: false",
+                                  "e.g. 4/5 of the arms", "read_write/read_only", "v1.2/v1.3"])
 def test_ordinary_text_is_not_mistaken_for_a_path(claim):
     tool, result, plan, plan_sha = _inputs()
     result["claim"] = claim
