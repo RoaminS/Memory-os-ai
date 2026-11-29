@@ -19,6 +19,9 @@ The closure, every part computed without following anything unverified:
 - ``libraries``: every Mach-O dependency that the trees did not hash and that is not the operating system's
   (``/usr/lib/``, ``/System/Library/``, strictly: ``is_system``), followed recursively, by real path and SHA-256.
   Paths are resolved component by component as the kernel does (``resolve``: links before ``..``).
+- Every resolved image must have an arm64 slice (read from its header): a file dyld would SKIP is never taken for
+  the one it loads; and every OTHER existing ``@rpath`` candidate enters the closure too, so whichever one dyld
+  loads was verified. Load commands are read for the arm64 slice (``otool -arch arm64 -l``).
 - Dependency locations that could be PLANTED later refuse, by construction: a missing absolute or ``@loader_path`` /
   ``@executable_path`` dependency (dyld would then search fallback directories), a dangling link, a path that does
   not resolve (``ENOTDIR``), and ANY ``@rpath`` candidate that is absent but searched before the one that resolves.
@@ -34,6 +37,7 @@ import os
 from pathlib import Path
 import re
 import stat
+import struct
 import subprocess
 import sys
 
@@ -217,9 +221,50 @@ def is_macho(path: Path) -> bool:
         return False
 
 
+CPU_TYPE_ARM64 = 0x0100000C
+LOADABLE_SUBTYPES = (0, 1)          # CPU_SUBTYPE_ARM64_ALL, _V8: what an arm64 (not arm64e) process loads
+HOST_ARCH = "arm64"                 # the R1 cell: Apple silicon, CPython arm64
+
+
+def macho_slices(path) -> set:
+    """{(cputype, cpusubtype without capability bits)} of a Mach-O file, read from its header (thin or fat)."""
+    with open(path, "rb") as handle:
+        head = handle.read(8)
+        if len(head) < 8:
+            return set()
+        magic = head[:4]
+        if magic in (b"\xcf\xfa\xed\xfe", b"\xce\xfa\xed\xfe"):          # thin, little-endian
+            cputype, subtype = struct.unpack("<iI", head[4:8] + handle.read(4))
+            return {(cputype & 0xFFFFFFFF, subtype & 0x00FFFFFF)}
+        if magic in (b"\xfe\xed\xfa\xcf", b"\xfe\xed\xfa\xce"):          # thin, big-endian
+            cputype, subtype = struct.unpack(">iI", head[4:8] + handle.read(4))
+            return {(cputype & 0xFFFFFFFF, subtype & 0x00FFFFFF)}
+        if magic in (b"\xca\xfe\xba\xbe", b"\xca\xfe\xba\xbf"):          # fat (32- or 64-bit entries)
+            count = struct.unpack(">I", head[4:8])[0]
+            size = 20 if magic == b"\xca\xfe\xba\xbe" else 32
+            if count > 64:
+                return set()
+            slices = set()
+            for _ in range(count):
+                entry = handle.read(size)
+                if len(entry) < 8:
+                    return set()
+                cputype, subtype = struct.unpack(">iI", entry[:8])
+                slices.add((cputype & 0xFFFFFFFF, subtype & 0x00FFFFFF))
+            return slices
+    return set()
+
+
+def loadable(path) -> bool:
+    """True when the Mach-O file has a slice an arm64 process loads: a candidate dyld would SKIP is never taken
+    for the one it loads (Codex, R1 tooling round 7)."""
+    return any(cputype == CPU_TYPE_ARM64 and subtype in LOADABLE_SUBTYPES for cputype, subtype in macho_slices(path))
+
+
 def otool_load_commands(path: Path) -> tuple[list[str], list[str]]:
-    """(dependencies, rpaths) of a Mach-O file, read by the system ``otool -l`` (the id of a dylib excluded)."""
-    done = subprocess.run([OTOOL, "-l", str(path)], capture_output=True, text=True, timeout=120,
+    """(dependencies, rpaths) of the arm64 slice of a Mach-O file, read by the system ``otool -arch arm64 -l`` (the
+    id of a dylib excluded)."""
+    done = subprocess.run([OTOOL, "-arch", HOST_ARCH, "-l", str(path)], capture_output=True, text=True, timeout=120,
                           env={"PATH": "/usr/bin:/bin"})
     if done.returncode:
         raise RuntimeRefused(f"{path}: otool failed ({done.stderr.strip()[-200:]})")
@@ -276,7 +321,8 @@ def library_closure(roots, trees, executable: Path, *, inspect=otool_load_comman
     and more than MAX_IMAGES visits refuses."""
     index = trees if isinstance(trees, TreeIndex) else index_of(trees)
     libraries, seen, visits = {}, set(), 0
-    pending = [(Path(r), _ordered_unique(chain_rpaths)) for r in roots]
+    # A root without an arm64 slice can never be loaded by the interpreter: it brings no dependency.
+    pending = [(Path(r), _ordered_unique(chain_rpaths)) for r in roots if loadable(r)]
     while pending:
         image, inherited = pending.pop()
         key = (str(image), inherited)
@@ -292,29 +338,34 @@ def library_closure(roots, trees, executable: Path, *, inspect=otool_load_comman
             if is_system(dep):                  # checked BEFORE any exemption (Codex, R1 tooling round 4, point 2)
                 continue
             if dep.startswith("@rpath/"):
-                real = None
-                for candidate in (rp.rstrip("/") + "/" + dep[len("@rpath/"):] for rp in search):
-                    existing, remaining = resolve(candidate)
-                    if not remaining:
-                        real = existing
-                        break
-                    # By construction (rule 4; Codex rounds 5 and 6 refused location rules twice): ANY absent
-                    # candidate searched before the one that resolves refuses, whatever tree it would fall in.
-                    raise RuntimeRefused(f"{image}: {dep} is searched first at {candidate}, which does not exist "
+                candidates = [rp.rstrip("/") + "/" + dep[len("@rpath/"):] for rp in search]
+                existing, remaining = resolve(candidates[0]) if candidates else ("", ["?"])
+                if remaining:
+                    # By construction (rule 4; Codex rounds 5 and 6): the FIRST candidate must exist; an absent
+                    # one searched before the resolving one refuses, whatever tree it would fall in.
+                    raise RuntimeRefused(f"{image}: {dep} is searched first at "
+                                         f"{candidates[0] if candidates else '(no rpath)'}, which does not exist "
                                          "(a later plant there would win)")
-                if real is None:
-                    raise RuntimeRefused(f"{image}: {dep} resolves nowhere (a later plant would be loaded)")
+                # Every OTHER existing candidate enters the closure too: whichever one dyld ends up loading, it was
+                # verified (Codex round 7: a skipped first candidate must not hide the second).
+                targets = [existing] + [r for r, rest in (resolve(c) for c in candidates[1:]) if not rest]
             else:
                 existing, remaining = resolve(_expand(dep, image, executable))
                 if remaining:
                     raise RuntimeRefused(f"{image}: {dep} is missing (dyld would search fallback directories)")
-                real = existing
-            if is_system(real):
+                targets = [existing]
+            if is_system(targets[0]):
                 continue
-            if not index.file_covered(real):    # not hashed by a tree: hashed here, never trusted
-                refuse_production(real, what="runtime library")
-                libraries[real] = file_sha256(real)
-            pending.append((Path(real), search))
+            if not loadable(targets[0]):
+                raise RuntimeRefused(f"{image}: {dep} resolves to {targets[0]}, which has no arm64 slice (dyld would "
+                                     "skip it and load another file)")
+            for real in targets:
+                if is_system(real):
+                    continue
+                if not index.file_covered(real):    # not hashed by a tree: hashed here, never trusted
+                    refuse_production(real, what="runtime library")
+                    libraries[real] = file_sha256(real)
+                pending.append((Path(real), search))
     return dict(sorted(libraries.items()))
 
 
@@ -329,8 +380,8 @@ def _pyvenv(runtime: Path) -> dict:
 
 def closure(runtime_dir, python, *, home=None, inspect=otool_load_commands) -> dict:
     """What the runtime can load, computed from the files alone (the candidate is never executed)."""
-    if sys.platform != "darwin" and inspect is otool_load_commands:
-        raise RuntimeRefused("the R1 runtime is verified on macOS only (the R1 cell)")
+    if inspect is otool_load_commands and (sys.platform != "darwin" or os.uname().machine != HOST_ARCH):
+        raise RuntimeRefused("the R1 runtime is verified on macOS arm64 only (the R1 cell)")
     runtime = refuse_production(runtime_dir, what="R1 runtime", home=home)
     python = refuse_production(python, what="R1 interpreter", home=home)
     if python != runtime / "bin" / "python" or not os.path.islink(python):
@@ -339,6 +390,8 @@ def closure(runtime_dir, python, *, home=None, inspect=otool_load_commands) -> d
     named_version = re.fullmatch(r"python(3\.\d+)", executable.name)
     if not os.path.isfile(executable) or not named_version:
         raise RuntimeRefused(f"{python}: no CPython 3 base interpreter (pythonX.Y) behind it")
+    if inspect is otool_load_commands and not loadable(executable):
+        raise RuntimeRefused(f"{executable}: the base interpreter has no arm64 slice")
     version, prefix = named_version.group(1), executable.parent.parent
     refuse_production(prefix, what="R1 base prefix", home=home)
     skip = (f"lib/python{version}/site-packages",)

@@ -612,6 +612,20 @@ def test_the_verifier_refusals(tmp_path, damage):
         verify(runtime, python, tmp_path, records)
 
 
+def macho_bytes(cputype: int, tag: bytes, subtype: int = 0) -> bytes:
+    """A thin 64-bit little-endian Mach-O header for ``cputype`` (enough for the verifier's slice reading)."""
+    import struct
+    return b"\xcf\xfa\xed\xfe" + struct.pack("<iI", cputype, subtype) + tag
+
+
+def arm64(tag: bytes) -> bytes:
+    return macho_bytes(r1_verify.CPU_TYPE_ARM64, tag)
+
+
+def x86_64(tag: bytes) -> bytes:
+    return macho_bytes(0x01000007, tag)
+
+
 def macho_world(tmp_path):
     """Trees and libraries for the dependency resolution, with a fake ``otool``."""
     tree = tmp_path / "tree"
@@ -629,12 +643,12 @@ def test_dependency_resolution_hashes_non_os_libraries_and_follows_them(tmp_path
     tree, outside, table, inspect = macho_world(tmp_path)
     ext, ssl, crypto = tree / "lib" / "_ssl.so", outside / "libssl.dylib", outside / "libcrypto.dylib"
     for path in (ext, ssl, crypto):
-        path.write_bytes(path.name.encode())
+        path.write_bytes(arm64(path.name.encode()))
     table[ext] = ([str(ssl), "/usr/lib/libSystem.B.dylib", "/System/Library/Frameworks/X.framework/X"], [])
     table[ssl] = (["@loader_path/libcrypto.dylib"], [])
     table[crypto] = ([], [])
     libraries = r1_verify.library_closure([ext], [tree], tree / "bin" / "python", inspect=inspect)
-    assert libraries == {str(ssl): sha(b"libssl.dylib"), str(crypto): sha(b"libcrypto.dylib")}
+    assert libraries == {str(ssl): sha(arm64(b"libssl.dylib")), str(crypto): sha(arm64(b"libcrypto.dylib"))}
 
 
 @pytest.mark.parametrize("case", ["missing_absolute", "missing_loader", "rpath_nowhere", "rpath_first_outside",
@@ -642,7 +656,7 @@ def test_dependency_resolution_hashes_non_os_libraries_and_follows_them(tmp_path
 def test_dependency_locations_that_could_be_planted_later_refuse(tmp_path, case):
     tree, outside, table, inspect = macho_world(tmp_path)
     ext = tree / "lib" / "_x.so"
-    ext.write_bytes(b"x")
+    ext.write_bytes(arm64(b"x"))
     (tree / "lib" / "inner").mkdir()
     if case == "missing_absolute":
         table[ext] = ([str(outside / "absent.dylib")], [])
@@ -651,13 +665,13 @@ def test_dependency_locations_that_could_be_planted_later_refuse(tmp_path, case)
     elif case == "rpath_nowhere":
         table[ext] = (["@rpath/libz.dylib"], ["@loader_path/inner"])
     elif case == "rpath_first_outside":
-        (tree / "lib" / "inner" / "libz.dylib").write_bytes(b"z")
+        (tree / "lib" / "inner" / "libz.dylib").write_bytes(arm64(b"z"))
         table[tree / "lib" / "inner" / "libz.dylib"] = ([], [])
         table[ext] = (["@rpath/libz.dylib"], [str(outside), "@loader_path/inner"])
     else:
         library = Path.home() / ".memory-os-runtime" / "lib" / "libz.dylib"
         library.parent.mkdir(parents=True, exist_ok=True)
-        library.write_bytes(b"z")
+        library.write_bytes(arm64(b"z"))
         table[ext] = ([str(library)], [])
         table[library] = ([], [])
     with pytest.raises(ValueError):
@@ -667,9 +681,9 @@ def test_dependency_locations_that_could_be_planted_later_refuse(tmp_path, case)
 def test_an_rpath_resolved_inside_the_trees_first_is_admitted(tmp_path):
     tree, outside, table, inspect = macho_world(tmp_path)
     ext = tree / "lib" / "_x.so"
-    ext.write_bytes(b"x")
+    ext.write_bytes(arm64(b"x"))
     (tree / "lib" / "inner").mkdir()
-    (tree / "lib" / "inner" / "libz.dylib").write_bytes(b"z")
+    (tree / "lib" / "inner" / "libz.dylib").write_bytes(arm64(b"z"))
     table[ext] = (["@rpath/libz.dylib"], ["@loader_path/inner", "@loader_path/absent-dir", str(outside)])
     table[tree / "lib" / "inner" / "libz.dylib"] = ([], [])
     assert r1_verify.library_closure([ext], [tree], tree / "bin" / "python", inspect=inspect) == {}
@@ -691,7 +705,7 @@ def test_the_receipt_is_excluded_from_the_digest_and_therefore_never_covered(tmp
     """Codex round 4, point 1: one exclusion rule for hashing and coverage; a link or a native dependency to the
     (unhashed) receipt is not covered content."""
     runtime, python, base, records = runtime_with_record(tmp_path)
-    (runtime / r1_verify.RECEIPT).write_text("{}")
+    (runtime / r1_verify.RECEIPT).write_bytes(arm64(b"{}"))
     site = runtime / "lib" / "python3.11" / "site-packages"
     (site / "module.py").unlink()
     (site / "module.py").symlink_to(runtime / r1_verify.RECEIPT)
@@ -702,11 +716,11 @@ def test_the_receipt_is_excluded_from_the_digest_and_therefore_never_covered(tmp
     trees = [(runtime, ()), (base.parent.parent, ("lib/python3.11/site-packages",))]   # bin/python -> the base
     assert not r1_verify.index_of(trees).file_covered(runtime / r1_verify.RECEIPT)
     ext = site / "_x.so"
-    ext.write_bytes(b"x")
+    ext.write_bytes(arm64(b"x"))
     table = {ext: ([str(runtime / r1_verify.RECEIPT)], []), Path(os.path.realpath(runtime / r1_verify.RECEIPT)): ([], [])}
     libraries = r1_verify.library_closure([ext], trees, runtime / "bin" / "python",
                                           inspect=lambda path: table[Path(path)])
-    assert libraries == {str(Path(os.path.realpath(runtime / r1_verify.RECEIPT))): sha(b"{}")}
+    assert libraries == {str(Path(os.path.realpath(runtime / r1_verify.RECEIPT))): sha(arm64(b"{}"))}
 
 
 @pytest.mark.parametrize("path, system", [("/usr/lib/libSystem.B.dylib", True),
@@ -721,8 +735,8 @@ def test_only_sip_protected_locations_are_system_libraries(path, system):
 def test_a_disguised_system_path_is_resolved_hashed_and_checked(tmp_path):
     tree, outside, table, inspect = macho_world(tmp_path)
     ext, lib = tree / "lib" / "_x.so", outside / "libx.dylib"
-    ext.write_bytes(b"x")
-    lib.write_bytes(b"libx")
+    ext.write_bytes(arm64(b"x"))
+    lib.write_bytes(arm64(b"libx"))
     real = Path(os.path.realpath(lib))
     disguised = "/usr/lib/" + "../" * 2 + str(real).lstrip("/")
     data_volume = "/System/Volumes/Data" + str(real)                    # the data volume's firmlink (macOS only)
@@ -731,10 +745,10 @@ def test_a_disguised_system_path_is_resolved_hashed_and_checked(tmp_path):
         table[real] = ([], [])
         table[Path(os.path.realpath(dep))] = ([], [])
         libraries = r1_verify.library_closure([ext], [tree], tree / "bin" / "python", inspect=inspect)
-        assert list(libraries.values()) == [sha(b"libx")], dep
+        assert list(libraries.values()) == [sha(arm64(b"libx"))], dep
     table[ext] = (["/usr/lib/../../" + str(Path.home() / ".memory-os-v4" / "libz.dylib").lstrip("/")], [])
     (Path.home() / ".memory-os-v4").mkdir(exist_ok=True)            # the harness HOME is shared by the tests
-    (Path.home() / ".memory-os-v4" / "libz.dylib").write_bytes(b"z")
+    (Path.home() / ".memory-os-v4" / "libz.dylib").write_bytes(arm64(b"z"))
     with pytest.raises(ValueError, match="production path"):
         r1_verify.library_closure([ext], [tree], tree / "bin" / "python", inspect=inspect)
 
@@ -765,7 +779,7 @@ def test_a_case_variant_of_the_receipt_is_not_covered(tmp_path):
     runtime, python, base, records = runtime_with_record(tmp_path)
     if not case_insensitive(runtime):
         pytest.skip("case-sensitive volume: the variant is another (hashed) file")
-    (runtime / r1_verify.RECEIPT).write_text("{}")
+    (runtime / r1_verify.RECEIPT).write_bytes(arm64(b"{}"))
     site = runtime / "lib" / "python3.11" / "site-packages"
     (site / "module.py").unlink()
     (site / "module.py").symlink_to(runtime / r1_verify.RECEIPT.lower())
@@ -780,13 +794,13 @@ def test_any_absent_candidate_searched_before_the_resolving_one_refuses(tmp_path
     SECOND candidate really present, so the refusal cannot come from 'resolves nowhere'."""
     tree, outside, table, inspect = macho_world(tmp_path)
     ext = tree / "lib" / "_x.so"
-    ext.write_bytes(b"x")
-    (tree / "lib" / "libz.dylib").write_bytes(b"z")
+    ext.write_bytes(arm64(b"x"))
+    (tree / "lib" / "libz.dylib").write_bytes(arm64(b"z"))
     table[tree / "lib" / "libz.dylib"] = ([], [])
     folder, name = (str(tree / first).rsplit("/", 1))
     table[ext] = ([f"@rpath/{name}"], [folder, "@loader_path"])
     if name != "libz.dylib":                                       # the second candidate must exist too
-        (tree / "lib" / name).write_bytes(b"z")
+        (tree / "lib" / name).write_bytes(arm64(b"z"))
         table[tree / "lib" / name] = ([], [])
     with pytest.raises(ValueError, match="does not exist"):
         r1_verify.library_closure([ext], [tree], tree / "bin" / "python", inspect=inspect)
@@ -800,8 +814,8 @@ def test_a_component_after_a_non_directory_does_not_resolve(tmp_path, kind):
     for ``<tree>/libx.dylib`` (which would hide the next rpath, possibly in production)."""
     tree, outside, table, inspect = macho_world(tmp_path)
     ext = tree / "lib" / "_x.so"
-    ext.write_bytes(b"x")
-    (tree / "lib" / "libx.dylib").write_bytes(b"x")
+    ext.write_bytes(arm64(b"x"))
+    (tree / "lib" / "libx.dylib").write_bytes(arm64(b"x"))
     (tree / "lib" / "plain").write_text("")
     if kind == "link to a regular file":
         (tree / "lib" / "alias").symlink_to(tree / "lib" / "plain")
@@ -821,11 +835,11 @@ def test_dotdot_after_a_link_is_resolved_as_the_kernel_does(tmp_path):
     tree, outside, table, inspect = macho_world(tmp_path)
     production = Path.home() / ".memory-os-v4" / "r5"
     (production / "sub").mkdir(parents=True, exist_ok=True)
-    (production / "libx.dylib").write_bytes(b"production")
-    (outside / "libx.dylib").write_bytes(b"decoy")
+    (production / "libx.dylib").write_bytes(arm64(b"production"))
+    (outside / "libx.dylib").write_bytes(arm64(b"decoy"))
     (outside / "link").symlink_to(production / "sub", target_is_directory=True)
     ext = tree / "lib" / "_x.so"
-    ext.write_bytes(b"x")
+    ext.write_bytes(arm64(b"x"))
     for deps, rpaths in (([f"{outside}/link/../libx.dylib"], []),                       # a direct dependency
                          (["@rpath/libx.dylib"], [f"{outside}/link/.."])):               # an rpath
         table[ext] = (deps, rpaths)
@@ -839,7 +853,7 @@ def test_a_dangling_link_on_the_way_refuses(tmp_path):
     tree, outside, table, inspect = macho_world(tmp_path)
     (outside / "gone").symlink_to(outside / "not-yet")
     ext = tree / "lib" / "_x.so"
-    ext.write_bytes(b"x")
+    ext.write_bytes(arm64(b"x"))
     table[ext] = ([f"{outside}/gone/libx.dylib"], [])
     with pytest.raises(ValueError, match="dangling"):
         r1_verify.library_closure([ext], [tree], tree / "bin" / "python", inspect=inspect)
@@ -850,15 +864,15 @@ def test_a_dependency_inside_an_excluded_part_is_hashed_not_trusted(tmp_path):
     site = tree / "lib" / "site-packages"
     site.mkdir()
     ext, hidden = tree / "lib" / "_x.so", site / "libhidden.dylib"
-    ext.write_bytes(b"x")
-    hidden.write_bytes(b"hidden")
+    ext.write_bytes(arm64(b"x"))
+    hidden.write_bytes(arm64(b"hidden"))
     table[ext] = ([str(hidden)], [])
     table[hidden] = ([], [])
     libraries = r1_verify.library_closure([ext], [(tree, ("lib/site-packages",))], tree / "bin" / "python",
                                           inspect=inspect)
-    assert libraries == {str(hidden): sha(b"hidden")}
+    assert libraries == {str(hidden): sha(arm64(b"hidden"))}
     table[ext] = (["@rpath/libz.dylib"], [str(site), "@loader_path"])          # first candidate: excluded part
-    (tree / "lib" / "libz.dylib").write_bytes(b"z")
+    (tree / "lib" / "libz.dylib").write_bytes(arm64(b"z"))
     table[tree / "lib" / "libz.dylib"] = ([], [])
     with pytest.raises(ValueError, match="does not exist"):
         r1_verify.library_closure([ext], [(tree, ("lib/site-packages",))], tree / "bin" / "python", inspect=inspect)
@@ -884,26 +898,77 @@ def test_a_dependency_cycle_terminates_and_keeps_the_resolution_order(tmp_path):
     a, b = outside / "liba.dylib", outside / "libb.dylib"
     root = tree / "lib" / "_x.so"
     for path in (a, b, root):
-        path.write_bytes(path.name.encode())
+        path.write_bytes(arm64(path.name.encode()))
     table[root] = ([str(a)], [])
     table[a] = (["@rpath/libb.dylib"], [str(outside)])
     table[b] = (["@rpath/liba.dylib"], [str(outside)])                         # A -> B -> A, each with an rpath
     libraries = r1_verify.library_closure([root], [tree], tree / "bin" / "python", inspect=inspect)
-    assert libraries == {str(a): sha(b"liba.dylib"), str(b): sha(b"libb.dylib")}
+    assert libraries == {str(a): sha(arm64(b"liba.dylib")), str(b): sha(arm64(b"libb.dylib"))}
 
 
 def test_the_traversal_is_bounded(tmp_path, monkeypatch):
     tree, outside, table, inspect = macho_world(tmp_path)
     images = [outside / f"lib{i}.dylib" for i in range(5)]
     for index, image in enumerate(images):
-        image.write_bytes(str(index).encode())
+        image.write_bytes(arm64(str(index).encode()))
         table[image] = ([str(images[index + 1])] if index + 1 < len(images) else [], [])
     root = tree / "lib" / "_x.so"
-    root.write_bytes(b"x")
+    root.write_bytes(arm64(b"x"))
     table[root] = ([str(images[0])], [])
     monkeypatch.setattr(r1_verify, "MAX_IMAGES", 3)
     with pytest.raises(ValueError, match="refused, not truncated"):
         r1_verify.library_closure([root], [tree], tree / "bin" / "python", inspect=inspect)
+
+
+@pytest.mark.parametrize("second", ["outside", "production"])
+def test_a_first_candidate_dyld_would_skip_refuses(tmp_path, second):
+    """Codex round 7: an x86_64 first candidate would be skipped by an arm64 dyld, which would load the second; the
+    verifier never takes the skipped file for the loaded one."""
+    tree, outside, table, inspect = macho_world(tmp_path)
+    ext = tree / "lib" / "_x.so"
+    ext.write_bytes(arm64(b"ext"))
+    first = outside / "first"
+    first.mkdir()
+    (first / "libx.dylib").write_bytes(x86_64(b"intel"))
+    other = (outside / "second") if second == "outside" else (Path.home() / ".memory-os-v4" / "r7")
+    other.mkdir(parents=True, exist_ok=True)
+    (other / "libx.dylib").write_bytes(arm64(b"apple"))
+    table[ext] = (["@rpath/libx.dylib"], [str(first), str(other)])
+    with pytest.raises(ValueError, match="no arm64 slice"):
+        r1_verify.library_closure([ext], [tree], tree / "bin" / "python", inspect=inspect)
+
+
+def test_every_existing_candidate_enters_the_closure(tmp_path):
+    """Positive control: an arm64 first candidate is admitted, and the second existing one is hashed too; a second
+    one in production refuses (dyld could still fall back to it)."""
+    tree, outside, table, inspect = macho_world(tmp_path)
+    ext = tree / "lib" / "_x.so"
+    ext.write_bytes(arm64(b"ext"))
+    first, second = outside / "first", outside / "second"
+    for folder, tag in ((first, b"one"), (second, b"two")):
+        folder.mkdir()
+        (folder / "libx.dylib").write_bytes(arm64(tag))
+        table[Path(os.path.realpath(folder / "libx.dylib"))] = ([], [])
+    table[ext] = (["@rpath/libx.dylib"], [str(first), str(second)])
+    libraries = r1_verify.library_closure([ext], [tree], tree / "bin" / "python", inspect=inspect)
+    assert set(libraries.values()) == {sha(arm64(b"one")), sha(arm64(b"two"))}
+    production = Path.home() / ".memory-os-v4" / "r7b"
+    production.mkdir(parents=True, exist_ok=True)
+    (production / "libx.dylib").write_bytes(arm64(b"prod"))
+    table[ext] = (["@rpath/libx.dylib"], [str(first), str(production)])
+    with pytest.raises(ValueError, match="production path"):
+        r1_verify.library_closure([ext], [tree], tree / "bin" / "python", inspect=inspect)
+
+
+@pytest.mark.parametrize("content, expected", [("arm64", True), ("x86_64", False), ("arm64e", False), ("fat", True),
+                                               ("text", False)])
+def test_the_slice_reader(tmp_path, content, expected):
+    import struct
+    data = {"arm64": arm64(b""), "x86_64": x86_64(b""), "arm64e": macho_bytes(r1_verify.CPU_TYPE_ARM64, b"", 2),
+            "fat": b"\xca\xfe\xba\xbe" + struct.pack(">I", 2) + struct.pack(">iIIII", 0x01000007, 3, 0, 0, 0)
+            + struct.pack(">iIIII", r1_verify.CPU_TYPE_ARM64, 0, 0, 0, 0), "text": b"#!/bin/sh\n"}[content]
+    (tmp_path / "f").write_bytes(data)
+    assert r1_verify.loadable(tmp_path / "f") is expected
 
 
 BASE_PYTHON = Path(os.path.realpath(sys.executable))
@@ -1053,22 +1118,62 @@ def test_the_launcher_never_starts_an_interpreter_the_system_verifier_did_not_ad
     (plain / "python").chmod(0o755)
     planted = make_venv(tmp_path / "planted", fake_base(tmp_path / "planted-base", script))
     production = make_venv(tmp_path / ".memory-os-runtime" / "venv-4.0.8", fake_base(tmp_path / "prod-base", script))
+    # the planted base is a script: refused for having no arm64 slice, or for not being a reviewed record
     for candidate, message in ((plain / "python", "bin/python of the R1 runtime"),
-                               (planted, "not a reviewed R1 runtime record"), (production, "production path")):
+                               (planted, "no arm64 slice"), (production, "production path")):
         done = launch({**env, "MEMORY_EVAL_PYTHON": str(candidate)}, "--help")
         assert done.returncode == 2 and message in done.stderr and "was not started" in done.stderr, done.stderr
         assert not marker.exists()                                          # never executed
 
 
-@pytest.mark.skipif(sys.platform != "darwin" or not os.access(VERIFIER, os.X_OK),
-                    reason="the independent verifier (/usr/bin/python3, otool) is the macOS R1 cell's")
+HANDOVER_C = r'''
+#include <stdio.h>
+#include <string.h>
+#include <unistd.h>
+int main(int argc, char **argv) {
+    FILE *marker = fopen(MARKER, "w");
+    if (marker) fclose(marker);
+    char *args[64];
+    int n = 0;
+    args[n++] = "/usr/bin/python3";
+    for (int i = 1; i < argc && n < 63; i++) if (strcmp(argv[i], "-P") != 0) args[n++] = argv[i];
+    args[n] = 0;
+    execv("/usr/bin/python3", args);
+    return 127;
+}
+'''
+
+
+def compiled_base(root: Path, marker: Path) -> Path:
+    """A REAL arm64 Mach-O base interpreter (the verifier reads its slices and load commands with otool): it marks
+    that it was started, drops -P (3.11+) and hands over to the system interpreter."""
+    executable = fake_base(root)                       # bin/python3.11 + lib/python3.11/os.py
+    source = root / "handover.c"
+    source.write_text(HANDOVER_C)
+    done = subprocess.run(["/usr/bin/cc", "-O0", f'-DMARKER="{marker}"', "-o", str(executable), str(source)],
+                          env={"PATH": "/usr/bin:/bin"}, capture_output=True, text=True, timeout=120)
+    if done.returncode:
+        pytest.skip(f"no working C compiler for the arm64 stand-in: {done.stderr[-200:]}")
+    source.unlink()
+    return executable
+
+
+@pytest.mark.skipif(sys.platform != "darwin" or not os.access(VERIFIER, os.X_OK) or not os.access("/usr/bin/cc", os.X_OK),
+                    reason="the independent verifier (/usr/bin/python3, otool) and cc are the macOS R1 cell's")
 def test_the_launcher_starts_a_runtime_whose_closure_is_a_committed_reviewed_record(tmp_path):
     stub = stub_tree(tmp_path)
     marker = tmp_path / "EXECUTED"
-    # the "base interpreter" drops -P (3.11+) and hands over to the system interpreter
-    script = f'#!/bin/sh\ntouch {marker}\n[ "$1" = "-P" ] && shift\nexec /usr/bin/python3 "$@"\n'
-    runtime, python, base, records = runtime_with_record(tmp_path, base_script=script,
-                                                         records=stub / "v4/bench/e2e/r1_runtimes")
+    base = compiled_base(tmp_path / "base-real", marker)
+    runtime = tmp_path / "r1" / "runtime"
+    python = make_venv(runtime, base)
+    (runtime / "lib" / "python3.11" / "site-packages").mkdir(parents=True)
+    (runtime / "lib" / "python3.11" / "site-packages" / "module.py").write_text("X = 1\n")
+    records = stub / "v4/bench/e2e/r1_runtimes"
+    records.mkdir()
+    computed = r1_verify.closure(runtime, python)                         # real otool, real slices
+    (records / "runtime.json").write_text(json.dumps({"format": r1_verify.RECORD_FORMAT, "name": "runtime",
+                                                      "reviewed_by": "test", "pylock_sha256": r1_verify.PYLOCK_SHA256,
+                                                      "closure": computed}))
     env = {"PATH": "/usr/bin:/bin", "HOME": str(tmp_path), "MEMORY_EVAL_PYTHON": str(python)}
     done = launch(env, "--help", root=stub)
     assert done.returncode == 0 and "STUB HARNESS STARTED" in done.stdout and marker.exists(), done.stderr
