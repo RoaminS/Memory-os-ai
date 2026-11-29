@@ -9,9 +9,10 @@ model cache, attested files). This tool publishes only what a CLOSED, TYPED sche
 - from the plan: the protocol fields and the full resolved configuration of each arm (the 61 fields of H2).
 
 Every mapping must have exactly the keys of its schema: an extra or a missing key refuses. There is NO heuristic
-path filter: every published string, structured or prose, must be exactly one of the values reviewed for ITS field
-(APPROVED, pinned from the H2 freeze v3); any other value refuses by policy. Only hashes, commit ids and exact
-fractions are judged by type alone. A new run publishes only after a reviewed change of APPROVED. The plan must be the one the result names (SHA-256). The output
+path filter. First, the two private input files must be the reviewed pair (APPROVED_INPUTS: their SHA-256), so
+every number, hash, commit id and fraction comes from reviewed bytes. Then every published string, structured or
+prose, must be exactly one of the values reviewed for ITS field (APPROVED, pinned from the H2 freeze v3); any other
+value refuses by policy. A new run publishes only after a reviewed change of both APPROVED_INPUTS and APPROVED. The plan must be the one the result names (SHA-256). The output
 records the SHA-256 of both private files, and is deterministic: sorted keys, LF line ends, a final newline.
 """
 from __future__ import annotations

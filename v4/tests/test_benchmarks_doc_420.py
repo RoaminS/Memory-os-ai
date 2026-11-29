@@ -437,3 +437,18 @@ def test_the_three_datasets_are_attributed():
                    "snap-research/locomo", "CC BY-NC 4.0", "never shipped in the wheel or the sdist"):
         assert needle in notices, needle
 
+
+
+def test_each_input_digest_is_checked_on_its_own():
+    """Codex Lot 3 r9 (non-blocking): the approved pair, and only it, passes; changing the result digest alone or the
+    plan digest alone refuses."""
+    tool, result, plan, plan_sha = _inputs()
+    result_sha = "ab" * 32
+    approved = {(result_sha, plan_sha)}
+    assert tool.summarize(result, plan, result_sha, plan_sha, approved_inputs=approved)["run_id"] == result["run_id"]
+    with pytest.raises(ValueError, match="reviewed pair"):
+        tool.summarize(result, plan, "cd" * 32, plan_sha, approved_inputs=approved)          # result digest only
+    with pytest.raises(ValueError, match="reviewed pair"):
+        tool.summarize(result, plan, result_sha, "ef" * 32, approved_inputs=approved)        # plan digest only
+    with pytest.raises(ValueError, match="reviewed pair"):
+        tool.summarize(result, plan, result_sha, plan_sha)                                  # the CLI's default pair
