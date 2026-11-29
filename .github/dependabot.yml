@@ -1,0 +1,18 @@
+# Dependabot (GitHub). It acts from the default branch only.
+# - GitHub Actions: the workflows pin every action by commit SHA; Dependabot proposes the new SHA as a pull request,
+#   which is reviewed and merged by hand like any other change (no auto-merge).
+# - pip: no version-update pull requests (open-pull-requests-limit: 0). The runtime locks are frozen and qualified
+#   per platform cell, so a dependency is never bumped outside that process; Dependabot alerts and security updates
+#   (repository settings) remain the signal for vulnerable dependencies.
+version: 2
+updates:
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+  - package-ecosystem: "pip"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 0

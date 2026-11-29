@@ -2843,7 +2843,7 @@
    "motif": "skipif écrit dans le test : le verrou sémantique figé de l'opérateur (tools/411, hors dépôt) n'existe que sur sa machine macOS ; son empreinte et ses comptes sont aussi vérifiés à chaque construction du runtime R1",
    "origine": "4.2.0 (run CI 46291533776)",
    "site_413": [
-    "test_r1_tooling_420.py:540"
+    "test_r1_tooling_420.py:557"
    ]
   },
   {
@@ -2852,7 +2852,7 @@
    "motif": "saut conditionnel écrit dans le test : sur un volume sensible à la casse (ext4 de la CI), la variante de casse du reçu est un autre fichier, haché comme les autres ; le cas visé n'existe que sur APFS insensible à la casse (macOS)",
    "origine": "4.2.0 (run CI 46291533776)",
    "site_413": [
-    "test_r1_tooling_420.py:793"
+    "test_r1_tooling_420.py:810"
    ]
   },
   {
@@ -2861,7 +2861,7 @@
    "motif": "skipif écrit dans le test (sys.platform != 'darwin' ou otool absent) : la fermeture Mach-O d'un vrai interpréteur se lit avec /usr/bin/otool, propre à macOS ; R1 est une cellule macOS arm64 seulement",
    "origine": "4.2.0 (run CI 46291533776)",
    "site_413": [
-    "test_r1_tooling_420.py:1064"
+    "test_r1_tooling_420.py:1081"
    ]
   },
   {
@@ -2870,7 +2870,7 @@
    "motif": "skipif écrit dans le test : le vérificateur indépendant du lanceur (/usr/bin/python3 et otool) n'existe que sur la cellule R1 macOS arm64",
    "origine": "4.2.0 (run CI 46291533776)",
    "site_413": [
-    "test_r1_tooling_420.py:1194"
+    "test_r1_tooling_420.py:1211"
    ]
   },
   {
@@ -2879,7 +2879,7 @@
    "motif": "skipif écrit dans le test : le contrôle positif du lanceur compile un vrai binaire arm64 avec /usr/bin/cc et le fait vérifier par /usr/bin/python3 et otool, propres à la cellule R1 macOS arm64",
    "origine": "4.2.0 (run CI 46291533776)",
    "site_413": [
-    "test_r1_tooling_420.py:1248"
+    "test_r1_tooling_420.py:1265"
    ]
   }
  ],

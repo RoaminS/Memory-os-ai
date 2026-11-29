@@ -4,7 +4,8 @@ lock of the qualified cell (macOS arm64, CPython 3.11) and its local wheelhouse,
 - The pylock must be the frozen one (``PYLOCK_SHA256``: ``pylock.semantic-macos-arm64-py311.toml`` of 2026-11-24,
   65 packages, 71 wheels, "unchanged since 4.1.0").
 - Every wheel it names must sit in the wheelhouse with exactly its size and SHA-256 BEFORE anything is installed.
-- The venv itself is made by the base interpreter's standard ``venv`` (``-I -m venv --without-pip``), never by
+- The venv itself is made by the base interpreter's standard ``venv`` (``-I -B -m venv --without-pip``: ``-B`` so
+  that no bytecode is ever written into the base installation; Codex 4.2.0 r10), never by
   ``uv venv``: its ``pyvenv.cfg`` is the one the independent verifier checks (``version``, ``home``,
   ``include-system-site-packages``); uv 0.13.9 writes ``version_info`` instead, which ``r1_verify`` refuses (R1
   build of 2026-11-29). No pip, no setuptools: the venv must then hold exactly the locked distributions.
@@ -80,6 +81,12 @@ def plan(destination, pylock, wheelhouse, python) -> dict:
             "writes": "staging next to the destination, then one rename"}
 
 
+def venv_argv(python, staging) -> list:
+    """The standard venv of the base interpreter: isolated (``-I``) and writing NO bytecode (``-B``): ``-I`` alone
+    would let ``venv``'s own imports drop ``__pycache__`` into the base installation (Codex 4.2.0 r10)."""
+    return [python, "-I", "-B", "-m", "venv", "--without-pip", staging]
+
+
 class _Monitored:
     """One subprocess step, its output in files of the private work directory, the resource thresholds checked
     before it starts, every ``interval`` seconds while it runs (the process is killed on a breach) and after it."""
@@ -142,7 +149,7 @@ def build(destination, pylock, wheelhouse, python, uv, build_go: str, *, popen=s
         step = _Monitored(env, work, popen=popen, resources=resources, guard_path=destination.parent,
                           interval=interval, timeout=timeout)
         # The standard venv of the base interpreter, in the existing private staging directory (never cleared).
-        step([python, "-I", "-m", "venv", "--without-pip", staging])
+        step(venv_argv(python, staging))
         venv_python = staging / "bin" / "python"
         reqs = work / "requirements.txt"
         with reqs.open("x") as handle:

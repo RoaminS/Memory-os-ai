@@ -421,8 +421,8 @@ class FakeUv:
     def __call__(self, argv, env, stdout, stderr, stdin):
         self.calls.append(argv)
         assert env["UV_OFFLINE"] == "1" and env["UV_NO_CACHE"] == "1" and env["UV_PYTHON_DOWNLOADS"] == "never"
-        if argv[1:5] == ["-I", "-m", "venv", "--without-pip"]:
-            assert len(argv) == 6                  # the base interpreter itself, then only the staging directory
+        if argv[1:6] == ["-I", "-B", "-m", "venv", "--without-pip"]:
+            assert len(argv) == 7                  # the base interpreter itself, then only the staging directory
             make_venv(Path(argv[-1]), Path(argv[0]))
         elif "install" in argv:
             assert {"--offline", "--no-index", "--require-hashes", "--no-deps"} <= set(argv)
@@ -454,7 +454,7 @@ def test_the_runtime_is_built_offline_with_exactly_the_locked_distributions(tmp_
     receipt = json.loads((destination / "R1_RUNTIME.json").read_text())
     assert receipt["packages"] == 2 and receipt["wheels"] == 3 and receipt["network"] == "none"
     assert receipt["format"] == r1_verify.RECEIPT_FORMAT
-    assert uv.calls[0][0] == str(tmp_path / "base" / "bin" / "python3.11") and uv.calls[0][1:4] == ["-I", "-m", "venv"]
+    assert uv.calls[0][0] == str(tmp_path / "base" / "bin" / "python3.11") and uv.calls[0][1:5] == ["-I", "-B", "-m", "venv"]
     assert uv.calls[1][:2] == ["/usr/bin/true", "pip"]
     assert all(c[1] != "venv" for c in uv.calls)                     # never `uv venv`
     # every auxiliary file lives INSIDE the private staging directory, now the runtime
@@ -466,6 +466,23 @@ def test_the_runtime_is_built_offline_with_exactly_the_locked_distributions(tmp_
     assert receipt["closure"] == recomputed == result["record_to_review"]["closure"]
     assert result["record_to_review"]["format"] == r1_verify.RECORD_FORMAT and not result["record_to_review"]["reviewed_by"]
     assert sorted(p.name for p in destination.parent.iterdir()) == ["runtime"]
+
+
+def test_the_venv_step_writes_no_bytecode_into_the_base_installation(tmp_path):
+    """Codex 4.2.0 r10: the venv step's interpreter flags, run for real, mean isolated AND no bytecode written; and a
+    real interpreter started with them leaves no ``__pycache__`` beside a module it imports."""
+    argv = r1_runtime.venv_argv(Path(sys.executable), tmp_path / "staging")
+    flags = argv[1:argv.index("-m")]
+    assert flags == ["-I", "-B"]
+    lib = tmp_path / "base-lib"
+    lib.mkdir()
+    (lib / "probe_mod_r10.py").write_text("VALUE = 1\n")
+    code = ("import sys; sys.path.insert(0, sys.argv[1]); import probe_mod_r10; "
+            "assert sys.flags.isolated and sys.flags.dont_write_bytecode")
+    done = subprocess.run([sys.executable, *flags, "-c", code, str(lib)], capture_output=True, text=True,
+                          env={"PATH": "/usr/bin:/bin", "HOME": str(tmp_path)})
+    assert done.returncode == 0, done.stderr
+    assert not (lib / "__pycache__").exists()
 
 
 def test_a_venv_written_by_uv_venv_is_refused_by_the_unchanged_rule(tmp_path):

@@ -1,5 +1,5 @@
 include LICENSE LICENSE.GPL-3.0 THIRD_PARTY_NOTICES.md
-include CONTRIBUTING.md
+include CONTRIBUTING.md SECURITY.md
 include AGENTS.md CLAUDE.md CHANGELOG.md BENCHMARKS.md
 # 4.2.0 (Lot 3): every file BENCHMARKS.md links to, and the files its tests read, travel with the sdist.
 include v4/README.md v4/RESULTS.md releases/4.0.2/evaluation.json
