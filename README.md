@@ -361,8 +361,8 @@ data). Interrupted writes are reported as
 - Residual race windows: between a check and the action that follows it (for example during
   `systemctl --user daemon-reload`), a short window remains; see the 4.1.1 release notes (`docs/releases/v4.1.1.md`).
 - Linux qualification on GitHub Actions (decision D6): gate P1 on Linux covers neither the read-only store opening of
-  `doctor` and `health` nor the policy for dates without an offset; both are covered by the semantic test suite on
-  macOS only. The cross refusal of gate P6 is checked on macOS only. The container is built and tried in CI on arm64
+  `doctor` and `health` nor the policy for dates without an offset. Since 4.2.0 the TZ gate of the Linux CI (5 zones)
+  runs those test files on Linux (with faiss and the hash encoder); the semantic test suite still covers them on macOS. The cross refusal of gate P6 is checked on macOS only. The container is built and tried in CI on arm64
   and, since 4.2.0, x86_64; no image is published.
 - SQLite backup key: `memory-os-admin backup-key create` creates it (0600, never printed; a key id identifies a copy),
   and `quickstart --apply` creates it, announced, for a new SQLite install (since 4.2.0); `backup --backend sqlite
@@ -422,8 +422,10 @@ policy, dated append-only history, compare-and-set on tasks and core blocks.
 Windows cell (planned for a later version). `memory-os-admin backup-key create` creates the SQLite backup key (0600,
 never printed; a key id is shown); `quickstart --apply` creates it, announced in the preview and in the plan digest
 (version 4), for a new SQLite install only, and `--undo` keeps it; `backup` in `jsonl` mode on a SQLite store now
-refuses before creating any key or stopping the service. Server and engine logs carry no caller value: only declared
-field names, lengths and exception types. The build is reproducible (date of the sealed commit, deterministic tar and
+refuses before creating any key or stopping the service. Server and engine logs carry no data sent by the caller (no
+value, free key, block name, supplied path or exception message): caller input appears only as declared field names,
+validation error types and lengths, and an exception as its type chain and stack frames; technical diagnostics (stack
+frames, the reranker's model and device) are kept. The build is reproducible (date of the sealed commit, deterministic tar and
 gzip, fixed permissions); the timezone matrix runs in the Linux CI and the container is tried on arm64 and x86_64.
 [`BENCHMARKS.md`](BENCHMARKS.md) publishes the frozen H2 measurement of 4.1.0 and the historical ones with their
 limits; its 4.2.0 table stays empty until the R1 replay on the frozen candidate. The LoCoMo-derived files (CC BY-NC)

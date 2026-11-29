@@ -70,22 +70,56 @@ def test_the_one_command_urls_name_the_release_tag(document):
     assert ONE_COMMAND_URL.findall(text) and set(ONE_COMMAND_URL.findall(text)) == {TAG}
 
 
+RELEASE_NOTE = re.compile(r"v(\d+)\.(\d+)\.(\d+)(?:rc\d+|\.dev\d+)?")
+
+
+def _base(version: str) -> tuple:
+    return tuple(int(part) for part in RELEASE_NOTE.fullmatch(f"v{version}").groups())
+
+
+def install_sh_tag_problems(documents, version: str) -> list:
+    """``documents``: (relative path, text) of the shipped documentation. Every ``releases/download/<tag>/install.sh``
+    must be the current tag ``v<version>``, except in the frozen notes of a STRICTLY EARLIER release
+    (``docs/releases/vX.Y.Z[rcN|.devN].md`` whose X.Y.Z is lower), which may name ONLY their own tag (4.2.0 freeze, Codex
+    gel r1: the 4.1.3 notes keep the command they shipped with; any other name in ``docs/releases/`` gets no exception)."""
+    current, problems = f"v{version}", []
+    for name, text in documents:
+        path = Path(name)
+        match = RELEASE_NOTE.fullmatch(path.stem) if path.parent.as_posix() == "docs/releases" else None
+        earlier = match is not None and tuple(int(g) for g in match.groups()) < _base(version)
+        for tag in ONE_COMMAND_URL.findall(text):
+            if tag != (path.stem if earlier else current):
+                problems.append((name, tag))
+    return problems
+
+
+def _shipped_documentation():
+    paths = [ROOT / "README.md", ROOT / "CHANGELOG.md", *sorted((ROOT / "docs").rglob("*.md"))]
+    return [(path.relative_to(ROOT).as_posix(), path.read_text()) for path in paths]
+
+
 def test_no_documentation_names_another_install_sh_release():
-    """Every ``releases/download/<tag>/install.sh`` of the shipped documentation is the current tag, except in the
-    frozen notes of an earlier release (``docs/releases/vX.Y.Z.md``), which may name ONLY their own tag (4.2.0
-    freeze: the 4.1.3 notes keep the 4.1.3 command they shipped with)."""
-    seen, foreign = {}, []
-    release_notes = ROOT / "docs" / "releases"
-    for path in [ROOT / "README.md", ROOT / "CHANGELOG.md", *sorted((ROOT / "docs").rglob("*.md"))]:
-        own = path.stem if path.parent == release_notes and path.stem != TAG else None
-        for tag in ONE_COMMAND_URL.findall(path.read_text()):
-            if own is not None:
-                if tag != own:
-                    foreign.append((path.relative_to(ROOT).as_posix(), tag))
-                continue
-            seen.setdefault(tag, []).append(path.relative_to(ROOT).as_posix())
-    assert set(seen) == {TAG}, seen
-    assert not foreign, foreign
+    documents = _shipped_documentation()
+    assert not install_sh_tag_problems(documents, V)
+    assert any(TAG in ONE_COMMAND_URL.findall(text) for _, text in documents)        # the guard is not vacuous
+
+
+@pytest.mark.parametrize("name, tag, refused", [
+    ("README.md", "v4.1.3", True),                    # the current documentation names only the current tag
+    ("docs/CLIENTS.md", "v4.1.3", True),
+    ("docs/releases/v4.1.3.md", "v4.1.3", False),     # an earlier release keeps its own command
+    ("docs/releases/v4.1.3.md", "v4.0.9", True),      # ... and only its own
+    ("docs/releases/v4.1.3.md", "v4.2.0", True),
+    ("docs/releases/v4.0.6.dev0.md", "v4.0.6.dev0", False),
+    ("docs/releases/latest.md", "latest", True),       # not a release note: no exception
+    ("docs/releases/latest.md", "v4.2.0", False),
+    ("docs/releases/v4.3.0.md", "v4.3.0", True),       # a LATER (future) release gets no exception
+    ("docs/releases/v4.2.0rc1.md", "v4.2.0rc1", True), # nor one of the same version
+    ("docs/releases/sub/v4.1.3.md", "v4.1.3", True),   # only docs/releases itself
+])
+def test_the_install_sh_tag_rule_counter_examples(name, tag, refused):
+    text = f"see https://github.com/RoaminS/Memory-os-ai/releases/download/{tag}/install.sh here"
+    assert bool(install_sh_tag_problems([(name, text)], "4.2.0")) is refused
 
 
 def test_the_readme_docker_line_builds_the_wheel_of_this_version():

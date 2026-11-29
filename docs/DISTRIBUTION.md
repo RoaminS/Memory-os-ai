@@ -22,8 +22,12 @@ Since 4.1.3, `.github/workflows/linux-cells.yml` qualifies the two Ubuntu 24.04 
 - `qualify-arm64` (`ubuntu-24.04-arm`) and `qualify-x86_64` (`ubuntu-24.04`, on manual request): gates P1 and P3–P7
   of the cell (`tools/qualify413/linux_cell.py`); each report records the SHA-256 values of the artifacts it tested,
   for the P9 manifest;
-- `container-arm64`: the minimal image built from that wheel and tried (readiness, non-root user, token required,
-  foreign `Host` refused, persistence after a restart, exit code 0). It is never pushed to any registry.
+- `container-arm64` and, since 4.2.0, `container-x86_64`: the minimal image built from that wheel and tried
+  (readiness, non-root user, token required, foreign `Host` refused, persistence after a restart, exit code 0). It is
+  never pushed to any registry;
+- since 4.2.0, `tz-matrix` (one job per zone: UTC, Europe/Paris, America/New_York, America/Los_Angeles, Asia/Tokyo,
+  on `ubuntu-24.04`) runs gate TZ of `tools/qualify413/linux_cell.py`, which also readmits the time-policy and
+  read-only-opening test files that P1 deselects; `tz-aggregate` gives one strict verdict for the five zones.
 
 This workflow publishes nothing either.
 

@@ -2,8 +2,8 @@
 
 ## Supported versions
 
-Security fixes are made on the latest published release only (currently the 4.1 series, latest `4.1.3`). Older
-versions are not maintained; please upgrade before reporting.
+Security fixes are made on the latest published release only. Older versions are not maintained; please upgrade
+before reporting.
 
 ## Reporting a vulnerability
 

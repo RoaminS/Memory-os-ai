@@ -9,8 +9,10 @@
   identifiant de clé affiché ; chemin résolu pas à pas, parents en 0700 au plus) ; `quickstart --apply` la crée pour
   une nouvelle installation SQLite seulement, annoncée dans l'aperçu et dans l'empreinte du plan (version 4), et
   `--undo` la conserve ; `backup` en `jsonl` sur un magasin SQLite refuse avant toute clé et tout arrêt du service.
-- Journaux (D7) : aucune valeur de l'appelant dans les journaux du serveur et du moteur, seulement des noms de champs
-  déclarés, des longueurs et des types d'exception (`logsafe.py`) ; sans changement fonctionnel.
+- Journaux (D7) : aucune donnée de l'appelant dans les journaux du serveur et du moteur (ni valeur, ni clé libre, ni
+  nom de bloc, ni chemin fourni, ni message d'exception) ; l'entrée n'y est décrite que par des noms de champs
+  déclarés, des types d'erreur et des longueurs, une exception par ses types et ses cadres de pile (`logsafe.py`) ;
+  diagnostics techniques conservés (cadres de pile, modèle et périphérique du reranker) ; sans changement fonctionnel.
 - Build reproductible (D1, D2) : date du commit scellé, tar et gzip déterministes, permissions fixes, recette hachée.
 - CI (D3, D8) : matrice des fuseaux sous Linux (5 zones, agrégateur strict), conteneur essayé sur arm64 et x86_64,
   actions épinglées par SHA ; `.github/dependabot.yml` (épingles des Actions, aucune PR de version pip).
