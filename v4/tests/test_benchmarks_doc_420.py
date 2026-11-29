@@ -101,22 +101,29 @@ def test_every_relative_link_of_the_page_resolves():
 
 
 def test_the_public_summary_holds_no_local_path():
+    """Codex Lot 3 r6: no heuristic. Every published string is either a reviewed prose text pinned in the tool, or a
+    typed token that cannot hold a path (an identifier, a version, a Hub model id "org/name", a hash, a fraction)."""
     tool = load_tool()
     text = SUMMARY.read_text(encoding="utf-8")
     assert "/Users/" not in text and "engine_file" not in text and "sys_path" not in text
-    assert "model_cache\"" not in text.replace('"spec.model_cache"', "")
+    typed = (tool.IDENT, tool.MODEL_ID, tool.PYVERSION, tool.PLACEHOLDER, tool.SHA256, tool.HEX40, tool.FRACTION,
+             tool.VERSION)
+    strays = []
 
     def walk(value):
         if isinstance(value, dict):
-            for key, item in value.items():
-                assert not tool.PATH_LIKE.search(key)
+            for item in value.values():
                 walk(item)
         elif isinstance(value, list):
             for item in value:
                 walk(item)
-        elif isinstance(value, str):
-            assert not tool.PATH_LIKE.search(value), value
+        elif isinstance(value, str) and value not in tool.REVIEWED_TEXT and value != "spec.model_cache" \
+                and value != tool.FORMAT and not any(pattern.fullmatch(value) for pattern in typed):
+            strays.append(value)
     walk(summary())
+    assert not strays, strays
+    for value in tool.REVIEWED_TEXT:                 # the reviewed prose itself holds no local path
+        assert "/Users" not in value and "\\" not in value and "~/" not in value and not value.startswith("/")
 
 
 # ---------------------------------------------------------------- the tool (synthetic inputs)
@@ -153,38 +160,51 @@ def test_the_tool_keeps_the_closed_schema_and_withholds_the_private_fields():
     assert "cache" not in out["arms"]["semantic"]["encoder"] and out["arms"]["lexical"]["usage"] is None
 
 
-@pytest.mark.parametrize("claim", [
-    "see /srv/alice/run", "see C:/Users/alice/run", "see C:\\Users\\alice", "see \\\\server\\share",
-    "see ~alice/run", "see ~/run", "see ../alice/run", "see ./alice", "see file:///x", "see /home",
-    # Codex Lot 3 r2 (point 1): no space before the path
-    "voir `/srv/alice/run`", "voir(/srv/x)", "see:/srv/x", "~alice", "//srv/alice/run", "x=//srv", "[/home]",
-    # Codex Lot 3 r3 (point 1): an underscore is not a word boundary (markdown emphasis)
-    "voir _/srv/alice/run_", "_~alice_", "_./alice_", "*~/x*", "voir _C:/Users/alice_", "see _file:///x_",
-    # Codex Lot 3 r4: ASCII only, a Unicode "letter" is no boundary
-    "\u212a~alice", "\u0130/srv/x", "\u017f~/x",
-    # Codex Lot 3 r5: a name of any characters after the opening separator
-    "voir /équipe/run", "voir ./équipe/run", "voir /@cache/run", "~équipe", "~~/secret/x~~", "(../x)", "C:\\x", "~_www/x", "~.cache/x"])
-def test_every_path_form_in_a_kept_field_refuses(claim):
+LEAKS = ("/srv/alice/run", "/ secret/alice", "./ secret/alice", "../ secret/alice", "C:private/report.txt",
+         "C:\\Users\\alice", "\\\\server\\share", "~alice", "~/run", "~_www/x", "/équipe/run", "./équipe/run",
+         "/@cache/run", "file:///x", "`/srv/x`", "_/srv/x_", "\u212a~alice")
+
+
+@pytest.mark.parametrize("claim", [f"see {leak}" for leak in LEAKS] + [
+    # Codex Lot 3 r6: ordinary prose is refused too, by POLICY (not reviewed), never by a guess about paths
+    "rapport qualité/coût", "résumé/abstract", "π/2", "Recall@10 ~.45", "retrieval profile: semantic"])
+def test_prose_that_was_not_reviewed_refuses_whatever_it_contains(claim):
     tool, result, plan, plan_sha = _inputs()
     result["claim"] = claim
-    with pytest.raises(ValueError, match="path-like"):
+    with pytest.raises(ValueError, match="not a text"):
         tool.summarize(result, plan, "00" * 32, plan_sha)
 
 
-@pytest.mark.parametrize("claim", ["threshold 2/100", "and/or", "see v4/docs/H2_RUN_v3.md", "8677261/19681200",
-                                  "Recall@10 >= 0.45", "lexical − semantic",
-                                  # Codex Lot 3 r3 (point 1): no false refusal
-                                  "retrieval profile: semantic", "profile:semantic", "lexical_first: false",
-                                  "e.g. 4/5 of the arms", "read_write/read_only", "v1.2/v1.3",
-                                  # Codex Lot 3 r4: separators and labels hold no path
-                                  "Recall@10 lexical / semantic", "input_file: absent", "a / b", "ratio ~ 0.5",
-                                  "x ~= y", "end with a slash /",
-                                  # Codex Lot 3 r5: approximations and Markdown strike-through
-                                  "Recall@10 ~0.45", "~~obsolete~~", "about ~5 s", "e.g./i.e. forms", "4/5 ~ 80 %"])
-def test_ordinary_text_is_not_mistaken_for_a_path(claim):
+def test_reviewed_prose_is_published_exactly():
     tool, result, plan, plan_sha = _inputs()
-    result["claim"] = claim
-    assert tool.summarize(result, plan, "00" * 32, plan_sha)["claim"] == claim
+    out = tool.summarize(result, plan, "00" * 32, plan_sha)
+    assert out["claim"] == summary()["claim"] and out["claim"] in tool.REVIEWED_TEXT
+    assert len(tool.REVIEWED_TEXT) == 15
+
+
+@pytest.mark.parametrize("leak", LEAKS + ("a/b/c", "a b", "UPPER", ""))
+@pytest.mark.parametrize("where", ["run_id", "decision", "engine", "device", "python", "model", "kinds", "data_dir"])
+def test_a_typed_field_cannot_hold_a_path(where, leak):
+    tool, result, plan, plan_sha = _inputs()
+    if where in ("run_id", "decision"):
+        result[where] = leak
+    elif where == "engine":
+        result["arms"]["lexical"]["engine"] = leak
+    elif where == "device":
+        result["arms"]["semantic"]["encoder"]["device"] = leak
+    elif where == "python":
+        result["arms"]["lexical"]["python"] = leak
+    elif where == "model":
+        result["arms"]["semantic"]["encoder"]["model"] = leak
+    else:
+        if where == "kinds":
+            plan["search"]["kinds"] = [leak]
+        else:
+            for arm in ("lexical", "semantic"):
+                plan["arms"][arm]["data_dir"] = leak
+        plan_sha = result["plan_sha256"] = hashlib.sha256(json.dumps(plan).encode()).hexdigest()
+    with pytest.raises(ValueError):
+        tool.summarize(result, plan, "00" * 32, plan_sha)
 
 
 @pytest.mark.parametrize("key, value", [("candidates", "alice"), ("candidates", 1.5), ("use_dense", 1),
@@ -330,22 +350,3 @@ def test_the_three_datasets_are_attributed():
                    "snap-research/locomo", "CC BY-NC 4.0", "never shipped in the wheel or the sdist"):
         assert needle in notices, needle
 
-
-PREFIXES = ("", " ", "(", "[", "`", "_", "*", "=", ":", ",", '"', "'", "<", "{", "|", "!", "?", ";", "\u00a0", "\u212a",
-            "voir ", "x=")
-PATH_FORMS = ("/a", "/é", "/@x", "//x", "/-x", "/.x", "/_x", "/~x", "~a", "~é", "~/x", "~_www/x", "~.cache", "./a",
-              "../a", "./é", ".//x", "C:/x", "C:\\x", "\\\\srv", "/1x")
-ORDINARY = ("km/h", "TCP/IP", "1/2", "I/O", "and/or", "v4/docs/X.md", "Recall@10 ~0.45", "~~obsolete~~", "x ~= y",
-            "a / b", "end /", "e.g./i.e.", "read_write/read_only", "v1.2/v1.3", "8677261/19681200", "input_file: absent",
-            "profile:semantic", "ratio ~ 0.5", "about ~5 s", "2/100", "~", "/", "50 % / 50 %", "foo.bar/baz", "(4/5)",
-            "`a/b`", "_a/b_", "x~y", "~-1")
-
-
-def test_the_path_filter_grid_refuses_every_prefixed_path_and_keeps_ordinary_text():
-    """Codex Lot 3 r1 to r5: every path form behind every prefix refuses, whatever its name is made of; ordinary
-    separators, fractions, approximations and Markdown stay allowed."""
-    pattern = load_tool().PATH_LIKE
-    missed = [(prefix, form) for prefix in PREFIXES for form in PATH_FORMS if not pattern.search(prefix + form + " x")]
-    assert not missed, missed
-    refused = [text for text in ORDINARY if pattern.search(text)]
-    assert not refused, refused

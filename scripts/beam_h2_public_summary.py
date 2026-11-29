@@ -8,10 +8,11 @@ model cache, attested files). This tool publishes only what a CLOSED, TYPED sche
   arm the resolved encoder and usage;
 - from the plan: the protocol fields and the full resolved configuration of each arm (the 61 fields of H2).
 
-Every mapping must have exactly the keys of its schema: an extra or a missing key refuses. Every string, and every
-key name, is checked against path forms (POSIX absolute, home `~`/`~user`, relative `./` `../`, Windows drive
-`C:\\` or `C:/`, UNC `\\\\host`). The plan must be the one the result names (SHA-256). The output records the SHA-256
-of both private files, and is deterministic: sorted keys, LF line ends, a final newline.
+Every mapping must have exactly the keys of its schema: an extra or a missing key refuses. There is NO heuristic
+path filter: every structured string has an exact type that cannot hold a path (identifier, version, device, dtype,
+Python version string, Hub model id), and every prose string must be one of the reviewed texts pinned in
+REVIEWED_TEXT; any other text refuses by policy. The plan must be the one the result names (SHA-256). The output
+records the SHA-256 of both private files, and is deterministic: sorted keys, LF line ends, a final newline.
 """
 from __future__ import annotations
 
@@ -24,54 +25,68 @@ import sys
 
 FORMAT = "memory-os-beam-h2-public-summary-v2"
 ARMS = ("lexical", "semantic")
-# Path forms (Codex Lot 3 r1 to r5). A path is recognised by how it STARTS, whatever its name is made of (Unicode,
-# "@", ...); the context before it is judged in ASCII only (no Unicode letter, such as the Kelvin sign, counts):
-# - a "/" not glued after an ASCII letter, a digit or a dot, and followed by any non-blank character:
-#   "/srv/x", "/équipe/run", "/@cache", "`/srv/x`", "_/srv/x_", "//srv", "see:/x", "file:///x" refuse; "2/100",
-#   "and/or", "v4/docs/X.md" and a spaced separator ("lexical / semantic", "a slash /") stay allowed;
-# - a "~" not glued after an ASCII letter, a digit, a dot or another "~", and followed by a letter (Unicode), an
-#   underscore, a dot or a separator: "~alice", "~équipe", "~_www/x", "~.cache", "~/x", "_~alice_" refuse;
-#   "~0.45", "~= 1", "~~struck~~" stay allowed;
-# - "./" or "../" not glued after an ASCII letter or digit, followed by any non-blank character ("./équipe");
-# - a Windows drive ("C:/", "C:\\") not glued after an ASCII letter or digit; any backslash (Windows, UNC).
-# A label such as "profile:" or "input_file: absent" holds no path and is allowed.
-PATH_LIKE = re.compile(r"(?<![A-Za-z0-9.])/(?=\S)|(?<![A-Za-z0-9.~])~(?=[^\W\d]|[./\\])"
-                       r"|(?<![A-Za-z0-9])\.\.?/(?=\S)|(?<![A-Za-z0-9])[A-Za-z]:[\\/]|\\")
+# No heuristic path filter (Codex Lot 3 r1 to r6: a filter over free text is never right both ways). The guarantee
+# is by construction instead:
+# - every structured string has an exact type that cannot hold a path: identifiers, versions, devices, dtypes,
+#   Python version strings, and Hub model ids "org/name" (one "/" between two names that start with a letter or a
+#   digit, so never absolute, never "~", never a drive, never a backslash);
+# - every prose string must be EXACTLY one of the reviewed texts below, pinned in this file (the H2 freeze v3,
+#   plan d86b1d59). Any other text is refused by policy, whatever it contains: publishing new prose takes a reviewed
+#   change of this list.
+REVIEWED_TEXT = frozenset((
+    "lexical Recall@10 >= semantic Recall@10 - 2/100 AND lower bound of the paired CI95 >= -3/100; a missing interval never passes",
+    "whole conversation; question-weighted within sampled conversations",
+    "lexical minus semantic",
+    "retrospective parity check on BEAM 100K only; no claim of superior recall, no statistical independence, nothing about generated answers or agent tasks",
+    "Recall@10 of annotated turns after packing to the shared context budget",
+    "paired delta lexical minus semantic over scored questions",
+    "memory_chat_save of observable chat content/role/session/id and explicit time_anchor only; lossless 1,024-character quotes; no metadata or gold enrichment",
+    "by the supervisor, after BOTH arms completed AND every final gate passed (freeze, runtime, resources, time, worker attestations); workers never read annotations into their output; any error leaves an explicit invalid result and no score",
+    "questions without annotated evidence are executed in both arms and excluded from the recall denominator only",
+    "BEAM 100K was already observed before the H2 threshold was set: C4 Recall@10 0.462 versus same-arm BM25 0.445 (v4/docs/BEAM_RESULT_V2.md, plan beam-c4-retrieval-v2).",
+    "The arms move from private JSONL stores behind MCP stdio (v2 campaign) to fresh sqlite_s1 stores driven in process; the measure holds on this frozen corpus only and is not an independent test.",
+    "A rerun of the same C4 arm on MPS over BEAM 100K was observed as well (mps-beam-reuse-v1, Recall@10 0.4625, v4/bench/results/mps_beam_reuse_v1_summary.json).",
+    "threshold met with every question executed in both arms and 0 failure: the lexical profile may become the recommended default",
+    "semantic stays recommended, lexical is offered as the light profile and the gap is published",
+    "no claim of superior recall",
+))
 SHA256, HEX40 = re.compile(r"[0-9a-f]{64}"), re.compile(r"[0-9a-f]{40}")
 FRACTION = re.compile(r"-?\d+(?:/[1-9]\d*)?")              # never a zero denominator
 IDENT = re.compile(r"[a-z0-9][a-z0-9_.-]{0,63}")
 MODEL_ID = re.compile(r"[A-Za-z0-9][\w.-]{0,95}/[A-Za-z0-9][\w.-]{0,95}")
 PLACEHOLDER = re.compile(r"<[a-z0-9 _-]{1,120}>")
+PYVERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+ \([A-Za-z0-9 ,:]{1,80}\) \[[A-Za-z0-9 .()-]{1,80}\]")
 VERSION = re.compile(r"[0-9][0-9A-Za-z.+-]*")
 
-# Type tokens: str, int, float (int accepted), bool, none, sha256, hex40, frac, version; ("list", t); ("or", t...);
+# Type tokens: int, float (finite; int accepted), bool, none, sha256, hex40, frac, version, ident, model_id,
+# placeholder, pyversion, text (a reviewed prose string); ("list", t); ("or", t...);
 # a dict = a mapping with EXACTLY these keys; ("select", dict) = only these keys are KEPT (the others are not
 # published), each then checked exactly. Selection is used only where the private file holds fields that are
 # deliberately withheld (paths, environment, supervisor traces); every nested block below is exact.
-STR, INT, FLOAT, BOOL, NONE = "str", "int", "float", "bool", "none"
-ENCODER = {"model": STR, "model_revision": "hex40", "device": STR, "parameter_dtypes": ("list", STR),
-           "output_dtype": STR, "normalized": BOOL, "batch_size": INT, "max_seq_length": INT,
+INT, FLOAT, BOOL, NONE = "int", "float", "bool", "none"          # no generic string type: see REVIEWED_TEXT
+ENCODER = {"model": "model_id", "model_revision": "hex40", "device": "ident", "parameter_dtypes": ("list", "ident"),
+           "output_dtype": "ident", "normalized": BOOL, "batch_size": INT, "max_seq_length": INT,
            "runtime": {"torch": "version", "sentence-transformers": "version", "transformers": "version",
                        "numpy": "version"},
            "encoder_source_sha256": "sha256"}
 USAGE = {"encoder_calls": INT, "encoder_texts": INT, "encoder_input_tokens": INT, "padded_input_tokens": INT,
-         "reranker_calls": INT, "model_dtype": STR, "model_device": STR}
-ARM = ("select", {"arm": STR, "engine": STR, "engine_version": "version", "python": STR, "runtime_sha256": "sha256",
+         "reranker_calls": INT, "model_dtype": "ident", "model_device": "ident"}
+ARM = ("select", {"arm": "ident", "engine": "ident", "engine_version": "version", "python": "pyversion", "runtime_sha256": "sha256",
        "runtime_verified": BOOL, "question_ids_sha256": "sha256", "questions": INT, "seconds": FLOAT,
        "rankings_sha256": "sha256", "ml_free": BOOL, "config_patch": {},
        "encoder": ("or", NONE, ("select", ENCODER)), "usage": ("or", NONE, ("select", USAGE))})
 RECALL = {"value": FLOAT, "exact": "frac"}
-RESULT = {"run_id": STR, "version": STR, "synthetic": BOOL, "source_commit": "hex40", "manifest_sha256": "sha256",
+RESULT = {"run_id": "ident", "version": "ident", "synthetic": BOOL, "source_commit": "hex40", "manifest_sha256": "sha256",
           "plan_sha256": "sha256", "dataset_sha256": "sha256", "questions_sha256": "sha256", "expected": INT,
           "executed": INT, "failed": INT, "scored": INT, "clusters": INT, "minimum_clusters": INT,
-          "threshold": {"point_margin": "frac", "ci_lower_margin": "frac", "rule": STR},
-          "bootstrap": {"replicates": INT, "unit": STR, "confidence": FLOAT, "ci_indexes": ("list", INT),
-                        "method": STR, "seed": INT},
+          "threshold": {"point_margin": "frac", "ci_lower_margin": "frac", "rule": "text"},
+          "bootstrap": {"replicates": INT, "unit": "text", "confidence": FLOAT, "ci_indexes": ("list", INT),
+                        "method": "ident", "seed": INT},
           "recall_at_10": {"lexical": RECALL, "semantic": RECALL},
-          "paired_delta": {"definition": STR, "mean": FLOAT, "exact": "frac", "ci95": ("list", FLOAT),
+          "paired_delta": {"definition": "text", "mean": FLOAT, "exact": "frac", "ci95": ("list", FLOAT),
                            "ci95_exact": ("list", "frac")},
           "rankings_sha256": {"lexical": "sha256", "semantic": "sha256"}, "complete": BOOL,
-          "point_criterion_met": BOOL, "ci_criterion_met": BOOL, "threshold_met": BOOL, "decision": STR, "claim": STR,
+          "point_criterion_met": BOOL, "ci_criterion_met": BOOL, "threshold_met": BOOL, "decision": "ident", "claim": "text",
           "arms": {"lexical": ARM, "semantic": ARM}}
 RESULT_SCHEMA = ("select", RESULT)
 # The 61 resolved fields of an H2 arm, each with its own type (Codex Lot 3 r2, point 2): booleans, integers and
@@ -141,16 +156,18 @@ CONFIG = {
     "retrieval_profile": ("enum", "lexical", "semantic"),
 }
 CONFIG_KEYS = tuple(CONFIG)
-PLAN = {"run_id": STR, "version": STR, "arm_order": ("list", STR), "seed": INT, "metric": STR, "statistic": STR,
+PLAN = {"run_id": "ident", "version": "ident", "arm_order": ("list", "ident"), "seed": INT, "metric": "text",
+        "statistic": "text",
         "top_k": INT, "context_bytes": INT, "chunk_chars": INT, "ingest_bytes": INT, "query_bytes": INT,
-        "search": {"tool": STR, "kinds": ("list", STR), "queries": NONE, "rerank": BOOL, "at_time": NONE},
-        "capture": STR, "scoring": STR, "missing_evidence": STR,
-        "model": {"id": STR, "revision": "hex40",
-                  "expected": {"device": STR, "parameter_devices": ("list", STR), "parameter_dtypes": ("list", STR)}},
+        "search": {"tool": "ident", "kinds": ("list", "ident"), "queries": NONE, "rerank": BOOL, "at_time": NONE},
+        "capture": "text", "scoring": "text", "missing_evidence": "text",
+        "model": {"id": "model_id", "revision": "hex40",
+                  "expected": {"device": "ident", "parameter_devices": ("list", "ident"),
+                               "parameter_dtypes": ("list", "ident")}},
         "budgets": {"retrieval_seconds": INT, "conversation_seconds": INT, "swap_bytes": INT, "free_bytes": INT,
                     "nice": INT, "concurrency": INT, "downloads": INT, "llm_calls": INT, "encoder_calls": INT},
-        "retrospective": {"independence_claim": BOOL, "tuning_allowed": BOOL, "prior_exposure": ("list", STR)},
-        "decision": {"met": STR, "not_met": STR, "always": STR},
+        "retrospective": {"independence_claim": BOOL, "tuning_allowed": BOOL, "prior_exposure": ("list", "text")},
+        "decision": {"met": "text", "not_met": "text", "always": "text"},
         "spec": {"dataset_sha256": "sha256", "revision": "hex40", "conversations": INT, "messages": INT,
                  "questions": INT, "scored": INT, "minimum_clusters": INT, "synthetic": BOOL},
         "arms": {"lexical": CONFIG, "semantic": CONFIG}}
@@ -165,12 +182,6 @@ def _admits_none(schema) -> bool:
     return schema == NONE or (isinstance(schema, tuple) and schema[0] == "or" and NONE in schema[1:])
 
 
-def _string_ok(value: str, where: str) -> str:
-    if PATH_LIKE.search(value):
-        raise ValueError(f"{where}: a path-like string would be published; nothing written")
-    return value
-
-
 def project(value, schema, where="$"):
     """The value restricted to ``schema``; refuses any mismatch (extra, missing or mistyped)."""
     if isinstance(schema, dict):
@@ -179,7 +190,7 @@ def project(value, schema, where="$"):
         if set(value) != set(schema) or any(item is _MISSING for item in value.values()):
             raise ValueError(f"{where}: keys differ from the closed schema (extra {sorted(set(value) - set(schema))}, "
                              f"missing {sorted(k for k in schema if value.get(k, _MISSING) is _MISSING)})")
-        return {_string_ok(key, f"{where} key"): project(value[key], schema[key], f"{where}.{key}") for key in schema}
+        return {key: project(value[key], schema[key], f"{where}.{key}") for key in schema}
     if isinstance(schema, tuple) and schema[0] == "select":
         if not isinstance(value, dict):
             raise ValueError(f"{where}: a mapping is required")
@@ -204,10 +215,12 @@ def project(value, schema, where="$"):
         specific = [exc for matched, exc in errors if matched]
         raise specific[0] if specific else ValueError(f"{where}: no allowed type")
     checks = {NONE: lambda v: v is None, BOOL: lambda v: type(v) is bool, INT: lambda v: type(v) is int,
-              FLOAT: lambda v: type(v) in (int, float) and math.isfinite(v), STR: lambda v: type(v) is str,
+              FLOAT: lambda v: type(v) in (int, float) and math.isfinite(v),
               "ident": lambda v: type(v) is str and IDENT.fullmatch(v),
               "model_id": lambda v: type(v) is str and MODEL_ID.fullmatch(v),
               "placeholder": lambda v: type(v) is str and PLACEHOLDER.fullmatch(v),
+              "pyversion": lambda v: type(v) is str and PYVERSION.fullmatch(v),
+              "text": lambda v: type(v) is str and v in REVIEWED_TEXT,
               "sha256": lambda v: type(v) is str and SHA256.fullmatch(v),
               "hex40": lambda v: type(v) is str and HEX40.fullmatch(v),
               "frac": lambda v: type(v) is str and FRACTION.fullmatch(v),
@@ -218,7 +231,7 @@ def project(value, schema, where="$"):
         return value
     if not checks[schema](value):
         raise ValueError(f"{where}: not a {schema}")
-    return _string_ok(value, where) if isinstance(value, str) else value
+    return value
 
 
 def summarize(result: dict, plan: dict, result_sha256: str, plan_sha256: str) -> dict:
