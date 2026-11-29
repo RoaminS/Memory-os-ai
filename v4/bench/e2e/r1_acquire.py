@@ -74,8 +74,46 @@ def _reject(staging: Path) -> Path:
     return rejected
 
 
+def _publish(staging: Path, destination: Path, resources) -> None:
+    resources(destination.parent)                           # last check before publication
+    if os.path.lexists(destination):
+        raise AcquisitionRefused(f"{destination} appeared during the acquisition; nothing is published")
+    os.rename(staging, destination)
+
+
+def verify_granite(model_dir, *, record=None, home=None) -> dict:
+    """The dedicated model cache must be EXACTLY the reviewed snapshot: confined (no link, no special file),
+    ``refs/main`` = the frozen revision, ``snapshots/<revision>`` = exactly the reviewed files with their SHA-256 and
+    total size; only HF's offline markers (``.no_exist/``, empty files) may be added. Run at ``prepare`` and at every
+    later check (``beam_h2.encoder_record``), so a cache changed before or after the freeze refuses."""
+    from .r1_guard import confined_tree
+    record = record or granite_record()
+    root = confined_tree(model_dir, what="Granite model cache", home=home)
+    revision = record["revision"]
+    snapshot = root / "snapshots" / revision
+    found, extra, total = {}, [], 0
+    for path in sorted(root.rglob("*")):
+        relative = path.relative_to(root).as_posix()
+        if path.is_dir():
+            continue
+        if relative.startswith(f"snapshots/{revision}/"):
+            found[path.relative_to(snapshot).as_posix()] = _sha(path)
+            total += path.stat().st_size
+        elif relative == "refs/main" or (relative.startswith(".no_exist/") and path.stat().st_size == 0):
+            continue
+        else:
+            extra.append(relative)
+    if not (root / "refs" / "main").is_file() or (root / "refs" / "main").read_text().strip() != revision:
+        raise AcquisitionRefused("the cached Granite reference is not the frozen revision")
+    if extra or found != record["files"] or total != record["bytes"]:
+        raise AcquisitionRefused(f"the Granite cache is not the reviewed snapshot (extra {extra[:3]}, "
+                                 f"{len(found)} files, {total} bytes)")
+    return {"files": len(found), "bytes": total, "files_sha256": record["files_sha256"]}
+
+
 def _download(url: str, target: Path, *, size_cap: int, guard_path: Path, opener, resources) -> tuple[int, str]:
     digest, total = hashlib.sha256(), 0
+    resources(guard_path)                                   # before EVERY network open
     with opener(url) as response, target.open("xb") as handle:
         while block := response.read(CHUNK):
             total += len(block)
@@ -143,6 +181,7 @@ def acquire_beam(destination, download_go: str, *, fetch_json=_fetch_json, opene
             raise AcquisitionRefused("the downloaded parquet is not the frozen file (size or SHA-256)")
         jsonl = staging / "beam_100k.jsonl"
         rows = converter(parquet, jsonl)
+        resources(destination.parent)                       # after the conversion (the heavy local phase)
         if rows != conversations or _sha(jsonl) != data_sha:
             raise AcquisitionRefused(f"the converted JSONL is not the frozen corpus ({rows} rows, SHA-256 "
                                      f"{_sha(jsonl)[:12]}… instead of {data_sha[:12]}…)")
@@ -153,8 +192,9 @@ def acquire_beam(destination, download_go: str, *, fetch_json=_fetch_json, opene
                       "pyarrow": arrow_version() if converter is convert_with_pyarrow else "injected (tests)",
                       "romain_download_go": download_go, "inference_calls": 0,
                       "tool_sha256": _sha(Path(__file__))}
-        (staging / "PROVENANCE.json").write_text(json.dumps(provenance, indent=2, sort_keys=True) + "\n")
-        os.rename(staging, destination)
+        with (staging / "PROVENANCE.json").open("x") as handle:
+            handle.write(json.dumps(provenance, indent=2, sort_keys=True) + "\n")
+        _publish(staging, destination, resources)
     except BaseException:
         _reject(staging)
         raise
@@ -207,8 +247,9 @@ def acquire_granite(cache_root, download_go: str, *, opener=_open, resources=che
         if total != record["bytes"]:
             raise AcquisitionRefused(f"snapshot size {total} differs from the reviewed {record['bytes']}")
         (staging / "refs").mkdir()
-        (staging / "refs" / "main").write_text(record["revision"])
-        os.rename(staging, destination)
+        with (staging / "refs" / "main").open("x") as handle:
+            handle.write(record["revision"])
+        _publish(staging, destination, resources)
     except BaseException:
         _reject(staging)
         raise

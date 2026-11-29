@@ -11,15 +11,18 @@ if [ -z "${MEMORY_EVAL_PYTHON:-}" ]; then
 fi
 task_python="$MEMORY_EVAL_PYTHON"
 runtime_dir="$(dirname "$(dirname "$task_python")")"
-# By construction: only bin/python of a runtime that build_r1_runtime.py wrote (it refuses production destinations
-# and leaves R1_RUNTIME.json) is ever executed; a production venv has no such receipt and is never started.
-if [ ! -x "$task_python" ] || [ ! -f "$runtime_dir/R1_RUNTIME.json" ]; then
-  echo "STOP: MEMORY_EVAL_PYTHON is not bin/python of a runtime built by scripts/build_r1_runtime.py" >&2
+# By construction (Codex, R1 tooling round 1): the candidate never judges itself. The INDEPENDENT system interpreter
+# runs r1_verify.py (standard library only) BEFORE the candidate is executed: runtime outside production, receipt of
+# the frozen lock, bound to the base interpreter and to the digest of the whole runtime tree.
+verifier=/usr/bin/python3
+if [ ! -x "$verifier" ]; then
+  echo "STOP: the independent verifier $verifier is missing; the runtime cannot be checked, nothing is run" >&2
   exit 2
 fi
 guard_home="${HOME:-}"
 if [ -z "$guard_home" ]; then guard_home="$(cd ~ && pwd -P)"; fi
-/usr/bin/env -i PATH=/usr/bin:/bin HOME="$guard_home" "$task_python" -I -S -c 'import sys; sys.path.insert(0, sys.argv[1] + "/v4"); from bench.e2e.r1_runtime import verify_receipt; verify_receipt(sys.argv[3], sys.argv[2])' "$task_root" "$task_python" "$runtime_dir" || { echo "STOP: not the dedicated R1 runtime, or a production path" >&2; exit 2; }
+/usr/bin/env -i PATH=/usr/bin:/bin HOME="$guard_home" "$verifier" -I -S -B "$task_root/v4/bench/e2e/r1_verify.py" \
+  "$runtime_dir" "$task_python" || { echo "STOP: not the dedicated R1 runtime; the interpreter was not started" >&2; exit 2; }
 # Nothing inherited may redirect imports or libraries of the SUPERVISOR either.
 for name in $(compgen -e); do
   case "$name" in PYTHON*|DYLD_*|LD_*) unset "$name" ;; esac

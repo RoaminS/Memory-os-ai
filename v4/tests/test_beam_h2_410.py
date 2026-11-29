@@ -276,8 +276,12 @@ def test_real_worker_process_reattests_the_freeze_before_any_engine(frozen_plan)
     # Without the self-check flag a synthetic plan is refused as "not the frozen H2 specification".
     assert beam_h2.main(['_worker', '--plan-dir', str(directory), '--arm', 'semantic', '--manifest-sha256',
                          fingerprint]) == 2
-    with pytest.raises(ValueError, match='both arms'):
+    # 4.2.0 (R1): without an explicit spec, retrieve takes the frozen constants and only the plan's model cache
+    # (plan_spec), so a synthetic plan is refused even before the arm check.
+    with pytest.raises(ValueError, match='beyond the model cache'):
         beam_h2.retrieve(directory, fingerprint, arms=('lexical',))
+    with pytest.raises(ValueError, match='both arms'):
+        beam_h2.retrieve(directory, fingerprint, spec=beam_h2.SPEC, arms=('lexical',))
 
 
 def test_selfcheck_runs_the_same_pipeline_on_invented_rows_and_says_so(tmp_path):

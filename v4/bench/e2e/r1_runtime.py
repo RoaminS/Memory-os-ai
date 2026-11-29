@@ -7,9 +7,12 @@ lock of the qualified cell (macOS arm64, CPython 3.11) and its local wheelhouse,
 - ``uv pip install --offline --no-index --require-hashes --no-deps``: nothing is downloaded, nothing outside the
   lock can enter.
 - After the install, the distributions of the venv must be exactly the locked ones (names and versions).
-- Built in a staging directory next to the destination and renamed at the end; the destination must be absent and
-  outside production (``r1_guard``); the resource thresholds are checked first. A failure keeps the staging
-  directory as ``.rejected-…`` and never creates the destination.
+- Built in a staging directory created EXCLUSIVELY next to the destination (every auxiliary file inside it) and
+  renamed at the end; the destination must be absent and outside production (``r1_guard``); the resource thresholds
+  are checked before, during (every ``interval`` s, the step is killed on a breach) and after each step, and before
+  the rename. A failure keeps the staging directory as ``.rejected-…`` and never creates the destination.
+- The receipt ``R1_RUNTIME.json`` binds the SHA-256 of the real base interpreter and the digest of the whole tree
+  (``r1_verify.tree_digest``); ``r1_verify`` checks both, under the system interpreter, before any launch.
 Nothing here runs without Romain's dated build GO.
 """
 from __future__ import annotations
@@ -19,17 +22,12 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import time
 import tomllib
 
 from .r1_guard import check_resources, refuse_production
-
-PYLOCK_SHA256 = "4549a711fc3fe04e4e45fc67390a8277dba9d89de529451b41fb265313ae67d3"
-PACKAGES, WHEELS = 65, 71
-
-
-class RuntimeRefused(ValueError):
-    """A check failed: the destination was not created."""
-
+from .r1_verify import (PACKAGES, PYLOCK_SHA256, RECEIPT, RECEIPT_FORMAT, WHEELS, RuntimeRefused,
+                        base_interpreter, file_sha256, tree_digest)
 
 def _sha(path: Path) -> str:
     digest = hashlib.sha256()
@@ -71,85 +69,104 @@ def requirements(packages: list[dict]) -> str:
                    + "\n" for p in packages)
 
 
-RECEIPT = "R1_RUNTIME.json"
-RECEIPT_FORMAT = "memory-os-r1-runtime-v1"
-
-
-def verify_receipt(runtime_dir, python, *, home=None) -> dict:
-    """The launcher's check of ``MEMORY_EVAL_PYTHON``, by construction: the interpreter must be ``bin/python`` of a
-    runtime that ``build`` wrote (its receipt, for the frozen lock) and lie outside production. ``build`` refuses
-    production destinations, so only a runtime built by it (and left where it was built) passes."""
-    runtime_dir = refuse_production(runtime_dir, what="R1 runtime", home=home)
-    python = refuse_production(python, what="R1 interpreter", home=home)
-    if python != runtime_dir / "bin" / "python":
-        raise RuntimeRefused("the interpreter must be bin/python of the R1 runtime")
-    try:
-        receipt = json.loads((runtime_dir / RECEIPT).read_text(encoding="utf-8"))
-    except (OSError, ValueError) as error:
-        raise RuntimeRefused(f"no readable {RECEIPT}: not a runtime built by scripts/build_r1_runtime.py") from error
-    if not isinstance(receipt, dict) or receipt.get("format") != RECEIPT_FORMAT \
-            or receipt.get("pylock_sha256") != PYLOCK_SHA256 \
-            or (receipt.get("packages"), receipt.get("wheels")) != (PACKAGES, WHEELS):
-        raise RuntimeRefused(f"{RECEIPT} is not the receipt of the frozen semantic lock")
-    return receipt
-
-
 def plan(destination, pylock, wheelhouse, python) -> dict:
     return {"destination": str(destination), "pylock": str(pylock), "pylock_sha256": PYLOCK_SHA256,
             "wheelhouse": str(wheelhouse), "python": str(python), "network": "none (--offline --no-index)",
             "writes": "staging next to the destination, then one rename"}
 
 
-def build(destination, pylock, wheelhouse, python, uv, build_go: str, *, run=subprocess.run,
+class _Monitored:
+    """One subprocess step, its output in files of the private work directory, the resource thresholds checked
+    before it starts, every ``interval`` seconds while it runs (the process is killed on a breach) and after it."""
+
+    def __init__(self, env, work: Path, *, popen, resources, guard_path: Path, interval: float, timeout: float,
+                 clock=time.monotonic, sleep=time.sleep):
+        self.env, self.work, self.popen, self.resources = env, work, popen, resources
+        self.guard_path, self.interval, self.timeout, self.clock, self.sleep = guard_path, interval, timeout, clock, sleep
+        self.steps = 0
+
+    def __call__(self, argv) -> str:
+        self.steps += 1
+        argv = [str(a) for a in argv]
+        self.resources(self.guard_path)
+        out_path, err_path = (self.work / f"step-{self.steps}.{kind}" for kind in ("out", "err"))
+        with out_path.open("xb") as out, err_path.open("xb") as err:
+            process = self.popen(argv, env=self.env, stdout=out, stderr=err, stdin=subprocess.DEVNULL)
+            start = self.clock()
+            try:
+                while process.poll() is None:
+                    if self.clock() - start > self.timeout:
+                        raise RuntimeRefused(f"{Path(argv[0]).name} {argv[1]}: more than {self.timeout} s")
+                    self.resources(self.guard_path)
+                    self.sleep(self.interval)
+            except BaseException:
+                process.kill()
+                process.wait()
+                raise
+        if process.returncode:
+            raise RuntimeRefused(f"{Path(argv[0]).name} {argv[1]} failed (rc {process.returncode}): "
+                                 f"{err_path.read_text(errors='replace')[-400:]}")
+        self.resources(self.guard_path)
+        return out_path.read_text()
+
+
+def build(destination, pylock, wheelhouse, python, uv, build_go: str, *, popen=subprocess.Popen,
           resources=check_resources, expected_sha256: str = PYLOCK_SHA256, counts=(PACKAGES, WHEELS),
-          home=None) -> dict:
+          home=None, interval: float = 2.0, timeout: float = 1800) -> dict:
     if not isinstance(build_go, str) or not build_go.strip():
         raise RuntimeRefused("a dated build GO from Romain is required (--romain-build-go)")
     destination = refuse_production(destination, what="R1 runtime", home=home)
-    for path, what in ((pylock, "pylock"), (wheelhouse, "wheelhouse"), (python, "base interpreter"), (uv, "uv")):
-        refuse_production(path, what=what, home=home)
+    pylock, wheelhouse, python, uv = (refuse_production(path, what=what, home=home) for path, what in (
+        (pylock, "pylock"), (wheelhouse, "wheelhouse"), (python, "base interpreter"), (uv, "uv")))
     if os.path.lexists(destination) or not destination.parent.is_dir():
         raise RuntimeRefused("the destination must be absent, in an existing directory")
-    packages = locked(Path(pylock), expected_sha256=expected_sha256)
+    packages = locked(pylock, expected_sha256=expected_sha256)
     if (len(packages), sum(len(p["wheels"]) for p in packages)) != tuple(counts):
         raise RuntimeRefused("the lock does not have the frozen number of packages and wheels")
-    wheel_bytes = verify_wheelhouse(packages, Path(wheelhouse))
+    wheel_bytes = verify_wheelhouse(packages, wheelhouse)
     resources(destination.parent)
+    # Created EXCLUSIVELY (an existing name or link refuses), private; every auxiliary file lives inside it, so no
+    # file outside the staging directory is ever written or followed.
     staging = destination.parent / f".{destination.name}.staging-{os.getpid()}"
-    env = {"PATH": "/usr/bin:/bin", "HOME": str(destination.parent), "UV_NO_CONFIG": "1",
-           "UV_PYTHON_DOWNLOADS": "never", "UV_NO_CACHE": "1", "UV_OFFLINE": "1"}   # no second copy of the wheels
+    staging.mkdir(mode=0o700)
     try:
-        def step(argv):
-            done = run([str(a) for a in argv], env=env, capture_output=True, text=True, timeout=1800)
-            if done.returncode:
-                raise RuntimeRefused(f"{Path(str(argv[0])).name} {argv[1]} failed (rc {done.returncode}): "
-                                     f"{(done.stderr or '')[-400:]}")
-            return done
-        step([uv, "venv", "--python", python, "--no-project", staging])
+        work = staging / ".r1-build"
+        work.mkdir(mode=0o700)
+        env = {"PATH": "/usr/bin:/bin", "HOME": str(work), "UV_NO_CONFIG": "1", "UV_PYTHON_DOWNLOADS": "never",
+               "UV_NO_CACHE": "1", "UV_OFFLINE": "1"}                      # no second copy of the wheels
+        step = _Monitored(env, work, popen=popen, resources=resources, guard_path=destination.parent,
+                          interval=interval, timeout=timeout)
+        step([uv, "venv", "--python", python, "--no-project", "--relocatable", "--allow-existing", staging])
         venv_python = staging / "bin" / "python"
-        reqs = staging.with_name(staging.name + "-requirements.txt")
-        reqs.write_text(requirements(packages))
+        reqs = work / "requirements.txt"
+        with reqs.open("x") as handle:
+            handle.write(requirements(packages))
         step([uv, "pip", "install", "--python", venv_python, "--offline", "--no-index", "--find-links", wheelhouse,
               "--require-hashes", "--no-deps", "-r", reqs])
-        probe = step([venv_python, "-I", "-c",
+        probe = step([venv_python, "-I", "-B", "-c",
                       "import importlib.metadata as m, json, sys; print(json.dumps({'python': sys.version, "
                       "'dists': sorted((d.metadata['Name'].lower().replace('_', '-'), d.version) "
                       "for d in m.distributions())}))"])
-        facts = json.loads(probe.stdout.strip().splitlines()[-1])
+        facts = json.loads(probe.strip().splitlines()[-1])
         wanted = sorted((p["name"].lower().replace("_", "-"), p["version"]) for p in packages)
         installed = [tuple(item) for item in facts["dists"]]
         if installed != wanted:
             raise RuntimeRefused(f"the venv does not hold exactly the locked distributions "
                                  f"(extra {sorted(set(installed) - set(wanted))[:5]}, missing "
                                  f"{sorted(set(wanted) - set(installed))[:5]})")
+        base = refuse_production(base_interpreter(venv_python), what="R1 base interpreter", home=home)
         receipt = {"format": RECEIPT_FORMAT, "pylock_sha256": expected_sha256,
                    "packages": len(packages), "wheels": sum(len(p["wheels"]) for p in packages),
                    "wheel_bytes": wheel_bytes, "python": facts["python"], "romain_build_go": build_go,
-                   "network": "none"}
-        (staging / RECEIPT).write_text(json.dumps(receipt, indent=2, sort_keys=True) + "\n")
+                   "network": "none", "base_python": {"path": str(base), "sha256": file_sha256(base)},
+                   "tree_sha256": tree_digest(staging)}                   # the receipt binds THIS tree
+        with (staging / RECEIPT).open("x") as handle:
+            handle.write(json.dumps(receipt, indent=2, sort_keys=True) + "\n")
+        resources(destination.parent)                                     # last check before publication
+        if os.path.lexists(destination):
+            raise RuntimeRefused("the destination appeared during the build; nothing is published")
         os.rename(staging, destination)
     except BaseException:
-        if staging.exists():
-            os.rename(staging, staging.with_name(staging.name.replace(".staging-", ".rejected-")))
+        os.rename(staging, staging.with_name(staging.name.replace(".staging-", ".rejected-")))
         raise
     return {"destination": str(destination), **receipt}

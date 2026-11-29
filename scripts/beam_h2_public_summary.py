@@ -45,16 +45,24 @@ FREE_TYPES = ("sha256", "hex40", "frac")
 
 def _approved(value: str, where: str) -> str:
     field = re.sub(r"\[\d+\]", "[]", where)
+    _CURRENT.get()["consulted"].add(field)
     if value not in _CURRENT.get()["values"].get(field, ()):
         raise ValueError(f"{field}: not an approved value for this field (a reviewed approval record is required)")
     return value
+
+
+def _unique_keys(pairs):
+    keys = [key for key, _ in pairs]
+    if len(keys) != len(set(keys)):
+        raise ValueError(f"duplicate JSON key in an approval record: {sorted(k for k in keys if keys.count(k) > 1)[:3]}")
+    return dict(pairs)
 
 
 def load_approvals(directory: Path = APPROVALS_DIR) -> dict:
     """{(result_sha256, plan_sha256): record} from the reviewed approval records; any malformed record refuses."""
     records = {}
     for path in sorted(Path(directory).glob("*.json")):
-        record = json.loads(path.read_text(encoding="utf-8"))
+        record = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_unique_keys)
         if not isinstance(record, dict) or set(record) != {"format", "run", "reviewed_by", "inputs", "values",
                                                             "reviewed_text"}:
             raise ValueError(f"{path.name}: not an approval record (closed keys)")
@@ -274,11 +282,16 @@ def summarize(result: dict, plan: dict, result_sha256: str, plan_sha256: str, ap
     if record is None:
         raise ValueError("the input files are not a reviewed pair (no approval record): numbers, hashes and fractions "
                          "are published only from reviewed files; nothing written")
-    token = _CURRENT.set(record)
+    state = {**record, "consulted": set()}
+    token = _CURRENT.set(state)
     try:
-        return _summarize(result, plan, result_sha256, plan_sha256)
+        summary = _summarize(result, plan, result_sha256, plan_sha256)
     finally:
         _CURRENT.reset(token)
+    unknown = sorted(set(record["values"]) - state["consulted"])
+    if unknown:          # a reviewed field that the schema never publishes is a mistake in the record, not data
+        raise ValueError(f"the approval record names fields that are not published: {unknown[:5]}; nothing written")
+    return summary
 
 
 def _summarize(result: dict, plan: dict, result_sha256: str, plan_sha256: str) -> dict:

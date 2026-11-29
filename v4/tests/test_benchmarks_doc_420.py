@@ -374,7 +374,8 @@ def test_the_command_line_publishes_only_the_reviewed_pair_of_files(tmp_path):
 
 def test_the_approved_pair_is_the_one_the_published_summary_names():
     tool, s = load_tool(), summary()
-    assert set(tool.load_approvals()) == {(s["private_result_sha256"], s["private_plan_sha256"])}
+    approvals = tool.load_approvals()          # other runs (R1) add their own records; this pair stays approved
+    assert approvals[(s["private_result_sha256"], s["private_plan_sha256"])]["run"] == "beam_h2_410_v3"
 
 
 def test_an_infinity_or_a_changed_number_never_reaches_the_schema_through_the_command_line(tmp_path):
@@ -460,3 +461,14 @@ def test_each_input_digest_is_checked_on_its_own():
         tool.summarize(result, plan, result_sha, "ef" * 32, approvals=approved)              # plan digest only
     with pytest.raises(ValueError, match="reviewed pair"):
         tool.summarize(result, plan, result_sha, plan_sha)                                  # the CLI's default pair
+
+
+def test_an_approved_field_that_the_schema_never_publishes_refuses():
+    """Codex R1 tooling r1 (non-blocking): a reviewed record naming a field the publication never consults is a mistake
+    in the record (a typo would silently approve nothing), so it refuses instead of being ignored."""
+    tool, result, plan, plan_sha = _inputs()
+    record = reviewed_record(tool)
+    assert run(tool, result, plan, "a" * 64, plan_sha)["format"] == "memory-os-beam-h2-public-summary-v2"
+    record = {**record, "values": {**record["values"], "$result.not_a_field": frozenset({"x"})}}
+    with pytest.raises(ValueError, match="not published"):
+        tool.summarize(result, plan, "a" * 64, plan_sha, approvals={("a" * 64, plan_sha): record})

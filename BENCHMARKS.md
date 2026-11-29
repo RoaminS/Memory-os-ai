@@ -93,10 +93,12 @@ each piece is checked by construction and refuses otherwise:
 - `scripts/build_r1_runtime.py`: a dedicated runtime built offline (`uv pip install --offline --no-index
   --require-hashes`) from the qualified semantic lock (`pylock.semantic-macos-arm64-py311.toml`, SHA-256
   `4549a711…`, 65 packages, 71 wheels); it must then hold exactly the locked distributions, and it carries a
-  receipt (`R1_RUNTIME.json`) without which `scripts/run_beam_h2.sh` refuses the interpreter;
+  receipt (`R1_RUNTIME.json`) bound to its base interpreter and to a digest of its whole tree; the launcher has
+  both checked by the system interpreter before it ever starts the runtime;
 - `scripts/acquire_granite_r1.py`: the Granite snapshot of the 4.1.0 run (`835ad140…`, 10 files, 220,227,876 bytes)
   into a dedicated cache, each file checked against [`v4/bench/e2e/r1_granite_snapshot_v1.json`](v4/bench/e2e/r1_granite_snapshot_v1.json);
-  `prepare` and `selfcheck` take that cache with `--model-cache`, never a default;
+  `prepare` and `selfcheck` take that cache with `--model-cache`, never a default, and every later check compares it
+  again with that record;
 - `scripts/acquire_beam_100k.py`: the frozen revision, the parquet chosen by its SHA-256 and the JSONL converted with
   pyarrow 23.0.0, kept only if it is exactly `613b85b9…`;
 - data, cache and runtime are refused under any production path, and the resource thresholds are checked first.
@@ -148,7 +150,8 @@ bash scripts/run_beam_h2.sh retrieve --plan-dir <plan dir> --manifest-sha256 <ma
 - Cost of a run: 0 LLM calls, no judge. Hardware: Apple silicon with MPS for the semantic arm.
 - The lexical arm needs no ML module and runs on any cell.
 - From a clean clone: build the runtime, acquire Granite and BEAM with the scripts of §6, then run
-  set `MEMORY_EVAL_PYTHON=<runtime>/bin/python` for the three commands above.
+  run `export MEMORY_EVAL_PYTHON=<runtime>/bin/python` before the three commands above; the launcher has the
+  runtime checked by the system interpreter (`/usr/bin/python3`, `v4/bench/e2e/r1_verify.py`) before starting it.
   Without their GO flags the three scripts only print their plan and touch nothing.
 
 ## 10. Hashes

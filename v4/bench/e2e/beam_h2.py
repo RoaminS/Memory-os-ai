@@ -491,9 +491,11 @@ def isolated(host: Host) -> dict:
 
 def inventory(data: Path, spec: Spec) -> tuple[dict, list[dict]]:
     """Counts and opaque identifiers only: no retrieval, no engine, no score."""
+    from .r1_guard import confined_file    # 4.2.0 (R1): every file is checked before its first read
+    data = confined_file(data, what='data')
     if sha256(data) != spec.dataset_sha256:
         raise ValueError('Dataset checksum differs from the frozen corpus')
-    provenance = json.loads((data.parent / 'PROVENANCE.json').read_text())
+    provenance = json.loads(confined_file(data.parent / 'PROVENANCE.json', what='provenance').read_text())
     if (provenance.get('revision') != spec.revision or provenance.get('license') != 'cc-by-sa-4.0'
             or provenance.get('derived_jsonl', {}).get('sha256') != spec.dataset_sha256):
         raise ValueError('BEAM provenance mismatch')
@@ -525,9 +527,11 @@ def encoder_record(spec: Spec) -> dict | None:
     """Hashes of the cached snapshot the default model name resolves to offline; nothing is loaded."""
     if spec.model_cache is None:
         return None
+    from .r1_acquire import verify_granite
+    # 4.2.0 (R1): the cache must be EXACTLY the reviewed snapshot (r1_granite_snapshot_v1.json), confined, before
+    # anything in it is read; a cache changed before the freeze can no longer become the reference.
     cache = Path(spec.model_cache)
-    if (cache / 'refs/main').read_text().strip() != GRANITE_REVISION:
-        raise ValueError('Cached Granite reference is not the frozen revision')
+    verify_granite(cache)
     record = model_record(str(cache / 'snapshots' / GRANITE_REVISION))
     return {'id': GRANITE, 'revision': GRANITE_REVISION, 'snapshot': record['id'],
             'hub_cache': str(cache.parent), 'snapshot_files': record['snapshot_files'],
@@ -662,10 +666,13 @@ def frozen(directory: Path, manifest_sha256: str, *, spec: Spec = SPEC, host: Ho
     """
     from bench import evaluation_manifest
     host = host or Host()
-    directory = directory.resolve()
+    from .r1_guard import confined_file, confined_tree
+    directory = confined_tree(directory.resolve(), what='plan directory')   # 4.2.0 (R1): no link inside
     if sha256(directory / 'manifest.json') != manifest_sha256:
         raise ValueError('Frozen manifest changed (or another manifest was reviewed)')
     manifest = json.loads((directory / 'manifest.json').read_text())
+    for dataset in manifest.get('datasets') or ():   # checked BEFORE the manifest validation opens them
+        confined_file(dataset['data']['path'], what='data')
     lock = json.loads((directory / 'frozen.json').read_text())
     if lock.get('manifest_sha256') != manifest_sha256 or lock.get('protocol_version') != '1.0':
         raise ValueError('Freeze lock does not match the manifest')
@@ -699,6 +706,21 @@ def frozen(directory: Path, manifest_sha256: str, *, spec: Spec = SPEC, host: Ho
     if encoder_record(spec) != plan['encoder_record']:
         raise ValueError('Encoder snapshot changed')
     return plan
+
+
+def plan_spec(directory: Path) -> Spec:
+    """4.2.0 (R1): the spec of a REAL run is SPEC, every frozen constant unchanged, with only the model cache taken
+    from the plan (which ``frozen`` then authenticates against the reviewed manifest and the Granite record)."""
+    from .r1_guard import confined_file, refuse_production
+    declared = json.loads(confined_file(Path(directory) / 'plan.json', what='plan').read_text())['spec']
+    frozen_fields = {key: value for key, value in asdict(SPEC).items() if key != 'model_cache'}
+    if not isinstance(declared, dict) or set(declared) != set(asdict(SPEC)) \
+            or {key: value for key, value in declared.items() if key != 'model_cache'} != frozen_fields:
+        raise ValueError('The plan spec differs from the frozen protocol beyond the model cache')
+    if not isinstance(declared['model_cache'], str):
+        raise ValueError('A real run names its dedicated model cache')
+    return dataclasses.replace(SPEC, model_cache=str(refuse_production(declared['model_cache'],
+                                                                       what='model cache of the plan')))
 
 
 # ------------------------------------------------------------------- worker
@@ -1189,9 +1211,11 @@ def score_run(plan: dict, directory: Path, stopped: str | None, spec: Spec, supe
         return invalid()
 
 
-def retrieve(directory: Path, manifest_sha256: str, *, spec: Spec = SPEC, host: Host | None = None,
+def retrieve(directory: Path, manifest_sha256: str, *, spec: Spec | None = None, host: Host | None = None,
              arms: tuple = ARMS) -> dict:
-    """``arms`` is narrowed by the synthetic self-check only; H2 always runs both, in order."""
+    """``arms`` is narrowed by the synthetic self-check only; H2 always runs both, in order. Without ``spec`` (the
+    command line), the spec is SPEC with the plan's dedicated model cache (``plan_spec``)."""
+    spec = spec if spec is not None else plan_spec(directory)
     if tuple(arms) != ARMS and not spec.synthetic:
         raise ValueError('H2 runs both arms')
     host = host or Host()
@@ -1297,11 +1321,13 @@ def worker(directory: Path, arm: str, manifest_sha256: str, synthetic: bool = Fa
         sys.meta_path.insert(0, block)
     directory = directory.resolve()
     output = directory / 'retrieval' / arm
-    spec = SPEC
     if synthetic:  # self-check only: the plan must declare itself synthetic, and its result says so
-        spec = Spec(**json.loads((directory / 'plan.json').read_text())['spec'])
+        from .r1_guard import confined_file
+        spec = Spec(**json.loads(confined_file(directory / 'plan.json', what='plan').read_text())['spec'])
         if not spec.synthetic:
             raise ValueError('The frozen H2 plan is never run as a synthetic self-check')
+    else:          # 4.2.0 (R1): the frozen constants, and the plan's dedicated, verified model cache
+        spec = plan_spec(directory)
     isolation = isolated(Host())  # before the freeze is even read: no bytecode cache in this process
     plan = frozen(directory, manifest_sha256, spec=spec)  # includes the full runtime content digest
     expected = worker_environment(plan, arm, Host.clone, output)
@@ -1342,9 +1368,9 @@ def main(argv=None) -> int:
                 parser.error('--model-cache required (a dedicated cache outside production)')
             from .r1_guard import refuse_production
             model_cache = str(refuse_production(args.model_cache, what='model cache'))
-            refuse_production(args.plan_dir, what='plan directory')
+            args.plan_dir = refuse_production(args.plan_dir, what='plan directory')   # only validated paths
             if args.data:
-                refuse_production(args.data, what='data')
+                args.data = refuse_production(args.data, what='data')
         if args.operation == 'prepare':
             if not args.source_commit or not args.data:
                 parser.error('--data and --source-commit required')
@@ -1367,7 +1393,7 @@ def main(argv=None) -> int:
         if not args.manifest_sha256:
             parser.error('--manifest-sha256 required')
         from .r1_guard import refuse_production
-        refuse_production(args.plan_dir, what='plan directory')
+        args.plan_dir = refuse_production(args.plan_dir, what='plan directory')
         if args.operation == '_worker':
             if not args.arm:
                 parser.error('--arm required')
