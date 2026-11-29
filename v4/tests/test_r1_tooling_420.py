@@ -670,7 +670,7 @@ def test_an_rpath_resolved_inside_the_trees_first_is_admitted(tmp_path):
     ext.write_bytes(b"x")
     (tree / "lib" / "inner").mkdir()
     (tree / "lib" / "inner" / "libz.dylib").write_bytes(b"z")
-    table[ext] = (["@rpath/libz.dylib"], ["@loader_path/absent-dir", "@loader_path/inner", str(outside)])
+    table[ext] = (["@rpath/libz.dylib"], ["@loader_path/inner", "@loader_path/absent-dir", str(outside)])
     table[tree / "lib" / "inner" / "libz.dylib"] = ([], [])
     assert r1_verify.library_closure([ext], [tree], tree / "bin" / "python", inspect=inspect) == {}
 
@@ -773,17 +773,46 @@ def test_a_case_variant_of_the_receipt_is_not_covered(tmp_path):
         verify(runtime, python, tmp_path, records)
 
 
-def test_a_planted_location_named_like_an_exclusion_in_another_case_refuses(tmp_path):
+@pytest.mark.parametrize("first", ["R1_RUNTIME.json/libz.dylib", "r1_runtime.json", "__PYCACHE__/libz.dylib",
+                                   "lib/absent/libz.dylib"])
+def test_any_absent_candidate_searched_before_the_resolving_one_refuses(tmp_path, first):
+    """Codex round 6, point 1 (rule 4): no location rule any more; an absent earlier candidate refuses, here with a
+    SECOND candidate really present, so the refusal cannot come from 'resolves nowhere'."""
     tree, outside, table, inspect = macho_world(tmp_path)
     ext = tree / "lib" / "_x.so"
     ext.write_bytes(b"x")
     (tree / "lib" / "libz.dylib").write_bytes(b"z")
     table[tree / "lib" / "libz.dylib"] = ([], [])
-    for first in (str(tree), str(tree / "lib" / "__PYCACHE__")):           # root/<receipt name>, an excluded part
-        name = r1_verify.RECEIPT.lower() if first == str(tree) else "libz.dylib"
-        table[ext] = ([f"@rpath/{name}"], [first, "@loader_path"])
-        with pytest.raises(ValueError, match="outside the verified trees|resolves nowhere"):
-            r1_verify.library_closure([ext], [tree], tree / "bin" / "python", inspect=inspect)
+    folder, name = (str(tree / first).rsplit("/", 1))
+    table[ext] = ([f"@rpath/{name}"], [folder, "@loader_path"])
+    if name != "libz.dylib":                                       # the second candidate must exist too
+        (tree / "lib" / name).write_bytes(b"z")
+        table[tree / "lib" / name] = ([], [])
+    with pytest.raises(ValueError, match="does not exist"):
+        r1_verify.library_closure([ext], [tree], tree / "bin" / "python", inspect=inspect)
+    table[ext] = ([f"@rpath/{name}"], ["@loader_path"])            # the same dependency, first candidate present
+    assert r1_verify.library_closure([ext], [tree], tree / "bin" / "python", inspect=inspect) == {}
+
+
+@pytest.mark.parametrize("kind", ["regular file", "link to a regular file"])
+def test_a_component_after_a_non_directory_does_not_resolve(tmp_path, kind):
+    """Codex round 6, point 2: ``<tree>/file/../libx.dylib`` fails with ENOTDIR in the kernel; it is never taken
+    for ``<tree>/libx.dylib`` (which would hide the next rpath, possibly in production)."""
+    tree, outside, table, inspect = macho_world(tmp_path)
+    ext = tree / "lib" / "_x.so"
+    ext.write_bytes(b"x")
+    (tree / "lib" / "libx.dylib").write_bytes(b"x")
+    (tree / "lib" / "plain").write_text("")
+    if kind == "link to a regular file":
+        (tree / "lib" / "alias").symlink_to(tree / "lib" / "plain")
+    middle = "plain" if kind == "regular file" else "alias"
+    with pytest.raises(ValueError, match="not a directory"):
+        r1_verify.resolve(f"{tree}/lib/{middle}/../libx.dylib")
+    with pytest.raises(ValueError, match="not a directory"):
+        r1_verify.resolve(f"{tree}/lib/{middle}/./libx.dylib")
+    table[ext] = (["@rpath/libx.dylib"], [f"{tree}/lib/{middle}/..", str(outside)])
+    with pytest.raises(ValueError, match="not a directory"):
+        r1_verify.library_closure([ext], [tree], tree / "bin" / "python", inspect=inspect)
 
 
 def test_dotdot_after_a_link_is_resolved_as_the_kernel_does(tmp_path):
@@ -831,7 +860,7 @@ def test_a_dependency_inside_an_excluded_part_is_hashed_not_trusted(tmp_path):
     table[ext] = (["@rpath/libz.dylib"], [str(site), "@loader_path"])          # first candidate: excluded part
     (tree / "lib" / "libz.dylib").write_bytes(b"z")
     table[tree / "lib" / "libz.dylib"] = ([], [])
-    with pytest.raises(ValueError, match="outside the verified trees"):
+    with pytest.raises(ValueError, match="does not exist"):
         r1_verify.library_closure([ext], [(tree, ("lib/site-packages",))], tree / "bin" / "python", inspect=inspect)
 
 

@@ -19,10 +19,9 @@ The closure, every part computed without following anything unverified:
 - ``libraries``: every Mach-O dependency that the trees did not hash and that is not the operating system's
   (``/usr/lib/``, ``/System/Library/``, strictly: ``is_system``), followed recursively, by real path and SHA-256.
   Paths are resolved component by component as the kernel does (``resolve``: links before ``..``).
-- Dependency locations that could be PLANTED later refuse: a missing absolute or ``@loader_path`` /
-  ``@executable_path`` dependency (dyld would then search fallback directories), a dangling link, and an ``@rpath``
-  candidate EARLIER in the search order whose creation would not change a digest (``TreeIndex.plant_safe``: its
-  deepest existing directory walked, plain names below it, not excluded whatever the case).
+- Dependency locations that could be PLANTED later refuse, by construction: a missing absolute or ``@loader_path`` /
+  ``@executable_path`` dependency (dyld would then search fallback directories), a dangling link, a path that does
+  not resolve (``ENOTDIR``), and ANY ``@rpath`` candidate that is absent but searched before the one that resolves.
 - ``__pycache__`` directories are not part of the closure: the launcher sets a fresh, empty ``PYTHONPYCACHEPREFIX``,
   so CPython never reads them (and the supervisor proves it).
 Paths are refused under production (``r1_guard``: every prefix resolved, no ``..``, roots under the REAL home).
@@ -80,15 +79,12 @@ def _identity(path) -> tuple:
     return info.st_dev, info.st_ino
 
 
-def excluded(relative: str, skip=(), *, casefold: bool = False) -> bool:
-    """What a tree digest leaves out: the receipt at the root, every ``__pycache__``, the ``skip`` parts. Hashing
-    uses the exact names (CPython's own); judging a PLANTABLE location uses ``casefold`` (APFS ignores case), so a
-    future ``r1_runtime.json`` or ``Site-Packages`` is never mistaken for covered."""
-    fold = (lambda text: text.casefold()) if casefold else (lambda text: text)
-    relative = fold(relative)
+def excluded(relative: str, skip=()) -> bool:
+    """What a tree digest leaves out: the receipt at the root, every ``__pycache__``, the ``skip`` parts (exact
+    names, CPython's own). Coverage never uses this rule: it is decided by identity (``TreeIndex``)."""
     parts = relative.split("/")
-    return relative == fold(RECEIPT) or fold("__pycache__") in parts \
-        or any(relative == fold(part) or relative.startswith(fold(part) + "/") for part in skip)
+    return relative == RECEIPT or "__pycache__" in parts \
+        or any(relative == part or relative.startswith(part + "/") for part in skip)
 
 
 class TreeIndex:
@@ -111,19 +107,6 @@ class TreeIndex:
         identity = _identity(path)
         return identity in self.walked and identity not in self.partial
 
-    def plant_safe(self, raw: str) -> bool:
-        """A MISSING location is safe only if creating it would change a digest: its deepest existing directory was
-        walked, and the names below it are plain (no ``.``/``..``) and not excluded (case ignored)."""
-        existing, remaining = resolve(raw)
-        if not remaining or not os.path.isdir(existing):
-            return False
-        identity = _identity(existing)
-        if identity not in self.walked or any(part in (".", "..") for part in remaining):
-            return False
-        relative, skip = self.walked[identity]
-        below = "/".join(remaining) if not relative else relative + "/" + "/".join(remaining)
-        return not excluded(below, skip, casefold=True)
-
 
 def resolve(raw: str) -> tuple:
     """(real existing prefix, remaining components) of an absolute path, resolved component by component as the
@@ -134,7 +117,11 @@ def resolve(raw: str) -> tuple:
     parts = raw.split("/")[1:]
     current = "/"
     for index, part in enumerate(parts):
-        if part in ("", "."):
+        if part == "":
+            continue
+        if not os.path.isdir(current):          # as the kernel: ENOTDIR before '.', '..' or any name
+            raise RuntimeRefused(f"{raw}: {current} is not a directory (the path does not resolve)")
+        if part == ".":
             continue
         if part == "..":
             current = os.path.dirname(current) or "/"
@@ -311,9 +298,10 @@ def library_closure(roots, trees, executable: Path, *, inspect=otool_load_comman
                     if not remaining:
                         real = existing
                         break
-                    if not index.plant_safe(candidate):
-                        raise RuntimeRefused(f"{image}: {dep} is searched first at {candidate}, outside the verified "
-                                             "trees (a later plant would win)")
+                    # By construction (rule 4; Codex rounds 5 and 6 refused location rules twice): ANY absent
+                    # candidate searched before the one that resolves refuses, whatever tree it would fall in.
+                    raise RuntimeRefused(f"{image}: {dep} is searched first at {candidate}, which does not exist "
+                                         "(a later plant there would win)")
                 if real is None:
                     raise RuntimeRefused(f"{image}: {dep} resolves nowhere (a later plant would be loaded)")
             else:
