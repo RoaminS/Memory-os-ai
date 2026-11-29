@@ -10,7 +10,6 @@ import io
 import json
 import os
 from pathlib import Path
-import pwd
 import subprocess
 import sys
 
@@ -105,6 +104,22 @@ def test_confined_files_and_trees_hold_no_link_at_all(tmp_path):
         r1_guard.confined_file(tmp_path / "alias" / "beam.jsonl", what="x", home=tmp_path)
 
 
+def test_a_private_home_never_hides_the_real_production_roots(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    real = r1_guard.operator_home()
+    roots = r1_guard.production_roots(tmp_path)
+    assert real / ".memory-os-v4" in roots and tmp_path / ".memory-os-v4" in roots
+    with pytest.raises(ValueError, match="production path"):
+        r1_guard.refuse_production(real / ".cache" / "huggingface" / "hub", what="x", home=tmp_path)
+    monkeypatch.delenv("HOME")
+    assert real / ".memory-os-runtime" in r1_guard.production_roots()
+
+
+def test_the_launcher_never_uses_an_inherited_tmpdir():
+    text = (ROOT / "scripts/run_beam_h2.sh").read_text()
+    assert 'mktemp -d /tmp/h2-pycache.XXXXXXXX' in text and "TMPDIR" not in text.split("pycache=")[1].split("\n")[0]
+
+
 def test_a_dedicated_directory_is_accepted_and_resources_use_its_volume(tmp_path, monkeypatch):
     target = tmp_path / "memory-os-local" / "r1" / "data"
     assert r1_guard.refuse_production(target, what="x", home=tmp_path) == target
@@ -119,8 +134,10 @@ ROWS = [{"conversation_id": str(i)} for i in range(r1_acquire.CONVERSATIONS)]
 JSONL = "".join(json.dumps(row, ensure_ascii=False) + "\n" for row in ROWS).encode()
 
 
-def fake_converter(parquet: Path, jsonl: Path) -> int:
+def fake_converter(parquet: Path, jsonl: Path, tick) -> int:
     assert parquet.read_bytes() == PARQUET
+    for _ in ROWS:
+        tick()                                  # the real converter checks the thresholds before every row
     jsonl.write_bytes(JSONL)
     return len(ROWS)
 
@@ -207,7 +224,7 @@ def test_beam_refusals_never_create_the_destination(tmp_path, damage):
     elif damage == "wrong_jsonl":
         kwargs["data_sha"] = "1" * 64
     elif damage == "wrong_rows":
-        kwargs["converter"] = lambda parquet, jsonl: jsonl.write_bytes(JSONL) and 19
+        kwargs["converter"] = lambda parquet, jsonl, tick: jsonl.write_bytes(JSONL) and 19
     else:
         kwargs["resources"] = Recorder(fail_after=1)
     destination = tmp_path / "r1" / "beam_100k"
@@ -216,6 +233,14 @@ def test_beam_refusals_never_create_the_destination(tmp_path, damage):
     assert not destination.exists()
     leftovers = [p.name for p in destination.parent.iterdir()]
     assert all(".rejected-" in name for name in leftovers), leftovers   # evidence kept, never at the destination
+
+
+def test_a_threshold_breach_during_the_conversion_stops_it_and_publishes_nothing(tmp_path):
+    resources = Recorder(fail_after=4)          # before the listing, before and during the download, then row 1
+    destination = tmp_path / "r1" / "beam_100k"
+    with pytest.raises(ResourceStop):
+        beam_call(tmp_path, destination=destination, resources=resources)
+    assert not destination.exists() and len(resources.calls) == 5
 
 
 def test_the_beam_command_line_without_go_only_prints_the_plan(tmp_path):
@@ -318,8 +343,32 @@ class FakeProcess:
         return self.returncode
 
 
+def fake_base(root: Path, script: str = "#!/bin/sh\nexit 0\n") -> Path:
+    """A base CPython 3.11 installation as the verifier sees it: bin/python3.11 and lib/python3.11/os.py."""
+    (root / "bin").mkdir(parents=True)
+    (root / "lib" / "python3.11").mkdir(parents=True)
+    (root / "lib" / "python3.11" / "os.py").write_text("# stdlib\n")
+    (root / "lib" / "python3.11" / "site-packages").mkdir()
+    executable = root / "bin" / "python3.11"
+    executable.write_text(script)
+    executable.chmod(0o755)
+    return executable
+
+
+def make_venv(runtime: Path, executable: Path, *, system_site="false") -> Path:
+    (runtime / "bin").mkdir(parents=True, exist_ok=True)
+    (runtime / "bin" / "python").symlink_to(executable)
+    (runtime / "pyvenv.cfg").write_text(f"home = {executable.parent}\ninclude-system-site-packages = {system_site}\n"
+                                        "version = 3.11.14\n")
+    return runtime / "bin" / "python"
+
+
+def no_macho(path):
+    raise AssertionError(f"{path}: no Mach-O expected in these synthetic trees")
+
+
 class FakeUv:
-    """``Popen`` stand-in: uv venv makes bin/python (a link to this interpreter), uv pip install drops one file, the
+    """``Popen`` stand-in: uv venv makes the venv (bin/python -> the base given), uv pip install drops one file, the
     probe prints the installed distributions. Nothing is installed for real."""
 
     def __init__(self, installed, polls=0):
@@ -330,11 +379,10 @@ class FakeUv:
         assert env["UV_OFFLINE"] == "1" and env["UV_NO_CACHE"] == "1" and env["UV_PYTHON_DOWNLOADS"] == "never"
         if argv[1] == "venv":
             assert {"--allow-existing", "--relocatable", "--no-project"} <= set(argv)
-            (Path(argv[-1]) / "bin").mkdir()
-            (Path(argv[-1]) / "bin" / "python").symlink_to(sys.executable)
+            make_venv(Path(argv[-1]), Path(argv[argv.index("--python") + 1]))
         elif "install" in argv:
             assert {"--offline", "--no-index", "--require-hashes", "--no-deps"} <= set(argv)
-            site = Path(argv[argv.index("--python") + 1]).parent.parent / "lib" / "site-packages"
+            site = Path(argv[argv.index("--python") + 1]).parent.parent / "lib" / "python3.11" / "site-packages"
             site.mkdir(parents=True)
             (site / "alpha.py").write_text("VALUE = 1\n")
         else:
@@ -346,13 +394,14 @@ class FakeUv:
 
 def build_call(tmp_path, installed, *, uv=None, resources=None, **kwargs):
     lock, house, lock_sha = synthetic_lock(tmp_path, WHEELS)
+    base = fake_base(tmp_path / "base")
     uv = uv or FakeUv(installed)
     destination = tmp_path / "r1" / "runtime"
     destination.parent.mkdir(parents=True, exist_ok=True)
-    result = r1_runtime.build(destination, lock, house, sys.executable, "/usr/bin/true", kwargs.get("go", "GO"),
+    result = r1_runtime.build(destination, lock, house, base, "/usr/bin/true", kwargs.get("go", "GO"),
                               popen=uv, resources=resources or Recorder(),
                               expected_sha256=kwargs.get("lock_sha", lock_sha), counts=kwargs.get("counts", (2, 3)),
-                              home=tmp_path, interval=0)
+                              home=tmp_path, interval=0, inspect=no_macho)
     return result, destination, uv
 
 
@@ -366,10 +415,10 @@ def test_the_runtime_is_built_offline_with_exactly_the_locked_distributions(tmp_
     requirements = (destination / ".r1-build" / "requirements.txt").read_text()
     assert requirements.count("--hash=sha256:") == 3 and "beta-pkg==2.0" in requirements
     assert str(destination.parent / ".runtime.staging-") in str(uv.calls[1])
-    # the receipt binds the base interpreter and the whole tree, as the independent verifier recomputes them
-    base = Path(os.path.realpath(sys.executable))
-    assert receipt["base_python"] == {"path": str(base), "sha256": r1_verify.file_sha256(base)}
-    assert receipt["tree_sha256"] == r1_verify.tree_digest(destination)
+    # the closure the builder computed is exactly what the independent verifier recomputes on the final path
+    recomputed = r1_verify.closure(destination, destination / "bin" / "python", home=tmp_path, inspect=no_macho)
+    assert receipt["closure"] == recomputed == result["record_to_review"]["closure"]
+    assert result["record_to_review"]["format"] == r1_verify.RECORD_FORMAT and not result["record_to_review"]["reviewed_by"]
     assert sorted(p.name for p in destination.parent.iterdir()) == ["runtime"]
 
 
@@ -404,8 +453,7 @@ def test_a_threshold_breach_during_a_step_kills_it_and_publishes_nothing(tmp_pat
 
 def test_thresholds_are_checked_before_during_and_after_every_step_and_before_the_rename(tmp_path):
     resources = Recorder()
-    build_call(tmp_path, [["alpha", "1.0"], ["beta-pkg", "2.0"]], uv=FakeUv([["alpha", "1.0"], ["beta-pkg", "2.0"]],
-                                                                          polls=2), resources=resources)
+    build_call(tmp_path, None, uv=FakeUv([["alpha", "1.0"], ["beta-pkg", "2.0"]], polls=2), resources=resources)
     # 1 before the build + 3 steps x (before + 2 polls + after) + 1 before the rename
     assert len(resources.calls) == 1 + 3 * 4 + 1
 
@@ -424,12 +472,12 @@ def test_a_wheel_that_is_not_the_locked_file_refuses_before_any_install(tmp_path
     uv = FakeUv([])
     (tmp_path / "r1").mkdir()
     with pytest.raises(ValueError, match="not the locked file"):
-        r1_runtime.build(tmp_path / "r1" / "runtime", lock, house, sys.executable, "/usr/bin/true", "GO", popen=uv,
-                         resources=Recorder(), expected_sha256=lock_sha, counts=(2, 3), home=tmp_path)
+        r1_runtime.build(tmp_path / "r1" / "runtime", lock, house, fake_base(tmp_path / "base"), "/usr/bin/true", "GO",
+                         popen=uv, resources=Recorder(), expected_sha256=lock_sha, counts=(2, 3), home=tmp_path)
     assert uv.calls == []
 
 
-OPERATOR_HOME = Path(pwd.getpwuid(os.getuid()).pw_dir)       # the test harness replaces HOME
+OPERATOR_HOME = r1_guard.operator_home()                     # the test harness replaces HOME
 REAL_LOCK = OPERATOR_HOME / "memory-os-local/tools/411/locks-figes-20261124/pylock.semantic-macos-arm64-py311.toml"
 
 
@@ -442,58 +490,161 @@ def test_the_frozen_semantic_lock_has_the_pinned_digest_and_counts():
 
 
 # ---------------------------------------------------------------- the independent runtime verifier
-def receipted_runtime(base: Path, *, interpreter=None, **override) -> Path:
-    """A runtime as build() leaves it, receipt computed for the FROZEN lock constants."""
-    (base / "bin").mkdir(parents=True)
-    python = base / "bin" / "python"
-    if interpreter is None:
-        python.symlink_to(sys.executable)
-    else:
-        python.write_text(interpreter)
-        python.chmod(0o755)
-    (base / "lib").mkdir()
-    (base / "lib" / "module.py").write_text("X = 1\n")
-    real = Path(os.path.realpath(python))
-    receipt = {"format": r1_verify.RECEIPT_FORMAT, "pylock_sha256": r1_verify.PYLOCK_SHA256,
-               "packages": r1_verify.PACKAGES, "wheels": r1_verify.WHEELS, "wheel_bytes": 1, "python": "3.11",
-               "base_python": {"path": str(real), "sha256": r1_verify.file_sha256(real)},
-               "tree_sha256": r1_verify.tree_digest(base), "romain_build_go": "GO", "network": "none", **override}
-    (base / r1_verify.RECEIPT).write_text(json.dumps(receipt))
-    return python
+def runtime_with_record(tmp_path, name="runtime", *, base_script="#!/bin/sh\nexit 0\n", records=None):
+    base = fake_base(tmp_path / f"base-{name}", base_script)
+    runtime = tmp_path / "r1" / name
+    python = make_venv(runtime, base)
+    (runtime / "lib" / "python3.11" / "site-packages").mkdir(parents=True)
+    (runtime / "lib" / "python3.11" / "site-packages" / "module.py").write_text("X = 1\n")
+    records = records or tmp_path / "records"
+    records.mkdir(exist_ok=True)
+    computed = r1_verify.closure(runtime, python, home=tmp_path, inspect=no_macho)
+    (records / f"{name}.json").write_text(json.dumps({"format": r1_verify.RECORD_FORMAT, "name": name,
+                                                       "reviewed_by": "Codex + Romain (test)",
+                                                       "pylock_sha256": r1_verify.PYLOCK_SHA256,
+                                                       "closure": computed}))
+    return runtime, python, base, records
 
 
-def test_the_verifier_admits_only_the_runtime_its_receipt_describes(tmp_path):
-    python = receipted_runtime(tmp_path / "r1" / "runtime")
-    runtime = python.parent.parent
-    assert r1_verify.verify(runtime, python, home=tmp_path)["tree_sha256"] == r1_verify.tree_digest(runtime)
-    (runtime / "lib" / "module.py").write_text("X = 2\n")                 # one changed file
-    with pytest.raises(ValueError, match="tree differs"):
-        r1_verify.verify(runtime, python, home=tmp_path)
-    (runtime / "lib" / "module.py").write_text("X = 1\n")
-    (runtime / "lib" / "sitecustomize.py").write_text("")                  # one added file
-    with pytest.raises(ValueError, match="tree differs"):
-        r1_verify.verify(runtime, python, home=tmp_path)
+def verify(runtime, python, tmp_path, records):
+    return r1_verify.verify(runtime, python, home=tmp_path, records_dir=records, inspect=no_macho)
 
 
-@pytest.mark.parametrize("damage", ["no_receipt", "other_lock", "other_base", "extra_key", "duplicate_key",
-                                    "not_bin_python", "production", "dotdot"])
+def test_only_a_runtime_whose_closure_is_a_reviewed_record_is_admitted(tmp_path):
+    site = Path("lib/python3.11/site-packages")
+    changes = {"runtime file changed": lambda runtime, base: (runtime / site / "module.py").write_text("X = 2\n"),
+               "runtime file added": lambda runtime, base: (runtime / site / "sitecustomize.py").write_text(""),
+               "stdlib changed": lambda runtime, base: (base.parent.parent / "lib/python3.11/os.py").write_text("#\n"),
+               "base interpreter changed": lambda runtime, base: base.write_text("#!/bin/sh\nexit 1\n")}
+    for index, (what, change) in enumerate(changes.items()):
+        root = tmp_path / str(index)
+        runtime, python, base, records = runtime_with_record(root)
+        assert verify(runtime, python, root, records)["name"] == "runtime"
+        change(runtime, base)
+        with pytest.raises(ValueError, match="not a reviewed R1 runtime record"):
+            verify(runtime, python, root, records)
+
+
+def test_a_coherent_receipt_planted_next_to_a_foreign_interpreter_admits_nothing(tmp_path):
+    """Codex round 2, point 1: the anchor is the reviewed record in the repository, never what the runtime carries."""
+    base = fake_base(tmp_path / "base")
+    runtime = tmp_path / "r1" / "planted"
+    python = make_venv(runtime, base)
+    computed = r1_verify.closure(runtime, python, home=tmp_path, inspect=no_macho)
+    (runtime / r1_verify.RECEIPT).write_text(json.dumps({"format": r1_verify.RECEIPT_FORMAT, "closure": computed}))
+    (tmp_path / "records").mkdir()
+    with pytest.raises(ValueError, match="not a reviewed R1 runtime record"):
+        verify(runtime, python, tmp_path, tmp_path / "records")
+    assert r1_verify.load_records(r1_verify.RECORDS_DIR) == []          # the repository admits no runtime yet
+
+
+@pytest.mark.parametrize("damage", ["system_site", "home", "link_out", "not_a_link", "production", "dotdot",
+                                    "base_link_out", "record_keys", "record_duplicate", "record_lock"])
 def test_the_verifier_refusals(tmp_path, damage):
-    override = {"other_lock": {"pylock_sha256": "0" * 64}, "other_base": {"base_python": {"path": "/x", "sha256": "0"}},
-                "extra_key": {"extra": 1}}.get(damage, {})
-    base = tmp_path / (".memory-os-runtime/venv-r1" if damage == "production" else "r1/runtime")
-    python = receipted_runtime(base, **override)
-    runtime = python.parent.parent
-    if damage == "no_receipt":
-        (runtime / r1_verify.RECEIPT).unlink()
-    elif damage == "duplicate_key":
-        text = (runtime / r1_verify.RECEIPT).read_text()
-        (runtime / r1_verify.RECEIPT).write_text(text[:-1] + ', "network": "none"}')
-    elif damage == "not_bin_python":
-        runtime = runtime / "lib"
+    runtime, python, base, records = runtime_with_record(tmp_path)
+    record_file = records / "runtime.json"
+    if damage == "system_site":
+        (runtime / "pyvenv.cfg").write_text((runtime / "pyvenv.cfg").read_text().replace("= false", "= true"))
+    elif damage == "home":
+        (runtime / "pyvenv.cfg").write_text((runtime / "pyvenv.cfg").read_text().replace(str(base.parent), "/usr/bin"))
+    elif damage == "link_out":
+        (runtime / "lib" / "python3.11" / "site-packages" / "evil.py").symlink_to(tmp_path / "elsewhere.py")
+    elif damage == "not_a_link":
+        python.unlink()
+        python.write_text("#!/bin/sh\n")
+    elif damage == "production":
+        runtime, python, base, records = runtime_with_record(tmp_path / ".memory-os-runtime")
     elif damage == "dotdot":
         runtime = runtime / "lib" / ".."
+    elif damage == "base_link_out":
+        (base.parent.parent / "lib" / "python3.11" / "evil.py").symlink_to(tmp_path / "elsewhere.py")
+    elif damage == "record_keys":
+        record_file.write_text(json.dumps({**json.loads(record_file.read_text()), "extra": 1}))
+    elif damage == "record_duplicate":
+        record_file.write_text(record_file.read_text()[:-1] + ', "name": "runtime"}')
+    else:
+        record_file.write_text(json.dumps({**json.loads(record_file.read_text()), "pylock_sha256": "0" * 64}))
     with pytest.raises(ValueError):
-        r1_verify.verify(runtime, python, home=tmp_path)
+        verify(runtime, python, tmp_path, records)
+
+
+def macho_world(tmp_path):
+    """Trees and libraries for the dependency resolution, with a fake ``otool``."""
+    tree = tmp_path / "tree"
+    (tree / "lib").mkdir(parents=True)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    table = {}
+
+    def inspect(path):
+        return table[Path(path)]
+    return tree, outside, table, inspect
+
+
+def test_dependency_resolution_hashes_non_os_libraries_and_follows_them(tmp_path):
+    tree, outside, table, inspect = macho_world(tmp_path)
+    ext, ssl, crypto = tree / "lib" / "_ssl.so", outside / "libssl.dylib", outside / "libcrypto.dylib"
+    for path in (ext, ssl, crypto):
+        path.write_bytes(path.name.encode())
+    table[ext] = ([str(ssl), "/usr/lib/libSystem.B.dylib", "/System/Library/Frameworks/X.framework/X"], [])
+    table[ssl] = (["@loader_path/libcrypto.dylib"], [])
+    table[crypto] = ([], [])
+    libraries = r1_verify.library_closure([ext], [tree], tree / "bin" / "python", inspect=inspect)
+    assert libraries == {str(ssl): sha(b"libssl.dylib"), str(crypto): sha(b"libcrypto.dylib")}
+
+
+@pytest.mark.parametrize("case", ["missing_absolute", "missing_loader", "rpath_nowhere", "rpath_first_outside",
+                                  "production_library"])
+def test_dependency_locations_that_could_be_planted_later_refuse(tmp_path, case):
+    tree, outside, table, inspect = macho_world(tmp_path)
+    ext = tree / "lib" / "_x.so"
+    ext.write_bytes(b"x")
+    (tree / "lib" / "inner").mkdir()
+    if case == "missing_absolute":
+        table[ext] = ([str(outside / "absent.dylib")], [])
+    elif case == "missing_loader":
+        table[ext] = (["@loader_path/absent.dylib"], [])
+    elif case == "rpath_nowhere":
+        table[ext] = (["@rpath/libz.dylib"], ["@loader_path/inner"])
+    elif case == "rpath_first_outside":
+        (tree / "lib" / "inner" / "libz.dylib").write_bytes(b"z")
+        table[tree / "lib" / "inner" / "libz.dylib"] = ([], [])
+        table[ext] = (["@rpath/libz.dylib"], [str(outside), "@loader_path/inner"])
+    else:
+        library = Path.home() / ".memory-os-runtime" / "lib" / "libz.dylib"
+        library.parent.mkdir(parents=True)
+        library.write_bytes(b"z")
+        table[ext] = ([str(library)], [])
+        table[library] = ([], [])
+    with pytest.raises(ValueError):
+        r1_verify.library_closure([ext], [tree], tree / "bin" / "python", inspect=inspect)
+
+
+def test_an_rpath_resolved_inside_the_trees_first_is_admitted(tmp_path):
+    tree, outside, table, inspect = macho_world(tmp_path)
+    ext = tree / "lib" / "_x.so"
+    ext.write_bytes(b"x")
+    (tree / "lib" / "inner").mkdir()
+    (tree / "lib" / "inner" / "libz.dylib").write_bytes(b"z")
+    table[ext] = (["@rpath/libz.dylib"], ["@loader_path/absent-dir", "@loader_path/inner", str(outside)])
+    table[tree / "lib" / "inner" / "libz.dylib"] = ([], [])
+    assert r1_verify.library_closure([ext], [tree], tree / "bin" / "python", inspect=inspect) == {}
+
+
+BASE_PYTHON = Path(os.path.realpath(sys.executable))
+
+
+@pytest.mark.skipif(sys.platform != "darwin" or not os.access(r1_verify.OTOOL, os.X_OK),
+                    reason="the closure of a real interpreter is read with the system otool (macOS)")
+def test_the_closure_of_the_real_base_interpreter_is_computed_with_otool(tmp_path):
+    runtime = tmp_path / "r1" / "runtime"
+    python = make_venv(runtime, BASE_PYTHON)
+    (runtime / "pyvenv.cfg").write_text(f"home = {BASE_PYTHON.parent}\ninclude-system-site-packages = false\n"
+                                        f"version = {sys.version_info.major}.{sys.version_info.minor}.0\n")
+    computed = r1_verify.closure(runtime, python, home=tmp_path)
+    assert computed["base"]["executable"] == str(BASE_PYTHON)
+    assert all(not path.startswith(r1_verify.OS_PREFIXES) for path in computed["libraries"])
+    assert computed == r1_verify.closure(runtime, python, home=tmp_path)        # deterministic
 
 
 # ---------------------------------------------------------------- H2 entry points without production defaults
@@ -535,7 +686,8 @@ def granite_cache(root: Path, files=None) -> Path:
     return model
 
 
-@pytest.mark.parametrize("damage", ["none", "changed", "extra", "missing", "link", "revision", "no_exist_marker"])
+@pytest.mark.parametrize("damage", ["none", "changed", "extra", "missing", "link", "revision", "no_exist_marker",
+                                    "renamed"])
 def test_the_encoder_record_requires_exactly_the_reviewed_snapshot(tmp_path, monkeypatch, damage):
     record = {**synthetic_record(GRANITE_FILES), "revision": beam_h2.GRANITE_REVISION}
     monkeypatch.setattr(r1_acquire, "granite_record", lambda: record)
@@ -554,6 +706,9 @@ def test_the_encoder_record_requires_exactly_the_reviewed_snapshot(tmp_path, mon
         (snapshot / "model.safetensors").symlink_to(tmp_path / "outside")
     elif damage == "revision":
         (model / "refs" / "main").write_text("b" * 40)
+    elif damage == "renamed":            # a verified copy whose canonical neighbour the engine would load instead
+        model = model.rename(model.with_name("models--copy"))
+        spec = dataclasses.replace(beam_h2.SPEC, model_cache=str(model))
     elif damage == "no_exist_marker":
         (model / ".no_exist" / beam_h2.GRANITE_REVISION).mkdir(parents=True)
         (model / ".no_exist" / beam_h2.GRANITE_REVISION / "README.md").write_bytes(b"")
@@ -575,38 +730,77 @@ def test_the_corpus_files_are_confined_before_they_are_read(tmp_path):
         beam_h2.inventory(data_dir / "beam_100k.jsonl", spec)
 
 
+def test_every_file_the_manifest_names_is_confined_before_validation(tmp_path):
+    plan_dir = tmp_path / "plan"
+    plan_dir.mkdir()
+    outside = Path.home() / ".memory-os-v4" / "requirements.lock"          # production, under the test HOME
+    manifest = {"protocol_version": "1.0", "environment_lock": {"path": str(outside), "sha256": "0" * 64},
+                "datasets": []}
+    (plan_dir / "manifest.json").write_text(json.dumps(manifest))
+    with pytest.raises(ValueError, match="production path"):
+        beam_h2.frozen(plan_dir, sha((plan_dir / "manifest.json").read_bytes()), spec=beam_h2.SPEC)
+    assert not outside.exists()
+
+
 VERIFIER = Path("/usr/bin/python3")
 
 
-def launch(env, *args):
-    return subprocess.run(["/bin/bash", str(ROOT / "scripts/run_beam_h2.sh"), *args], env=env, capture_output=True,
+LAUNCHER_FILES = ("scripts/run_beam_h2.sh", "v4/bench/__init__.py", "v4/bench/e2e/__init__.py",
+                  "v4/bench/e2e/r1_verify.py", "v4/bench/e2e/r1_guard.py")
+
+
+def stub_tree(tmp_path) -> Path:
+    """The launcher and its verifier, copied byte for byte, with a stub harness that only says it was started."""
+    stub = tmp_path / "stub"
+    for name in LAUNCHER_FILES:
+        (stub / name).parent.mkdir(parents=True, exist_ok=True)
+        (stub / name).write_bytes((ROOT / name).read_bytes())
+    (stub / "v4/bench/e2e/beam_h2.py").write_text("print('STUB HARNESS STARTED')\n")
+    return stub
+
+
+def launch(env, *args, root=ROOT):
+    return subprocess.run(["/bin/bash", str(root / "scripts/run_beam_h2.sh"), *args], env=env, capture_output=True,
                           text=True, timeout=180)
 
 
-@pytest.mark.skipif(not os.access(VERIFIER, os.X_OK), reason="the independent verifier /usr/bin/python3 is absent")
+@pytest.mark.skipif(sys.platform != "darwin" or not os.access(VERIFIER, os.X_OK),
+                    reason="the independent verifier (/usr/bin/python3, otool) is the macOS R1 cell's")
 def test_the_launcher_never_starts_an_interpreter_the_system_verifier_did_not_admit(tmp_path):
     env = {"PATH": "/usr/bin:/bin", "HOME": str(tmp_path)}
     done = launch(env, "--help")
     assert done.returncode == 2 and "MEMORY_EVAL_PYTHON must name" in done.stderr
     marker = tmp_path / "EXECUTED"
     script = f"#!/bin/sh\ntouch {marker}\nexit 0\n"
-    # no receipt; then a receipt with the right constants planted next to a foreign interpreter
     plain = tmp_path / "plain" / "bin"
     plain.mkdir(parents=True)
     (plain / "python").write_text(script)
     (plain / "python").chmod(0o755)
-    planted = receipted_runtime(tmp_path / "planted", interpreter=script)
-    (planted.parent.parent / "lib" / "module.py").write_text("X = 2\n")
-    for candidate, message in ((plain / "python", f"no {r1_verify.RECEIPT}"), (planted, "tree differs")):
+    planted = make_venv(tmp_path / "planted", fake_base(tmp_path / "planted-base", script))
+    production = make_venv(tmp_path / ".memory-os-runtime" / "venv-4.0.8", fake_base(tmp_path / "prod-base", script))
+    for candidate, message in ((plain / "python", "bin/python of the R1 runtime"),
+                               (planted, "not a reviewed R1 runtime record"), (production, "production path")):
         done = launch({**env, "MEMORY_EVAL_PYTHON": str(candidate)}, "--help")
-        assert done.returncode == 2 and message in done.stderr and "was not started" in done.stderr
+        assert done.returncode == 2 and message in done.stderr and "was not started" in done.stderr, done.stderr
         assert not marker.exists()                                          # never executed
-    production = receipted_runtime(tmp_path / ".memory-os-runtime" / "venv-4.0.8")
-    done = launch({**env, "MEMORY_EVAL_PYTHON": str(production)}, "--help")
-    assert done.returncode == 2 and "production path" in done.stderr
-    dedicated = receipted_runtime(tmp_path / "r1" / "runtime")
-    done = launch({**env, "MEMORY_EVAL_PYTHON": str(dedicated)}, "--help")
-    assert done.returncode == 0 and "selfcheck" in done.stdout, done.stderr
+
+
+@pytest.mark.skipif(sys.platform != "darwin" or not os.access(VERIFIER, os.X_OK),
+                    reason="the independent verifier (/usr/bin/python3, otool) is the macOS R1 cell's")
+def test_the_launcher_starts_a_runtime_whose_closure_is_a_committed_reviewed_record(tmp_path):
+    stub = stub_tree(tmp_path)
+    marker = tmp_path / "EXECUTED"
+    # the "base interpreter" drops -P (3.11+) and hands over to the system interpreter
+    script = f'#!/bin/sh\ntouch {marker}\n[ "$1" = "-P" ] && shift\nexec /usr/bin/python3 "$@"\n'
+    runtime, python, base, records = runtime_with_record(tmp_path, base_script=script,
+                                                         records=stub / "v4/bench/e2e/r1_runtimes")
+    env = {"PATH": "/usr/bin:/bin", "HOME": str(tmp_path), "MEMORY_EVAL_PYTHON": str(python)}
+    done = launch(env, "--help", root=stub)
+    assert done.returncode == 0 and "STUB HARNESS STARTED" in done.stdout and marker.exists(), done.stderr
+    marker.unlink()
+    (runtime / "lib" / "python3.11" / "site-packages" / "module.py").write_text("X = 2\n")
+    done = launch(env, "--help", root=stub)
+    assert done.returncode == 2 and "not a reviewed R1 runtime record" in done.stderr and not marker.exists()
 
 
 # ---------------------------------------------------------------- approvals are reviewed DATA, refused when malformed

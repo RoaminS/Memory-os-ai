@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+import pwd
 import stat
 
 PRODUCTION_ROOTS = (".memory-os-v4", "Memory-os-ai", ".memory-os-runtime", ".config/memory-os",
@@ -29,9 +30,19 @@ class ConfinementRefused(ValueError):
     """A path is, or leads into, production; or a confined file or tree holds a link or a special file."""
 
 
+def operator_home() -> Path:
+    """The REAL home of the running user (password database), whatever HOME says."""
+    return Path(pwd.getpwuid(os.getuid()).pw_dir)
+
+
 def production_roots(home: Path | None = None) -> tuple[Path, ...]:
-    home = Path(home) if home else Path.home()          # an empty HOME never makes the roots relative
-    return tuple(home / root for root in PRODUCTION_ROOTS)
+    """The production roots under the operator's real home AND under ``home`` (or HOME) when it differs: a private
+    or empty HOME can add roots, never remove the real ones (Codex, R1 tooling round 2)."""
+    homes = [operator_home()]
+    extra = Path(home) if home else (Path(os.environ["HOME"]) if os.environ.get("HOME") else None)
+    if extra is not None and extra.is_absolute() and extra not in homes:
+        homes.append(extra)
+    return tuple(base / root for base in homes for root in PRODUCTION_ROOTS)
 
 
 def _folded(path: Path) -> tuple[str, ...]:

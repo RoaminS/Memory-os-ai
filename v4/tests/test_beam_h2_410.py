@@ -614,10 +614,15 @@ def test_worker_environment_is_explicit_and_inherits_no_cache_or_import_variable
     """Point 6: the Hugging Face cache is the frozen one; inherited redirections are refused."""
     directory, data, spec, host, fingerprint = frozen_plan
     plan = json.loads((directory / 'plan.json').read_text())
+    # 4.2.0 (R1): the shared cache of the 4.1.0 freeze is production and refused; a dedicated cache is used.
     plan['spec']['model_cache'] = str(beam_h2.GRANITE_CACHE)
+    with pytest.raises(ValueError, match='production path'):
+        beam_h2.worker_environment(plan, 'semantic', Path('/clone'), tmp_path / 'out')
+    hub = tmp_path / 'r1' / 'hub'
+    plan['spec']['model_cache'] = str(hub / beam_h2.GRANITE_CACHE.name)
     expected = beam_h2.worker_environment(plan, 'semantic', Path('/clone'), tmp_path / 'out')
-    assert expected['HF_HUB_CACHE'] == '/Users/romain/.cache/huggingface/hub'
-    assert expected['HF_HOME'] == '/Users/romain/.cache/huggingface'
+    assert expected['HF_HUB_CACHE'] == str(hub)
+    assert expected['HF_HOME'] == str(hub.parent)
     assert expected['PYTHONPATH'] == '/clone/v4/src:/clone/v4' and expected['PYTHONSAFEPATH'] == '1'
     assert expected['PYTHONPYCACHEPREFIX'] == str(tmp_path / 'out/pycache')
     assert expected['HF_HUB_OFFLINE'] == '1' and expected['PYTORCH_ENABLE_MPS_FALLBACK'] == '0'

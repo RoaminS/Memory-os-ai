@@ -92,9 +92,10 @@ R1 requires separate GOs for the dataset download and for the run. The bench too
 each piece is checked by construction and refuses otherwise:
 - `scripts/build_r1_runtime.py`: a dedicated runtime built offline (`uv pip install --offline --no-index
   --require-hashes`) from the qualified semantic lock (`pylock.semantic-macos-arm64-py311.toml`, SHA-256
-  `4549a711…`, 65 packages, 71 wheels); it must then hold exactly the locked distributions, and it carries a
-  receipt (`R1_RUNTIME.json`) bound to its base interpreter and to a digest of its whole tree; the launcher has
-  both checked by the system interpreter before it ever starts the runtime;
+  `4549a711…`, 65 packages, 71 wheels); it must then hold exactly the locked distributions. The launcher starts a
+  runtime only if the system interpreter (`/usr/bin/python3`, [`v4/bench/e2e/r1_verify.py`](v4/bench/e2e/r1_verify.py))
+  finds its closure (runtime tree, base installation, non-system libraries) to be exactly a reviewed record
+  committed in `v4/bench/e2e/r1_runtimes/`; none is committed before the build, so no runtime runs yet;
 - `scripts/acquire_granite_r1.py`: the Granite snapshot of the 4.1.0 run (`835ad140…`, 10 files, 220,227,876 bytes)
   into a dedicated cache, each file checked against [`v4/bench/e2e/r1_granite_snapshot_v1.json`](v4/bench/e2e/r1_granite_snapshot_v1.json);
   `prepare` and `selfcheck` take that cache with `--model-cache`, never a default, and every later check compares it
@@ -149,9 +150,9 @@ bash scripts/run_beam_h2.sh retrieve --plan-dir <plan dir> --manifest-sha256 <ma
     model cache path).
 - Cost of a run: 0 LLM calls, no judge. Hardware: Apple silicon with MPS for the semantic arm.
 - The lexical arm needs no ML module and runs on any cell.
-- From a clean clone: build the runtime, acquire Granite and BEAM with the scripts of §6, then run
-  run `export MEMORY_EVAL_PYTHON=<runtime>/bin/python` before the three commands above; the launcher has the
-  runtime checked by the system interpreter (`/usr/bin/python3`, `v4/bench/e2e/r1_verify.py`) before starting it.
+- From a clean clone: build the runtime, have its record (`record_to_review`, printed by the build) reviewed and
+  committed in `v4/bench/e2e/r1_runtimes/`, acquire Granite and BEAM with the scripts of §6, then run
+  `export MEMORY_EVAL_PYTHON=<runtime>/bin/python` before the three commands above.
   Without their GO flags the three scripts only print their plan and touch nothing.
 
 ## 10. Hashes

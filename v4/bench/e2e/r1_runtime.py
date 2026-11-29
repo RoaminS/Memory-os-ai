@@ -11,8 +11,9 @@ lock of the qualified cell (macOS arm64, CPython 3.11) and its local wheelhouse,
   renamed at the end; the destination must be absent and outside production (``r1_guard``); the resource thresholds
   are checked before, during (every ``interval`` s, the step is killed on a breach) and after each step, and before
   the rename. A failure keeps the staging directory as ``.rejected-…`` and never creates the destination.
-- The receipt ``R1_RUNTIME.json`` binds the SHA-256 of the real base interpreter and the digest of the whole tree
-  (``r1_verify.tree_digest``); ``r1_verify`` checks both, under the system interpreter, before any launch.
+- The receipt ``R1_RUNTIME.json`` carries the closure of the runtime (``r1_verify.closure``: runtime tree, base
+  installation, non-OS libraries). It is informational: the launcher admits the runtime only once that closure is
+  REVIEWED and committed as ``v4/bench/e2e/r1_runtimes/<name>.json`` (``record_to_review``).
 Nothing here runs without Romain's dated build GO.
 """
 from __future__ import annotations
@@ -26,8 +27,8 @@ import time
 import tomllib
 
 from .r1_guard import check_resources, refuse_production
-from .r1_verify import (PACKAGES, PYLOCK_SHA256, RECEIPT, RECEIPT_FORMAT, WHEELS, RuntimeRefused,
-                        base_interpreter, file_sha256, tree_digest)
+from .r1_verify import (PACKAGES, PYLOCK_SHA256, RECEIPT, RECEIPT_FORMAT, RECORD_FORMAT, WHEELS, RuntimeRefused,
+                        closure, otool_load_commands)
 
 def _sha(path: Path) -> str:
     digest = hashlib.sha256()
@@ -112,7 +113,7 @@ class _Monitored:
 
 def build(destination, pylock, wheelhouse, python, uv, build_go: str, *, popen=subprocess.Popen,
           resources=check_resources, expected_sha256: str = PYLOCK_SHA256, counts=(PACKAGES, WHEELS),
-          home=None, interval: float = 2.0, timeout: float = 1800) -> dict:
+          home=None, interval: float = 2.0, timeout: float = 1800, inspect=otool_load_commands) -> dict:
     if not isinstance(build_go, str) or not build_go.strip():
         raise RuntimeRefused("a dated build GO from Romain is required (--romain-build-go)")
     destination = refuse_production(destination, what="R1 runtime", home=home)
@@ -154,12 +155,14 @@ def build(destination, pylock, wheelhouse, python, uv, build_go: str, *, popen=s
             raise RuntimeRefused(f"the venv does not hold exactly the locked distributions "
                                  f"(extra {sorted(set(installed) - set(wanted))[:5]}, missing "
                                  f"{sorted(set(wanted) - set(installed))[:5]})")
-        base = refuse_production(base_interpreter(venv_python), what="R1 base interpreter", home=home)
+        # The closure the independent verifier will recompute (r1_verify), under the final path: the rename changes
+        # no content. It is NOT trusted from the receipt: it must be reviewed and committed as a record.
+        computed = closure(staging, venv_python, home=home, inspect=inspect)
+        computed["runtime"]["path"] = str(destination)
         receipt = {"format": RECEIPT_FORMAT, "pylock_sha256": expected_sha256,
                    "packages": len(packages), "wheels": sum(len(p["wheels"]) for p in packages),
                    "wheel_bytes": wheel_bytes, "python": facts["python"], "romain_build_go": build_go,
-                   "network": "none", "base_python": {"path": str(base), "sha256": file_sha256(base)},
-                   "tree_sha256": tree_digest(staging)}                   # the receipt binds THIS tree
+                   "network": "none", "closure": computed}
         with (staging / RECEIPT).open("x") as handle:
             handle.write(json.dumps(receipt, indent=2, sort_keys=True) + "\n")
         resources(destination.parent)                                     # last check before publication
@@ -169,4 +172,6 @@ def build(destination, pylock, wheelhouse, python, uv, build_go: str, *, popen=s
     except BaseException:
         os.rename(staging, staging.with_name(staging.name.replace(".staging-", ".rejected-")))
         raise
-    return {"destination": str(destination), **receipt}
+    return {"destination": str(destination), **receipt,
+            "record_to_review": {"format": RECORD_FORMAT, "name": destination.name, "reviewed_by": "",
+                                 "pylock_sha256": expected_sha256, "closure": computed}}

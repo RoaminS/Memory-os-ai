@@ -671,8 +671,19 @@ def frozen(directory: Path, manifest_sha256: str, *, spec: Spec = SPEC, host: Ho
     if sha256(directory / 'manifest.json') != manifest_sha256:
         raise ValueError('Frozen manifest changed (or another manifest was reviewed)')
     manifest = json.loads((directory / 'manifest.json').read_text())
-    for dataset in manifest.get('datasets') or ():   # checked BEFORE the manifest validation opens them
-        confined_file(dataset['data']['path'], what='data')
+    # Every file the manifest names (source artifact, environment lock, data, splits, plan, and any other record
+    # with a path) is confined BEFORE the validator opens or even stats it (Codex, R1 tooling round 2, point 3).
+    def named_files(node):
+        if isinstance(node, dict):
+            if isinstance(node.get('path'), str) and 'sha256' in node:
+                yield node['path']
+            for value in node.values():
+                yield from named_files(value)
+        elif isinstance(node, list):
+            for value in node:
+                yield from named_files(value)
+    for name in named_files(manifest):
+        confined_file(directory / name, what='file named by the manifest')
     lock = json.loads((directory / 'frozen.json').read_text())
     if lock.get('manifest_sha256') != manifest_sha256 or lock.get('protocol_version') != '1.0':
         raise ValueError('Freeze lock does not match the manifest')

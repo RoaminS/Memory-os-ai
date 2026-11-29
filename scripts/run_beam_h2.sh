@@ -34,7 +34,8 @@ export PYTHONPATH="$task_root/v4/src:$task_root/v4"
 # Before the first import: a fresh, private, EMPTY bytecode cache prefix. With it CPython never reads a
 # __pycache__ next to a source file, and -B never writes: every module is compiled from its attested
 # source. The supervisor verifies this isolation at start and before scoring, and refuses otherwise.
-pycache="$(mktemp -d "${TMPDIR:-/tmp}/h2-pycache.XXXXXXXX")"
+# 4.2.0 (R1): a fixed system location, never an inherited TMPDIR; mktemp -d creates it fresh, 0700, atomically.
+pycache="$(mktemp -d /tmp/h2-pycache.XXXXXXXX)"
 export PYTHONPYCACHEPREFIX="$pycache"
 status=0
 nice -n 15 "$task_python" -P -B -m bench.e2e.beam_h2 "$@" || status=$?

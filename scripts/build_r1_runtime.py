@@ -7,7 +7,9 @@
 
 Without --romain-build-go nothing is written: the plan is printed. With it: the pylock SHA-256 and every wheel are
 verified, uv installs offline with hashes and no dependency resolution, and the venv must hold exactly the locked
-distributions. Nothing is downloaded. Every path must be outside production.
+distributions. Nothing is downloaded. Every path must be outside production. The output ends with
+``record_to_review``: the runtime is admitted by scripts/run_beam_h2.sh only once that record is reviewed and
+committed as v4/bench/e2e/r1_runtimes/<name>.json (reviewed_by filled).
 """
 import argparse
 import json

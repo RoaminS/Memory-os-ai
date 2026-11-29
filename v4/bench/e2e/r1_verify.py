@@ -1,18 +1,28 @@
 """4.2.0, replay R1: the INDEPENDENT check of the dedicated runtime, run BEFORE the candidate interpreter is ever
-executed (Codex, R1 tooling round 1: a runtime must not judge itself).
+executed. ``scripts/run_beam_h2.sh`` runs this module under the system interpreter ``/usr/bin/python3 -I -S -B``,
+never under ``MEMORY_EVAL_PYTHON``. Standard library only, Python >= 3.9; macOS only (the R1 cell is macOS arm64).
 
-``scripts/run_beam_h2.sh`` runs this module under the system interpreter ``/usr/bin/python3`` (``-I -S -B``), never
-under ``MEMORY_EVAL_PYTHON``. Standard library only, Python >= 3.9. It admits ``<runtime>/bin/python`` only if:
+Anchor (Codex, R1 tooling round 2, point 1): nothing the candidate carries is trusted. The verifier COMPUTES the
+closure of everything the runtime can load, and admits it only if that closure is EXACTLY one of the REVIEWED
+records committed in the repository (``v4/bench/e2e/r1_runtimes/*.json``, data, like the summary approvals). A
+receipt planted next to a foreign interpreter is therefore irrelevant: without a reviewed record, nothing runs.
 
-- the runtime directory, the interpreter path and the real base interpreter it points to are outside production
-  (``r1_guard``, every prefix resolved, no ``..``);
-- ``<runtime>/R1_RUNTIME.json`` is the receipt of the frozen semantic lock (format, lock SHA-256, 65 packages,
-  71 wheels; duplicate JSON keys refused);
-- the receipt is BOUND to this runtime: the SHA-256 of the real base interpreter, and a digest of the WHOLE runtime
-  tree (every regular file's content, every link's target, every directory; anything else refused), both computed by
-  ``r1_runtime.build`` after the install. One changed, added or removed file refuses.
-
-The builder imports the same ``tree_digest``, so builder and verifier cannot disagree on what is hashed.
+The closure (Codex round 2, point 2), every part computed without following anything unverified:
+- ``runtime``: the whole runtime tree (each regular file's content and executable bit, each directory, each link's
+  text). A link must resolve INSIDE the runtime, except ``bin/python*``, which must resolve to the base executable.
+  ``pyvenv.cfg`` must say ``include-system-site-packages = false`` and ``home/pythonX.Y`` must resolve to the base
+  executable.
+- ``base``: the whole installation prefix of the base interpreter (stdlib, ``lib-dynload``, framework library,
+  headers, ...), except ``lib/pythonX.Y/site-packages``, which a venv without system site packages never imports.
+  Every link must resolve inside the prefix.
+- ``libraries``: every Mach-O dependency outside the two trees that is not the operating system's (``/usr/lib/``,
+  ``/System/``), followed recursively, by real path and SHA-256.
+- Dependency locations that could be PLANTED later refuse: a missing absolute or ``@loader_path`` /
+  ``@executable_path`` dependency (dyld would then search fallback directories), and an ``@rpath`` dependency for
+  which an EARLIER candidate of the search order lies outside the two trees.
+- ``__pycache__`` directories are not part of the closure: the launcher sets a fresh, empty ``PYTHONPYCACHEPREFIX``,
+  so CPython never reads them (and the supervisor proves it).
+Paths are refused under production (``r1_guard``: every prefix resolved, no ``..``, roots under the REAL home).
 """
 from __future__ import annotations
 
@@ -20,7 +30,9 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import stat
+import subprocess
 import sys
 
 try:                                                     # in the package (builder, tests)
@@ -35,11 +47,18 @@ except ImportError:                                      # standalone under /usr
 PYLOCK_SHA256 = "4549a711fc3fe04e4e45fc67390a8277dba9d89de529451b41fb265313ae67d3"
 PACKAGES, WHEELS = 65, 71
 RECEIPT = "R1_RUNTIME.json"
-RECEIPT_FORMAT = "memory-os-r1-runtime-v2"
+RECEIPT_FORMAT = "memory-os-r1-runtime-v3"
+CLOSURE_FORMAT = "memory-os-r1-runtime-closure-v1"
+RECORD_FORMAT = "memory-os-r1-runtime-record-v1"
+RECORDS_DIR = Path(__file__).with_name("r1_runtimes")
+OTOOL = "/usr/bin/otool"
+OS_PREFIXES = ("/usr/lib/", "/System/")
+MACHO_MAGIC = {b"\xfe\xed\xfa\xce", b"\xfe\xed\xfa\xcf", b"\xce\xfa\xed\xfe", b"\xcf\xfa\xed\xfe", b"\xca\xfe\xba\xbe",
+               b"\xbe\xba\xfe\xca"}
 
 
 class RuntimeRefused(ValueError):
-    """The runtime is not the dedicated R1 runtime: it is never executed."""
+    """The runtime is not a reviewed R1 runtime: it is never executed."""
 
 
 def file_sha256(path) -> str:
@@ -50,65 +69,198 @@ def file_sha256(path) -> str:
     return digest.hexdigest()
 
 
-def tree_digest(root) -> str:
-    """SHA-256 over every entry of ``root`` except the receipt, walked WITHOUT following links, in a fixed order."""
+def _inside(path: Path, root: Path) -> bool:
+    return path == root or root in path.parents
+
+
+def tree_entries(root, *, skip=(), allow_link=None) -> tuple[str, list[Path]]:
+    """(digest, regular files) of ``root``, walked WITHOUT following links, ``__pycache__`` and ``skip`` (relative
+    POSIX paths) left out. A link must resolve inside ``root`` unless ``allow_link(relative, real)`` admits it."""
     root = Path(root)
-    entries = []
-    for directory, directories, files in os.walk(root, followlinks=False):
-        directories.sort()
-        for name in sorted(directories + files):
+    entries, files = [], []
+    for directory, directories, names in os.walk(root, followlinks=False):
+        directories[:] = sorted(d for d in directories if d != "__pycache__"
+                                and (Path(directory) / d).relative_to(root).as_posix() not in skip)
+        for name in sorted(directories + names):
             path = Path(directory) / name
             relative = path.relative_to(root).as_posix()
-            if relative == RECEIPT:
+            if relative == RECEIPT or relative in skip:
+                if relative in skip:
+                    entries.append(["skipped", relative])
                 continue
             mode = os.lstat(path).st_mode
             if stat.S_ISLNK(mode):
+                real = Path(os.path.realpath(path))
+                if not _inside(real, Path(os.path.realpath(root))) and not (allow_link and allow_link(relative, real)):
+                    raise RuntimeRefused(f"{path}: a link leaving its tree ({real})")
                 entries.append(["link", relative, os.readlink(path)])
             elif stat.S_ISDIR(mode):
                 entries.append(["dir", relative])
             elif stat.S_ISREG(mode):
                 entries.append(["file", relative, file_sha256(path), bool(mode & stat.S_IXUSR)])
+                files.append(path)
             else:
-                raise RuntimeRefused(f"{relative}: special file in the runtime")
-    return hashlib.sha256(json.dumps(sorted(entries), separators=(",", ":")).encode()).hexdigest()
+                raise RuntimeRefused(f"{relative}: special file")
+    digest = hashlib.sha256(json.dumps(sorted(entries), separators=(",", ":")).encode()).hexdigest()
+    return digest, files
 
 
-def base_interpreter(python: Path) -> Path:
-    return Path(os.path.realpath(python))
+def tree_digest(root, **kwargs) -> str:
+    return tree_entries(root, **kwargs)[0]
+
+
+def is_macho(path: Path) -> bool:
+    try:
+        with open(path, "rb") as handle:
+            return handle.read(4) in MACHO_MAGIC
+    except OSError:
+        return False
+
+
+def otool_load_commands(path: Path) -> tuple[list[str], list[str]]:
+    """(dependencies, rpaths) of a Mach-O file, read by the system ``otool -l`` (the id of a dylib excluded)."""
+    done = subprocess.run([OTOOL, "-l", str(path)], capture_output=True, text=True, timeout=120,
+                          env={"PATH": "/usr/bin:/bin"})
+    if done.returncode:
+        raise RuntimeRefused(f"{path}: otool failed ({done.stderr.strip()[-200:]})")
+    deps, rpaths, command = [], [], None
+    for line in done.stdout.splitlines():
+        line = line.strip()
+        if line.startswith("cmd "):
+            command = line.split()[1]
+        elif command in ("LC_LOAD_DYLIB", "LC_LOAD_WEAK_DYLIB", "LC_REEXPORT_DYLIB", "LC_LAZY_LOAD_DYLIB",
+                         "LC_LOAD_UPWARD_DYLIB") and line.startswith("name "):
+            deps.append(re.sub(r" \(offset \d+\)$", "", line[5:]))
+        elif command == "LC_RPATH" and line.startswith("path "):
+            rpaths.append(re.sub(r" \(offset \d+\)$", "", line[5:]))
+    return deps, rpaths
+
+
+def _expand(text: str, loader: Path, executable: Path) -> Path:
+    if text.startswith("@loader_path"):
+        return Path(os.path.normpath(str(loader.parent) + text[len("@loader_path"):]))
+    if text.startswith("@executable_path"):
+        return Path(os.path.normpath(str(executable.parent) + text[len("@executable_path"):]))
+    return Path(os.path.normpath(text))
+
+
+def library_closure(roots, trees, executable: Path, *, inspect=otool_load_commands, chain_rpaths=()) -> dict:
+    """{real path: SHA-256} of every non-OS Mach-O dependency outside ``trees``, recursively, from ``roots`` (the
+    Mach-O files of the trees); refuses any dependency location that could be planted later."""
+    trees = [Path(os.path.realpath(t)) for t in trees]
+    verified = lambda p: any(_inside(Path(os.path.realpath(p)), t) for t in trees)  # noqa: E731
+    libraries, seen = {}, set()
+    pending = [(Path(r), list(chain_rpaths)) for r in roots]
+    while pending:
+        image, inherited = pending.pop()
+        key = (str(image), tuple(inherited))
+        if key in seen:
+            continue
+        seen.add(key)
+        deps, rpaths = inspect(image)
+        search = [_expand(r, image, executable) for r in rpaths] + list(inherited)   # dyld: own, then the chain
+        for dep in deps:
+            if dep.startswith(OS_PREFIXES):
+                continue
+            if dep.startswith("@rpath/"):
+                candidates = [rp / dep[len("@rpath/"):] for rp in search]
+                found = next((c for c in candidates if os.path.exists(c)), None)
+                before = candidates[:candidates.index(found)] if found is not None else candidates
+                if found is None:
+                    raise RuntimeRefused(f"{image}: {dep} resolves nowhere (a later plant would be loaded)")
+                for missing in before:
+                    if not verified(missing.parent):
+                        raise RuntimeRefused(f"{image}: {dep} is searched first in {missing.parent}, outside the "
+                                             "verified trees (a later plant would win)")
+                target = found
+            else:
+                target = _expand(dep, image, executable)
+                if not os.path.exists(target):
+                    raise RuntimeRefused(f"{image}: {dep} is missing (dyld would search fallback directories)")
+            real = Path(os.path.realpath(target))
+            if real.as_posix().startswith(OS_PREFIXES):
+                continue
+            if not verified(real):
+                refuse_production(real, what="runtime library")
+                libraries[str(real)] = file_sha256(real)
+            pending.append((real, search))
+    return dict(sorted(libraries.items()))
+
+
+def _pyvenv(runtime: Path) -> dict:
+    values = {}
+    for line in (runtime / "pyvenv.cfg").read_text(encoding="utf-8").splitlines():
+        if "=" in line:
+            key, value = line.split("=", 1)
+            values[key.strip()] = value.strip()
+    return values
+
+
+def closure(runtime_dir, python, *, home=None, inspect=otool_load_commands) -> dict:
+    """What the runtime can load, computed from the files alone (the candidate is never executed)."""
+    if sys.platform != "darwin" and inspect is otool_load_commands:
+        raise RuntimeRefused("the R1 runtime is verified on macOS only (the R1 cell)")
+    runtime = refuse_production(runtime_dir, what="R1 runtime", home=home)
+    python = refuse_production(python, what="R1 interpreter", home=home)
+    if python != runtime / "bin" / "python" or not os.path.islink(python):
+        raise RuntimeRefused("the interpreter must be bin/python of the R1 runtime (a link to its base)")
+    executable = refuse_production(Path(os.path.realpath(python)), what="R1 base interpreter", home=home)
+    if not os.path.isfile(executable):
+        raise RuntimeRefused(f"{python}: no base interpreter behind it")
+    config = _pyvenv(runtime)
+    version = ".".join(config.get("version", config.get("version_info", "")).split(".")[:2])
+    if config.get("include-system-site-packages") != "false" or not re.fullmatch(r"3\.\d+", version) \
+            or Path(os.path.realpath(Path(config.get("home", "/nonexistent")) / f"python{version}")) != executable:
+        raise RuntimeRefused("pyvenv.cfg must exclude system site packages, and home/pythonX.Y must be the base")
+    prefix = executable.parent.parent
+    refuse_production(prefix, what="R1 base prefix", home=home)
+    if not (prefix / "lib" / f"python{version}" / "os.py").is_file():
+        raise RuntimeRefused("the base prefix has no standard library for the venv's version")
+    runtime_digest, runtime_files = tree_entries(
+        runtime, allow_link=lambda rel, real: rel.startswith("bin/python") and real == executable)
+    base_digest, base_files = tree_entries(prefix, skip=(f"lib/python{version}/site-packages",))
+    roots = [p for p in (*runtime_files, *base_files) if is_macho(p)]
+    libraries = library_closure(roots, (runtime, prefix), executable, inspect=inspect)
+    return {"format": CLOSURE_FORMAT, "python_version": version,
+            "runtime": {"path": str(runtime), "tree_sha256": runtime_digest},
+            "base": {"executable": str(executable), "prefix": str(prefix), "tree_sha256": base_digest},
+            "libraries": libraries}
 
 
 def _unique(pairs):
     keys = [key for key, _ in pairs]
     if len(keys) != len(set(keys)):
-        raise RuntimeRefused(f"{RECEIPT}: duplicate key")
+        raise RuntimeRefused("duplicate JSON key in a runtime record")
     return dict(pairs)
 
 
-def verify(runtime_dir, python, *, home=None) -> dict:
-    runtime_dir = refuse_production(runtime_dir, what="R1 runtime", home=home)
-    python = refuse_production(python, what="R1 interpreter", home=home)
-    if python != runtime_dir / "bin" / "python":
-        raise RuntimeRefused("the interpreter must be bin/python of the R1 runtime")
-    if not os.path.isfile(python):
-        raise RuntimeRefused(f"{python}: no interpreter there")
-    base = refuse_production(base_interpreter(python), what="R1 base interpreter", home=home)
-    receipt_path = runtime_dir / RECEIPT
-    if os.path.islink(receipt_path) or not os.path.isfile(receipt_path):
-        raise RuntimeRefused(f"no {RECEIPT}: not a runtime built by scripts/build_r1_runtime.py")
-    try:
-        receipt = json.loads(receipt_path.read_text(encoding="utf-8"), object_pairs_hook=_unique)
-    except ValueError as error:
-        raise RuntimeRefused(f"{RECEIPT} is not readable JSON: {error}") from error
-    expected = {"format", "pylock_sha256", "packages", "wheels", "wheel_bytes", "python", "base_python",
-                "tree_sha256", "romain_build_go", "network"}
-    if not isinstance(receipt, dict) or set(receipt) != expected or receipt["format"] != RECEIPT_FORMAT \
-            or receipt["pylock_sha256"] != PYLOCK_SHA256 or (receipt["packages"], receipt["wheels"]) != (PACKAGES, WHEELS):
-        raise RuntimeRefused(f"{RECEIPT} is not the receipt of the frozen semantic lock")
-    if receipt["base_python"] != {"path": str(base), "sha256": file_sha256(base)}:
-        raise RuntimeRefused("the base interpreter is not the one the runtime was built with")
-    if receipt["tree_sha256"] != tree_digest(runtime_dir):
-        raise RuntimeRefused("the runtime tree differs from the one built (a file was changed, added or removed)")
-    return receipt
+def load_records(directory=RECORDS_DIR) -> list[dict]:
+    """The reviewed runtime records (closed keys, duplicate keys refused); an empty or absent directory admits
+    nothing."""
+    records = []
+    directory = Path(directory)
+    if not directory.is_dir():
+        return records
+    for path in sorted(directory.glob("*.json")):
+        record = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_unique)
+        if not isinstance(record, dict) or set(record) != {"format", "name", "reviewed_by", "pylock_sha256",
+                                                           "closure"} \
+                or record["format"] != RECORD_FORMAT or record["name"] != path.stem \
+                or not isinstance(record["reviewed_by"], str) or not record["reviewed_by"].strip() \
+                or record["pylock_sha256"] != PYLOCK_SHA256 or not isinstance(record["closure"], dict) \
+                or record["closure"].get("format") != CLOSURE_FORMAT:
+            raise RuntimeRefused(f"{path.name}: not a reviewed R1 runtime record")
+        records.append(record)
+    return records
+
+
+def verify(runtime_dir, python, *, home=None, records_dir=RECORDS_DIR, inspect=otool_load_commands) -> dict:
+    computed = closure(runtime_dir, python, home=home, inspect=inspect)
+    for record in load_records(records_dir):
+        if record["closure"] == computed:
+            return record
+    raise RuntimeRefused("this runtime's closure is not a reviewed R1 runtime record (v4/bench/e2e/r1_runtimes/): "
+                         "a runtime is admitted only after its record is reviewed and committed")
 
 
 def main(argv) -> int:
@@ -117,7 +269,7 @@ def main(argv) -> int:
         return 2
     try:
         verify(argv[0], argv[1])
-    except (ValueError, OSError) as error:
+    except (ValueError, OSError, subprocess.SubprocessError) as error:
         print(f"STOP: {error}", file=sys.stderr)
         return 2
     return 0

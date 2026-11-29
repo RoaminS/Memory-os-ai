@@ -89,6 +89,10 @@ def verify_granite(model_dir, *, record=None, home=None) -> dict:
     from .r1_guard import confined_tree
     record = record or granite_record()
     root = confined_tree(model_dir, what="Granite model cache", home=home)
+    # The engine resolves ``<hub>/models--org--name`` from the model id: the verified directory must BE that one
+    # (Codex, R1 tooling round 2, point 4); a renamed copy would leave the canonical neighbour unverified.
+    if root.name != "models--" + record["model"].replace("/", "--"):
+        raise AcquisitionRefused(f"the model cache must be named models--{record['model'].replace('/', '--')}")
     revision = record["revision"]
     snapshot = root / "snapshots" / revision
     found, extra, total = {}, [], 0
@@ -125,14 +129,16 @@ def _download(url: str, target: Path, *, size_cap: int, guard_path: Path, opener
     return total, digest.hexdigest()
 
 
-def convert_with_pyarrow(parquet: Path, jsonl: Path) -> int:
+def convert_with_pyarrow(parquet: Path, jsonl: Path, tick=lambda: None) -> int:
     """The converter of the BEAM acquisitions (``acquire_beam_500k.py``): one row per line, ``json.dumps(row,
-    ensure_ascii=False, default=str)``; returns the number of rows."""
+    ensure_ascii=False, default=str)``; returns the number of rows. ``tick`` (the resource check) runs before every
+    row, so a threshold breach DURING the conversion stops it at once."""
     import pyarrow.parquet as pq
     count = 0
     with jsonl.open("x", encoding="utf-8") as target:
         for batch in pq.ParquetFile(parquet).iter_batches(batch_size=1):
             for row in batch.to_pylist():
+                tick()
                 target.write(json.dumps(row, ensure_ascii=False, default=str) + "\n")
                 count += 1
     return count
@@ -180,8 +186,8 @@ def acquire_beam(destination, download_go: str, *, fetch_json=_fetch_json, opene
         if total != size or digest != parquet_sha:
             raise AcquisitionRefused("the downloaded parquet is not the frozen file (size or SHA-256)")
         jsonl = staging / "beam_100k.jsonl"
-        rows = converter(parquet, jsonl)
-        resources(destination.parent)                       # after the conversion (the heavy local phase)
+        rows = converter(parquet, jsonl, lambda: resources(destination.parent))   # watched row by row
+        resources(destination.parent)                       # and after it
         if rows != conversations or _sha(jsonl) != data_sha:
             raise AcquisitionRefused(f"the converted JSONL is not the frozen corpus ({rows} rows, SHA-256 "
                                      f"{_sha(jsonl)[:12]}… instead of {data_sha[:12]}…)")
