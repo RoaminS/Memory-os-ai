@@ -4,6 +4,10 @@ lock of the qualified cell (macOS arm64, CPython 3.11) and its local wheelhouse,
 - The pylock must be the frozen one (``PYLOCK_SHA256``: ``pylock.semantic-macos-arm64-py311.toml`` of 2026-11-24,
   65 packages, 71 wheels, "unchanged since 4.1.0").
 - Every wheel it names must sit in the wheelhouse with exactly its size and SHA-256 BEFORE anything is installed.
+- The venv itself is made by the base interpreter's standard ``venv`` (``-I -m venv --without-pip``), never by
+  ``uv venv``: its ``pyvenv.cfg`` is the one the independent verifier checks (``version``, ``home``,
+  ``include-system-site-packages``); uv 0.13.9 writes ``version_info`` instead, which ``r1_verify`` refuses (R1
+  build of 2026-11-29). No pip, no setuptools: the venv must then hold exactly the locked distributions.
 - ``uv pip install --offline --no-index --require-hashes --no-deps``: nothing is downloaded, nothing outside the
   lock can enter.
 - After the install, the distributions of the venv must be exactly the locked ones (names and versions).
@@ -137,7 +141,8 @@ def build(destination, pylock, wheelhouse, python, uv, build_go: str, *, popen=s
                "UV_NO_CACHE": "1", "UV_OFFLINE": "1"}                      # no second copy of the wheels
         step = _Monitored(env, work, popen=popen, resources=resources, guard_path=destination.parent,
                           interval=interval, timeout=timeout)
-        step([uv, "venv", "--python", python, "--no-project", "--relocatable", "--allow-existing", staging])
+        # The standard venv of the base interpreter, in the existing private staging directory (never cleared).
+        step([python, "-I", "-m", "venv", "--without-pip", staging])
         venv_python = staging / "bin" / "python"
         reqs = work / "requirements.txt"
         with reqs.open("x") as handle:

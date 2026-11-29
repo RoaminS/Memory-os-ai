@@ -2836,6 +2836,51 @@
    "site_413": [
     "test_install_sh_413.py:580"
    ]
+  },
+  {
+   "fichier": "test_r1_tooling_420.py",
+   "raison": "the operator's frozen semantic lock is not on this machine",
+   "motif": "skipif écrit dans le test : le verrou sémantique figé de l'opérateur (tools/411, hors dépôt) n'existe que sur sa machine macOS ; son empreinte et ses comptes sont aussi vérifiés à chaque construction du runtime R1",
+   "origine": "4.2.0 (run CI 46291533776)",
+   "site_413": [
+    "test_r1_tooling_420.py:540"
+   ]
+  },
+  {
+   "fichier": "test_r1_tooling_420.py",
+   "raison": "case-sensitive volume: the variant is another (hashed) file",
+   "motif": "saut conditionnel écrit dans le test : sur un volume sensible à la casse (ext4 de la CI), la variante de casse du reçu est un autre fichier, haché comme les autres ; le cas visé n'existe que sur APFS insensible à la casse (macOS)",
+   "origine": "4.2.0 (run CI 46291533776)",
+   "site_413": [
+    "test_r1_tooling_420.py:793"
+   ]
+  },
+  {
+   "fichier": "test_r1_tooling_420.py",
+   "raison": "the closure of a real interpreter is read with the system otool (macOS)",
+   "motif": "skipif écrit dans le test (sys.platform != 'darwin' ou otool absent) : la fermeture Mach-O d'un vrai interpréteur se lit avec /usr/bin/otool, propre à macOS ; R1 est une cellule macOS arm64 seulement",
+   "origine": "4.2.0 (run CI 46291533776)",
+   "site_413": [
+    "test_r1_tooling_420.py:1064"
+   ]
+  },
+  {
+   "fichier": "test_r1_tooling_420.py",
+   "raison": "the independent verifier (/usr/bin/python3, otool) is the macOS R1 cell's",
+   "motif": "skipif écrit dans le test : le vérificateur indépendant du lanceur (/usr/bin/python3 et otool) n'existe que sur la cellule R1 macOS arm64",
+   "origine": "4.2.0 (run CI 46291533776)",
+   "site_413": [
+    "test_r1_tooling_420.py:1194"
+   ]
+  },
+  {
+   "fichier": "test_r1_tooling_420.py",
+   "raison": "the independent verifier (/usr/bin/python3, otool) and cc are the macOS R1 cell's",
+   "motif": "skipif écrit dans le test : le contrôle positif du lanceur compile un vrai binaire arm64 avec /usr/bin/cc et le fait vérifier par /usr/bin/python3 et otool, propres à la cellule R1 macOS arm64",
+   "origine": "4.2.0 (run CI 46291533776)",
+   "site_413": [
+    "test_r1_tooling_420.py:1248"
+   ]
   }
  ],
  "retirees": [
@@ -2897,7 +2942,7 @@
   "deselect_commun": 160,
   "deselect_cellule": 92,
   "cas_commun": 240,
-  "sauts_prevus": 6,
+  "sauts_prevus": 11,
   "retirees": 9,
   "b_new": 43,
   "b_port": 108,

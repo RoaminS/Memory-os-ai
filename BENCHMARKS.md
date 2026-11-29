@@ -90,8 +90,9 @@ Runtime: CPython 3.11.14 on macOS arm64, the same verified runtime for both arms
 
 R1 requires separate GOs for the dataset download and for the run. The bench tooling it needs exists since 4.2.0;
 each piece is checked by construction and refuses otherwise:
-- `scripts/build_r1_runtime.py`: a dedicated runtime built offline (`uv pip install --offline --no-index
-  --require-hashes`) from the qualified semantic lock (`pylock.semantic-macos-arm64-py311.toml`, SHA-256
+- `scripts/build_r1_runtime.py`: a dedicated runtime, made by the base interpreter's standard `venv` (without pip)
+  and filled offline (`uv pip install --offline --no-index --require-hashes`) from the qualified semantic lock
+  (`pylock.semantic-macos-arm64-py311.toml`, SHA-256
   `4549a711…`, 65 packages, 71 wheels); it must then hold exactly the locked distributions. The launcher starts a
   runtime only if the system interpreter (`/usr/bin/python3`, [`v4/bench/e2e/r1_verify.py`](v4/bench/e2e/r1_verify.py))
   finds its closure (runtime tree, base installation, non-system libraries) to be exactly a reviewed record

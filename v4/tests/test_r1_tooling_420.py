@@ -399,11 +399,11 @@ def fake_base(root: Path, script: str = "#!/bin/sh\nexit 0\n") -> Path:
     return executable
 
 
-def make_venv(runtime: Path, executable: Path, *, system_site="false") -> Path:
+def make_venv(runtime: Path, executable: Path, *, system_site="false", version_key="version") -> Path:
     (runtime / "bin").mkdir(parents=True, exist_ok=True)
     (runtime / "bin" / "python").symlink_to(executable)
     (runtime / "pyvenv.cfg").write_text(f"home = {executable.parent}\ninclude-system-site-packages = {system_site}\n"
-                                        "version = 3.11.14\n")
+                                        f"{version_key} = 3.11.14\n")
     return runtime / "bin" / "python"
 
 
@@ -412,8 +412,8 @@ def no_macho(path):
 
 
 class FakeUv:
-    """``Popen`` stand-in: uv venv makes the venv (bin/python -> the base given), uv pip install drops one file, the
-    probe prints the installed distributions. Nothing is installed for real."""
+    """``Popen`` stand-in: the base interpreter's standard venv makes the venv (bin/python -> that base), uv pip
+    install drops one file, the probe prints the installed distributions. Nothing is installed for real."""
 
     def __init__(self, installed, polls=0):
         self.installed, self.polls, self.calls, self.processes = installed, polls, [], []
@@ -421,9 +421,9 @@ class FakeUv:
     def __call__(self, argv, env, stdout, stderr, stdin):
         self.calls.append(argv)
         assert env["UV_OFFLINE"] == "1" and env["UV_NO_CACHE"] == "1" and env["UV_PYTHON_DOWNLOADS"] == "never"
-        if argv[1] == "venv":
-            assert {"--allow-existing", "--relocatable", "--no-project"} <= set(argv)
-            make_venv(Path(argv[-1]), Path(argv[argv.index("--python") + 1]))
+        if argv[1:5] == ["-I", "-m", "venv", "--without-pip"]:
+            assert len(argv) == 6                  # the base interpreter itself, then only the staging directory
+            make_venv(Path(argv[-1]), Path(argv[0]))
         elif "install" in argv:
             assert {"--offline", "--no-index", "--require-hashes", "--no-deps"} <= set(argv)
             site = Path(argv[argv.index("--python") + 1]).parent.parent / "lib" / "python3.11" / "site-packages"
@@ -454,7 +454,9 @@ def test_the_runtime_is_built_offline_with_exactly_the_locked_distributions(tmp_
     receipt = json.loads((destination / "R1_RUNTIME.json").read_text())
     assert receipt["packages"] == 2 and receipt["wheels"] == 3 and receipt["network"] == "none"
     assert receipt["format"] == r1_verify.RECEIPT_FORMAT
-    assert [c[1] for c in uv.calls[:2]] == ["venv", "pip"]
+    assert uv.calls[0][0] == str(tmp_path / "base" / "bin" / "python3.11") and uv.calls[0][1:4] == ["-I", "-m", "venv"]
+    assert uv.calls[1][:2] == ["/usr/bin/true", "pip"]
+    assert all(c[1] != "venv" for c in uv.calls)                     # never `uv venv`
     # every auxiliary file lives INSIDE the private staging directory, now the runtime
     requirements = (destination / ".r1-build" / "requirements.txt").read_text()
     assert requirements.count("--hash=sha256:") == 3 and "beta-pkg==2.0" in requirements
@@ -464,6 +466,16 @@ def test_the_runtime_is_built_offline_with_exactly_the_locked_distributions(tmp_
     assert receipt["closure"] == recomputed == result["record_to_review"]["closure"]
     assert result["record_to_review"]["format"] == r1_verify.RECORD_FORMAT and not result["record_to_review"]["reviewed_by"]
     assert sorted(p.name for p in destination.parent.iterdir()) == ["runtime"]
+
+
+def test_a_venv_written_by_uv_venv_is_refused_by_the_unchanged_rule(tmp_path):
+    """R1 build of 2026-11-29: uv venv 0.13.9 writes ``version_info`` and not ``version``; the verifier's rule is NOT
+    relaxed (Romain, option A), so such a venv is refused and the builder uses the standard venv instead."""
+    executable = fake_base(tmp_path / "base")
+    runtime = tmp_path / "runtime"
+    python = make_venv(runtime, executable, version_key="version_info")
+    with pytest.raises(r1_verify.RuntimeRefused, match="name the base interpreter's version"):
+        r1_verify.closure(runtime, python, home=tmp_path, inspect=no_macho)
 
 
 @pytest.mark.parametrize("damage", ["extra", "missing", "lock_sha", "counts", "no_go"])
