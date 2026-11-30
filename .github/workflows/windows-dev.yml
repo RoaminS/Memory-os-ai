@@ -232,6 +232,11 @@ jobs:
             "$((Get-FileHash -Algorithm SHA256 $_.FullName).Hash.ToLower())  $($_.Name)" })
           $sums | Out-File -Encoding ascii lock/SHA256SUMS
           Get-Content lock/SHA256SUMS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: lock-windows-x86_64-py311
+          path: lock/
+          if-no-files-found: error
       - name: E1 facts of the two interpreters, each read by executing it; anchored resource bytes
         run: |
           $t = $env:RUNNER_TEMP
@@ -246,22 +251,20 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "uv venv failed" }
           python -m venv "$t\e1-org"
           $facts = "import json, os, sys, sysconfig; print(json.dumps({'executable': sys.executable, 'base_prefix': sys.base_prefix, 'version': sys.version, 'PYTHON_BUILD_STANDALONE': sysconfig.get_config_var('PYTHON_BUILD_STANDALONE'), 'config_vars': sorted(sysconfig.get_config_vars())[:80], 'build_file': (open(os.path.join(sys.base_prefix, 'BUILD'), encoding='utf-8').read(200) if os.path.isfile(os.path.join(sys.base_prefix, 'BUILD')) else None), 'base_listing': sorted(os.listdir(sys.base_prefix))}))"
-          $probe = "import json, sys; sys.path.insert(0, 'v4/src'); from memory_os_v4.ops import sqlite_runtime as s; r = s.probe_target(sys.argv[1]); print(json.dumps({'probe': r, 'standalone_check_linux_x86_64_record': s.standalone_check(r, 'ubuntu2404-x86_64-py311')}))"
+          # The PROBE_SCRIPT of ops/sqlite_runtime.py, taken from the source by ast (the package itself is not imported:
+          # it needs numpy) and run BY each interpreter exactly as probe_target runs it (-I -S -B -c).
+          & "$t\e1-uv\Scripts\python.exe" -I -B -c "import ast, pathlib; tree = ast.parse(pathlib.Path('v4/src/memory_os_v4/ops/sqlite_runtime.py').read_text(encoding='utf-8')); print(next(n.value.value for n in tree.body if isinstance(n, ast.Assign) and getattr(n.targets[0], 'id', None) == 'PROBE_SCRIPT'), end='')" > "$out\probe-script.py"
+          $probe = Get-Content -Raw "$out\probe-script.py"
           foreach ($pair in @(@("uv", "$t\e1-uv\Scripts\python.exe"), @("org", "$t\e1-org\Scripts\python.exe"))) {
             $name, $py = $pair
             & $py -I -c $facts 2>&1 | Out-File -Encoding utf8 "$out\facts-$name.json"
-            & "$t\e1-uv\Scripts\python.exe" -I -B -c $probe $py 2>&1 | Out-File -Encoding utf8 "$out\probe-$name.json"
+            & $py -I -S -B -c $probe 2>&1 | Out-File -Encoding utf8 "$out\probe-$name.json"
             Get-Content "$out\facts-$name.json", "$out\probe-$name.json"
           }
           $res = "v4/src/memory_os_v4/resources/qualified_runtime_constraints_lexical_v1.txt"
           "$((Get-FileHash -Algorithm SHA256 $res).Hash.ToLower())  $res (anchored 17967671d2f143083c56d241fb6ad1c0ce5cb8a8ecd5b92ad706257e21860321)" |
             Out-File -Encoding utf8 "$out\checkout-resource-sha256.txt"
           Get-Content "$out\checkout-resource-sha256.txt"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: lock-windows-x86_64-py311
-          path: lock/
-          if-no-files-found: error
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         with:

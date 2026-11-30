@@ -115,7 +115,10 @@ def test_w3_lock_job_resolves_the_windows_lock_with_the_frozen_recipe_and_reads_
     assert "--format pylock.toml -o lock/pylock.windows-x86_64-py311.toml" in job
     assert "name: lock-windows-x86_64-py311" in job and "path: lock/" in job and "lock/SHA256SUMS" in job
     assert "UV_PYTHON_DOWNLOADS: never" in job
-    assert "s.probe_target(sys.argv[1])" in job and '"$t\\e1-uv\\Scripts\\python.exe"' in job
+    # The probe of ops/sqlite_runtime.py itself (PROBE_SCRIPT, read by ast), run BY each interpreter as probe_target
+    # runs it; the lock is kept as an artifact before the facts are read (run 46502423867 lost it).
+    assert "'PROBE_SCRIPT'" in job and "& $py -I -S -B -c $probe" in job and '"$t\\e1-uv\\Scripts\\python.exe"' in job
+    assert job.index("name: lock-windows-x86_64-py311") < job.index("name: E1 facts")
     assert '"$t\\e1-org\\Scripts\\python.exe"' in job and "cpython-3.11.18-windows-x86_64-none" in job
 
 

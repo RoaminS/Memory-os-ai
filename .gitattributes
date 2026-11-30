@@ -1,0 +1,5 @@
+# 4.3.0 (W3): no end-of-line conversion at checkout, on any system. The windows-2025 runner checks out with
+# core.autocrlf, which rewrote the byte-anchored lock resources in CRLF: qualified_runtime_constraints_lexical_v1.txt
+# read e82465b3... instead of its anchored 17967671... (windows-dev run 46502423867, job w3-lock), so no lock of the
+# checkout could be attested on Windows. Every file is checked out with the bytes of the commit.
+* -text
