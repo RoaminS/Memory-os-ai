@@ -59,7 +59,7 @@ jobs:
           MEMORY_OS_BUILD_SOURCE_COMMIT="${GITHUB_SHA}" "${RUNNER_TEMP}/buildenv/bin/python" -B -m build \
             --no-isolation --outdir dist
           (cd dist && sha256sum * > SHA256SUMS && cat SHA256SUMS)
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dist
           path: dist/
@@ -84,7 +84,7 @@ jobs:
           uv pip compile $common --generate-hashes -o lock/ubuntu2404-x86_64-py311.txt
           uv pip compile $common --format pylock.toml -o lock/pylock.ubuntu2404-x86_64-py311.toml
           (cd lock && sha256sum * > SHA256SUMS && cat SHA256SUMS)
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: lock-ubuntu2404-x86_64-py311
           path: lock/
@@ -107,7 +107,7 @@ jobs:
       - name: Gates P1, P3-P7 (ubuntu2404-arm64-py311)
         run: python -B tools/qualify413/linux_cell.py --cell ubuntu2404-arm64-py311 --dist dist --cpython "${CPYTHON}" --output report
       - if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: report-ubuntu2404-arm64-py311
           path: report/
@@ -131,7 +131,7 @@ jobs:
       - name: Gates P1, P3-P7 (ubuntu2404-x86_64-py311)
         run: python -B tools/qualify413/linux_cell.py --cell ubuntu2404-x86_64-py311 --dist dist --cpython "${CPYTHON}" --output report
       - if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: report-ubuntu2404-x86_64-py311
           path: report/
@@ -158,7 +158,7 @@ jobs:
       - name: Gate TZ (ubuntu2404-x86_64-py311) under ${{ matrix.tz }}
         run: python -B tools/qualify413/linux_cell.py --cell ubuntu2404-x86_64-py311 --dist dist --cpython "${CPYTHON}" --gates TZ --tz "${{ matrix.tz }}" --output tz-report
       - if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: tz-report-${{ strategy.job-index }}
           path: tz-report/
@@ -181,7 +181,7 @@ jobs:
       - name: One verdict for the 5 zones
         run: python -B tools/qualify413/tz_aggregate.py --reports tz-reports --output tz-matrix
       - if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: tz-matrix
           path: tz-matrix/
@@ -204,7 +204,7 @@ jobs:
       - name: Run, wait for /ready, stop cleanly
         run: python -B tools/qualify413/container_smoke.py --image memory-os-ai:ci --output container-report
       - if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: container-report-arm64
           path: container-report/
@@ -228,7 +228,7 @@ jobs:
       - name: Run, wait for /ready, stop cleanly
         run: python -B tools/qualify413/container_smoke.py --image memory-os-ai:ci --output container-report
       - if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: container-report-x86_64
           path: container-report/
