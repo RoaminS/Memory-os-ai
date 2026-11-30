@@ -26,7 +26,7 @@ import pytest
 from memory_os_v4.ops import cell, quickstart as qs, sqlite_runtime
 from memory_os_v4.sqlite_store import MIN_SQLITE
 from setup_fixture_410 import install, prepare, setup_context, tree
-from test_cell_411 import NOT_RETAINED, RETAINED, as_cell, lock_everything
+from test_cell_411 import NOT_RETAINED, RETAINED, WIN_X64, as_cell, lock_everything
 
 REPO = Path(__file__).resolve().parents[2]
 REAL_READY = qs._ready  # captured at import, before any fixture replaces it
@@ -277,7 +277,8 @@ def test_cell_matching_agrees_with_the_product_detection(name, monkeypatch):
     monkeypatch.setattr(cell, "detect", spy)
     expected = (RETAINED.get(name) or NOT_RETAINED[name])()
     host = bs.detect_host(**{key: captured[key] for key in ("sys_platform", "machine", "os_release", "kernel_release",
-                                                            "environ", "which", "exists")})
+                                                            "environ", "which", "exists", "windows_facts")
+                             if key in captured})
     found = bs.match_cell(host, captured["python_version"], captured["implementation"].lower())
     assert (found["cell_id"], found["label"], found["refusal"]) == \
         (expected["cell_id"], expected["label"], expected["refusal"])
@@ -645,6 +646,7 @@ def test_a_cell_that_is_not_retained_is_refused_and_never_announced_supported(m,
 
 
 WINDOWS_HOST = {"os": "windows", "sys_platform": "win32", "arch": "x86_64", "machine": "AMD64", "distribution": None,
+                "windows_architecture": bs.windows_architecture(WIN_X64),          # 4.3.0 W3 r1 (B2): native facts
                 "wsl": False, "service_manager": {"kind": None, "available": False, "attestation": "presence only"}}
 
 
@@ -938,6 +940,154 @@ def test_an_unproven_build_is_refused_and_only_a_pinned_sys_version_settles_it(m
         assert code == rc and report["standalone"]["build_state"] == state
 
 
+WINDOWS_CELL = "windows-x86_64-py311"
+WINDOWS_PINNED = sqlite_runtime.STANDALONE_BINARIES[WINDOWS_CELL]
+
+
+def windows_installation(root, *, named=False, build="20261110"):
+    """A managed installation on disk with the pinned file names: the named build's bytes when ``named`` (their
+    digests then play the pins), else other bytes. Returns ``(base, contents)``."""
+    base = root / "uv-python" / "cpython-3.11.18-windows-x86_64-none"
+    contents = {relative: (f"the named build: {relative}\n" if named else f"not the build: {relative}\n").encode()
+                for relative in WINDOWS_PINNED["files"]}
+    for relative, data in contents.items():
+        target = base.joinpath(*relative.split("/"))
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(data)
+    if build is not None:
+        (base / "BUILD").write_text(build + "\n")
+    return base, contents
+
+
+def pins_of(contents):
+    return {**WINDOWS_PINNED, "files": {relative: hashlib.sha256(data).hexdigest() for relative, data in contents.items()}}
+
+
+def windows_route_i(m, base, contents, *, home=None, launcher=None, build="20261110", sys_version=None):
+    """``--cpython 3.11 --apply --acquire-cpython`` on the Windows cell: the fake uv makes the venv, then the venv is
+    shaped as uv makes it on Windows (a regular launcher file, ``pyvenv.cfg`` home = the managed installation); the
+    venv interpreter answers as the CPython of uv would, with ``base_prefix`` = ``base`` (never executed here)."""
+    m.host = dict(WINDOWS_HOST)
+    venv = m.home / ".memory-os" / "venv"
+    inner = m.run
+
+    def run(argv, **kwargs):
+        if argv[:1] == [str(venv / "bin" / "python")] and bs.PROBE_SCRIPT in argv:
+            return SimpleNamespace(returncode=0, stderr="", stdout=json.dumps({
+                "executable": argv[0], "prefix": str(venv), "base_prefix": str(base), "python": [3, 11, 18],
+                "implementation": "cpython", "sys_version": sys_version or "3.11.18 (main, Nov 11 2026) [MSC v.1944 64 bit (AMD64)]",
+                "standalone": False, "build": build, "sqlite": [3, 53, 1], "json1": True, "wal_compiled": True,
+                "loaded": True}))
+        result = inner(argv, **kwargs)
+        if "venv" in argv[1:2] and result.returncode == 0:
+            python = venv / "bin" / "python"
+            python.unlink()
+            python.write_bytes(contents[WINDOWS_PINNED["launcher"]] if launcher is None else launcher)
+            (venv / "pyvenv.cfg").write_text(f"home = {base if home is None else home}\nversion = 3.11.18\n")
+        return result
+    m.run = run
+    return m.main("--profile", "lexical", "--cpython", "3.11", "--apply", "--acquire-cpython")
+
+
+def test_route_i_on_the_windows_cell_refuses_a_build_file_planted_on_another_cpython(mi):
+    """Codex W3 r1 B1 (bootstrap): a CPython 3.11.18 that is not the named build, a fit SQLite, a planted BUILD:
+    the bootstrap hashes the installation itself and refuses before any install."""
+    base, contents = windows_installation(mi.root)
+    rc, report = windows_route_i(mi, base, contents)
+    assert rc == 1 and report["code"] == "standalone_binaries_mismatch", report.get("error")
+    installation = report["standalone"]["installation"]
+    assert installation["build"] == "20261110" and report["standalone"]["build_state"] == "attested"
+    assert set(WINDOWS_PINNED["files"]) <= set(installation["mismatches"])
+    assert report["installed"] is None and "pip install" not in mi.verbs()
+
+
+def test_route_i_on_the_windows_cell_admits_the_named_build_and_refuses_one_altered_binary(mi, monkeypatch):
+    base, contents = windows_installation(mi.root / "named", named=True)
+    monkeypatch.setitem(bs.STANDALONE_BINARIES, WINDOWS_CELL, pins_of(contents))
+    rc, report = windows_route_i(mi, base, contents)
+    assert report["standalone"]["installation"]["ok"] is True and report["standalone"]["build_state"] == "attested"
+    assert not str(report["code"]).startswith("standalone") and "pip install" in mi.verbs()   # past the E1 gate
+    other = Machine(mi.root / "altered")
+    other.pin = make_pin(other.wheel, cells=tuple(bs.CELLS))
+    base, contents = windows_installation(other.root, named=True)
+    (base / "DLLs" / "sqlite3.dll").write_bytes(b"one byte more\n" + contents["DLLs/sqlite3.dll"])
+    rc, report = windows_route_i(other, base, contents)
+    assert rc == 1 and report["code"] == "standalone_binaries_mismatch"
+    assert report["standalone"]["installation"]["mismatches"] == ["DLLs/sqlite3.dll"]
+    assert "pip install" not in other.verbs()
+
+
+def test_route_i_on_the_windows_cell_needs_the_reported_base_prefix_as_home(mi, monkeypatch):
+    base, contents = windows_installation(mi.root / "named", named=True)
+    elsewhere, _ = windows_installation(mi.root / "elsewhere", named=True)
+    monkeypatch.setitem(bs.STANDALONE_BINARIES, WINDOWS_CELL, pins_of(contents))
+    rc, report = windows_route_i(mi, base, contents, home=elsewhere)
+    assert rc == 1 and report["code"] == "standalone_home_mismatch" and "pip install" not in mi.verbs()
+
+
+def test_route_i_on_the_windows_cell_a_pinned_sys_version_never_replaces_build_and_binaries(mi, monkeypatch):
+    """Codex W3 r1 (``memory_os_bootstrap.py:1270``): on the Windows cell a release-pinned ``sys.version`` without
+    the BUILD file proves nothing (it may still refuse); the bootstrap's rule is the product's."""
+    wanted = "3.11.18 (main, Nov 11 2026) [MSC v.1944 64 bit (AMD64)]"
+    for name, build, pinned, code in (("nobuild", None, wanted, "standalone_build_unattested"),
+                                      ("othersys", "20261110", "3.11.18 (another build)", "standalone_mismatch")):
+        m = Machine(mi.root / name)
+        m.pin = make_pin(m.wheel, cells=tuple(bs.CELLS))
+        m.pin["cells"][WINDOWS_CELL]["lexical"]["interpreter"] = {"sys_version": pinned}
+        base, contents = windows_installation(m.root, named=True, build=build)
+        monkeypatch.setitem(bs.STANDALONE_BINARIES, WINDOWS_CELL, pins_of(contents))
+        rc, report = windows_route_i(m, base, contents, build=None)
+        assert rc == 1 and report["code"] == code, (name, report.get("error"))
+        assert "pip install" not in m.verbs()
+
+
+def test_the_bootstrap_hashes_like_the_product(tmp_path, monkeypatch):
+    """Same rule, same answers: ``standalone_installation`` of the bootstrap and of the product on the same disk."""
+    base, contents = windows_installation(tmp_path / "i", named=True)
+    venv = tmp_path / "venv"
+    (venv / "Scripts").mkdir(parents=True)
+    python = venv / "Scripts" / "python.exe"
+    python.write_bytes(contents[WINDOWS_PINNED["launcher"]])
+    (venv / "pyvenv.cfg").write_text(f"home = {base}\n")
+    for pins in (WINDOWS_PINNED, pins_of(contents)):
+        monkeypatch.setitem(bs.STANDALONE_BINARIES, WINDOWS_CELL, pins)
+        monkeypatch.setitem(sqlite_runtime.STANDALONE_BINARIES, WINDOWS_CELL, pins)
+        for base_prefix in (str(base), str(tmp_path)):
+            mine = bs.standalone_installation(python, base_prefix, WINDOWS_CELL)
+            theirs = sqlite_runtime.standalone_installation(python, base_prefix, WINDOWS_CELL)
+            assert mine == theirs
+
+
+def test_quickstart_prepare_refuses_a_build_file_planted_on_another_cpython(c, monkeypatch):
+    """Codex W3 r1 B1 through ``quickstart.prepare``: on the Windows cell, a probed 3.11.18 with a fit SQLite and a
+    planted BUILD is blocked (``standalone_required``, naming ``standalone_binaries_mismatch``); the same venv over the
+    named build's bytes passes the E1 gate."""
+    as_cell(monkeypatch, cell.detect(sys_platform="win32", windows_facts=WIN_X64, python_version=(3, 11, 18),
+                                     implementation="cpython", sqlite_version="3.53.1", environ={},
+                                     which=lambda name: None, exists=lambda path: False))
+    lock_everything(monkeypatch)
+    base, contents = windows_installation(c.root / "planted")
+    (Path(c.python).parent.parent / "pyvenv.cfg").write_text(f"home = {base}\n")
+    monkeypatch.setattr(sqlite_runtime, "probe_target", lambda python, **kw: probed(
+        python="3.11.18", path=python, standalone=False, base_prefix=str(base)))
+    plan = prepare(c, profile="lexical")
+    assert "standalone_required" in plan["blocker_codes"], plan["blocker_codes"]
+    message = next(b for b in plan["blockers"] if b.startswith("standalone_required"))
+    assert "standalone_binaries_mismatch" in message and "&&" not in message and "$LASTEXITCODE" in message
+    installation = plan["sqlite_attestation"]["standalone"]["installation"]
+    assert installation["build"] == "20261110" and set(WINDOWS_PINNED["files"]) <= set(installation["mismatches"])
+    base, contents = windows_installation(c.root / "named", named=True)
+    contents[WINDOWS_PINNED["launcher"]] = Path(c.python).read_bytes()       # the venv launcher of the fixture
+    base.joinpath(*WINDOWS_PINNED["launcher"].split("/")).write_bytes(contents[WINDOWS_PINNED["launcher"]])
+    monkeypatch.setitem(sqlite_runtime.STANDALONE_BINARIES, WINDOWS_CELL, pins_of(contents))
+    (Path(c.python).parent.parent / "pyvenv.cfg").write_text(f"home = {base}\n")
+    monkeypatch.setattr(sqlite_runtime, "probe_target", lambda python, **kw: probed(
+        python="3.11.18", path=python, standalone=False, base_prefix=str(base)))
+    plan = prepare(c, profile="lexical")
+    assert "standalone_required" not in plan["blocker_codes"], plan["blockers"]
+    assert plan["sqlite_attestation"]["route"] == "i" and plan["sqlite_attestation"]["standalone"]["ok"] is True
+
+
 def test_route_i_exists_only_where_a_standalone_is_named(mi):
     m = mi
     code, report = m.main("--profile", "lexical", "--cpython", "3.11")
@@ -1027,13 +1177,14 @@ def test_probe_target_executes_the_target_and_never_guesses():
 HERE = ".".join(map(str, sys.version_info[:3]))
 
 
-def probed(python="3.12.16", sqlite="3.53.1", *, build="20261110", standalone=True, path="/v/bin/python") -> dict:
+def probed(python="3.12.16", sqlite="3.53.1", *, build="20261110", standalone=True, path="/v/bin/python",
+           base_prefix="/managed") -> dict:
     version = tuple(int(part) for part in sqlite.split("."))
     ok = version >= MIN_SQLITE
     return {"ok": ok, "code": None if ok else "sqlite_runtime_too_old", "version": sqlite, "minimum": "3.51.3",
             "checks": {"loaded": True, "version": ok, "json1": True, "wal_compiled": True}, "fts5": True,
             "writes": "none", "probed": path,
-            "target": {"executable": path, "base_prefix": "/managed", "python": python, "implementation": "cpython",
+            "target": {"executable": path, "base_prefix": base_prefix, "python": python, "implementation": "cpython",
                        "standalone": standalone, "build": build, "sys_version": python}}
 
 

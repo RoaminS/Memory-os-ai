@@ -26,6 +26,9 @@ DEBIAN_12 = "ID=debian\nVERSION_ID='12'\n"
 KERNEL = "6.8.0-88-generic\n"
 WSL_KERNEL = "5.15.167.4-microsoft-standard-WSL2\n"
 GB = 1024 ** 3
+# 4.3.0 W3 r1 (B2): the Windows architecture facts (IsWow64Process2, sysconfig platform, pointer width), injected.
+WIN_X64 = {"process": 0x0000, "native": 0x8664, "platform": "win-amd64", "pointer_bits": 64, "error": None}
+WIN_ARM64 = {"process": 0x0000, "native": 0xAA64, "platform": "win-arm64", "pointer_bits": 64, "error": None}
 
 
 def simulate(**overrides) -> dict:
@@ -52,7 +55,7 @@ RETAINED = {
     "macos-arm64-py313": lambda: simulate(python_version=(3, 13, 18), sqlite_version="3.53.1"),
     "ubuntu2404-arm64-py311": lambda: linux(),
     "ubuntu2404-x86_64-py311": lambda: linux(machine="x86_64"),
-    "windows-x86_64-py311": lambda: simulate(sys_platform="win32", machine="AMD64"),           # 4.3.0, W3
+    "windows-x86_64-py311": lambda: simulate(sys_platform="win32", windows_facts=WIN_X64),     # 4.3.0, W3
 }
 NOT_RETAINED = {
     "ubuntu-24.04-arm64-py312": lambda: linux(python=(3, 12, 16)),        # the fallback: named, not retained
@@ -84,9 +87,9 @@ NOT_RETAINED = {
     "macos-arm64-py310": lambda: simulate(python_version=(3, 10, 14)),
     "macos-arm64-py314": lambda: simulate(python_version=(3, 14, 0)),
     # 4.3.0 (W3): Windows is retained on x86_64 with CPython 3.11 only; ARM64 and 3.12/3.13 stay refused (§3).
-    "windows-arm64-py311": lambda: simulate(sys_platform="win32", machine="ARM64"),
-    "windows-x86_64-py312": lambda: simulate(sys_platform="win32", machine="AMD64", python_version=(3, 12, 16)),
-    "windows-x86_64-py313": lambda: simulate(sys_platform="win32", machine="AMD64", python_version=(3, 13, 18)),
+    "windows-arm64-py311": lambda: simulate(sys_platform="win32", windows_facts=WIN_ARM64),
+    "windows-x86_64-py312": lambda: simulate(sys_platform="win32", windows_facts=WIN_X64, python_version=(3, 12, 16)),
+    "windows-x86_64-py313": lambda: simulate(sys_platform="win32", windows_facts=WIN_X64, python_version=(3, 13, 18)),
     "cygwin-x86_64-py311": lambda: simulate(sys_platform="cygwin", machine="x86_64"),
 }
 

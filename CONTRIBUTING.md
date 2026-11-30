@@ -27,6 +27,13 @@ P1 and P3–P7, container). The macOS gates run locally. Both are described in
 require cached public model weights; deterministic tests use fake/hash embeddings.
 Evaluation claims must follow the [versioned protocol](v4/bench/protocols/v1.md).
 
+On Windows, the repository's `.gitattributes` (`* -text`) turns off every end-of-line
+conversion, at checkout and at `git add`: files are checked out with the exact bytes of the
+commit (several resources are anchored by their SHA-256), and a file saved with CRLF line
+endings would be committed with CRLF. Keep your editor on LF and check `git ls-files --eol`
+(`i/lf w/lf` for text files) before committing; a clone made before this attribute existed
+keeps its converted copies until they are checked out again.
+
 Open a pull request describing the concrete problem, resulting behavior and
 validation. Preserve existing research ledgers and third-party datasets. Do not
 commit secrets or user memory data.

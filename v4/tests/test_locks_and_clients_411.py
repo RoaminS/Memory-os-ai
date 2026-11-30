@@ -772,7 +772,8 @@ def test_memory_os_constraints_detection_agrees_with_the_product_on_every_case(m
         monkeypatch.setattr(cell, "detect", spy)
         expected = build()["cell_id"]
         found = memory_os_constraints.detect_cell_id(**{key: captured[key] for key in (
-            "sys_platform", "machine", "python_version", "implementation", "os_release", "kernel_release", "environ")})
+            "sys_platform", "machine", "python_version", "implementation", "os_release", "kernel_release", "environ",
+            "windows_facts") if key in captured})      # 4.3.0 W3 r1 (B2): the native Windows facts, when injected
         assert found == expected, name
 
 

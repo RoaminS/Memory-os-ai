@@ -12,6 +12,10 @@ Three groups, as in ``test_winfs_430.py`` and ``test_store_windows_430.py``:
   measure is printed on a line starting ``W3-MEASURE``. None may be skipped there:
   ``tools/w1/winfs_report.py --tests v4/tests/test_cell_windows_430.py`` checks the exact inventory (a test whose
   input is missing outside that step, in the portable suites, is skipped with a reason that the verdict refuses).
+  W3 r1 (Codex W3 r1): B1, the installation is hashed BY THE PRODUCT under the home of the venv's ``pyvenv.cfg``
+  (= the reported ``base_prefix``) and must be byte for byte the named build (``STANDALONE_BINARIES``), a ``BUILD``
+  planted on a copy of python.org refused; B2, the architecture is native (``IsWow64Process2``) with
+  ``PROCESSOR_ARCHITECTURE`` removed or forged; the displayed route (i) commands run in Windows PowerShell 5.1.
 - ``test_posix_*``: a POSIX host is never the Windows cell.
 - ``test_decision_*``: the pure parts, on every system (the cell facts, the lock of 38 packages, the wheel tags, the
   E1 rule, the P4 check on the Windows lock).
@@ -20,6 +24,7 @@ The tests of the OTHER system are not collected at all (removed at the end of th
 """
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import json
 import os
@@ -66,27 +71,44 @@ def _manifest(cell_id):
     return json.loads(qualified_runtime.CELL_LOCKS[("lexical", cell_id)][2].read_text(encoding="utf-8"))
 
 
+# 4.3.0 W3 r1 (B2): the Windows architecture facts (IsWow64Process2: process and native machines; sysconfig platform;
+# pointer width), injected. The first is the runner; the others are what an ARM64 Windows, WOW64 or a 32-bit build say.
+WIN_X64 = {"process": 0x0000, "native": 0x8664, "platform": "win-amd64", "pointer_bits": 64, "error": None}
+WIN_ARM64 = {"process": 0x0000, "native": 0xAA64, "platform": "win-arm64", "pointer_bits": 64, "error": None}
+X64_EMULATED_ON_ARM64 = {"process": 0x0000, "native": 0xAA64, "platform": "win-amd64", "pointer_bits": 64,
+                         "error": None}                     # IsWow64Process2 says UNKNOWN for an emulated x64 process
+WOW64_X86_ON_X64 = {"process": 0x014C, "native": 0x8664, "platform": "win32", "pointer_bits": 32, "error": None}
+WOW64_X86_ON_ARM64 = {"process": 0x014C, "native": 0xAA64, "platform": "win32", "pointer_bits": 32, "error": None}
+X86_BUILD_NOT_WOW64 = {"process": 0x0000, "native": 0x8664, "platform": "win32", "pointer_bits": 32, "error": None}
+X64_PLATFORM_32_BIT = {"process": 0x0000, "native": 0x8664, "platform": "win-amd64", "pointer_bits": 32, "error": None}
+UNREADABLE = {"process": None, "native": None, "platform": "win-amd64", "pointer_bits": 64,
+              "error": "OSError: [Errno 38] IsWow64Process2 is not exported by kernel32"}
+
+
 def _windows(**overrides):
-    facts = {"sys_platform": "win32", "machine": "AMD64", "python_version": (3, 11, 18), "implementation": "cpython",
-             "sqlite_version": "3.53.1", "environ": {}, "which": lambda name: None, "exists": lambda path: False}
+    facts = {"sys_platform": "win32", "windows_facts": WIN_X64, "python_version": (3, 11, 18),
+             "implementation": "cpython", "sqlite_version": "3.53.1", "environ": {}, "which": lambda name: None,
+             "exists": lambda path: False}
     facts.update(overrides)
     return cell.detect(**facts)
 
 
-def _probed(*, python, sqlite, standalone, build, executable="C:\\x\\Scripts\\python.exe"):
+def _probed(*, python, sqlite, standalone, build, executable="C:\\x\\Scripts\\python.exe", base_prefix="C:\\x"):
     """A ``probe_target`` report of an interpreter that was EXECUTED (``probed`` set), with what it said of itself."""
     ok = tuple(sqlite) >= tuple(MIN_SQLITE)
     return {"ok": ok, "code": None if ok else "sqlite_runtime_too_old", "version": ".".join(map(str, sqlite)),
-            "minimum": ".".join(map(str, MIN_SQLITE)), "fts5": True, "writes": "none", "probed": executable,
+            "minimum": ".".join(map(str, MIN_SQLITE)), "fts5": True, "writes": "none", "probed": str(executable),
             "checks": {"loaded": True, "version": ok, "json1": True, "wal_compiled": True},
-            "target": {"executable": executable, "base_prefix": "C:\\x", "python": python,
+            "target": {"executable": str(executable), "base_prefix": str(base_prefix), "python": python,
                        "implementation": "cpython", "standalone": standalone, "build": build, "sys_version": python}}
 
 
 # ------------------------------------------------------------------------------------------------- decisions
 def test_decision_windows_x86_64_cpython_311_is_the_sixth_retained_cell():
-    """No parametrization in this module: ``winfs_report.py --tests`` compares the JUnit names with the functions."""
-    for machine in ("AMD64", "amd64", "x86_64", "X86_64"):
+    """No parametrization in this module: ``winfs_report.py --tests`` compares the JUnit names with the functions.
+    B2: on Windows ``machine`` (what ``platform.machine()`` would say) is not read: whatever it holds, the native
+    facts decide."""
+    for machine in ("AMD64", "amd64", "x86_64", "ARM64", "x86", ""):
         _retained_on(machine)
 
 
@@ -94,44 +116,134 @@ def _retained_on(machine):
     report = _windows(machine=machine)
     assert report["cell_id"] == report["label"] == CELL and report["retained"] is True and report["refusal"] is None
     assert report["os"] == "windows" and report["arch"] == "x86_64" and report["sqlite_ok"] is True
+    assert report["machine"] == "AMD64" and report["windows_architecture"]["native"] == "AMD64"
+    assert report["windows_architecture"]["process"] == "native" and report["windows_architecture"]["code"] is None
     assert report["service_manager"] == {"kind": None, "available": False, "evidence": {},
                                          "attestation": "presence only"}                     # D11: no manager
     assert cell.RETAINED_CELLS[-1] == CELL and CELL not in cell.SEMANTIC_CELLS
     assert constraints.detect_cell_id(sys_platform="win32", machine=machine, python_version=(3, 11),
-                                      implementation="cpython") == CELL
+                                      implementation="cpython", windows_facts=WIN_X64) == CELL
     bootstrap = _bootstrap()
     host = bootstrap.detect_host(sys_platform="win32", machine=machine, environ={}, which=lambda n: None,
-                                 exists=lambda p: False)
+                                 exists=lambda p: False, windows_facts=WIN_X64)
     assert host["os"] == "windows" and bootstrap.match_cell(host, (3, 11, 18))["cell_id"] == CELL
     assert bootstrap.CELLS[CELL] == cell._CELL_FACTS[CELL] == constraints._CELL_FACTS[CELL]
 
 
 REFUSED_ON_WINDOWS = (
-    ("windows-arm64-py311", {"machine": "ARM64"}),                       # Windows ARM64: refused (limit, §3)
-    ("windows-x86_64-py312", {"python_version": (3, 12, 16)}),            # Python 3.12 / 3.13 on Windows: refused
-    ("windows-x86_64-py313", {"python_version": (3, 13, 18)}),
-    ("windows-x86_64-py310", {"python_version": (3, 10, 11)}),
-    ("windows-x86-py311", {"machine": "x86"}),                           # 32-bit
-    ("windows-unknown-py311", {"machine": ""}),
+    ("windows-arm64-py311", {"windows_facts": WIN_ARM64}, "is not one of the retained cells"),   # ARM64 (§3)
+    ("windows-x86_64-py312", {"python_version": (3, 12, 16)}, "is not one of the retained cells"),
+    ("windows-x86_64-py313", {"python_version": (3, 13, 18)}, "is not one of the retained cells"),
+    ("windows-x86_64-py310", {"python_version": (3, 10, 11)}, "is not one of the retained cells"),
+    ("windows-inconsistent-py311", {"windows_facts": X64_EMULATED_ON_ARM64}, "windows_architecture_mismatch"),
+    ("windows-inconsistent-py311", {"windows_facts": WOW64_X86_ON_X64}, "windows_architecture_mismatch"),
+    ("windows-inconsistent-py311", {"windows_facts": WOW64_X86_ON_ARM64}, "windows_architecture_mismatch"),
+    ("windows-inconsistent-py311", {"windows_facts": X86_BUILD_NOT_WOW64}, "windows_architecture_mismatch"),
+    ("windows-inconsistent-py311", {"windows_facts": X64_PLATFORM_32_BIT}, "windows_architecture_mismatch"),
+    ("windows-unattested-py311", {"windows_facts": UNREADABLE}, "windows_architecture_unattested"),
 )
 
 
 def test_decision_every_other_windows_combination_is_named_and_refused():
-    for label, overrides in REFUSED_ON_WINDOWS:
-        _refused_on(label, overrides)
+    for label, overrides, words in REFUSED_ON_WINDOWS:
+        _refused_on(label, overrides, words)
 
 
-def _refused_on(label, overrides):
+def _refused_on(label, overrides, words):
     report = _windows(**overrides)
     assert report["label"] == label and report["cell_id"] is None and report["retained"] is False
-    assert label in report["refusal"]
-    machine, python = overrides.get("machine", "AMD64"), overrides.get("python_version", (3, 11, 18))
-    assert constraints.detect_cell_id(sys_platform="win32", machine=machine, python_version=python[:2],
-                                      implementation="cpython") is None
+    assert label in report["refusal"] and words in report["refusal"], report["refusal"]
+    facts, python = overrides.get("windows_facts", WIN_X64), overrides.get("python_version", (3, 11, 18))
+    assert constraints.detect_cell_id(sys_platform="win32", machine="AMD64", python_version=python[:2],
+                                      implementation="cpython", windows_facts=facts) is None
     bootstrap = _bootstrap()
-    host = bootstrap.detect_host(sys_platform="win32", machine=machine, environ={}, which=lambda n: None,
-                                 exists=lambda p: False)
-    assert bootstrap.match_cell(host, python)["cell_id"] is None
+    host = bootstrap.detect_host(sys_platform="win32", machine="AMD64", environ={}, which=lambda n: None,
+                                 exists=lambda p: False, windows_facts=facts)
+    found = bootstrap.match_cell(host, python)
+    assert (found["cell_id"], found["label"], found["refusal"]) == (None, label, report["refusal"])
+
+
+def test_decision_b2_an_inconsistent_windows_architecture_is_refused_naming_both_machines():
+    """Codex W3 r1 B2: native ARM64 with an emulated x64 interpreter, a WOW64 32-bit interpreter, a 32-bit build:
+    refused by name, the native machine and the interpreter's both named; never the x86_64 cell."""
+    for facts, native, interpreter in ((X64_EMULATED_ON_ARM64, "native machine ARM64", "win-amd64"),
+                                       (WOW64_X86_ON_X64, "native machine AMD64", "WOW64 I386 process"),
+                                       (WOW64_X86_ON_ARM64, "native machine ARM64", "WOW64 I386 process"),
+                                       (X86_BUILD_NOT_WOW64, "native machine AMD64", "win32 (I386, 32-bit"),
+                                       (X64_PLATFORM_32_BIT, "native machine AMD64", "32-bit pointers")):
+        decided = cell.windows_architecture(facts)
+        assert decided["arch"] is None and decided["code"] == "windows_architecture_mismatch"
+        assert native in decided["refusal"] and interpreter in decided["refusal"], decided["refusal"]
+        assert _windows(windows_facts=facts)["refusal"].endswith(decided["refusal"])
+    unreadable = cell.windows_architecture(UNREADABLE)
+    assert (unreadable["arch"], unreadable["code"]) == (None, "windows_architecture_unattested")
+    assert "IsWow64Process2" in unreadable["refusal"] and "PROCESSOR_ARCHITECTURE" in unreadable["refusal"]
+    arm64 = cell.windows_architecture(WIN_ARM64)
+    assert (arm64["arch"], arm64["code"], arm64["machine"]) == ("arm64", None, "ARM64")    # consistent, not retained
+
+
+def test_decision_b2_unreadable_facts_refuse_in_the_three_copies(monkeypatch):
+    """``IsWow64Process2`` absent or failing: ``windows_architecture_unattested`` in the product, the constraints
+    locator and the bootstrap (their readers fail closed); never a fallback on ``platform.machine()``."""
+    import ctypes
+    import types
+
+    def absent(*args, **kwargs):
+        raise OSError(38, "IsWow64Process2 is not exported by kernel32")
+    monkeypatch.setattr(cell._winfs, "process_machines", absent)
+    monkeypatch.setattr(constraints, "_winfs", lambda: types.SimpleNamespace(process_machines=absent))
+    monkeypatch.setattr(ctypes, "WinDLL", absent, raising=False)
+    monkeypatch.setattr("platform.machine", lambda: pytest.fail("platform.machine() read on Windows"))
+    bootstrap = _bootstrap()
+    for facts in (cell.windows_machine_facts(), constraints._windows_machine_facts(), bootstrap.windows_machine_facts()):
+        assert facts["process"] is None and facts["native"] is None and "OSError" in facts["error"]
+    report = _windows(windows_facts=cell._READ)
+    assert report["cell_id"] is None and "windows_architecture_unattested" in report["refusal"]
+    assert constraints.detect_cell_id(sys_platform="win32", python_version=(3, 11), implementation="cpython") is None
+    host = bootstrap.detect_host(sys_platform="win32", environ={}, which=lambda n: None, exists=lambda p: False)
+    assert host["windows_architecture"]["code"] == "windows_architecture_unattested"
+    assert bootstrap.match_cell(host, (3, 11, 18))["cell_id"] is None
+
+
+def test_decision_b2_platform_machine_and_processor_architecture_are_never_read_on_windows(monkeypatch):
+    """With the native facts measured (``_winfs.process_machines``, here simulated as the runner answers), the cell is
+    found while ``platform.machine()`` would fail and ``PROCESSOR_ARCHITECTURE`` says ARM64."""
+    monkeypatch.setattr("platform.machine", lambda: pytest.fail("platform.machine() read on Windows"))
+    monkeypatch.setenv("PROCESSOR_ARCHITECTURE", "ARM64")
+    monkeypatch.setattr(cell._winfs, "process_machines", lambda: (0x0000, 0x8664))
+    monkeypatch.setattr(cell.sysconfig, "get_platform", lambda: "win-amd64")
+    report = _windows(windows_facts=cell._READ)
+    assert report["cell_id"] == CELL and report["machine"] == "AMD64", report["refusal"]
+    assert report["windows_architecture"]["platform"] == "win-amd64"
+
+
+def test_decision_b2_the_three_copies_apply_the_same_rule():
+    """The product (``ops/cell.py``), the constraints locator and the bootstrap: same constants, and the same answer
+    for every combination of the four facts (machines known and unknown, platforms, widths, unreadable)."""
+    bootstrap = _bootstrap()
+    assert cell.WINDOWS_MACHINE_NAMES == constraints._WINDOWS_MACHINE_NAMES == bootstrap.WINDOWS_MACHINE_NAMES
+    assert cell.WINDOWS_NATIVE_ARCH == constraints._WINDOWS_NATIVE_ARCH == bootstrap.WINDOWS_NATIVE_ARCH
+    assert cell.WINDOWS_INTERPRETER_MACHINES == constraints._WINDOWS_INTERPRETER_MACHINES \
+        == bootstrap.WINDOWS_INTERPRETER_MACHINES
+    machines = (None, 0x0000, 0x014C, 0x01C4, 0x8664, 0xAA64, 0x1234)
+    platforms = ("win-amd64", "win-arm64", "win32", "win-arm32", "linux-x86_64", None)
+    compared = 0
+    for process in machines:
+        for native in machines:
+            for interpreter in platforms:
+                for bits in (32, 64):
+                    facts = {"process": process, "native": native, "platform": interpreter, "pointer_bits": bits,
+                             "error": None if process is not None and native is not None else "OSError: x"}
+                    product = cell.windows_architecture(facts)
+                    assert constraints._windows_architecture(facts) == product == bootstrap.windows_architecture(facts)
+                    compared += 1
+                    retained = product["arch"] == "x86_64"
+                    assert retained is (process == 0 and native == 0x8664 and interpreter == "win-amd64"
+                                        and bits == 64), facts
+    assert compared == 7 * 7 * 6 * 2
+    measured = (cell.windows_machine_facts(), constraints._windows_machine_facts(), bootstrap.windows_machine_facts())
+    assert all(set(facts) == {"process", "native", "platform", "pointer_bits", "error"} for facts in measured)
+    assert len({(f["process"], f["native"], f["platform"], f["pointer_bits"]) for f in measured}) == 1, measured
 
 
 def test_decision_another_implementation_or_cygwin_is_not_the_cell():
@@ -239,57 +351,227 @@ def test_decision_the_generator_admits_a_pylock_marker_only_when_true_for_the_wi
         {"filename": url.rsplit("/", 1)[1], "sha256": "a" * 64, "size": 25335, "url": url}]}]
     with pytest.raises(ValueError, match="unsupported pylock package keys for colorama: marker"):
         gen.parse_pylock(pylock("sys_platform == 'win32'"))
-    for false in ("sys_platform == 'linux'", "platform_machine == 'ARM64'", "python_version >= '3.12'", "not a marker"):
+    for false in ("sys_platform == 'linux'", "platform_machine == 'ARM64'", "python_version >= '3.12'"):
         with pytest.raises(ValueError, match="not true for the cell"):
             gen.parse_pylock(pylock(false), marker_environment=environment)
+    # Codex W3 r1 (non-blocking): a marker that reads a fact unknown for the cell (its placeholder value would decide)
+    # or any variable that is not a known fact is refused, whatever it evaluates to; the shipped marker still passes.
+    for unknown in ("sys_platform == 'win32' and platform_release == ''", "platform_version != '10.0.26100'",
+                    "platform_release == '' or sys_platform == 'win32'", "os.name == 'nt'", "extras == ''",
+                    "'win32' in sys_platform and dependency_groups == ''", "not a marker"):
+        with pytest.raises(ValueError, match="depends on facts unknown for the cell"):
+            gen.parse_pylock(pylock(unknown), marker_environment=environment)
+    assert gen.marker_variables("sys_platform == 'win32' and 'and platform_release' in os_name") == {"sys_platform",
+                                                                                                   "os_name"}
+    assert gen.CELL_MARKER_UNKNOWN_FACTS == {"platform_release", "platform_version"}
 
 
-def test_decision_e1_only_the_named_standalone_cpython_proven_by_execution_is_admitted():
-    """E1: ``MIN_SQLITE`` unchanged; on the Windows cell, route (a) does not exist: the python.org CPython is refused
-    (its SQLite 3.45.1 is too old), and so is ANY interpreter that is not the standalone CPython 3.11.18 build
-    20261110, whatever its SQLite; a report not obtained by executing the interpreter proves nothing."""
+PINNED = sqlite_runtime.STANDALONE_BINARIES[CELL]
+
+
+def _installation(root, *, contents=None, build="20261110", launcher=None, home=None, config=True):
+    """A managed installation and its venv ON DISK. ``contents``: the bytes of the pinned files (default: bytes that
+    are NOT those of the named build); the venv launcher is the installation's own unless ``launcher`` is given."""
+    base = root / "uv-python" / "cpython-3.11.18-windows-x86_64-none"
+    contents = dict(contents or {relative: f"not the build: {relative}\n".encode() for relative in PINNED["files"]})
+    base.mkdir(parents=True)
+    for relative, data in contents.items():
+        target = base.joinpath(*relative.split("/"))
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(data)
+    if build is not None:
+        (base / "BUILD").write_text(build + "\n", encoding="utf-8")
+    venv = root / "venv"
+    (venv / "Scripts").mkdir(parents=True)
+    python = venv / "Scripts" / "python.exe"
+    python.write_bytes(contents[PINNED["launcher"]] if launcher is None else launcher)
+    if config:
+        (venv / "pyvenv.cfg").write_text(f"home = {base if home is None else home}\ninclude-system-site-packages = "
+                                         "false\nversion = 3.11.18\n", encoding="utf-8")
+    return base, python
+
+
+def _named_contents():
+    return {relative: f"the named build: {relative}\n".encode() for relative in PINNED["files"]}
+
+
+def _as_named(monkeypatch, contents):
+    """The bytes of ``contents`` play the named build (its pinned digests become theirs); the rule is unchanged."""
+    monkeypatch.setitem(sqlite_runtime.STANDALONE_BINARIES, CELL, {
+        **PINNED, "files": {relative: hashlib.sha256(data).hexdigest() for relative, data in contents.items()}})
+
+
+def _uv_report(base, python, *, version=UV_CPYTHON, sqlite=(3, 53, 1), standalone=False, build="20261110"):
+    return _probed(python=version, sqlite=sqlite, standalone=standalone, build=build, executable=python,
+                   base_prefix=base)
+
+
+def _route(report):
+    return sqlite_runtime.attestation(report, python=report["probed"], cell_id=CELL)
+
+
+def test_decision_e1_the_pinned_binaries_and_their_provenance():
+    """B1: MIN_SQLITE unchanged; the named build is identified by the SHA-256 of its binaries (the four that read
+    SQLite, the C runtime, the venv launcher), from the official install_only asset of release 20261110; same
+    constant in the bootstrap."""
     assert tuple(MIN_SQLITE) == (3, 51, 3) and sqlite_runtime.MIN_VERSION == MIN_SQLITE
-    assert sqlite_runtime.STANDALONE_ONLY_CELLS == (CELL,) == tuple(_bootstrap().STANDALONE_ONLY_CELLS)
-    assert sqlite_runtime.STANDALONE_CPYTHON[CELL] == _bootstrap().STANDALONE[CELL] == {
+    bootstrap = _bootstrap()
+    assert sqlite_runtime.STANDALONE_ONLY_CELLS == (CELL,) == tuple(bootstrap.STANDALONE_ONLY_CELLS)
+    assert sqlite_runtime.STANDALONE_CPYTHON[CELL] == bootstrap.STANDALONE[CELL] == {
         "python": UV_CPYTHON, "megabytes": 49.1, "request": "cpython-3.11.18-windows-x86_64-none"}
-    python = "C:\\Users\\u\\.memory-os\\venv\\Scripts\\python.exe"
+    assert sqlite_runtime.STANDALONE_BINARIES == bootstrap.STANDALONE_BINARIES
+    assert set(sqlite_runtime.STANDALONE_BINARIES) == {CELL}
+    assert PINNED["distribution"] == "cpython-3.11.18+20261110-x86_64-pc-windows-msvc"
+    assert PINNED["archive"] == PINNED["distribution"] + "-install_only.tar.gz"
+    assert PINNED["archive_sha256"] == "5ca7e23bbcc8933a75f4ae9c3a5e5d1ffae5fd143aec9a9d77cf5124cc6e0eef"
+    assert {"python.exe", "python311.dll", "DLLs/sqlite3.dll", "DLLs/_sqlite3.pyd"} <= set(PINNED["files"])
+    assert PINNED["launcher"] == "Lib/venv/scripts/nt/python.exe" and PINNED["launcher"] in PINNED["files"]
+    assert all(len(digest) == 64 and int(digest, 16) >= 0 for digest in PINNED["files"].values())
+    assert len(set(PINNED["files"].values())) == len(PINNED["files"])
 
-    def route(report):
-        return sqlite_runtime.attestation(report, python=python, cell_id=CELL)
 
-    uv = route(_probed(python=UV_CPYTHON, sqlite=(3, 53, 1), standalone=True, build="20261110"))
-    assert (uv["ok"], uv["route"], uv["code"], uv["standalone"]["ok"]) == (True, "i", None, True)
-    # What the CPython of uv really says of itself on Windows (run 46502423867): no PYTHON_BUILD_STANDALONE in a
-    # Windows sysconfig, the BUILD file 20261110 at the root of the managed installation.
-    measured = route(_probed(python=UV_CPYTHON, sqlite=(3, 53, 1), standalone=False, build="20261110"))
-    assert (measured["ok"], measured["route"], measured["provider"]) == (True, "i", "python-build-standalone")
-    org = route(_probed(python="3.11.9", sqlite=(3, 45, 1), standalone=False, build=None))
+def test_decision_e1_the_named_build_proven_by_its_own_binaries_is_admitted(tmp_path, monkeypatch):
+    contents = _named_contents()
+    _as_named(monkeypatch, contents)
+    base, python = _installation(tmp_path, contents=contents)
+    for standalone in (True, False):         # False: what the CPython of uv says on Windows (no sysconfig flag)
+        report = _uv_report(base, python, standalone=standalone)
+        check = sqlite_runtime.standalone_check(report, CELL)
+        assert check["ok"] is True and check["code"] is None and check["build_state"] == "attested", check
+        installation = check["installation"]
+        assert installation["ok"] is True and installation["build"] == "20261110" and installation["home"] == str(base)
+        assert not installation["mismatches"] and not installation["unreadable"]
+        assert len(installation["files"]) == len(PINNED["files"]) + 1                        # + the venv launcher
+        result = _route(report)
+        assert (result["ok"], result["route"], result["code"], result["provider"]) == (
+            True, "i", None, "python-build-standalone")
+
+
+def test_decision_e1_a_build_file_planted_on_another_cpython_is_refused(tmp_path):
+    """Codex W3 r1 B1, the counter-example: a CPython 3.11.18 that is not the named build, a fit SQLite, and a BUILD
+    file saying 20261110 next to it. The BUILD fact holds; the binaries do not: refused."""
+    base, python = _installation(tmp_path)                                  # real pins, other bytes, BUILD planted
+    report = _uv_report(base, python, standalone=True)
+    check = sqlite_runtime.standalone_check(report, CELL)
+    assert (check["ok"], check["code"], check["build_state"]) == (False, "standalone_binaries_mismatch", "attested")
+    assert check["checks"]["build"] is True and check["checks"]["binaries"] is False and check["checks"]["home"] is True
+    assert set(check["installation"]["mismatches"]) == set(PINNED["files"]) | {"<venv launcher> " + str(python)}
+    result = _route(report)
+    assert (result["ok"], result["route"], result["code"]) == (False, "none", "standalone_required")
+    assert "standalone_binaries_mismatch" in result["message"] and "admits only the standalone CPython" in result["message"]
+
+
+def test_decision_e1_one_altered_binary_or_launcher_is_refused_by_name(tmp_path, monkeypatch):
+    contents = _named_contents()
+    _as_named(monkeypatch, contents)
+    base, python = _installation(tmp_path / "dll", contents=contents)
+    (base / "DLLs" / "sqlite3.dll").write_bytes(contents["DLLs/sqlite3.dll"] + b"\0")
+    check = sqlite_runtime.standalone_check(_uv_report(base, python), CELL)
+    assert (check["code"], check["installation"]["mismatches"]) == ("standalone_binaries_mismatch", ["DLLs/sqlite3.dll"])
+    base, python = _installation(tmp_path / "launcher", contents=contents, launcher=b"another python.exe\n")
+    check = sqlite_runtime.standalone_check(_uv_report(base, python), CELL)
+    assert check["code"] == "standalone_binaries_mismatch"
+    assert check["installation"]["mismatches"] == ["<venv launcher> " + str(python)]
+    base, python = _installation(tmp_path / "missing", contents=contents)
+    (base / "python311.dll").unlink()
+    check = sqlite_runtime.standalone_check(_uv_report(base, python), CELL)
+    assert (check["code"], check["installation"]["unreadable"]) == ("standalone_binaries_unattested", ["python311.dll"])
+
+
+def test_decision_e1_the_home_of_pyvenv_cfg_must_be_the_reported_base_prefix(tmp_path, monkeypatch):
+    """``home`` (read by the product) and ``base_prefix`` (said by the executed interpreter) are the same final
+    directory, else refused: the binaries are never hashed elsewhere than where the interpreter runs from."""
+    contents = _named_contents()
+    _as_named(monkeypatch, contents)
+    other, _ = _installation(tmp_path / "other", contents=contents)            # a conformant copy elsewhere
+    base, python = _installation(tmp_path / "home", contents=contents, home=other)
+    check = sqlite_runtime.standalone_check(_uv_report(base, python), CELL)
+    assert (check["ok"], check["code"], check["checks"]["home"]) == (False, "standalone_home_mismatch", False)
+    assert check["installation"]["files"] == {}                                  # nothing hashed under the wrong root
+    assert _route(_uv_report(base, python))["code"] == "standalone_required"
+    assert sqlite_runtime.standalone_check(_uv_report(other, python), CELL)["ok"] is True    # the very same root
+    _, python = _installation(tmp_path / "right", contents=contents)            # home: its own installation
+    check = sqlite_runtime.standalone_check(_uv_report(other, python), CELL)     # base_prefix said: another one
+    assert check["code"] == "standalone_home_mismatch"
+    base, python = _installation(tmp_path / "noconfig", contents=contents, config=False)
+    assert sqlite_runtime.standalone_check(_uv_report(base, python), CELL)["code"] == "standalone_home_unattested"
+    base, python = _installation(tmp_path / "twohomes", contents=contents)
+    config = python.parent.parent / "pyvenv.cfg"
+    config.write_text(config.read_text(encoding="utf-8") + f"home = {other}\n", encoding="utf-8")
+    assert sqlite_runtime.standalone_check(_uv_report(base, python), CELL)["code"] == "standalone_home_unattested"
+    base, python = _installation(tmp_path / "absent", contents=contents, home=tmp_path / "nowhere")
+    assert sqlite_runtime.standalone_check(_uv_report(base, python), CELL)["code"] == "standalone_home_unattested"
+
+
+def test_decision_e1_a_pinned_binary_reached_through_a_link_is_never_read(tmp_path, monkeypatch):
+    """The product opens every pinned file without following a link (``_winfs``): a file or a directory replaced
+    by a link to conformant bytes is unattested, never hashed through the link."""
+    contents = _named_contents()
+    _as_named(monkeypatch, contents)
+    elsewhere, _ = _installation(tmp_path / "elsewhere", contents=contents)
+    base, python = _installation(tmp_path / "file", contents=contents)
+    (base / "python311.dll").unlink()
+    os.symlink(elsewhere / "python311.dll", base / "python311.dll")
+    check = sqlite_runtime.standalone_check(_uv_report(base, python), CELL)
+    assert (check["code"], check["installation"]["unreadable"]) == ("standalone_binaries_unattested", ["python311.dll"])
+    base, python = _installation(tmp_path / "directory", contents=contents)
+    for item in (base / "DLLs").iterdir():
+        item.unlink()
+    (base / "DLLs").rmdir()
+    os.symlink(elsewhere / "DLLs", base / "DLLs", target_is_directory=True)
+    check = sqlite_runtime.standalone_check(_uv_report(base, python), CELL)
+    assert check["code"] == "standalone_binaries_unattested"
+    assert sorted(check["installation"]["unreadable"]) == ["DLLs/_sqlite3.pyd", "DLLs/sqlite3.dll"]
+
+
+def test_decision_e1_every_other_fact_is_still_required(tmp_path, monkeypatch):
+    """BUILD stays an additional check (read by the product under the home); the exact Python, a fit SQLite read
+    back, a report obtained by EXECUTING the interpreter; python.org refused; every other cell keeps route (a)."""
+    contents = _named_contents()
+    _as_named(monkeypatch, contents)
+    base, python = _installation(tmp_path / "nobuild", contents=contents, build=None)
+    assert sqlite_runtime.standalone_check(_uv_report(base, python), CELL)["code"] == "standalone_build_unattested"
+    base, python = _installation(tmp_path / "otherbuild", contents=contents, build="20250101")
+    assert sqlite_runtime.standalone_check(_uv_report(base, python), CELL)["code"] == "standalone_build_mismatch"
+    base, python = _installation(tmp_path / "named", contents=contents)
+    # The child's word on BUILD is not used: the product reads the file itself.
+    assert sqlite_runtime.standalone_check(_uv_report(base, python, build=None), CELL)["ok"] is True
+    assert sqlite_runtime.standalone_check(_uv_report(base, python, version="3.11.17"), CELL)["code"] == \
+        "standalone_python_mismatch"
+    org = _route(_uv_report(base, python, version="3.11.9", sqlite=(3, 45, 1)))
     assert (org["ok"], org["route"], org["code"]) == (False, "none", "sqlite_runtime_too_old")
     assert "Route (a) does not exist on this cell" in org["message"] and "cpython-3.11.18-windows-x86_64-none" in org["message"]
-    for refused in (_probed(python="3.11.9", sqlite=(3, 53, 1), standalone=False, build=None),    # a fit SQLite
-                    _probed(python=UV_CPYTHON, sqlite=(3, 53, 1), standalone=False, build=None),
-                    _probed(python=UV_CPYTHON, sqlite=(3, 53, 1), standalone=True, build="20250101"),
-                    _probed(python=UV_CPYTHON, sqlite=(3, 53, 1), standalone=True, build=None),
-                    _probed(python="3.11.17", sqlite=(3, 53, 1), standalone=True, build="20261110")):
-        result = route(refused)
+    for refused in (_uv_report(base, python, version="3.11.9"), _uv_report(base, python, version="3.11.17")):
+        result = _route(refused)
         assert (result["ok"], result["route"], result["code"]) == (False, "none", "standalone_required"), refused
         assert result["message"].startswith("standalone_required: cell windows-x86_64-py311 admits only")
-    in_process = {**_probed(python=UV_CPYTHON, sqlite=(3, 53, 1), standalone=True, build="20261110"), "probed": None}
-    assert route(in_process)["code"] == "standalone_required"                 # not read back by executing it
-    # Every other cell keeps route (a) exactly as before.
+    in_process = {**_uv_report(base, python), "probed": None}
+    assert sqlite_runtime.attestation(in_process, python=str(python), cell_id=CELL)["code"] == "standalone_required"
     other = sqlite_runtime.attestation(_probed(python="3.11.9", sqlite=(3, 53, 1), standalone=False, build=None),
                                        python="/usr/bin/python3", cell_id="ubuntu2404-x86_64-py311")
     assert (other["route"], other["ok"], other["standalone_only"], other["standalone"]) == ("a", True, False, None)
 
 
-def test_decision_the_route_i_plan_of_the_windows_cell_names_its_venv_layout():
-    plan = sqlite_runtime.standalone_plan(CELL, venv="C:\\Users\\u\\.memory-os\\venv", uv="uv.exe")
+def test_decision_the_route_i_plan_of_the_windows_cell_names_its_venv_layout_in_powershell():
+    """The commands shown on the Windows cell are Windows PowerShell 5.1 commands (Codex W3 r1): the call operator,
+    single quotes (literal, quote doubled), no ``&&`` (a ``$LASTEXITCODE`` check instead). POSIX is unchanged."""
+    plan = sqlite_runtime.standalone_plan(CELL, venv="C:\\Users\\o'k u\\.memory-os\\venv", uv="uv.exe")
     assert plan["request"] == "cpython-3.11.18-windows-x86_64-none" and plan["build"] == "20261110"
-    assert plan["python"] == "C:\\Users\\u\\.memory-os\\venv\\Scripts\\python.exe"
+    assert plan["python"] == "C:\\Users\\o'k u\\.memory-os\\venv\\Scripts\\python.exe" and plan["shell"] == "powershell"
     assert plan["acquisitions"][0]["megabytes"] == 49.1
-    assert plan["command_lines"][0] == "uv.exe python install cpython-3.11.18-windows-x86_64-none"
-    assert plan["command_lines"][2] == ('C:\\Users\\u\\.memory-os\\venv\\Scripts\\python.exe -c "import sqlite3; '
-                                        'print(sqlite3.sqlite_version)"')
+    assert plan["command_lines"] == [
+        "& 'uv.exe' python install cpython-3.11.18-windows-x86_64-none",
+        "& 'uv.exe' venv --python cpython-3.11.18-windows-x86_64-none --managed-python --no-python-downloads "
+        "'C:\\Users\\o''k u\\.memory-os\\venv'",
+        "& 'C:\\Users\\o''k u\\.memory-os\\venv\\Scripts\\python.exe' -c 'import sqlite3; print(sqlite3.sqlite_version)'"]
+    chained = sqlite_runtime.install_commands(plan)
+    assert chained == plan["command_lines"][0] + "; if ($LASTEXITCODE -eq 0) { " + plan["command_lines"][1] + " }"
+    assert "&&" not in chained and "&&" not in sqlite_runtime.refusal_message(
+        {"code": "sqlite_runtime_too_old", "version": "3.45.1", "minimum": "3.51.3"}, cell_id=CELL, remedy=plan)
+    assert sqlite_runtime.powershell_line(["a b", "$x", "it\u2019s", "x,y", "-c"]) == "& 'a b' '$x' 'it\u2019\u2019s' 'x,y' -c"
+    posix = sqlite_runtime.standalone_plan("ubuntu2404-x86_64-py311", venv="/home/u/my venv", uv="/opt/uv")
+    assert posix["shell"] == "posix" and posix["command_lines"][1].endswith("--no-python-downloads '/home/u/my venv'")
+    assert sqlite_runtime.install_commands(posix) == " && ".join(posix["command_lines"][:2])
 
 
 def test_decision_the_p4_check_passes_on_the_windows_lock_and_refuses_one_package_more():
@@ -349,12 +631,22 @@ def test_windows_the_lock_is_attested_through_winfs():
 
 
 def test_windows_e1_the_cpython_of_uv_is_admitted_by_execution():
+    """B1 on the runner: the venv of the CPython installed by ``uv python install`` (the interpreter running this
+    step) is executed, then its installation is hashed BY THIS PROCESS under the home of its ``pyvenv.cfg``: every
+    pinned binary, taken from the official archive, is byte for byte the one uv installed."""
     report = sqlite_runtime.probe_target(sys.executable)
     check = sqlite_runtime.standalone_check(report, CELL)
     result = sqlite_runtime.attestation(report, python=sys.executable, cell_id=CELL)
+    installation = check.get("installation") or {}
     measure("e1_uv_cpython", executable=sys.executable, target=report.get("target"), sqlite=report.get("version"),
-            standalone_check=check, route=result["route"], code=result["code"])
+            standalone_check={key: value for key, value in check.items() if key != "installation"},
+            installation={key: installation.get(key) for key in ("code", "config", "home", "base_prefix", "root",
+                                                                  "build", "files", "mismatches", "unreadable")},
+            route=result["route"], code=result["code"])
     assert report["ok"] is True and tuple(map(int, report["version"].split("."))) >= tuple(MIN_SQLITE)
+    assert installation["ok"] is True, installation
+    assert installation["build"] == "20261110" and not installation["mismatches"] and not installation["unreadable"]
+    assert all(entry["found"] == entry["expected"] for entry in installation["files"].values())
     assert check["ok"] is True and report["target"]["python"] == UV_CPYTHON
     assert (result["ok"], result["route"]) == (True, "i")
 
@@ -364,11 +656,116 @@ def test_windows_e1_the_python_org_cpython_is_refused_by_construction():
     report = sqlite_runtime.probe_target(python)
     check = sqlite_runtime.standalone_check(report, CELL)
     result = sqlite_runtime.attestation(report, python=python, cell_id=CELL)
+    installation = check.get("installation") or {}
     measure("e1_python_org", executable=python, target=report.get("target"), sqlite=report.get("version"),
-            code=report.get("code"), standalone_check=check, route=result["route"], attestation_code=result["code"])
+            code=report.get("code"), standalone_check={key: value for key, value in check.items() if key != "installation"},
+            installation_code=installation.get("code"), route=result["route"], attestation_code=result["code"])
     assert report["target"] is not None and report["target"]["python"] != UV_CPYTHON   # it was executed
     assert check["ok"] is False and result["ok"] is False and result["route"] == "none"
     assert result["code"] in ("sqlite_runtime_too_old", "standalone_required")
+    assert installation.get("ok") is False
+
+
+def test_windows_e1_a_build_file_planted_on_the_python_org_cpython_is_refused(tmp_path):
+    """B1 on the runner (Codex W3 r1): a copy of the python.org installation with a planted ``BUILD`` = 20261110 and a
+    venv of it. The product reads the planted BUILD itself (the fact holds) and hashes the binaries: refused."""
+    import shutil
+
+    origin = Path(_required_env("MEMORY_OS_W3_PYTHON_ORG")).parent
+    base = tmp_path / "cpython-3.11.18-windows-x86_64-none"
+    shutil.copytree(origin, base, ignore=shutil.ignore_patterns("site-packages", "test", "tests", "idlelib", "tcl",
+                                                                  "Doc", "__pycache__"))
+    (base / "BUILD").write_text("20261110\n", encoding="utf-8")
+    venv = tmp_path / "venv"
+    made = subprocess.run([str(base / "python.exe"), "-I", "-m", "venv", "--without-pip", str(venv)],
+                          capture_output=True, text=True, timeout=180)
+    assert made.returncode == 0, made.stderr
+    python = venv / "Scripts" / "python.exe"
+    report = sqlite_runtime.probe_target(python)
+    check = sqlite_runtime.standalone_check(report, CELL)
+    installation = check.get("installation") or {}
+    measure("e1_planted_build", origin=str(origin), base_prefix=(report.get("target") or {}).get("base_prefix"),
+            code=check["code"], installation={key: installation.get(key) for key in (
+                "code", "home", "root", "build", "mismatches", "unreadable")})
+    assert report["target"] is not None and report["target"]["build"] == "20261110"    # the planted fact, executed
+    assert installation["build"] == "20261110" and check["checks"]["build"] is True
+    assert installation["code"] == "standalone_binaries_mismatch" and check["checks"]["binaries"] is False
+    assert {"python.exe", "python311.dll", "DLLs/sqlite3.dll", "DLLs/_sqlite3.pyd"} <= set(installation["mismatches"])
+    assert check["ok"] is False and sqlite_runtime.attestation(report, python=str(python), cell_id=CELL)["ok"] is False
+
+
+_B2_PROBE = r"""
+import importlib.util, json, os, platform, sys
+from memory_os_v4.ops import cell
+import memory_os_constraints as constraints
+spec = importlib.util.spec_from_file_location("memory_os_bootstrap_b2", sys.argv[1])
+bootstrap = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(bootstrap)
+report = cell.detect()
+host = bootstrap.detect_host()
+print(json.dumps({"platform_machine": platform.machine(), "environ": os.environ.get("PROCESSOR_ARCHITECTURE"),
+                  "cell": report["cell_id"], "refusal": report["refusal"], "facts": cell.windows_machine_facts(),
+                  "constraints": constraints.detect_cell_id(),
+                  "bootstrap": bootstrap.match_cell(host, sys.version_info[:3])["cell_id"]}))
+"""
+
+
+def test_windows_b2_the_native_architecture_ignores_processor_architecture():
+    """Codex W3 r1 B2, on the runner: ``PROCESSOR_ARCHITECTURE`` removed, then forged to ARM64 and to x86; the product,
+    the constraints locator and the bootstrap still read ``windows-x86_64-py311`` (IsWow64Process2: native AMD64, not
+    WOW64; ``win-amd64``; 64-bit), while ``platform.machine()`` follows the forgery."""
+    facts = cell.windows_machine_facts()
+    measure("b2_native", facts=facts, decision=cell.windows_architecture(facts))
+    assert (facts["process"], facts["native"], facts["platform"], facts["pointer_bits"]) == (0, 0x8664, "win-amd64", 64)
+    seen = {}
+    for variant in ("removed", "ARM64", "x86", "AMD64"):
+        env = {key: value for key, value in os.environ.items()
+               if key.upper() not in ("PROCESSOR_ARCHITECTURE", "PROCESSOR_ARCHITEW6432")}
+        if variant != "removed":
+            env["PROCESSOR_ARCHITECTURE"] = variant
+        done = subprocess.run([sys.executable, "-B", "-c", _B2_PROBE, str(ROOT / "scripts/memory_os_bootstrap.py")],
+                              capture_output=True, text=True, timeout=120, env=env)
+        assert done.returncode == 0, done.stderr
+        seen[variant] = json.loads(done.stdout.strip().splitlines()[-1])
+    measure("b2_processor_architecture", seen=seen)
+    for variant, answer in seen.items():
+        assert (answer["cell"], answer["constraints"], answer["bootstrap"]) == (CELL, CELL, CELL), (variant, answer)
+        assert (answer["facts"]["process"], answer["facts"]["native"]) == (0, 0x8664)
+    assert seen["removed"]["platform_machine"] == "" and seen["ARM64"]["platform_machine"] == "ARM64"
+    assert seen["x86"]["platform_machine"] == "x86"                         # the forgery reached platform.machine()
+
+
+def test_windows_the_displayed_commands_run_in_windows_powershell_5_1(tmp_path):
+    """The commands that the refusals show on the cell, run as shown by Windows PowerShell 5.1 (``powershell.exe``):
+    the call operator and single quotes pass every argument intact, and the chain runs the second command only if
+    the first succeeded."""
+    import sqlite3
+
+    shell = Path(os.environ.get("SystemRoot", "C:\\Windows")) / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe"
+
+    def run(line):
+        done = subprocess.run([str(shell), "-NoProfile", "-NonInteractive", "-Command", line], capture_output=True,
+                              text=True, timeout=120)
+        return done.returncode, done.stdout.strip()
+    version = run("$PSVersionTable.PSVersion.ToString()")[1]
+    readback = run(sqlite_runtime.powershell_line([sys.executable, "-c", sqlite_runtime.READBACK]))
+    odd = "a b'c $x ; & | (y) \u2019z"
+    arguments = run(sqlite_runtime.powershell_line([sys.executable, "-c", "import sys; print(ascii(sys.argv[1:]))",
+                                                    odd, "plain-arg"]))
+    marker = tmp_path / "second.txt"
+    second = sqlite_runtime.powershell_line([sys.executable, "-c", "import sys; open(sys.argv[1], 'w').close()",
+                                             str(marker)])
+    failed = run(sqlite_runtime.install_commands({"shell": "powershell", "command_lines": [
+        sqlite_runtime.powershell_line([sys.executable, "-c", "import sys; sys.exit(3)"]), second]}))
+    skipped = marker.exists()
+    succeeded = run(sqlite_runtime.install_commands({"shell": "powershell", "command_lines": [
+        sqlite_runtime.powershell_line([sys.executable, "-c", "pass"]), second]}))
+    measure("powershell_commands", version=version, readback=readback, arguments=arguments, failed=failed,
+            second_ran_after_failure=skipped, second_ran_after_success=marker.exists())
+    assert version.startswith("5.1.")
+    assert readback == (0, sqlite3.sqlite_version)
+    assert arguments == (0, ascii([odd, "plain-arg"]))
+    assert skipped is False and succeeded[0] == 0 and marker.exists()
 
 
 def _p4(venv):

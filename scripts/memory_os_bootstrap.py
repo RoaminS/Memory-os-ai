@@ -77,8 +77,11 @@ import platform
 import re
 import shlex
 import shutil
+import stat
+import struct
 import subprocess
 import sys
+import sysconfig
 import time
 import urllib.error
 import urllib.request
@@ -118,6 +121,11 @@ CELLS = {
     "windows-x86_64-py311": {"os": "windows", "arch": "x86_64", "python": (3, 11)},
 }
 SEMANTIC_CELLS = ("macos-arm64-py311",)
+# 4.3.0 W3 r1 (B2): on Windows the architecture fact is read natively (IsWow64Process2, sysconfig platform, pointer
+# width), never from platform.machine() / PROCESSOR_ARCHITECTURE: same rule and constants as ops/cell.py.
+WINDOWS_MACHINE_NAMES = {0x014C: "I386", 0x01C4: "ARMNT", 0x8664: "AMD64", 0xAA64: "ARM64"}
+WINDOWS_NATIVE_ARCH = {"AMD64": "x86_64", "ARM64": "arm64"}
+WINDOWS_INTERPRETER_MACHINES = {"win-amd64": "AMD64", "win-arm64": "ARM64", "win32": "I386", "win-arm32": "ARMNT"}
 MIN_SQLITE = (3, 51, 3)
 UV_MINIMUM = (0, 13, 9)  # older uv releases only offer CPython builds carrying SQLite 3.50.4
 STANDALONE_BUILD = "20261110"
@@ -140,6 +148,28 @@ STANDALONE = {
 # E1 (4.3.0, W3): cells where route (i) is the only route (same list as ops/sqlite_runtime.py): --python is
 # refused there, whatever the SQLite of the interpreter (the python.org CPython of Windows above all).
 STANDALONE_ONLY_CELLS = ("windows-x86_64-py311",)
+# E1 (4.3.0 W3 r1, B1): the binaries that IDENTIFY the named build (same constant as ops/sqlite_runtime.py, test
+# test_decision_e1_the_pinned_binaries_and_their_provenance): hashed by THIS script under the venv's pyvenv.cfg home, which
+# must be the reported base_prefix; a BUILD file or a pinned sys.version never replaces them.
+STANDALONE_BINARIES = {
+    "windows-x86_64-py311": {
+        "distribution": "cpython-3.11.18+20261110-x86_64-pc-windows-msvc",
+        "archive": "cpython-3.11.18+20261110-x86_64-pc-windows-msvc-install_only.tar.gz",
+        "archive_sha256": "5ca7e23bbcc8933a75f4ae9c3a5e5d1ffae5fd143aec9a9d77cf5124cc6e0eef",
+        "launcher": "Lib/venv/scripts/nt/python.exe",
+        "files": {
+            "DLLs/_sqlite3.pyd": "6b20a0f9016b78f1b220f7efa1b2c432029ccc304e71c5bf0db96c7b333d39d2",
+            "DLLs/sqlite3.dll": "700d365057a4ae7dd11e9279a3a4914d4cfd140dc1769ce37f9f6c6e8ed90e51",
+            "Lib/venv/scripts/nt/python.exe": "7c5623ff53bd97534664df11d440c4c240d1cc5926759e4a541fcb49f1025bd3",
+            "python.exe": "fc99d5ecccdca75d8337105e211d4c125580464c6867c08836285e6b02940e91",
+            "python311.dll": "87288e26526b4b51e7c917dd13939369a2fd2c7e41e2239decbae16671969116",
+            "vcruntime140.dll": "d5e4d9a3e835fa679450145d6a7d94e36573a509317111904d9b3712c30d9066",
+            "vcruntime140_1.dll": "1f2d41c4aa5db0bc33ebf7b66d72943a817d7ce6cbe880502a9403823633093f",
+        },
+    },
+}
+STANDALONE_BINARY_MAX_BYTES = 64 * 1024 * 1024
+VENV_CONFIG = "pyvenv.cfg"
 DEFAULT_VENV = "~/.memory-os/venv"
 EPHEMERAL_MARKERS = ("/cache/uv/", "/.cache/uv/", "/Caches/uv/", "pip-build-env", "uvx")
 NOT_TESTED, UNSIGNED = "non testé", ("unsigned manifest (manifeste non signé): the preview reports what the local "
@@ -494,17 +524,81 @@ def architecture(machine):
     return next((name for name, spellings in ARCH_MACHINES.items() if lowered in spellings), None)
 
 
+def windows_machine_facts() -> dict:
+    """The Windows architecture facts of THIS process (B2; ops/cell.windows_machine_facts, stdlib ``ctypes`` copy):
+    ``IsWow64Process2(GetCurrentProcess())`` (``process``/``native`` ``None`` with ``error`` when not exported or
+    failing), ``sysconfig.get_platform()`` and the pointer width. Nothing from the environment."""
+    facts = {"process": None, "native": None, "platform": sysconfig.get_platform(),
+             "pointer_bits": struct.calcsize("P") * 8, "error": None}
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        function = kernel32.IsWow64Process2
+        function.restype = wintypes.BOOL
+        function.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.USHORT), ctypes.POINTER(wintypes.USHORT)]
+        current = kernel32.GetCurrentProcess
+        current.restype, current.argtypes = wintypes.HANDLE, []
+        process, native = wintypes.USHORT(0xFFFF), wintypes.USHORT(0xFFFF)
+        if not function(current(), ctypes.byref(process), ctypes.byref(native)):
+            raise OSError(ctypes.get_last_error(), "IsWow64Process2 failed")
+        facts["process"], facts["native"] = process.value, native.value
+    except (OSError, ImportError, AttributeError) as exc:
+        facts["error"] = f"{type(exc).__name__}: {exc}"
+    return facts
+
+
+def windows_architecture(facts) -> dict:
+    """Same rule as ``ops/cell.windows_architecture`` (B2): see there."""
+    process, native = facts.get("process"), facts.get("native")
+    interpreter, bits = facts.get("platform"), facts.get("pointer_bits")
+    result = {"arch": None, "machine": "unknown", "code": None, "refusal": None, "native": None, "process": None,
+              "platform": interpreter, "pointer_bits": bits}
+    if type(process) is not int or type(native) is not int:
+        result.update(code="windows_architecture_unattested", refusal=(
+            "windows_architecture_unattested: the native architecture of Windows could not be read (IsWow64Process2: "
+            f"{facts.get('error') or 'no value'}); PROCESSOR_ARCHITECTURE and platform.machine() are not evidence"))
+        return result
+
+    def name(machine):
+        return WINDOWS_MACHINE_NAMES.get(machine, f"0x{machine:04X}")
+    result.update(native=name(native), machine=name(native), process="native" if process == 0 else name(process))
+    if process != 0:
+        result.update(code="windows_architecture_mismatch", refusal=(
+            f"windows_architecture_mismatch: native machine {name(native)}, but this interpreter runs as a WOW64 "
+            f"{name(process)} process ({interpreter}, {bits}-bit pointers)"))
+    elif WINDOWS_INTERPRETER_MACHINES.get(interpreter) != name(native) or bits != 64:
+        result.update(code="windows_architecture_mismatch", refusal=(
+            f"windows_architecture_mismatch: native machine {name(native)}, but the interpreter is built for "
+            f"{interpreter} ({WINDOWS_INTERPRETER_MACHINES.get(interpreter, 'unknown machine')}, {bits}-bit pointers)"))
+    else:
+        result["arch"] = WINDOWS_NATIVE_ARCH.get(name(native))
+    return result
+
+
 def detect_host(*, sys_platform=None, machine=None, os_release=_READ, kernel_release=_READ, environ=None,
-                which=None, exists=None) -> dict:
-    """System, architecture, distribution, WSL and service manager (presence only). Starts nothing."""
+                which=None, exists=None, windows_facts=_READ) -> dict:
+    """System, architecture, distribution, WSL and service manager (presence only). Starts nothing.
+
+    On Windows the architecture is ``windows_architecture`` over ``windows_facts`` (measured unless injected):
+    ``machine`` and ``platform.machine()`` are not read there; the decision is kept in ``windows_architecture``."""
     raw_platform = sys.platform if sys_platform is None else sys_platform
-    raw_machine = platform.machine() if machine is None else machine
     environ = os.environ if environ is None else environ
     which = shutil.which if which is None else which
     exists = os.path.exists if exists is None else exists
     system = ("darwin" if raw_platform == "darwin" else "linux" if raw_platform.startswith("linux")
               else "windows" if raw_platform == "win32" else "other")
-    arch = architecture(raw_machine) or raw_machine.lower() or "unknown"  # display: an unknown machine as read
+    windows = None
+    if system == "windows":
+        windows = windows_architecture(windows_machine_facts() if windows_facts is _READ else windows_facts)
+        raw_machine = windows["machine"]
+        arch = windows["arch"] or {"windows_architecture_unattested": "unattested",
+                                   "windows_architecture_mismatch": "inconsistent"}.get(windows["code"]) \
+            or raw_machine.lower()
+    else:
+        raw_machine = platform.machine() if machine is None else machine
+        arch = architecture(raw_machine) or raw_machine.lower() or "unknown"  # display: an unknown machine as read
     distribution, wsl = None, False
     manager = {"kind": None, "available": False, "attestation": "presence only"}
     if system == "linux":
@@ -521,7 +615,7 @@ def detect_host(*, sys_platform=None, machine=None, os_release=_READ, kernel_rel
     elif system == "darwin":
         manager = {"kind": "launchd", "available": bool(exists("/bin/launchctl")), "attestation": "presence only"}
     return {"os": system, "sys_platform": raw_platform, "arch": arch, "machine": raw_machine,
-            "distribution": distribution, "wsl": wsl, "service_manager": manager}
+            "windows_architecture": windows, "distribution": distribution, "wsl": wsl, "service_manager": manager}
 
 
 def match_cell(host: dict, python_version, implementation: str = "cpython") -> dict:
@@ -529,8 +623,12 @@ def match_cell(host: dict, python_version, implementation: str = "cpython") -> d
     version = tuple(python_version)
     distribution = host.get("distribution") or {}
     conflicts = distribution.get("conflicts") or []
-    # The architecture fact is recomputed from the machine read, never taken from the display ``arch``.
-    facts = {"os": host["os"], "arch": architecture(host.get("machine")), "python": version[:2]}
+    # The architecture fact is recomputed from the machine read, never taken from the display ``arch``; on Windows it
+    # is the native decision kept by detect_host (B2): a Windows host without it has no architecture fact.
+    windows = host.get("windows_architecture") or {} if host["os"] == "windows" else None
+    arch = (windows.get("arch") if windows.get("code") is None else None) if windows is not None else \
+        architecture(host.get("machine"))
+    facts = {"os": host["os"], "arch": arch, "python": version[:2]}
     if host["os"] == "linux":
         facts.update(distribution_id=distribution.get("id"), version_id=distribution.get("version_id"))
     matched = None
@@ -553,6 +651,10 @@ def match_cell(host: dict, python_version, implementation: str = "cpython") -> d
     if conflicts:
         refusal = (f"{label}: os-release repeats {', '.join(conflicts)} with different values; "
                    "the distribution cannot be attested")
+    elif windows is not None and windows.get("code"):
+        refusal = f"{label}: {windows.get('refusal')}"
+    elif windows is not None and not windows:
+        refusal = f"{label}: windows_architecture_unattested: no native architecture decision for this host"
     elif matched is None:
         refusal = f"{label} is not one of the retained cells"
     elif implementation != "cpython":
@@ -768,6 +870,136 @@ def probe_python(python, *, run, environ) -> dict:
                   sys_version=seen.get("sys_version"), executable=seen.get("executable"),
                   prefix=seen.get("prefix"), base_prefix=seen.get("base_prefix"))
     return report
+
+
+# ------------------------------------------------- E1: the installation is the named build (4.3.0 W3 r1, B1)
+
+def _unfollowed_entry(path) -> bool:
+    """``lstat`` of ``path``: it exists and is no symbolic link and no Windows reparse point (junctions included)."""
+    try:
+        info = os.lstat(path)
+    except (OSError, ValueError):
+        return False
+    return not stat.S_ISLNK(info.st_mode) and not getattr(info, "st_file_attributes", 0) & 0x400
+
+
+def _read_unfollowed(path, *, max_bytes=STANDALONE_BINARY_MAX_BYTES):
+    """The bytes of the regular file ``path`` without following a link (standard library): ``lstat`` (no link, no
+    reparse point, a regular file), ``os.open`` (``O_NOFOLLOW`` where it exists, ``O_BINARY``/``O_NOINHERIT`` on
+    Windows), then ``fstat`` of the descriptor must be that very file (device and file index); else ``None``."""
+    try:
+        before = os.lstat(path)
+    except (OSError, ValueError):
+        return None
+    if stat.S_ISLNK(before.st_mode) or getattr(before, "st_file_attributes", 0) & 0x400 \
+            or not stat.S_ISREG(before.st_mode):
+        return None
+    flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOINHERIT", 0) | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        descriptor = os.open(path, flags)
+    except OSError:
+        return None
+    try:
+        with os.fdopen(descriptor, "rb") as handle:
+            after = os.fstat(handle.fileno())
+            if (after.st_dev, after.st_ino) != (before.st_dev, before.st_ino) or not stat.S_ISREG(after.st_mode):
+                return None
+            data = handle.read(max_bytes + 1)
+    except OSError:
+        return None
+    return data if len(data) <= max_bytes else None
+
+
+def _final_directory(path):
+    """Final path of the directory ``path`` (``realpath``: ``GetFinalPathNameByHandleW`` on Windows)."""
+    try:
+        final = os.path.realpath(path)
+    except (OSError, ValueError):
+        return None
+    return final if os.path.isdir(final) else None
+
+
+def _read_installed(root, relative, *, max_bytes=STANDALONE_BINARY_MAX_BYTES):
+    """``relative`` (``/``-separated) below ``root``: no link on any component from the root down, read unfollowed."""
+    parts = relative.split("/")
+    if not all(parts) or ".." in parts or "." in parts:
+        return None
+    current = root
+    for part in parts:
+        current = os.path.join(current, part)
+        if not _unfollowed_entry(current):
+            return None
+    return _read_unfollowed(current, max_bytes=max_bytes)
+
+
+def venv_home(python) -> dict:
+    """``home`` of the venv's ``pyvenv.cfg`` (next to the executable, else one directory up, as CPython looks for it),
+    read by this script without following a link; exactly one ``home`` line (ops/sqlite_runtime.venv_home)."""
+    executable = Path(str(python))
+    for directory in (executable.parent, executable.parent.parent):
+        config = directory / VENV_CONFIG
+        if not os.path.lexists(config):
+            continue
+        data = _read_unfollowed(config, max_bytes=65536)
+        try:
+            text = data.decode("utf-8") if data is not None else None
+        except UnicodeDecodeError:
+            text = None
+        homes = [] if text is None else [value.strip() for key, equal, value in
+                                         (line.partition("=") for line in text.splitlines())
+                                         if equal and key.strip().lower() == "home"]
+        if len(homes) != 1 or not homes[0]:
+            return {"config": str(config), "home": None, "problem": "unreadable, a link, or not exactly one home line"}
+        return {"config": str(config), "home": homes[0], "problem": None}
+    return {"config": None, "home": None, "problem": f"no {VENV_CONFIG} next to {executable} or one directory up"}
+
+
+def standalone_installation(python, base_prefix, cell_id) -> dict:
+    """Same rule as ``ops/sqlite_runtime.standalone_installation`` (B1), standard library only: the ``home`` of the
+    venv's ``pyvenv.cfg`` must be (final paths) the ``base_prefix`` reported by the executed interpreter; below it every
+    pinned binary, and the venv's own executable as the build's venv launcher, are hashed by THIS script; ``BUILD``
+    is read there too. Codes: ``standalone_home_unattested``, ``standalone_home_mismatch``,
+    ``standalone_binaries_unattested``, ``standalone_binaries_mismatch``. Declared limit: an interpreter
+    deliberately modified to lie about its ``base_prefix`` is outside the threat model."""
+    pinned = STANDALONE_BINARIES.get(cell_id)
+    result = {"ok": False, "code": None, "cell_id": cell_id, "distribution": (pinned or {}).get("distribution"),
+              "python": str(python), "config": None, "home": None, "base_prefix": base_prefix, "root": None,
+              "build": None, "files": {}, "mismatches": [], "unreadable": []}
+    if pinned is None:
+        result["code"] = "standalone_not_named"
+        return result
+    home = venv_home(python)
+    result.update(config=home["config"], home=home["home"])
+    if home["home"] is None or not base_prefix:
+        result.update(code="standalone_home_unattested", problem=home["problem"] or "no base_prefix reported")
+        return result
+    root, reported = _final_directory(home["home"]), _final_directory(base_prefix)
+    if root is None or reported is None:
+        result.update(code="standalone_home_unattested", problem="home or base_prefix is not a readable directory")
+        return result
+    if os.path.normcase(root) != os.path.normcase(reported):
+        result.update(code="standalone_home_mismatch", root=root, base_prefix_final=reported,
+                      problem=f"home {home['home']} is not the base_prefix {base_prefix} of the executed interpreter")
+        return result
+    result["root"] = root
+    build = _read_installed(root, "BUILD", max_bytes=64)
+    try:
+        result["build"] = build.decode("utf-8").strip() or None if build is not None else None
+    except UnicodeDecodeError:
+        result["build"] = None
+    entries = [(relative, _read_installed(root, relative), expected) for relative, expected in pinned["files"].items()]
+    entries.append(("<venv launcher> " + str(python), _read_unfollowed(python), pinned["files"][pinned["launcher"]]))
+    for name, data, expected in entries:
+        found = None if data is None else hashlib.sha256(data).hexdigest()
+        result["files"][name] = {"expected": expected, "found": found}
+        if found is None:
+            result["unreadable"].append(name)
+        elif found != expected:
+            result["mismatches"].append(name)
+    result["code"] = ("standalone_binaries_mismatch" if result["mismatches"] else
+                      "standalone_binaries_unattested" if result["unreadable"] else None)
+    result["ok"] = result["code"] is None
+    return result
 
 
 # ---------------------------------------------------------------- proof state (local P9 manifest)
@@ -1270,16 +1502,34 @@ def apply_plan(plan: dict, options, *, pin=None, run=subprocess.run, environ=Non
             if pinned_version is not None:
                 build_state = "attested" if probe["sys_version"] == pinned_version and build_state != "mismatch" \
                     else "mismatch"
-            proven = build_state == "attested"
+            # E1 (4.3.0 W3 r1, B1), same rule as ops/sqlite_runtime.standalone_check: on a cell whose binaries are
+            # pinned, BUILD is read by THIS script under the venv's home (= the reported base_prefix) and the
+            # installation must be the named build byte for byte; a pinned sys.version never settles it there.
+            installation = None
+            if cell_id in STANDALONE_BINARIES:
+                installation = standalone_installation(python, probe["base_prefix"], cell_id)
+                build_state = ("unattested" if not installation["build"] else
+                               "attested" if installation["build"] == STANDALONE_BUILD else "mismatch")
+                if pinned_version is not None and probe["sys_version"] != pinned_version:
+                    build_state = "mismatch"            # a pinned sys.version may still refuse, never prove
+            proven = build_state == "attested" and (installation is None or installation["ok"])
             report["standalone"] = {"python": probe["python"], "expected_python": expected["python"],
                                     "standalone": probe["standalone"], "build": probe["build"],
                                     "expected_build": STANDALONE_BUILD, "build_state": build_state,
+                                    "installation": installation,
                                     "rule": "the build must be PROVEN: by the BUILD file uv writes in a managed "
                                             "installation, or by the exact sys.version pinned in the release; "
-                                            "an exact Python version alone does not identify a build"}
-            # Windows (4.3.0, W3): no PYTHON_BUILD_STANDALONE in a Windows sysconfig; the BUILD file of the managed
-            # installation is the standalone fact there (ops/sqlite_runtime.standalone_check).
-            standalone_fact = probe["standalone"] or (cell_id.startswith("windows-") and build_state == "attested")
+                                            "an exact Python version alone does not identify a build; where its "
+                                            "binaries are pinned, only the installation itself, byte for byte, "
+                                            "with its BUILD file"}
+            # Windows (4.3.0, W3 r1): no PYTHON_BUILD_STANDALONE in a Windows sysconfig; the installation identical to
+            # the named build is the standalone fact there (ops/sqlite_runtime.standalone_check).
+            standalone_fact = probe["standalone"] or (installation is not None and installation["ok"])
+            if probe["python"] == expected["python"] and installation is not None and installation["code"]:
+                named = ", ".join(installation["mismatches"] + installation["unreadable"]) or installation.get("problem")
+                raise Refused(installation["code"], f"the venv interpreter is not the named standalone CPython "
+                              f"{expected['python']} build {STANDALONE_BUILD} ({installation['distribution']}): "
+                              f"{installation['code']} ({named}); nothing installed")
             if probe["python"] != expected["python"] or not standalone_fact or build_state == "mismatch":
                 raise Refused("standalone_mismatch", f"the venv interpreter is not the named standalone CPython "
                               f"{expected['python']} build {STANDALONE_BUILD} (found {probe['python']}, build "

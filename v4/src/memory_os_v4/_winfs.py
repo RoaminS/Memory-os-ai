@@ -48,6 +48,8 @@ still sees its patch. Windows (the branch below ``if WINDOWS``):
   file is opened without following a reparse point, the handle is checked (disk file, no reparse point, final path
   strictly below the root's real path) and read; a substitution after an inventory is refused, whatever the race.
 - ``sync_dir``: no effect (a directory cannot be flushed on Windows; declared limit D23).
+- ``process_machines`` (4.3.0, W3 r1): ``IsWow64Process2`` of this process (its WOW64 machine and the native machine of
+  the system), the architecture fact of ``ops/cell.py`` and ``memory_os_constraints.py`` on Windows.
 - ``fsync_file`` (4.3.0, W2): ``FlushFileBuffers`` needs write access (an ``fsync`` of a read-only descriptor is
   ``EBADF`` there), so the existing file is opened for writing (``open``: never created nor truncated, no reparse
   point followed) and flushed through that handle.
@@ -944,6 +946,17 @@ if WINDOWS:
         _check(_GetDiskFreeSpaceExW(os.fspath(path), ctypes.byref(available), None, None), path)
         return available.value
 
+    def _process_machines_windows():
+        try:        # looked up at call time: absent before Windows 10 1709 / Server 2016, never assumed
+            function = _fn(_k32, "IsWow64Process2", wintypes.BOOL, wintypes.HANDLE, ctypes.POINTER(wintypes.USHORT),
+                           ctypes.POINTER(wintypes.USHORT))
+        except AttributeError:
+            raise OSError(errno.ENOSYS, "IsWow64Process2 is not exported by kernel32") from None
+        process, native = wintypes.USHORT(0xFFFF), wintypes.USHORT(0xFFFF)
+        if not function(_GetCurrentProcess(), ctypes.byref(process), ctypes.byref(native)):
+            raise _error(ctypes.get_last_error())
+        return process.value, native.value
+
 
 def current_sid() -> str:
     """SID of the current user (``TokenUser``); Windows only."""
@@ -1055,3 +1068,20 @@ def security_of(*, fd=None, path=None) -> dict:
         raise OSError(errno.ENOSYS, "security descriptors exist only on Windows")
     security = _security(fd=fd, path=path)
     return {"owner": security.owner, "protected": security.protected, "aces": security.aces}
+
+
+# ------------------------------------------------------- 4.3.0 W3 r1 (B2): the machines of Windows, read natively
+# IMAGE_FILE_MACHINE_* (winnt.h). ``IsWow64Process2`` gives the machine of THIS process when it runs under WOW64
+# (``IMAGE_FILE_MACHINE_UNKNOWN`` otherwise, an x64 process emulated on ARM64 included) and the NATIVE machine of the
+# system. Neither depends on the environment (``platform.machine()`` of CPython 3.11 on Windows reads
+# ``PROCESSOR_ARCHITECTURE``: absent, it answers nothing; forged, it answers the forgery).
+IMAGE_FILE_MACHINE_UNKNOWN, IMAGE_FILE_MACHINE_I386 = 0x0000, 0x014C
+IMAGE_FILE_MACHINE_AMD64, IMAGE_FILE_MACHINE_ARM64 = 0x8664, 0xAA64
+
+
+def process_machines() -> tuple:
+    """Windows only: ``(process_machine, native_machine)`` of ``IsWow64Process2(GetCurrentProcess())``. ``OSError``
+    when the function is not exported or fails: the caller refuses (``windows_architecture_unattested``)."""
+    if not WINDOWS:
+        raise OSError(errno.ENOSYS, "IsWow64Process2 exists only on Windows")
+    return _process_machines_windows()

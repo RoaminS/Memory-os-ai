@@ -2,4 +2,9 @@
 # core.autocrlf, which rewrote the byte-anchored lock resources in CRLF: qualified_runtime_constraints_lexical_v1.txt
 # read e82465b3... instead of its anchored 17967671... (windows-dev run 46502423867, job w3-lock), so no lock of the
 # checkout could be attested on Windows. Every file is checked out with the bytes of the commit.
+# Consequence for contributors on Windows (Codex W3 r1): `-text` also turns off the normalization at `git add`. A file
+# that an editor saves with CRLF line endings is committed with CRLF, and a file checked out before this attribute
+# keeps its converted bytes until it is checked out again. Keep LF in the editor (EditorConfig or the editor's own
+# setting), and after cloning on Windows check `git ls-files --eol` (every file must show `i/lf w/lf`, or `-text` for
+# binaries). CONTRIBUTING.md says the same.
 * -text

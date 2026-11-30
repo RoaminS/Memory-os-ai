@@ -17,7 +17,9 @@ from pathlib import Path
 import platform
 import re
 import stat
+import struct
 import sys
+import sysconfig
 
 # Retained reference filenames (kept for backwards compatibility).
 FILES = {
@@ -60,6 +62,11 @@ _CELL_FACTS = {
                                 "python": (3, 11)},
     "windows-x86_64-py311": {"os": "windows", "arch": "x86_64", "python": (3, 11)},
 }
+# 4.3.0 W3 r1 (B2): on Windows the architecture fact is read natively (same rule and constants as
+# ops/cell.windows_architecture, stdlib copy): IsWow64Process2 through _winfs (loaded by path), never platform.machine().
+_WINDOWS_MACHINE_NAMES = {0x014C: "I386", 0x01C4: "ARMNT", 0x8664: "AMD64", 0xAA64: "ARM64"}
+_WINDOWS_NATIVE_ARCH = {"AMD64": "x86_64", "ARM64": "arm64"}
+_WINDOWS_INTERPRETER_MACHINES = {"win-amd64": "AMD64", "win-arm64": "ARM64", "win32": "I386", "win-arm32": "ARMNT"}
 _OS_RELEASE_PATHS = (Path("/etc/os-release"), Path("/usr/lib/os-release"))
 _KERNEL_RELEASE_PATH = Path("/proc/sys/kernel/osrelease")
 _READ = object()
@@ -95,6 +102,45 @@ def _read_first(paths: tuple[Path, ...]) -> str | None:
     return None
 
 
+def _windows_machine_facts() -> dict:
+    """Windows architecture facts of THIS process (B2; same as ``ops/cell.windows_machine_facts``)."""
+    facts = {"process": None, "native": None, "platform": sysconfig.get_platform(),
+             "pointer_bits": struct.calcsize("P") * 8, "error": None}
+    try:
+        facts["process"], facts["native"] = _winfs().process_machines()
+    except (OSError, ImportError, AttributeError) as exc:      # _winfs is loaded by path: any failure refuses
+        facts["error"] = f"{type(exc).__name__}: {exc}"
+    return facts
+
+
+def _windows_architecture(facts) -> dict:
+    """Same rule as ``ops/cell.windows_architecture`` (B2), stdlib copy: see there."""
+    process, native = facts.get("process"), facts.get("native")
+    interpreter, bits = facts.get("platform"), facts.get("pointer_bits")
+    result = {"arch": None, "machine": "unknown", "code": None, "refusal": None, "native": None, "process": None,
+              "platform": interpreter, "pointer_bits": bits}
+    if type(process) is not int or type(native) is not int:
+        result.update(code="windows_architecture_unattested", refusal=(
+            "windows_architecture_unattested: the native architecture of Windows could not be read (IsWow64Process2: "
+            f"{facts.get('error') or 'no value'}); PROCESSOR_ARCHITECTURE and platform.machine() are not evidence"))
+        return result
+
+    def name(machine):
+        return _WINDOWS_MACHINE_NAMES.get(machine, f"0x{machine:04X}")
+    result.update(native=name(native), machine=name(native), process="native" if process == 0 else name(process))
+    if process != 0:
+        result.update(code="windows_architecture_mismatch", refusal=(
+            f"windows_architecture_mismatch: native machine {name(native)}, but this interpreter runs as a WOW64 "
+            f"{name(process)} process ({interpreter}, {bits}-bit pointers)"))
+    elif _WINDOWS_INTERPRETER_MACHINES.get(interpreter) != name(native) or bits != 64:
+        result.update(code="windows_architecture_mismatch", refusal=(
+            f"windows_architecture_mismatch: native machine {name(native)}, but the interpreter is built for "
+            f"{interpreter} ({_WINDOWS_INTERPRETER_MACHINES.get(interpreter, 'unknown machine')}, {bits}-bit pointers)"))
+    else:
+        result["arch"] = _WINDOWS_NATIVE_ARCH.get(name(native))
+    return result
+
+
 def detect_cell_id(
     *,
     sys_platform: str | None = None,
@@ -104,19 +150,23 @@ def detect_cell_id(
     os_release=_READ,
     kernel_release=_READ,
     environ=None,
+    windows_facts=_READ,
 ) -> str | None:
-    """Stdlib-only retained-cell detection (matches ``memory_os_v4.ops.cell.detect``)."""
+    """Stdlib-only retained-cell detection (matches ``memory_os_v4.ops.cell.detect``). On Windows the architecture
+    comes from ``_windows_architecture`` (``machine`` and ``platform.machine()`` are not read there)."""
     raw_platform = sys.platform if sys_platform is None else sys_platform
-    raw_machine = platform.machine() if machine is None else machine
     version = tuple(sys.version_info[:2] if python_version is None else python_version[:2])
     impl = (platform.python_implementation() if implementation is None else implementation).lower()
     env = os.environ if environ is None else environ
-    lowered = (raw_machine or "").lower()
-    arch = next((name for name, spellings in _ARCH_MACHINES.items() if lowered in spellings), None)
-    if impl != "cpython" or arch is None:
-        return None
     system = ("darwin" if raw_platform == "darwin" else "linux" if raw_platform.startswith("linux")
               else "windows" if raw_platform == "win32" else "other")
+    if system == "windows":
+        arch = _windows_architecture(_windows_machine_facts() if windows_facts is _READ else windows_facts)["arch"]
+    else:
+        lowered = ((platform.machine() if machine is None else machine) or "").lower()
+        arch = next((name for name, spellings in _ARCH_MACHINES.items() if lowered in spellings), None)
+    if impl != "cpython" or arch is None:
+        return None
     facts: dict[str, object] = {"os": system, "arch": arch, "python": version}
     if system == "linux":
         dist_id, ver_id, conflict = _parse_os_release(

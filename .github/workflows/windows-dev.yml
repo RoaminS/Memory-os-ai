@@ -35,6 +35,12 @@ name: Windows development measure (no gate)
 #   scripts/generate_cell_locks_411.py OFFLINE. Plus the E1 facts of the two interpreters of the runner, each read by
 #   EXECUTING it (sqlite_runtime.probe_target): the CPython of uv and the python.org CPython of setup-python; and the
 #   line endings of the checkout (core.autocrlf, SHA-256 of an anchored resource).
+# - 4.3.0, W3 r1 (Codex W3 r1): every probe of the E1 facts has its return code checked; the job w3-lock also hashes
+#   EVERY file of the installation made by `uv python install` (and the venv launcher, pyvenv.cfg), artifact w3-facts
+#   uv-install-files.json, to compare byte for byte, offline, with the official python-build-standalone archive the
+#   pins of sqlite_runtime.STANDALONE_BINARIES come from. The W3 step runs the new B1/B2 cases of the cell module
+#   (binaries hashed by the product, a BUILD planted on a copy of python.org refused, the native architecture with
+#   PROCESSOR_ARCHITECTURE removed or forged, the displayed commands run by Windows PowerShell 5.1).
 #
 # Trigger: a push of feature/4.3.0 only. Actions pinned by SHA (the pins of linux-cells.yml), tools by exact version.
 # Writes: tools, caches, the uv Python, TEMP/TMP of suite A and the outputs under RUNNER_TEMP. Declared exceptions:
@@ -304,17 +310,47 @@ jobs:
           & $uv venv --no-config --no-project --offline --no-python-downloads --managed-python --python cpython-3.11.18-windows-x86_64-none "$t\e1-uv" 2>&1 | Tee-Object -FilePath "$out\uv-venv.log"
           if ($LASTEXITCODE -ne 0) { throw "uv venv failed" }
           python -m venv "$t\e1-org"
+          if ($LASTEXITCODE -ne 0) { throw "python -m venv (python.org) failed" }
           $facts = "import json, os, sys, sysconfig; print(json.dumps({'executable': sys.executable, 'base_prefix': sys.base_prefix, 'version': sys.version, 'PYTHON_BUILD_STANDALONE': sysconfig.get_config_var('PYTHON_BUILD_STANDALONE'), 'config_vars': sorted(sysconfig.get_config_vars())[:80], 'build_file': (open(os.path.join(sys.base_prefix, 'BUILD'), encoding='utf-8').read(200) if os.path.isfile(os.path.join(sys.base_prefix, 'BUILD')) else None), 'base_listing': sorted(os.listdir(sys.base_prefix))}))"
           # The PROBE_SCRIPT of ops/sqlite_runtime.py, taken from the source by ast (the package itself is not imported:
           # it needs numpy) and run BY each interpreter exactly as probe_target runs it (-I -S -B -c).
           & "$t\e1-uv\Scripts\python.exe" -I -B -c "import ast, pathlib; tree = ast.parse(pathlib.Path('v4/src/memory_os_v4/ops/sqlite_runtime.py').read_text(encoding='utf-8')); print(next(n.value.value for n in tree.body if isinstance(n, ast.Assign) and getattr(n.targets[0], 'id', None) == 'PROBE_SCRIPT'), end='')" > "$out\probe-script.py"
+          if ($LASTEXITCODE -ne 0) { throw "extraction of PROBE_SCRIPT failed" }
           $probe = Get-Content -Raw "$out\probe-script.py"
+          # Codex W3 r1: each probe's own return code decides; a later success never hides an earlier failure.
           foreach ($pair in @(@("uv", "$t\e1-uv\Scripts\python.exe"), @("org", "$t\e1-org\Scripts\python.exe"))) {
             $name, $py = $pair
             & $py -I -c $facts 2>&1 | Out-File -Encoding utf8 "$out\facts-$name.json"
+            if ($LASTEXITCODE -ne 0) { Get-Content "$out\facts-$name.json"; throw "E1 facts of $name failed ($LASTEXITCODE)" }
             & $py -I -S -B -c $probe 2>&1 | Out-File -Encoding utf8 "$out\probe-$name.json"
+            if ($LASTEXITCODE -ne 0) { Get-Content "$out\probe-$name.json"; throw "E1 probe of $name failed ($LASTEXITCODE)" }
             Get-Content "$out\facts-$name.json", "$out\probe-$name.json"
           }
+          # B1 (W3 r1): every file of the installation uv made, its venv launcher and pyvenv.cfg, hashed by the python.org
+          # interpreter (never by the installation itself), for the offline byte-for-byte comparison with the archive.
+          @'
+          import hashlib, json, os, sys
+          root, venv, output = sys.argv[1:4]
+          def digest(path):
+              with open(path, "rb") as handle:
+                  return hashlib.sha256(handle.read()).hexdigest()
+          files = {}
+          for directory, _, names in os.walk(root):
+              for name in names:
+                  path = os.path.join(directory, name)
+                  if not os.path.islink(path):
+                      files[os.path.relpath(path, root).replace(os.sep, "/")] = {"sha256": digest(path), "size": os.path.getsize(path)}
+          with open(os.path.join(venv, "pyvenv.cfg"), encoding="utf-8") as handle:
+              config = handle.read()
+          scripts = sorted(os.listdir(os.path.join(venv, "Scripts")))
+          report = {"root": root, "files": dict(sorted(files.items())), "venv_launcher": digest(os.path.join(venv, "Scripts", "python.exe")),
+                    "venv_scripts": scripts, "pyvenv_cfg": config}
+          with open(output, "x", encoding="utf-8") as handle:
+              json.dump(report, handle, indent=1)
+          print(len(files), "files;", "venv launcher", report["venv_launcher"])
+          '@ | Out-File -Encoding utf8 "$t\hash-tree.py"
+          python -I "$t\hash-tree.py" "$t\uv-python\cpython-3.11.18-windows-x86_64-none" "$t\e1-uv" "$out\uv-install-files.json"
+          if ($LASTEXITCODE -ne 0) { throw "hash of the uv installation failed ($LASTEXITCODE)" }
           $res = "v4/src/memory_os_v4/resources/qualified_runtime_constraints_lexical_v1.txt"
           "$((Get-FileHash -Algorithm SHA256 $res).Hash.ToLower())  $res (anchored 17967671d2f143083c56d241fb6ad1c0ce5cb8a8ecd5b92ad706257e21860321)" |
             Out-File -Encoding utf8 "$out\checkout-resource-sha256.txt"

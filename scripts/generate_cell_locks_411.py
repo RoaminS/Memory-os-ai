@@ -126,6 +126,21 @@ CELL_MARKER_ENVIRONMENTS = {
         "python_version": "3.11", "sys_platform": "win32", "extra": "",
     },
 }
+# 4.3.0 W3 r1 (Codex W3 r1, non-blocking): facts that cannot be known for a cell in advance (the release and the
+# version of the user's Windows). Their values above are placeholders that are NEVER consulted: a marker that reads
+# one of them, or any variable that is not a known fact of the cell, is refused before evaluation (fail-closed),
+# whatever it would evaluate to (``platform_release == ''`` would otherwise be true).
+CELL_MARKER_UNKNOWN_FACTS = frozenset({"platform_release", "platform_version"})
+_MARKER_WORDS = frozenset({"and", "or", "not", "in"})
+
+
+def marker_variables(text: str) -> set[str]:
+    """The variable names a PEP 508 marker reads: its identifiers once the quoted literals are removed, minus the
+    operator words (``and``, ``or``, ``not``, ``in``). Dotted legacy names are kept whole (hence unknown)."""
+    stripped = re.sub(r"'[^']*'|\"[^\"]*\"", " ", text)
+    return set(re.findall(r"[A-Za-z_][A-Za-z0-9_.]*", stripped)) - _MARKER_WORDS
+
+
 _PYLOCK_WHEEL_KEYS = frozenset({"name", "url", "upload-time", "size", "hashes"})
 CELL_LABELS = {
     "macos-arm64-py311": "macOS arm64 CPython 3.11",
@@ -310,8 +325,14 @@ def parse_pylock(text: str, *, marker_environment: dict | None = None) -> list[d
         if "marker" in package and marker_environment is not None:
             from packaging.markers import InvalidMarker, Marker
 
+            marker = package["marker"]
+            unknown = sorted(marker_variables(marker) - (set(marker_environment) - CELL_MARKER_UNKNOWN_FACTS)) \
+                if isinstance(marker, str) else ["<not a string>"]
+            if unknown:
+                raise ValueError(f"pylock marker of {name} depends on facts unknown for the cell "
+                                 f"({', '.join(unknown)}): {marker!r}")
             try:
-                applies = isinstance(package["marker"], str) and Marker(package["marker"]).evaluate(marker_environment)
+                applies = Marker(marker).evaluate(marker_environment)
             except InvalidMarker:
                 applies = False
             if not applies:
