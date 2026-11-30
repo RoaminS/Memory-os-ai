@@ -12,6 +12,8 @@ import os
 from pathlib import Path
 from typing import Callable
 
+from . import _winfs
+
 
 class RequestConflictError(ValueError):
     pass
@@ -73,12 +75,7 @@ class RequestJournal:
         self.records[(record["scope"], record["request_id"])] = json.loads(line)
 
     def _sync_directory(self) -> None:
-        if os.name != "nt":
-            fd = os.open(self.path.parent, os.O_RDONLY)
-            try:
-                os.fsync(fd)
-            finally:
-                os.close(fd)
+        _winfs.sync_dir(self.path.parent)               # no effect on Windows (D23), as before
 
     def execute(self, scope: str, request_id: str, operation: str, payload: dict,
                 action: Callable[[], dict], sync: Callable[[], None], *, attestation: dict | None = None) -> dict:
@@ -116,9 +113,4 @@ def sync_sources(data_dir: Path) -> None:
         if path.exists():
             with path.open("rb") as fh:
                 os.fsync(fh.fileno())
-    if os.name != "nt":
-        fd = os.open(data_dir, os.O_RDONLY)
-        try:
-            os.fsync(fd)
-        finally:
-            os.close(fd)
+    _winfs.sync_dir(data_dir)                           # no effect on Windows (D23), as before

@@ -17,6 +17,7 @@ import time
 from urllib.parse import quote
 import weakref
 
+from . import _winfs
 from .config import LEXICAL_MARKER, PROFILE_LEXICAL, PROFILE_SEMANTIC
 from .store import MemoryItem, Store, VALID_KINDS
 
@@ -222,7 +223,7 @@ def _hold_side_files(database: Path, key: tuple):
         fds = []
         try:
             for suffix in ("-wal", "-shm"):
-                fds.append(os.open(str(database) + suffix, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)))
+                fds.append(_winfs.open(str(database) + suffix, os.O_RDONLY | _winfs.O_NOFOLLOW))
         except OSError:
             for fd in fds:
                 os.close(fd)
@@ -263,10 +264,8 @@ def _windows() -> bool:
 
 
 def _try_shared_lock(fd: int) -> bool:
-    import fcntl
-
     try:
-        fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        _winfs.lock(fd, shared=True)
         return True
     except OSError:
         return False
@@ -421,7 +420,7 @@ def open_readonly(database, *, timeout: float = 5.0):
     lock = database.parent / "writer.lock"
     if lock.is_symlink() or not lock.is_file() or lock.stat().st_nlink != 1:
         raise ReadOnlyStoreError("writer_lock_missing", "existing regular writer.lock required; never created by a reader")
-    fd = os.open(lock, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+    fd = _winfs.open(lock, os.O_RDONLY | _winfs.O_NOFOLLOW)
     native_closed = True                          # nothing opened yet
     try:
         locked = _try_shared_lock(fd)
@@ -624,7 +623,7 @@ class SQLiteStore(Store):
         self.db_path = data_dir / "store.sqlite3"
         fresh = not self.db_path.exists()
         if fresh:
-            fd = os.open(self.db_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+            fd = _winfs.open(self.db_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
             os.close(fd)
         version = 0
         self._sql_lock = RLock()
@@ -673,12 +672,7 @@ class SQLiteStore(Store):
                 except BaseException:
                     self._connection.execute("ROLLBACK")
                     raise
-            if os.name != "nt":
-                fd = os.open(data_dir, os.O_RDONLY)
-                try:
-                    os.fsync(fd)
-                finally:
-                    os.close(fd)
+            _winfs.sync_dir(data_dir)           # no effect on Windows (D23), as before
             super().__init__(data_dir)
             from .changes import initialize
             initialize(self)

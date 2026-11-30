@@ -15,6 +15,7 @@ from .. import __version__
 from ..store import MemoryItem
 from ..temporal import is_valid_at
 from .auth import create_token, http_get, call_tool
+from .. import _winfs
 from .backup import BackupError
 from .settings import OpsSettings
 from .sqlite_backup import readonly
@@ -64,7 +65,7 @@ def probe(root: Path, settings, recovery, *, guard=lambda: None):
     env.pop('MEMORY_V4_PROJECT_REGISTRY', None)  # Current production registry is inactive; no external alias rewrite.
     start = time.monotonic()
     log_path = root.parent / 'private-server.log'
-    fd = os.open(log_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    fd = _winfs.open(log_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(fd, 'wb') as log:
         proc = subprocess.Popen([sys.executable, '-B', '-m', 'memory_os_v4.server', '--transport', 'http',
                                  '--host', '127.0.0.1', '--port', str(port), '--warm', '--read-only'],

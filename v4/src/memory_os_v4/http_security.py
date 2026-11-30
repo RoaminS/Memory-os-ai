@@ -11,6 +11,8 @@ from mcp.server.transport_security import TransportSecurityMiddleware, Transport
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
+from . import _winfs
+
 
 def load_http_token(path: str | Path | None) -> bytes:
     """Read an owner-only, regular token file without following a symlink.
@@ -22,10 +24,10 @@ def load_http_token(path: str | Path | None) -> bytes:
         raise ValueError("HTTP requires MEMORY_V4_TOKEN_FILE (owner-only mode 0600)")
     fd = None
     try:
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        fd = _winfs.open(path, os.O_RDONLY | _winfs.O_NOFOLLOW | _winfs.O_NONBLOCK)
         info = os.fstat(fd)
-        if (not stat.S_ISREG(info.st_mode) or stat.S_IMODE(info.st_mode) != 0o600
-                or info.st_uid != os.geteuid() or info.st_nlink != 1):
+        if (not stat.S_ISREG(info.st_mode) or not _winfs.is_private(info, mode=0o600, fd=fd)
+                or info.st_nlink != 1):
             raise ValueError("HTTP token file must be regular, owned by this user, and mode 0600")
         with os.fdopen(fd, "rb") as fh:
             fd = None

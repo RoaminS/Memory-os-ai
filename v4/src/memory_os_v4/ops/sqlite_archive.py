@@ -13,6 +13,7 @@ import stat
 import tarfile
 import tempfile
 
+from .. import _winfs
 from .backup import BackupError, MAGIC, ROOT
 
 CHUNK = 1024 * 1024
@@ -49,7 +50,7 @@ def build(database, manifest, output, key, limits, guard):
     payload = json.dumps(manifest, indent=1, ensure_ascii=False).encode()
     limits.check(len(payload), "manifest")
     limits.check(database.stat().st_size, "database")
-    fd = os.open(output, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    fd = _winfs.open(output, os.O_WRONLY | os.O_CREAT | os.O_EXCL | _winfs.O_NOFOLLOW, 0o600)
     with os.fdopen(fd, "wb") as stream:
         writer = EncryptWriter(stream, key, limits, guard)
         with tarfile.open(fileobj=writer, mode="w|gz", format=tarfile.GNU_FORMAT) as tar:
@@ -71,7 +72,7 @@ def unpacked(archive, key, limits, guard, scratch):
     from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
     from cryptography.exceptions import InvalidTag
 
-    fd = os.open(archive, os.O_RDONLY | os.O_NOFOLLOW)
+    fd = _winfs.open(archive, os.O_RDONLY | _winfs.O_NOFOLLOW)
     with os.fdopen(fd, "rb") as source, tempfile.TemporaryFile(dir=scratch) as compressed:
         info = os.fstat(source.fileno())
         limits.check(info.st_size, "archive")
@@ -126,7 +127,7 @@ def unpacked(archive, key, limits, guard, scratch):
 def extract(clear, target, limits, guard):
     """Parse fixed ustar headers without letting tarfile allocate PAX/GNU payloads."""
     allowed = {ROOT + "/store.sqlite3": limits.db, ROOT + "/MANIFEST.json": limits.manifest}
-    target.mkdir(mode=0o700)
+    _winfs.mkdir_private(target)
     seen = set()
     end = False
     while True:
@@ -151,8 +152,8 @@ def extract(clear, target, limits, guard):
         ):
             raise BackupError("Unsafe/duplicate/oversized SQLite archive member")
         seen.add(member.name)
-        fd = os.open(
-            target / member.name.split("/")[-1], os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600
+        fd = _winfs.open(
+            target / member.name.split("/")[-1], os.O_CREAT | os.O_EXCL | os.O_WRONLY | _winfs.O_NOFOLLOW, 0o600
         )
         with os.fdopen(fd, "wb") as output:
             remaining = member.size

@@ -140,6 +140,24 @@ def path(profile: str, *, cell_id: str | None = None) -> str:
     return str(Path(__file__).resolve().parent / "memory_os_v4" / "resources" / filename)
 
 
+_WINFS = []
+
+
+def _winfs():
+    """``memory_os_v4/_winfs.py`` (4.3.0, E2: the product's single ``os.open``), loaded BY PATH from this
+    installation: the package itself (and its dependencies) is never imported. The module is cached, never put in
+    ``sys.modules``."""
+    if not _WINFS:
+        import importlib.util
+
+        location = Path(__file__).resolve().parent / "memory_os_v4" / "_winfs.py"
+        spec = importlib.util.spec_from_file_location("_memory_os_constraints_winfs", location)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        _WINFS.append(module)
+    return _WINFS[0]
+
+
 def _read_plain_regular_file(path: Path) -> bytes | None:
     """Read a regular single-link file with no symlink component anywhere along the path."""
     if not path.is_absolute() or ".." in path.parts:
@@ -151,7 +169,8 @@ def _read_plain_regular_file(path: Path) -> bytes | None:
         except OSError:
             return None
     try:
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        winfs = _winfs()
+        fd = winfs.open(path, os.O_RDONLY | winfs.O_NOFOLLOW | winfs.O_NONBLOCK)
     except OSError:
         return None
     try:

@@ -19,6 +19,7 @@ import time
 import uuid
 
 from .ops.storecheck import _jsonl, check_files, loads_strict
+from . import _winfs
 from .sqlite_engine import SQLiteBlocks, SQLiteRequests, fingerprint
 from .sqlite_store import APPLICATION_ID, SCHEMA_VERSION, SQLiteStore, _json, schema_checksums
 from .store import MemoryItem
@@ -56,15 +57,13 @@ def _paths(source, destination):
 def offline_lease(source):
     if os.name == "nt":
         raise RuntimeError("Read-only offline migration lease not qualified on Windows")
-    import fcntl
-
     path = source / "writer.lock"
     if not path.is_file() or path.is_symlink() or path.stat().st_nlink != 1:
         raise ValueError("Existing regular writer.lock required; source is never changed to create one")
-    fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+    fd = _winfs.open(path, os.O_RDONLY | _winfs.O_NOFOLLOW)
     try:
         try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            _winfs.lock(fd)
         except OSError as exc:
             raise RuntimeError(
                 "Source has an active writer; migration/export requires offline maintenance"
@@ -241,11 +240,7 @@ def _compare(store, files, expected):
 
 
 def _fsync_directory(path):
-    fd = os.open(path, os.O_RDONLY)
-    try:
-        os.fsync(fd)
-    finally:
-        os.close(fd)
+    _winfs.sync_dir(path)                       # no effect on Windows (D23)
 
 
 def _publish(stage, destination):
@@ -550,7 +545,7 @@ def export(source, destination, *, original=False, rollback=False, fault_hook=No
                     fault_hook('before_export_file:' + name)
                 path = stage / name
                 path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-                fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+                fd = _winfs.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
                 with os.fdopen(fd, "wb") as fh:
                     fh.write(data)
                     fh.flush()

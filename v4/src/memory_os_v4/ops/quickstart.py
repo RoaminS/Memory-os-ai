@@ -22,13 +22,14 @@ import shutil
 import stat
 import subprocess
 import sys
-import tempfile
+import tempfile  # noqa: F401  (_winfs.mkstemp calls tempfile.mkstemp on POSIX; tests patch qs.tempfile)
 import time
 import re
 import uuid
 import platform  # noqa: F401  (read through ops/cell.py; install fixtures patch qs.platform.machine)
 from pathlib import Path
 
+from .. import _winfs
 from . import cell, sqlite_runtime
 from . import service as managers
 from .clients import (
@@ -98,7 +99,8 @@ def _safe_path(path: Path, home: Path) -> None:
             raise QuickstartError("Symlink config path: manual setup required")
     if path.exists() and not path.is_file():
         raise QuickstartError("Config is not a regular file")
-    if path.exists() and (path.stat().st_nlink != 1 or path.stat().st_uid != os.getuid()):
+    if path.exists() and (path.stat().st_nlink != 1
+                          or not _winfs.is_owned(path.stat(), path=path, effective=False)):
         raise QuickstartError("Config must be owned by this user with one link")
 
 
@@ -201,8 +203,8 @@ def _private(path: Path, mode: int, *, directory: bool = False) -> bool:
         info = path.lstat()
     except OSError:
         return False
-    kind_ok = stat.S_ISDIR(info.st_mode) if directory else stat.S_ISREG(info.st_mode)
-    return (kind_ok and stat.S_IMODE(info.st_mode) == mode and info.st_uid == os.getuid()
+    kind_ok = (stat.S_ISDIR(info.st_mode) if directory else stat.S_ISREG(info.st_mode)) and not _winfs.is_reparse(info)
+    return (kind_ok and _winfs.is_private(info, mode=mode, path=path, effective=False)
             and (directory or info.st_nlink == 1))
 
 
@@ -215,7 +217,8 @@ def journal_trusted(directory: Path) -> bool:
         root_info = root.lstat()
     except OSError:
         return False
-    if not stat.S_ISDIR(root_info.st_mode) or root_info.st_uid != os.getuid() or root_info.st_mode & 0o022:
+    if (not stat.S_ISDIR(root_info.st_mode) or not _winfs.is_owned(root_info, path=root, effective=False)
+            or _winfs.writable_by_others(root_info, path=root)):
         return False
     if not _private(directory, 0o700, directory=True):
         return False
@@ -531,7 +534,7 @@ def _read_verified(path: Path) -> bytes | None:
     if not stat.S_ISREG(before.st_mode) or before.st_nlink != 1:
         raise changed
     try:
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)  # never blocks on a FIFO swapped in
+        fd = _winfs.open(path, os.O_RDONLY | _winfs.O_NOFOLLOW | _winfs.O_NONBLOCK)  # never blocks on a FIFO
     except OSError:
         raise changed from None
     try:
@@ -641,7 +644,7 @@ def _atomic_write(path: Path, text: str, *, expected) -> None:
         raise QuickstartError("Invalid write expectation")
     mode = path.stat().st_mode & 0o777 if path.exists() else 0o600
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
+    fd, tmp = _winfs.mkstemp(dir=path.parent, prefix=f".{path.name}.")  # Windows: private, binary
     try:
         with os.fdopen(fd, "w", encoding="utf-8", newline="") as fh:
             fh.write(text)
@@ -649,12 +652,8 @@ def _atomic_write(path: Path, text: str, *, expected) -> None:
             os.fsync(fh.fileno())
         os.chmod(tmp, mode)
         _verify_target(path, expected)  # never follows a link; nothing but os.replace after it
-        os.replace(tmp, path)
-        fd = os.open(path.parent, os.O_RDONLY)
-        try:
-            os.fsync(fd)
-        finally:
-            os.close(fd)
+        _winfs.replace(tmp, path)                   # Windows: a target held open elsewhere is file_busy (E3)
+        _winfs.sync_dir(path.parent)
     except BaseException:
         Path(tmp).unlink(missing_ok=True)
         raise
@@ -931,7 +930,7 @@ def remove_created_file(record, path: Path, home: Path, journal_dir: Path, name:
             break  # only the chain of parents of this very file, below HOME
         try:
             info = os.lstat(expected)
-            if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid():
+            if not stat.S_ISDIR(info.st_mode) or not _winfs.is_owned(info, path=expected, effective=False):
                 break
             os.rmdir(expected)  # refuses a directory that is not empty: whatever was added since stays
         except OSError:
@@ -1086,7 +1085,7 @@ def new_journal(root: Path) -> Path:
     root.mkdir(parents=True, exist_ok=True, mode=0o700)
     root.chmod(0o700)
     path = root / (time.strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex)
-    path.mkdir(mode=0o700)  # exclusive creation: a fresh directory nobody else has
+    _winfs.mkdir_private(path)  # exclusive creation: a fresh directory nobody else has (Windows: private DACL)
     _FRESH_JOURNALS.add(str(path.resolve()))
     return path
 
@@ -1536,8 +1535,10 @@ def target_identity(path, *, count_entries=False) -> dict | None:
         return {"kind": "unreadable"}
     kind = ("link" if stat.S_ISLNK(status.st_mode) else "directory" if stat.S_ISDIR(status.st_mode)
             else "file" if stat.S_ISREG(status.st_mode) else "other")
-    identity = {"kind": kind, "mode": stat.S_IMODE(status.st_mode), "uid": status.st_uid, "dev": status.st_dev,
-                "ino": status.st_ino}
+    # POSIX "mode"/"uid"; Windows "acl"/"owner" (``_winfs.owner_fields``; a link or other object: None, None).
+    owner = (_winfs.owner_fields(status, path=path) if kind in ("file", "directory") or not _winfs.WINDOWS
+             else {"acl": None, "owner": None})
+    identity = {"kind": kind, **owner, "dev": status.st_dev, "ino": status.st_ino}
     if kind == "file":  # a directory's link count follows its entries on some file systems (APFS): files only
         # Dates, files only (the ops and journal directories receive files of their own). ext4, xfs and tmpfs reuse
         # a freed inode at once: a file deleted then recreated with the same size keeps device and inode, but not
@@ -1565,11 +1566,11 @@ def backup_key_plan(settings, backend, new_install=True) -> dict:
     identity = target_identity(settings.backup_key)
     if identity is None:
         state = "absent"
-    elif identity.get("kind") == "file" and identity.get("mode") == 0o600 and identity.get("nlink") == 1 \
-            and identity.get("size") == 32 and identity.get("uid") == os.getuid():
+    elif identity.get("kind") == "file" and _winfs.owner_fields_private(identity, mode=0o600, effective=False) \
+            and identity.get("nlink") == 1 and identity.get("size") == 32:
         state = "ok"
     else:
-        state = f"unsafe:{identity.get('kind')}:{oct(identity.get('mode') or 0)}"
+        state = f"unsafe:{identity.get('kind')}:{_winfs.describe_owner(identity)}"
     if backend != "sqlite":
         action = "none"
     elif state == "absent":

@@ -10,6 +10,8 @@ import stat
 
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, model_validator
 
+from . import _winfs
+
 
 class ProjectError(ValueError):
     pass
@@ -97,10 +99,11 @@ class ProjectRegistry:
         if path is None:
             return cls()
         # Fixed snapshot per engine lifetime: no mutable identity during a receipt.
-        fd = os.open(Path(path).expanduser(), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        fd = _winfs.open(Path(path).expanduser(), os.O_RDONLY | _winfs.O_NOFOLLOW | _winfs.O_NONBLOCK)
         with os.fdopen(fd, "rb") as source:
             info = os.fstat(source.fileno())
-            if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o022:
+            if (not stat.S_ISREG(info.st_mode) or not _winfs.is_owned(info, fd=source.fileno())
+                    or _winfs.writable_by_others(info, fd=source.fileno())):
                 raise ProjectError("project_registry_invalid: owned regular file, no group/other write required")
             raw = source.read(1_048_577)
         if len(raw) > 1_048_576:

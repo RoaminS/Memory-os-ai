@@ -15,6 +15,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+from .. import _winfs
 from .settings import OpsSettings
 
 _TOKEN_RE = re.compile(rb"[A-Za-z0-9_-]{43,256}")
@@ -29,7 +30,7 @@ def read_secret_file(path: Path, *, max_bytes: int, exact: int | None = None,
     """Strict read. With ``expected_identity`` (the metadata a preview recorded: device, inode, mode, owner, size, link
     count, modification and change dates), the file actually OPENED must still be that one (4.2.0, Codex r3)."""
     try:
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        fd = _winfs.open(path, os.O_RDONLY | _winfs.O_NOFOLLOW | _winfs.O_NONBLOCK)
     except FileNotFoundError:
         raise
     except OSError as exc:  # ELOOP for a symlink, EACCES…
@@ -38,13 +39,13 @@ def read_secret_file(path: Path, *, max_bytes: int, exact: int | None = None,
         info = os.fstat(fh.fileno())
         if (
             not stat.S_ISREG(info.st_mode)
-            or stat.S_IMODE(info.st_mode) != 0o600
-            or info.st_uid != os.geteuid()
+            or not _winfs.is_private(info, mode=0o600, fd=fh.fileno())
             or info.st_nlink != 1
         ):
             raise SecretFileError(f"{path}: must be a regular file, owned by this user, mode 0600, one link")
+        # POSIX keys "mode"/"uid"; on Windows "acl"/"owner" (``_winfs.owner_fields``, same as the preview's).
         if expected_identity is not None and expected_identity != {
-                "kind": "file", "mode": stat.S_IMODE(info.st_mode), "uid": info.st_uid, "dev": info.st_dev,
+                "kind": "file", **_winfs.owner_fields(info, fd=fh.fileno()), "dev": info.st_dev,
                 "ino": info.st_ino, "size": info.st_size, "nlink": info.st_nlink, "mtime_ns": info.st_mtime_ns,
                 "ctime_ns": info.st_ctime_ns}:
             raise SecretFileError(f"{path}: not the file that was checked (changed since); nothing used")
@@ -58,17 +59,13 @@ def write_secret_file(path: Path, data: bytes) -> None:
     """Create exclusively (never overwrite) with mode 0600, fsync the file and its directory. Every missing parent is
     created 0700 itself (``mkdir(parents=True)`` would give the intermediate ones the umask's mode; Codex 4.2.0 r3)."""
     make_private_parents(path)
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    fd = _winfs.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | _winfs.O_NOFOLLOW, 0o600)
     try:
         os.write(fd, data)
         os.fsync(fd)
     finally:
         os.close(fd)
-    dfd = os.open(path.parent, os.O_RDONLY)
-    try:
-        os.fsync(dfd)
-    finally:
-        os.close(dfd)
+    _winfs.sync_dir(path.parent)
 
 
 def make_private_parents(path: Path) -> None:
@@ -81,7 +78,7 @@ def make_private_parents(path: Path) -> None:
         missing.append(parent)
     for parent in reversed(missing):
         try:
-            os.mkdir(parent, 0o700)
+            _winfs.mkdir_private(parent)                # Windows: protected DACL of the current user
         except FileExistsError:
             pass                                    # created concurrently: the caller's checks judge it
 

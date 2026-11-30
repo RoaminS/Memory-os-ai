@@ -23,6 +23,8 @@ import re
 import stat
 from urllib.parse import urlsplit
 
+from .. import _winfs
+
 REFERENCE_CELL = 'macos-arm64-py311'
 REQUIRED_TIKTOKEN_VERSION = '0.12.0'
 ALLOWED_ARTIFACT_HOSTS = frozenset({'files.pythonhosted.org'})
@@ -140,7 +142,7 @@ def _read_plain_file(path: Path) -> bytes | None:
         except OSError:
             return None
     try:
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        fd = _winfs.open(path, os.O_RDONLY | _winfs.O_NOFOLLOW | _winfs.O_NONBLOCK)
     except OSError:
         return None
     try:

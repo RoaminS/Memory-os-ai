@@ -5,7 +5,6 @@ informational: holding flock is the liveness proof (PID reuse is harmless).
 """
 from __future__ import annotations
 
-import fcntl
 import hashlib
 import json
 import os
@@ -15,6 +14,7 @@ import stat
 import time
 import uuid
 
+from .. import _winfs
 from ..idempotency import _json
 
 RESOLVED = {"completed"}
@@ -27,13 +27,13 @@ def directory(settings):
 
 def _private(fd, mode=0o600):
     st = os.fstat(fd)
-    if (not stat.S_ISREG(st.st_mode) or stat.S_IMODE(st.st_mode) != mode
-            or st.st_uid != os.geteuid() or st.st_nlink != 1):
+    if (not stat.S_ISREG(st.st_mode) or not _winfs.is_private(st, mode=mode, fd=fd)
+            or st.st_nlink != 1):
         raise ValueError("Unsafe relay journal/lock permissions or type")
 
 
 def _open(path, flags):
-    fd = os.open(path, flags | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+    fd = _winfs.open(path, flags | _winfs.O_NOFOLLOW | _winfs.O_NONBLOCK, 0o600)
     try:
         _private(fd)
     except BaseException:
@@ -44,18 +44,15 @@ def _open(path, flags):
 
 def _parent(path, create=False):
     if create:
-        path.mkdir(parents=True, exist_ok=True, mode=0o700)
+        _winfs.makedirs_private(path)
     st = path.lstat()
-    if not stat.S_ISDIR(st.st_mode) or stat.S_IMODE(st.st_mode) != 0o700 or st.st_uid != os.geteuid():
+    if (not stat.S_ISDIR(st.st_mode) or _winfs.is_reparse(st)
+            or not _winfs.is_private(st, mode=0o700, path=path)):
         raise ValueError("Relay journal directory must be private, owned, nonsymlink, mode 0700")
 
 
 def _sync_dir(path):
-    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
-    try:
-        os.fsync(fd)
-    finally:
-        os.close(fd)
+    _winfs.sync_dir(path, nofollow=True)
 
 
 def key(record):
@@ -105,7 +102,7 @@ def scan(path, *, exclude=None):
             finally:
                 os.close(jfd)
             try:
-                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                _winfs.lock(fd)
             except BlockingIOError:
                 out["active_journals"] += 1
                 continue
@@ -134,7 +131,7 @@ class RelayJournal:
         self.counts = dict.fromkeys(self.samples, 0)
         self.fd = _open(self.path.with_suffix(".lock"), os.O_RDWR | os.O_CREAT | os.O_EXCL)
         try:
-            fcntl.flock(self.fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            _winfs.lock(self.fd)
             fd = _open(self.path, os.O_WRONLY | os.O_CREAT | os.O_EXCL)
             os.close(fd)
             _sync_dir(path)
@@ -204,7 +201,7 @@ class RelayJournal:
                 previous = digest
             fh.flush()
             os.fsync(fh.fileno())
-        os.replace(temporary, self.path)
+        _winfs.replace(temporary, self.path)
         _sync_dir(self.path.parent)
         self.records, self.previous = {key(r): r for r in rows}, previous
 
@@ -241,7 +238,7 @@ def prune_closed(path, *, apply=False, max_bytes=10 * 1024**2, max_days=30):
         try:
             fd = _open(path_.with_suffix(".lock"), os.O_RDWR)
             try:
-                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                _winfs.lock(fd)
             except BlockingIOError:
                 report["active"] += 1
                 continue

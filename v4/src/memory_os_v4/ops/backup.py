@@ -27,6 +27,7 @@ import tempfile
 import time
 from pathlib import Path, PurePosixPath
 
+from .. import _winfs
 from .auth import SecretFileError, make_private_parents, read_secret_file, write_secret_file
 from .settings import OpsSettings
 from .storecheck import StoreCheckError, check_dir, check_files
@@ -113,6 +114,9 @@ def _check_key_directories(path: Path) -> None:
     path = Path(path)
     if not path.is_absolute() or ".." in path.parts:
         raise SecretFileError(f"{path}: the backup key path must be absolute, without '.' or '..'; nothing created")
+    if _winfs.WINDOWS:
+        _check_key_directories_windows(path)
+        return
 
     def directory_ok(where, status, *, last):
         mode, owner = status.st_mode, status.st_uid
@@ -155,6 +159,48 @@ def _check_key_directories(path: Path) -> None:
             else:
                 pending = list(target.parts) + pending
             continue
+        directory_ok(candidate, status, last=False)
+        current = candidate
+    directory_ok(current, os.lstat(current), last=True)
+
+
+def _check_key_directories_windows(path: Path) -> None:
+    """4.3.0 (W1): the walk of ``_check_key_directories`` with the Windows equivalents of ``_winfs``. From the drive
+    root, every existing directory of the key's path is checked; any reparse point (symbolic link, junction) is
+    refused, there is no "link owned by root" exception. A directory traversed must be owned by this user, or by
+    SYSTEM, Administrators or TrustedInstaller (root's part); one owned by this user must not be writable by anyone
+    else. The deepest existing directory must be owned by this user and writable by nobody else (SYSTEM and
+    Administrators excepted, as root is on POSIX). Declared limit: administrators keep the ownership take-over."""
+
+    def directory_ok(where, status, *, last):
+        if not stat.S_ISDIR(status.st_mode):
+            raise SecretFileError(f"{where}: on the backup key path, not a directory; nothing created")
+        try:
+            owner = _winfs.security_of(path=where)["owner"]
+        except OSError as exc:
+            raise SecretFileError(f"{where}: the security of a directory of the backup key path cannot be read "
+                                  f"({type(exc).__name__}); nothing created") from None
+        mine = owner in _winfs.owner_sids()
+        shared = _winfs.writable_by_others(status, path=where)
+        if last:
+            if not mine or shared:
+                raise SecretFileError(f"{where}: the directory of the backup key is not private to this user "
+                                      f"(owner {owner}, writable by others: {shared}); nothing created")
+        elif not (mine or owner in _winfs.SYSTEM_OWNER_SIDS) or (mine and shared):
+            raise SecretFileError(f"{where}: a directory of the backup key path may be changed by another user "
+                                  f"(owner {owner}, writable by others: {shared}); nothing created")
+
+    current = Path(path.anchor)
+    directory_ok(current, os.stat(current), last=False)
+    for name in path.parent.parts[1:]:
+        candidate = current / name
+        try:
+            status = os.lstat(candidate)
+        except FileNotFoundError:
+            break                              # the rest is missing: created private below ``current``
+        if _winfs.is_reparse(status):
+            raise SecretFileError(f"{candidate}: a directory of the backup key path is a link or a junction; "
+                                  "nothing created")
         directory_ok(candidate, status, last=False)
         current = candidate
     directory_ok(current, os.lstat(current), last=True)
@@ -643,11 +689,9 @@ def _try_writer_lock(store: Path):
         return None
     if lock_path.is_symlink() or not lock_path.is_file():
         raise BackupError("writer.lock is not a regular file")
-    import fcntl
-
     fh = lock_path.open("r+b")
     try:
-        fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        _winfs.lock(fh.fileno())                  # Windows: LockFileEx, byte 0 (the engine's own lock byte)
     except OSError:
         fh.close()
         return "busy"
@@ -828,7 +872,7 @@ def backup(settings: OpsSettings | None = None, *, stop_service: bool = True, no
 def _publish(dest: Path, name: str, blob: bytes) -> Path:
     dest.mkdir(parents=True, exist_ok=True, mode=0o700)
     final, part = dest / name, dest / (name + ".part")
-    fd = os.open(part, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    fd = _winfs.open(part, os.O_WRONLY | os.O_CREAT | os.O_EXCL | _winfs.O_NOFOLLOW, 0o600)
     try:
         os.write(fd, blob)
         os.fsync(fd)
@@ -838,11 +882,7 @@ def _publish(dest: Path, name: str, blob: bytes) -> Path:
         os.link(part, final)  # fails if the name exists: never overwrite an archive
     finally:
         part.unlink()
-    dfd = os.open(dest, os.O_RDONLY)
-    try:
-        os.fsync(dfd)
-    finally:
-        os.close(dfd)
+    _winfs.sync_dir(dest)
     return final
 
 

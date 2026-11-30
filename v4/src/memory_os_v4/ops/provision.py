@@ -19,6 +19,7 @@ import urllib.parse
 import urllib.request
 import uuid
 
+from .. import _winfs
 from . import cell, storage
 
 CATALOG = Path(__file__).resolve().parents[1] / "resources/provision_v1.json"
@@ -234,7 +235,7 @@ def lock(cache: Path):
     cache.mkdir(parents=True, exist_ok=True)
     path = cache / ".memory-os-provision.lock"
     try:
-        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        fd = _winfs.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     except FileExistsError as exc:
         raise ProvisionError("Provisioning lock exists; no automatic adoption/removal") from exc
     try:
@@ -251,11 +252,7 @@ def _safe_parent(target: Path):
 
 
 def _sync_parent(path: Path):
-    fd = os.open(path.parent, os.O_RDONLY)
-    try:
-        os.fsync(fd)
-    finally:
-        os.close(fd)
+    _winfs.sync_dir(path.parent)                # no effect on Windows (D23)
 
 
 def _install(partial: Path, target: Path):

@@ -14,7 +14,6 @@ import os
 from pathlib import Path
 import shutil
 import sqlite3
-import stat
 import struct
 import tempfile
 import time
@@ -22,6 +21,7 @@ import uuid
 
 from ..sqlite_store import APPLICATION_ID, MIN_SQLITE, MIGRATIONS, SCHEMA_VERSION, schema_checksums, _json
 from ..store import MemoryItem, VALID_KINDS
+from .. import _winfs
 from .backup import BackupError, load_key, sha256, _log
 from .storage import machine_guard, margin
 from .sqlite_limits import DEFAULT_DB_BYTES, MANIFEST_BYTES, configured
@@ -85,15 +85,13 @@ class Budget:
 
 def lease(settings):
     """One S4 backup/drill per ops installation, without locking the writer."""
-    import fcntl
-
-    settings.ops_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
-    fd = os.open(settings.ops_dir / "sqlite-s4.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    _winfs.makedirs_private(settings.ops_dir)
+    fd = _winfs.open(settings.ops_dir / "sqlite-s4.lock", os.O_CREAT | os.O_RDWR | _winfs.O_NOFOLLOW, 0o600)
     try:
         info = os.fstat(fd)
-        if info.st_nlink != 1 or info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != 0o600:
+        if info.st_nlink != 1 or not _winfs.is_private(info, mode=0o600, fd=fd, effective=False):
             raise BackupError("Unsafe S4 lease file")
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        _winfs.lock(fd)
         return fd
     except BaseException:
         os.close(fd)
@@ -125,11 +123,7 @@ def readonly(path, *, sealed=False):
 
 
 def sync_directory(path):
-    fd = os.open(path, os.O_RDONLY)
-    try:
-        os.fsync(fd)
-    finally:
-        os.close(fd)
+    _winfs.sync_dir(path)                       # no effect on Windows (D23)
 
 
 def register(settings, name, record):
@@ -344,7 +338,7 @@ def snapshot(source, destination, guard=lambda: None, fault=lambda point: None):
         ).fetchone()  # Pin before cut/identity.
         fault("after_pin")
         before = inventory(src, guard)
-        fd = os.open(destination, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+        fd = _winfs.open(destination, os.O_WRONLY | os.O_CREAT | os.O_EXCL | _winfs.O_NOFOLLOW, 0o600)
         os.close(fd)
         dst = sqlite3.connect(destination, timeout=1)
         dst.set_progress_handler(lambda: (guard(), 0)[1], 2000)

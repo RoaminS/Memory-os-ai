@@ -9,6 +9,8 @@ import shutil
 import subprocess
 import sys
 
+from .. import _winfs
+
 FLOOR = 5_000_000_000
 SWAP_LIMIT_BYTES = 8_500_000_000  # one threshold for every swap guard (provision.guard, machine_guard)
 PROC_MEMINFO = Path("/proc/meminfo")
@@ -19,7 +21,9 @@ def sys_platform():
 
 
 def statvfs_free_bytes(path, *, statvfs=None):
-    """Bytes available to this user on the volume of ``path`` (Linux guards)."""
+    """Bytes available to this user on the volume of ``path`` (Linux guards; Windows: ``GetDiskFreeSpaceExW``)."""
+    if statvfs is None and _winfs.WINDOWS:
+        return _winfs.free_bytes(path)
     usage = (statvfs or os.statvfs)(path)
     return usage.f_bavail * usage.f_frsize
 
