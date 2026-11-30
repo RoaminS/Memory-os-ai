@@ -35,6 +35,8 @@ from pathlib import Path
 import shlex
 import sys
 
+from .. import _winfs
+
 SERVER = "memory-os-ai"
 RELAY_MARKERS = ("memory_os_v4.ops.relay", "memory-os-relay", "stdio_relay.py")
 GEMINI_SYSTEM_SETTINGS = Path("/etc/gemini-cli/settings.json")
@@ -189,7 +191,7 @@ class Client:
                     cursor = norm_home
                     for part in norm_xdg.relative_to(norm_home).parts:
                         cursor = cursor / part
-                        if cursor.is_symlink():
+                        if _winfs.is_link(cursor):
                             raise ClientPathError(
                                 f"{self.name} ({self.key}): XDG_CONFIG_HOME traverses a symbolic link under HOME; "
                                 "refusing to write",

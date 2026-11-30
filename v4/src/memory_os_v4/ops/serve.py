@@ -25,6 +25,8 @@ import os
 from pathlib import Path
 import sys
 
+from .. import _winfs
+
 UNQUALIFIED_ENV = "MEMORY_V4_PLATFORM_UNQUALIFIED"
 UNQUALIFIED_WARNING = ("WARNING: unqualified platform ({label}): Memory OS AI makes no qualification claim here; "
                        "lexical profile, foreground `serve` only, no service installed. Report problems with the "
@@ -141,7 +143,7 @@ def installation_settings(settings, home: Path):
     label = settings.service_label or "local.memory-os-v4"
     if manager is not None:
         path = manager.definition_path(label, home)
-        if path.is_file() and not path.is_symlink():
+        if path.is_file() and not _winfs.is_link(path):
             try:
                 recorded = manager.read_environment(path)
             except (OSError, ValueError, AttributeError) as exc:

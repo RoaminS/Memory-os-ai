@@ -137,7 +137,7 @@ def _read_plain_file(path: Path) -> bytes | None:
         return None
     for part in (path, *path.parents):
         try:
-            if part.is_symlink():
+            if _winfs.is_link(part):
                 return None
         except OSError:
             return None

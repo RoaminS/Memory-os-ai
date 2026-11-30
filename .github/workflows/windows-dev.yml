@@ -10,14 +10,17 @@ name: Windows development measure (no gate)
 # - the portable suite file by file (tools/w1/w1_suite.py: the W0 method and per-file bound), counts per file in the
 #   artifact, to compare with the 2576 failing cases of W0 (tools/w1/causes.py, run locally on the artifacts):
 #   A) with TEMP as in W0 (a directory of RUNNER_TEMP, whose ACL is inherited from the runner's D:\);
-#   B) with TEMP in a directory of RUNNER_TEMP whose DACL is the one of a user profile (protected: this user, SYSTEM,
-#      Administrators, full control, inherited by children; owner this user), to separate what the runner's ACL
-#      causes (run 46395083423: files and directories writable by other principals) from what the product does.
-#   The owners and ACLs of D:\, RUNNER_TEMP and both TEMP roots are recorded (diagnostic only).
+#   B) with TEMP under C:\mos-w1, a root whose DACL is the one of a user profile (protected: this user, SYSTEM,
+#      Administrators, full control, inherited by children; owner this user). Not under RUNNER_TEMP: on the runner
+#      D:\ is owned by NETWORK SERVICE (run 46399016363), which the product rightly refuses on the path of a backup
+#      key (NETWORK SERVICE is not root); C:\ is expected to be owned by a system principal (recorded below).
+#   The _winfs tests run under C:\mos-w1 too. The owners and ACLs of C:\, D:\, RUNNER_TEMP and the TEMP roots are
+#   recorded (diagnostic only).
 #
 # Trigger: a push of feature/4.3.0 only. Actions pinned by SHA (the pins of linux-cells.yml), tools by exact version.
-# Writes: tools, caches, the uv Python, TEMP/TMP and the outputs under RUNNER_TEMP. Declared exception: setup-python's
-# tool cache (preinstalled on the image), used only to install uv.
+# Writes: tools, caches, the uv Python, TEMP/TMP of suite A and the outputs under RUNNER_TEMP. Declared exceptions:
+# setup-python's tool cache (preinstalled on the image), used only to install uv; C:\mos-w1 (TEMP of the _winfs tests
+# and of suite B), removed by the last step.
 # Never the production port; no secret; checkout without persisted credentials; artifacts only.
 
 on:
@@ -78,10 +81,10 @@ jobs:
           Get-Content "$env:W1OUT\w1-runtime.log"
           $sqlite = (Select-String -Path "$env:W1OUT\w1-runtime.log" -Pattern '^sqlite (\d+)\.(\d+)\.(\d+)').Matches[0].Groups
           if ([version]"$($sqlite[1]).$($sqlite[2]).$($sqlite[3])" -lt [version]"3.51.3") { throw "E1: SQLite of the venv below 3.51.3" }
-      - name: Private TEMP root for suite B, and the runner's ACLs (diagnostic)
+      - name: Private TEMP root C:\mos-w1 (suite B and _winfs tests), and the runner's ACLs (diagnostic)
         run: |
           $t = $env:RUNNER_TEMP
-          $root = "$t\w1priv"
+          $root = "C:\mos-w1"
           New-Item -ItemType Directory -Force $root | Out-Null
           $me = [System.Security.Principal.WindowsIdentity]::GetCurrent().User
           $acl = New-Object System.Security.AccessControl.DirectorySecurity
@@ -93,8 +96,8 @@ jobs:
           }
           $acl.SetOwner($me)
           Set-Acl -Path $root -AclObject $acl
-          New-Item -ItemType Directory -Force "$root\tmp" | Out-Null
-          foreach ($path in @("D:\", $t, "$t\w1tmp", $root, "$root\tmp")) {
+          New-Item -ItemType Directory -Force "$root\tmp", "$root\winfs" | Out-Null
+          foreach ($path in @("C:\", "D:\", $t, "$t\w1tmp", $root, "$root\tmp")) {
             "== $path" | Out-File -Append -Encoding utf8 "$env:W1OUT\acl-diagnostic.txt"
             Get-Acl -Path $path | Format-List Owner, AccessToString, Sddl |
               Out-File -Append -Encoding utf8 "$env:W1OUT\acl-diagnostic.txt"
@@ -104,6 +107,7 @@ jobs:
         run: |
           $py = "$env:RUNNER_TEMP\w1env\Scripts\python.exe"
           $env:PYTHONPATH = "$PWD\v4\src;$PWD\v4"
+          $env:TEMP = $env:TMP = $env:TMPDIR = "C:\mos-w1\winfs"
           & $py -B -m pytest -c pyproject.toml -q -p no:cacheprovider -rs -s "--junitxml=$env:W1OUT\winfs.xml" v4/tests/test_winfs_430.py 2>&1 |
             Tee-Object -FilePath "$env:W1OUT\winfs-pytest.log"
           "winfs-pytest rc=$LASTEXITCODE" | Out-File -Append -Encoding utf8 "$env:W1OUT\native-rc.txt"
@@ -117,13 +121,13 @@ jobs:
           $py = "$env:RUNNER_TEMP\w1env\Scripts\python.exe"
           & $py -I -B tools/w1/w1_suite.py --python $py --output "$env:W1OUT\suite" --budget 2700 --per-file 240
           "w1-suite rc=$LASTEXITCODE" | Out-File -Append -Encoding utf8 "$env:W1OUT\native-rc.txt"
-      - name: Portable suite B, TEMP under a profile-like private DACL (measure only, never blocking)
+      - name: Portable suite B, TEMP under C:\mos-w1, a profile-like private DACL (measure only, never blocking)
         if: ${{ !cancelled() }}
         continue-on-error: true
         timeout-minutes: 55
         run: |
           $py = "$env:RUNNER_TEMP\w1env\Scripts\python.exe"
-          $env:TEMP = $env:TMP = $env:TMPDIR = "$env:RUNNER_TEMP\w1priv\tmp"
+          $env:TEMP = $env:TMP = $env:TMPDIR = "C:\mos-w1\tmp"
           & $py -I -B tools/w1/w1_suite.py --python $py --output "$env:W1OUT\suite-private" --budget 2700 --per-file 240
           "w1-suite-private rc=$LASTEXITCODE" | Out-File -Append -Encoding utf8 "$env:W1OUT\native-rc.txt"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -132,3 +136,7 @@ jobs:
           name: windows-dev-w1
           path: ${{ runner.temp }}/w1-out/
           if-no-files-found: error
+      - name: Remove C:\mos-w1
+        if: always()
+        run: |
+          if (Test-Path "C:\mos-w1") { Remove-Item -Recurse -Force "C:\mos-w1" }

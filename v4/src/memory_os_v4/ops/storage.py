@@ -69,7 +69,7 @@ def margin(settings):
         ]
     footprint = 0
     for path in paths:
-        if path.is_symlink():
+        if _winfs.is_link(path):
             raise ValueError("Linked storage refused")
         if path.exists():
             footprint += path.stat().st_size

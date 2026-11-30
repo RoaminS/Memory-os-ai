@@ -35,6 +35,7 @@ from .clients import (
     strict_loads,
     unsupported_clients_for_platform,
 )
+from .. import _winfs
 
 JOURNAL_SUBDIR = ".local/state/memory-os/uninstall"  # below the selected HOME
 URL_FIELDS = ("url", "serverUrl", "httpUrl")
@@ -786,7 +787,7 @@ def settings_from_service(settings, home: Path):
         return settings
     path = manager.definition_path(label, home)
     try:
-        if path.is_symlink() or not path.is_file():
+        if _winfs.is_link(path) or not path.is_file():
             return settings
         env = manager.read_environment(path)
         if not isinstance(env, dict):

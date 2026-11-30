@@ -98,7 +98,7 @@ def read_token(path: Path) -> str | None:
 def create_token(path: Path) -> bool:
     """Create a 256-bit token file if missing (True). An existing file is validated, never overwritten (False);
     an unsafe or malformed existing file raises."""
-    if path.exists() or path.is_symlink():
+    if path.exists() or _winfs.is_link(path):
         read_token(path)
         return False
     write_secret_file(path, (secrets.token_urlsafe(32) + "\n").encode("ascii"))

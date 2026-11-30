@@ -73,7 +73,7 @@ def create_backup_key(path: Path) -> tuple[bool, str]:
     0700, no link followed) and return (True, its id); an existing key is validated strictly and returned as
     (False, its id), never overwritten. An unsafe or malformed existing file, or an unsafe directory on its path,
     raises (SecretFileError); the key itself is never printed nor returned."""
-    if not path.exists() and not path.is_symlink():
+    if not path.exists() and not _winfs.is_link(path):
         return True, new_backup_key(path)
     return False, existing_backup_key_id(path)
 
@@ -208,7 +208,7 @@ def _check_key_directories_windows(path: Path) -> None:
 
 def load_or_create_key(path: Path) -> bytes:
     """Backups only: create the key exclusively when absent, otherwise validate it strictly."""
-    if not path.exists() and not path.is_symlink():
+    if not path.exists() and not _winfs.is_link(path):
         _check_key_directories(path)
         make_private_parents(path)
         _check_key_directories(path)
@@ -685,9 +685,9 @@ def _try_writer_lock(store: Path):
     """``None`` when the store has no writer.lock (4.0.0 engines), ``"busy"`` when another process holds it,
     else an open file holding an exclusive lock (candidate engines hold it while open)."""
     lock_path = store / "writer.lock"
-    if not lock_path.exists() and not lock_path.is_symlink():
+    if not lock_path.exists() and not _winfs.is_link(lock_path):
         return None
-    if lock_path.is_symlink() or not lock_path.is_file():
+    if _winfs.is_link(lock_path) or not lock_path.is_file():
         raise BackupError("writer.lock is not a regular file")
     fh = lock_path.open("r+b")
     try:
@@ -870,7 +870,7 @@ def backup(settings: OpsSettings | None = None, *, stop_service: bool = True, no
 
 
 def _publish(dest: Path, name: str, blob: bytes) -> Path:
-    dest.mkdir(parents=True, exist_ok=True, mode=0o700)
+    _winfs.makedirs_private(dest)
     final, part = dest / name, dest / (name + ".part")
     fd = _winfs.open(part, os.O_WRONLY | os.O_CREAT | os.O_EXCL | _winfs.O_NOFOLLOW, 0o600)
     try:
@@ -942,7 +942,7 @@ def rotate(dest: Path, eligible: dict[str, tuple[str, str]], *, pinned: str, day
             day = dt.datetime.strptime(stamp, "%Y%m%d-%H%M%S").date()
         except ValueError:
             continue
-        if path.is_file() and not path.is_symlink() and sha256(path) == digest:
+        if path.is_file() and not _winfs.is_link(path) and sha256(path) == digest:
             candidates.append((day, stamp, path))
     candidates.sort(key=lambda c: c[1])
     newest_per_day: dict[dt.date, Path] = {}
@@ -960,7 +960,7 @@ def rotate(dest: Path, eligible: dict[str, tuple[str, str]], *, pinned: str, day
             if fault_hook:
                 fault_hook('before_rotation_unlink')
             # Revalidate immediately before deleting; altered evidence is retained.
-            if path.is_symlink() or path.stat().st_nlink != 1 or sha256(path) != eligible[path.name][0]:
+            if _winfs.is_link(path) or path.stat().st_nlink != 1 or sha256(path) != eligible[path.name][0]:
                 continue
             path.unlink()
             removed.append(path.name)

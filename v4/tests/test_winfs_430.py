@@ -359,6 +359,47 @@ def test_windows_private_directory_acl_and_refusals(tmp_path):
 
 
 @windows
+def test_windows_ordinary_file_in_a_private_directory_is_owned_and_not_shared(tmp_path):
+    """Run 46399016363 (suite B, TEMP under a profile-like DACL): every registry written by ``Path.write_text`` was
+    refused (``projects.py:107``). An ordinary file of this process, under a private directory, is owned by this
+    user (owner = TokenUser or TokenOwner) and writable by nobody else, read through a path AND a descriptor."""
+    from memory_os_v4.projects import ProjectRegistry
+
+    private = tmp_path / "private"
+    _winfs.mkdir_private(private)
+    registry = private / "projects.json"
+    registry.write_text('{"schema_version": 1, "projects": [{"id": "prj_w1", "aliases": ["w1"], "contexts": '
+                        '[{"id": "main", "root": "/work/w1"}]}]}')
+    info = os.stat(registry)
+    facts = {"owner_sids": sorted(_winfs.owner_sids()), "current": _winfs.current_sid()}
+    try:
+        facts["by_path"] = _winfs.security_of(path=registry)
+    except OSError as exc:
+        facts["by_path"] = repr(exc)
+    fd = _winfs.open(registry, os.O_RDONLY | _winfs.O_NOFOLLOW | _winfs.O_NONBLOCK)
+    try:
+        try:
+            facts["by_fd"] = _winfs.security_of(fd=fd)
+        except OSError as exc:
+            facts["by_fd"] = repr(exc)
+        import msvcrt
+
+        facts["volume"] = _winfs.volume_of(msvcrt.get_osfhandle(fd))
+        facts["fd"] = {"owned": _winfs.is_owned(info, fd=fd), "shared": _winfs.writable_by_others(info, fd=fd),
+                       "fields": _winfs.owner_fields(info, fd=fd)}
+    finally:
+        os.close(fd)
+    facts["path"] = {"owned": _winfs.is_owned(info, path=registry),
+                     "shared": _winfs.writable_by_others(info, path=registry),
+                     "fields": _winfs.owner_fields(info, path=registry)}
+    print("ordinary file", facts)
+    assert facts["fd"]["owned"] and facts["path"]["owned"], facts
+    assert not facts["fd"]["shared"] and not facts["path"]["shared"], facts
+    assert facts["fd"]["fields"]["acl"] == "other" and facts["fd"]["fields"]["owner"] in facts["owner_sids"], facts
+    assert ProjectRegistry.load(str(registry)).resolve("w1") == "prj_w1"
+
+
+@windows
 def test_windows_identity_by_descriptor(tmp_path):
     import ctypes
     import msvcrt
@@ -415,6 +456,47 @@ def test_windows_reparse_point_junction_is_refused(tmp_path):
 
     with pytest.raises(ValueError):
         request_journal._parent(junction)
+
+
+@windows
+def test_windows_backup_key_path_walk(tmp_path):
+    """The Windows walk of the backup key's directories (``backup._check_key_directories_windows``) under the
+    profile-like root of the workflow (C:\\mos-w1): created when every ancestor is owned by this user or by a system
+    principal; a junction on the path is refused. The rule is never relaxed for the runner's D:\\ (NETWORK SERVICE)."""
+    import _winapi
+    from memory_os_v4.ops import backup
+    from memory_os_v4.ops.auth import SecretFileError
+
+    chain = [Path(tmp_path.anchor), *reversed(tmp_path.parents[:-1]), tmp_path]
+    print("key path walk", [(str(p), _winfs.security_of(path=p)["owner"]) for p in chain])
+    key = tmp_path / "keys" / "backup.key"
+    assert len(backup.new_backup_key(key)) == 16
+    assert os.path.getsize(key) == 32 and _winfs.is_private(os.stat(key), mode=0o600, path=key)
+    assert _winfs.is_private(os.stat(key.parent), mode=0o700, path=key.parent)
+    real = tmp_path / "real"
+    _winfs.mkdir_private(real)
+    _winapi.CreateJunction(str(real), str(tmp_path / "junction"))
+    assert _winfs.is_link(tmp_path / "junction") and not (tmp_path / "junction").is_symlink()
+    assert not _winfs.is_link(real) and not _winfs.is_link(tmp_path / "missing")
+    with pytest.raises(SecretFileError, match="junction"):
+        backup.new_backup_key(tmp_path / "junction" / "k" / "backup.key")
+
+
+@windows
+def test_windows_client_backup_is_a_private_copy(tmp_path):
+    from memory_os_v4.ops import quickstart
+
+    source = tmp_path / "config.json"
+    source.write_bytes(b'{"a": 1}\r\n\x1a')
+    journal = tmp_path / "journal"
+    _winfs.mkdir_private(journal)
+    digest = quickstart.backup_client_file(source, journal / "config.json.bak")
+    copy = journal / "config.json.bak"
+    assert copy.read_bytes() == source.read_bytes() and len(digest) == 64
+    assert _winfs.is_private(os.stat(copy), mode=0o600, path=copy)
+    assert os.stat(copy).st_mtime_ns == os.stat(source).st_mtime_ns
+    with pytest.raises(FileExistsError):
+        quickstart.backup_client_file(source, copy)
 
 
 @windows

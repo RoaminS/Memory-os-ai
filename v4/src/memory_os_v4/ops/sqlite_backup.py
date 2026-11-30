@@ -51,7 +51,7 @@ def plain_path(path):
     if ".." in path.parts:
         raise BackupError("Parent traversal refused")
     for part in (path, *path.parents):
-        if part.is_symlink():
+        if _winfs.is_link(part):
             raise BackupError("Symlink path refused")
     if path.exists() and path.is_file() and path.stat().st_nlink != 1:
         raise BackupError("Hardlinked file refused")
@@ -444,7 +444,7 @@ def backup(settings, *, apply=False, fault=lambda point: None):
         budget = Budget(settings)
         lock = lease(settings)
         key = load_key(settings.backup_key)  # Never create/replace a key as a side effect.
-        settings.backup_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+        _winfs.makedirs_private(settings.backup_dir)
         sync_directory(settings.backup_dir.parent)
         work = Path(tempfile.mkdtemp(prefix="sqlite-s4-", dir=settings.backup_dir))
         logical = snapshot(settings.store_dir / DB, work / DB, budget.check, fault)
@@ -527,7 +527,7 @@ def rotate_archives(settings, *, pinned, fault_hook=None):
         if name.startswith(PREFIX)
         and Path(name).name == name
         and (settings.backup_dir / name).is_file()
-        and not (settings.backup_dir / name).is_symlink()
+        and not _winfs.is_link(settings.backup_dir / name)
         and (settings.backup_dir / name).stat().st_nlink == 1
     }
     if pinned not in eligible or sha256(settings.backup_dir / pinned) != eligible[pinned][0]:
@@ -583,7 +583,7 @@ def restore_drill(settings, archive=None, *, apply=False, start_server=False, re
             if archive is None or sha256(archive) != eligible[archive.name][0]:
                 raise BackupError("No intact, logged qualified SQLite archive")
         archive = plain_path(archive)
-        settings.ops_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+        _winfs.makedirs_private(settings.ops_dir)
         work = Path(tempfile.mkdtemp(prefix="sqlite-drill-", dir=settings.ops_dir))
         manifest = verify_archive(archive, key, work / "restored", budget.check)
         result.update(

@@ -34,7 +34,7 @@ def _sha(data):
 
 def _safe(path):
     path = Path(path).expanduser()
-    if path.is_symlink():
+    if _winfs.is_link(path):
         raise ValueError("Linked source/destination refused")
     path = path.resolve()
     for forbidden in (Path.home() / ".memory-os-v4", Path.home() / "Memory-os-ai"):
@@ -58,7 +58,7 @@ def offline_lease(source):
     if os.name == "nt":
         raise RuntimeError("Read-only offline migration lease not qualified on Windows")
     path = source / "writer.lock"
-    if not path.is_file() or path.is_symlink() or path.stat().st_nlink != 1:
+    if not path.is_file() or _winfs.is_link(path) or path.stat().st_nlink != 1:
         raise ValueError("Existing regular writer.lock required; source is never changed to create one")
     fd = _winfs.open(path, os.O_RDONLY | _winfs.O_NOFOLLOW)
     try:
@@ -77,7 +77,7 @@ def _files(source):
     files = {}
     size = 0
     for path in sorted(source.rglob("*")):
-        if path.is_symlink():
+        if _winfs.is_link(path):
             raise ValueError("Linked snapshot entry refused")
         if path.is_dir():
             continue
@@ -163,7 +163,7 @@ def _authority_digest(connection):
 
 def _connect_offline(source):
     path = source / "store.sqlite3"
-    if not path.is_file() or path.is_symlink() or path.stat().st_nlink != 1:
+    if not path.is_file() or _winfs.is_link(path) or path.stat().st_nlink != 1:
         raise ValueError("Regular SQLite database required")
     wal = source / "store.sqlite3-wal"
     if wal.exists() and wal.stat().st_size:
@@ -280,7 +280,7 @@ def migrate(source, destination, *, apply=False, fault_hook=None):
         abandoned = []
         for candidate in sorted(destination.parent.glob("." + destination.name + ".migrating-*")):
             intent = candidate / "migration-intent.json"
-            if candidate.is_symlink() or intent.is_symlink() or not intent.is_file():
+            if _winfs.is_link(candidate) or _winfs.is_link(intent) or not intent.is_file():
                 continue
             try:
                 prior_intent = loads_strict(intent.read_bytes())
@@ -313,7 +313,7 @@ def migrate(source, destination, *, apply=False, fault_hook=None):
                 "request_versions": len(expected["requests"]),
             }
         stage = destination.parent / ("." + destination.name + ".migrating-" + uuid.uuid4().hex)
-        stage.mkdir(mode=0o700)
+        _winfs.mkdir_private(stage)
         store = None
         try:
             with (stage / "migration-intent.json").open("w") as fh:
@@ -539,12 +539,12 @@ def export(source, destination, *, original=False, rollback=False, fault_hook=No
                                'result': result, 'store_instance_id': event['store_instance_id']}
                     files['requests.jsonl'] += _json(receipt).encode() + b'\n'
                     files['rollback.json'] = _json(result).encode()
-            stage.mkdir(mode=0o700)
+            _winfs.mkdir_private(stage)
             for name, data in files.items():
                 if fault_hook:
                     fault_hook('before_export_file:' + name)
                 path = stage / name
-                path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+                _winfs.makedirs_private(path.parent)
                 fd = _winfs.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
                 with os.fdopen(fd, "wb") as fh:
                     fh.write(data)

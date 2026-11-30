@@ -65,9 +65,9 @@ def matches(path: Path, record: dict) -> bool:
 
 def checked_ref(path: Path, revision: str) -> bool:
     """HF reads refs verbatim. Never normalize or repair another cache's ref."""
-    if not path.exists() and not path.is_symlink():
+    if not path.exists() and not _winfs.is_link(path):
         return False
-    if path.is_symlink() or not path.is_file():
+    if _winfs.is_link(path) or not path.is_file():
         raise ProvisionError("Existing Granite refs/main is not a regular ref; preserve it and use a fresh owned cache")
     try:
         exact = path.read_bytes() == revision.encode('ascii')
@@ -116,7 +116,7 @@ def plan(*, resources=("granite", "cl100k"), cache_dir=None, table_path=None) ->
         for item in record["files"]:
             target = snapshot / item["path"]
             present = matches(target, item)
-            if (target.exists() or target.is_symlink()) and not present:
+            if (target.exists() or _winfs.is_link(target)) and not present:
                 raise ProvisionError("Existing Granite file differs; preserve it and investigate: " + item["path"])
             files.append({**item, "resource": "granite", "target": str(target),
                           "url": f'https://huggingface.co/{record["model_id"]}/resolve/{record["revision"]}/{item["path"]}',
@@ -124,7 +124,7 @@ def plan(*, resources=("granite", "cl100k"), cache_dir=None, table_path=None) ->
     if "cl100k" in chosen:
         item = record["cl100k"]
         present = matches(table, item)
-        if (table.exists() or table.is_symlink()) and not present:
+        if (table.exists() or _winfs.is_link(table)) and not present:
             raise ProvisionError("Existing cl100k table differs; never overwritten")
         files.append({**item, "path": "cl100k_base.tiktoken", "resource": "cl100k",
                       "target": str(table), "present": present, "table_source": table_source})
@@ -246,7 +246,7 @@ def lock(cache: Path):
 
 
 def _safe_parent(target: Path):
-    if any(p.is_symlink() for p in (target, *target.parents)):
+    if any(_winfs.is_link(p) for p in (target, *target.parents)):
         raise ProvisionError("Refusing a symlinked write destination")
     target.parent.mkdir(parents=True, exist_ok=True)
 

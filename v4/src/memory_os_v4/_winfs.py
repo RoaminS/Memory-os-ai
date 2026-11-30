@@ -260,6 +260,28 @@ def describe_owner(identity: dict) -> str:
     return f"acl={identity.get('acl')}"
 
 
+_IGNORED_ERRNOS = (errno.ENOENT, errno.ENOTDIR, errno.EBADF, errno.ELOOP)
+_IGNORED_WINERRORS = (21, 123, 1921)        # not ready, invalid name, cannot be resolved (as pathlib ignores them)
+
+
+def is_link(path) -> bool:
+    """``Path.is_symlink()`` (POSIX, the same call). Windows: any reparse point, junctions included (``is_symlink``
+    does not see a junction before Python 3.12), with the errors that ``Path.is_symlink`` ignores ignored too."""
+    if not WINDOWS:
+        from pathlib import Path
+
+        return (path if hasattr(path, "is_symlink") else Path(path)).is_symlink()
+    try:
+        info = os.lstat(path)
+    except OSError as exc:
+        if exc.errno in _IGNORED_ERRNOS or getattr(exc, "winerror", None) in _IGNORED_WINERRORS:
+            return False
+        raise
+    except ValueError:
+        return False
+    return is_reparse(info)
+
+
 def is_reparse(info) -> bool:
     """``lstat`` result of a symbolic link, or on Windows of any reparse point (junctions included)."""
     if stat.S_ISLNK(info.st_mode):

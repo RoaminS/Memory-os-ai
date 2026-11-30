@@ -95,7 +95,7 @@ def _safe_path(path: Path, home: Path) -> None:
     for parent in [path, *path.parents]:
         if parent == home.parent:
             break
-        if parent.is_symlink():
+        if _winfs.is_link(parent):
             raise QuickstartError("Symlink config path: manual setup required")
     if path.exists() and not path.is_file():
         raise QuickstartError("Config is not a regular file")
@@ -211,7 +211,7 @@ def _private(path: Path, mode: int, *, directory: bool = False) -> bool:
 def journal_trusted(directory: Path) -> bool:
     """Trusted journal (§6): private directory, private single-link files, no symbolic link on the path."""
     root = directory.parent
-    if directory.is_symlink() or any(p.is_symlink() for p in [root, *root.parents]):
+    if _winfs.is_link(directory) or any(_winfs.is_link(p) for p in [root, *root.parents]):
         return False
     try:
         root_info = root.lstat()
@@ -222,7 +222,7 @@ def journal_trusted(directory: Path) -> bool:
         return False
     if not _private(directory, 0o700, directory=True):
         return False
-    names = [name for name in ("journal.json", "install.json") if (directory / name).exists() or (directory / name).is_symlink()]
+    names = [name for name in ("journal.json", "install.json") if (directory / name).exists() or _winfs.is_link(directory / name)]
     return bool(names) and all(_private(directory / name, 0o600) for name in names)
 
 
@@ -238,7 +238,7 @@ def _trusted_journal_files(journal_root: Path):
         directories = sorted(p for p in journal_root.iterdir())
     except OSError:
         return
-    if journal_root.is_symlink():
+    if _winfs.is_link(journal_root):
         return
     for directory in directories:
         path = directory / "journal.json"
@@ -631,7 +631,7 @@ def _atomic_write(path: Path, text: str, *, expected) -> None:
     which uses ``lstat`` and ``O_NOFOLLOW``): every alias of a file is either the same single-link
     path or a refusal, including one that appears while the temporary file is prepared.
     """
-    if path.is_symlink() or (path.exists() and not path.is_file()):
+    if _winfs.is_link(path) or (path.exists() and not path.is_file()):
         raise QuickstartError("Unsafe write target")
     if path.exists() and path.stat().st_nlink != 1:
         raise QuickstartError("Unsafe write target: several hard links")
@@ -646,7 +646,15 @@ def _atomic_write(path: Path, text: str, *, expected) -> None:
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     fd, tmp = _winfs.mkstemp(dir=path.parent, prefix=f".{path.name}.")  # Windows: private, binary
     try:
-        with os.fdopen(fd, "w", encoding="utf-8", newline="") as fh:
+        try:
+            stream = os.fdopen(fd, "w", encoding="utf-8", newline="")
+        except BaseException:
+            try:
+                os.close(fd)                        # never leaked: on Windows it would keep tmp from being removed
+            except OSError:
+                pass                                # already closed by io.open's own cleanup
+            raise
+        with stream as fh:
             fh.write(text)
             fh.flush()
             os.fsync(fh.fileno())
@@ -954,6 +962,21 @@ def backup_client_file(path: Path, backup: Path) -> str:
     The only place where a pre-existing secret of the file may survive: never shown, never
     copied into a journal, quoted by path with ``backup_may_hold_secrets``.
     """
+    if _winfs.WINDOWS:
+        # Windows (4.3.0, W1): chmod cannot make a copy private; the copy is a NEW file created with the private
+        # DACL of the current user (``_winfs.open``), exclusively and without following a link, then given the
+        # source's dates as copy2 does.
+        data = path.read_bytes()
+        fd = _winfs.open(backup, os.O_WRONLY | os.O_CREAT | os.O_EXCL | _winfs.O_NOFOLLOW, 0o600)
+        try:
+            view = memoryview(data)
+            while view:
+                view = view[os.write(fd, view):]
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        shutil.copystat(path, backup)
+        return _sha(backup)
     shutil.copy2(path, backup)
     os.chmod(backup, 0o600)
     with backup.open('rb') as stream:
@@ -1080,7 +1103,7 @@ def apply_clients(plan: dict, *, home: Path, python: str, env: dict[str, str], j
 
 
 def new_journal(root: Path) -> Path:
-    if any(p.is_symlink() for p in [root, *root.parents]):
+    if any(_winfs.is_link(p) for p in [root, *root.parents]):
         raise QuickstartError("Symlink journal path refused")
     root.mkdir(parents=True, exist_ok=True, mode=0o700)
     root.chmod(0o700)
@@ -1125,7 +1148,7 @@ def _move_plist(plist: Path, journal_dir: Path, sha256: str, name: str | None = 
     a link) is the LAST step; then the rename, with no other I/O in between. The same move takes
     a systemd unit, and a client file this installation created (4.1.1, undo option (b)).
     """
-    if journal_dir.is_symlink() or not _private(journal_dir, 0o700, directory=True):
+    if _winfs.is_link(journal_dir) or not _private(journal_dir, 0o700, directory=True):
         return None
     target = _free_name(journal_dir, name or plist.name)
     if not _plist_is(plist, sha256):
@@ -1769,7 +1792,7 @@ def _installed_profile(settings, home):
     label = settings.service_label or 'local.memory-os-v4'
     path = manager.definition_path(label, home)
     try:
-        if path.is_symlink() or not path.is_file():
+        if _winfs.is_link(path) or not path.is_file():
             return None
         env = manager.read_environment(path)
         value = env.get('MEMORY_V4_RETRIEVAL_PROFILE', 'semantic') if isinstance(env, dict) else None
@@ -1824,7 +1847,7 @@ def _install_journals(root):
     """``install.json`` of the TRUSTED journals below a root, newest first, with dict-shaped sections."""
     found = []
     try:
-        directories = sorted((p for p in root.iterdir() if p.is_dir() and not p.is_symlink()), reverse=True)
+        directories = sorted((p for p in root.iterdir() if p.is_dir() and not _winfs.is_link(p)), reverse=True)
     except OSError:
         return found
     for directory in directories:

@@ -148,7 +148,7 @@ def validate_sqlite_target(directory: Path) -> None:
         raise ValueError("SQLite S1 requires a fresh test store; migration is not implemented")
     for name in ("store.sqlite3", "store.sqlite3-wal", "store.sqlite3-shm"):
         path = directory / name
-        if path.is_symlink() or (path.exists() and path.stat().st_nlink != 1):
+        if _winfs.is_link(path) or (path.exists() and path.stat().st_nlink != 1):
             raise ValueError("Linked SQLite files are forbidden")
 
 
@@ -413,12 +413,12 @@ def open_readonly(database, *, timeout: float = 5.0):
         raise ReadOnlyStoreError("readonly_open_unqualified_platform", "no lock-protected read-only open on Windows")
     # A linked database (symbolic or hard link) could be read under ANOTHER directory's lock, without its WAL:
     # refused here, before any resolution, for every caller.
-    if database.is_symlink() or not database.is_file() or database.stat().st_nlink != 1:
+    if _winfs.is_link(database) or not database.is_file() or database.stat().st_nlink != 1:
         raise ReadOnlyStoreError("store_database_linked", "the database must be a regular, unlinked file")
     # The reader registry and the held descriptors use PHYSICAL identities (st_dev, st_ino of writer.lock and of
     # the database), so every spelling of the store (relative, absolute, linked directory, case variant) is one.
     lock = database.parent / "writer.lock"
-    if lock.is_symlink() or not lock.is_file() or lock.stat().st_nlink != 1:
+    if _winfs.is_link(lock) or not lock.is_file() or lock.stat().st_nlink != 1:
         raise ReadOnlyStoreError("writer_lock_missing", "existing regular writer.lock required; never created by a reader")
     fd = _winfs.open(lock, os.O_RDONLY | _winfs.O_NOFOLLOW)
     native_closed = True                          # nothing opened yet
@@ -530,7 +530,7 @@ def probe_retrieval_profile(data_dir, *, under_lease: bool = False) -> ProfileFi
         return ProfileFinding("new")
     if has_wal != has_shm:
         return ProfileFinding("unverifiable", "incomplete -wal/-shm pair")
-    if database.is_symlink() or not database.is_file():
+    if _winfs.is_link(database) or not database.is_file():
         return ProfileFinding("unverifiable", "store.sqlite3 is not a regular file")
     if has_wal and not under_lease:
         return ProfileFinding("deferred_to_lease")

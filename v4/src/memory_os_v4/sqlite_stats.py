@@ -6,6 +6,8 @@ import json
 from pathlib import Path
 import time
 
+from . import _winfs
+
 IMPLICIT_RECEIPT_LIMIT = 256
 
 
@@ -46,7 +48,7 @@ def scan_sqlite(path):
     from .sqlite_store import APPLICATION_ID, SCHEMA_VERSION
 
     path = Path(path)
-    if path.is_symlink() or path.stat().st_nlink != 1:
+    if _winfs.is_link(path) or path.stat().st_nlink != 1:
         raise ValueError("Linked SQLite database refused")
     path = path.resolve()
     from .sqlite_store import open_readonly   # 4.1.3: lock-protected offline read; live read with a declared window

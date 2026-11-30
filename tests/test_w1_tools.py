@@ -57,10 +57,14 @@ def test_windows_dev_steps_measure_winfs_then_the_suite_and_keep_the_evidence():
     assert "tools/w1/w1_suite.py" in suite and "--budget 2700 --per-file 240" in suite   # the W0 bounds
     private = next(s for s in steps if s.startswith("name: Portable suite B"))
     assert "continue-on-error: true" in private and "--budget 2700 --per-file 240" in private
-    assert '$env:TEMP = $env:TMP = $env:TMPDIR = "$env:RUNNER_TEMP\\w1priv\\tmp"' in private
+    assert '$env:TEMP = $env:TMP = $env:TMPDIR = "C:\\mos-w1\\tmp"' in private
+    assert '$env:TEMP = $env:TMP = $env:TMPDIR = "C:\\mos-w1\\winfs"' in winfs
     acl = next(s for s in steps if s.startswith("name: Private TEMP root"))
     assert "SetAccessRuleProtection($true, $false)" in acl and '"S-1-5-18"' in acl and '"S-1-5-32-544"' in acl
     assert "icacls" not in WORKFLOW                                   # PowerShell's own ACL objects, nothing else
+    cleanup = next(s for s in steps if s.startswith("name: Remove C:\\mos-w1"))
+    assert "if: always()" in cleanup and 'Remove-Item -Recurse -Force "C:\\mos-w1"' in cleanup
+    assert steps.index(cleanup) == len(steps) - 1
     upload = next(s for s in steps if "upload-artifact" in s)
     assert "!cancelled()" in upload and "name: windows-dev-w1" in upload
 

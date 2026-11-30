@@ -18,6 +18,8 @@ import json
 import os
 from pathlib import Path
 
+from .. import _winfs
+
 FIELDS = ("event_time", "valid_from", "valid_until")
 LIMITS = [
     "only naive DATES are detectable: a naive date-time with an arbitrary hour leaves no trace",
@@ -55,7 +57,7 @@ def audit(store_dir, zone: str | None = None) -> dict:
     except (ZoneInfoNotFoundError, ValueError):
         return {"ok": False, "code": "zone_invalid", "error": f"unknown IANA zone: {name!r}"}
     database = Path(store_dir).expanduser() / "store.sqlite3"
-    if not database.is_file() or database.is_symlink() or database.stat().st_nlink != 1:
+    if not database.is_file() or _winfs.is_link(database) or database.stat().st_nlink != 1:
         return {"ok": False, "code": "store_missing", "error": "no regular SQLite store.sqlite3 in the store directory"}
     candidates, unparsable, scanned = [], [], 0
     try:
