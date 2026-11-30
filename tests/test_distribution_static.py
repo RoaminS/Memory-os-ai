@@ -84,6 +84,16 @@ def test_sdist_manifest_covers_release_tooling_helpers_resources_and_data(monkey
         ("scripts/", "v4/src/memory_os_v4/", "tests/", "v4/tests/")
     ))
     required.update({"setup.py", "memory_os_build.py", "conftest.py"})
+    # 4.3.0 (Lot 0, Codex r1-r3): BENCHMARKS.md, every file it links to, and the files its tests read (the H2 and
+    # R1 summaries and their approval records) travel with the sdist, as this interpreter of MANIFEST.in decides.
+    benchmarks = (ROOT / "BENCHMARKS.md").read_text(encoding="utf-8")
+    links = [link for link in re.findall(r"\]\(([^)#]+)\)", benchmarks) if not re.match(r"https?://", link)]
+    assert "v4/bench/results/beam_h2_420_r1_summary.json" in links
+    required.update(links)
+    required.update({"BENCHMARKS.md", "scripts/beam_h2_public_summary.py",
+                     "v4/bench/results/beam_h2_410_summary.json", "v4/bench/results/beam_h2_420_r1_summary.json",
+                     "v4/bench/results/approvals/beam_h2_410_v3.json",
+                     "v4/bench/results/approvals/beam_h2_420_r1_v1.json"})
     assert not (required - included), sorted(required - included)
     assert required <= inventory.keys()
 
