@@ -40,6 +40,9 @@ still sees its patch. Windows (the branch below ``if WINDOWS``):
   caller's last look at the target) runs before EVERY attempt, so a target changed during a wait is never replaced.
 - ``tree``: the entries below a directory; a reparse point is listed and never entered (``rglob`` enters a junction
   before Python 3.12).
+- ``confined_root``/``read_confined``: a read confined BY CONSTRUCTION to a validated root (Codex 4.3.0 W1 r3): the
+  file is opened without following a reparse point, the handle is checked (disk file, no reparse point, final path
+  strictly below the root's real path) and read; a substitution after an inventory is refused, whatever the race.
 - ``sync_dir``: no effect (a directory cannot be flushed on Windows; declared limit D23).
 
 Identity: ``os.fstat`` of a descriptor (``st_dev`` = volume serial, ``st_ino`` = file index, ``st_nlink``) on both
@@ -795,6 +798,47 @@ if WINDOWS:
         finally:
             _CloseHandle(handle)
 
+    def _final_path(handle) -> str:
+        """``GetFinalPathNameByHandleW`` (normalized, DOS volume name: ``\\\\?\\C:\\…``) of an open handle."""
+        buffer = ctypes.create_unicode_buffer(32768)
+        size = _GetFinalPathNameByHandleW(handle, buffer, len(buffer), 0)
+        if not 0 < size < len(buffer):
+            raise _error(ctypes.get_last_error())
+        return buffer.value
+
+    def _confined_root_windows(path) -> str:
+        handle = _meta_handle(path)                     # never follows a reparse point
+        try:
+            attributes = _handle_info(handle).dwFileAttributes
+            if attributes & FILE_ATTRIBUTE_REPARSE_POINT:
+                raise OSError(errno.ELOOP, "reparse point refused (confined root)", str(path))
+            if not attributes & FILE_ATTRIBUTE_DIRECTORY:
+                raise NotADirectoryError(errno.ENOTDIR, "Not a directory (confined root)", str(path))
+            return _final_path(handle).rstrip("\\")
+        finally:
+            _CloseHandle(handle)
+
+    def _open_confined_windows(path, root: str) -> int:
+        handle = _create_handle(path, GENERIC_READ | READ_CONTROL | FILE_READ_ATTRIBUTES,
+                                FILE_SHARE_READ | FILE_SHARE_WRITE, OPEN_EXISTING,
+                                FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT)
+        try:
+            if _GetFileType(handle) != FILE_TYPE_DISK:
+                raise OSError(errno.ENXIO, "not a disk file", str(path))
+            attributes = _handle_info(handle).dwFileAttributes
+            if attributes & FILE_ATTRIBUTE_REPARSE_POINT:
+                raise OSError(errno.ELOOP, "reparse point refused (confined read)", str(path))
+            if attributes & FILE_ATTRIBUTE_DIRECTORY:
+                raise IsADirectoryError(errno.EISDIR, "Is a directory", str(path))
+            final = _final_path(handle)
+            if not final.startswith(root + "\\"):
+                raise PermissionError(errno.EACCES, f"outside the confined root {root} (final path {final})",
+                                      str(path))
+            return msvcrt.open_osfhandle(handle, os.O_RDONLY | O_BINARY | O_NOINHERIT)
+        except BaseException:
+            _CloseHandle(handle)
+            raise
+
     def _overlapped() -> OVERLAPPED:
         return OVERLAPPED(0, 0, 0, 0, None)                 # byte 0
 
@@ -829,6 +873,45 @@ def owner_sids() -> frozenset:
     if not WINDOWS:
         raise OSError(errno.ENOSYS, "SIDs exist only on Windows")
     return frozenset({_token_sid(TOKEN_USER_CLASS), _token_sid(TOKEN_OWNER_CLASS)})
+
+
+def confined_root(path) -> str:
+    """Windows only (Codex 4.3.0 W1 r3): the real path of the directory ``path`` (``GetFinalPathNameByHandleW`` of a
+    handle opened without following a reparse point), validated once before a walk: a reparse point or anything but
+    a directory raises ``OSError``. The ``root`` of ``read_confined``."""
+    if not WINDOWS:
+        raise OSError(errno.ENOSYS, "confined reads exist only on Windows")
+    return _confined_root_windows(path)
+
+
+def read_confined(path, root: str, *, max_bytes=None) -> bytes:
+    """Windows only (Codex 4.3.0 W1 r3), the read of a file by construction confined to ``root`` (``confined_root``):
+    the file is opened without following a reparse point, and THAT handle must be a disk file, no reparse point, no
+    directory, whose final path is strictly below ``root``; the bytes are then read from that very handle, never
+    by reopening the path. An intermediate directory replaced by a junction, or the file by a link, after an
+    inventory makes the final path leave ``root`` (or the handle a reparse point): ``OSError``, nothing read,
+    whatever the race. ``max_bytes``: at most ``max_bytes + 1`` bytes are read (the caller sees the excess)."""
+    if not WINDOWS:
+        raise OSError(errno.ENOSYS, "confined reads exist only on Windows")
+    fd = _open_confined_windows(path, root)
+    try:
+        blocks, size = [], 0
+        while max_bytes is None or size <= max_bytes:
+            block = os.read(fd, 1 << 16 if max_bytes is None else min(1 << 16, max_bytes + 1 - size))
+            if not block:
+                break
+            blocks.append(block)
+            size += len(block)
+        return b"".join(blocks)
+    finally:
+        os.close(fd)
+
+
+def final_path(fd) -> str:
+    """Windows only, for tests and diagnostics: the final path of an open descriptor."""
+    if not WINDOWS:
+        raise OSError(errno.ENOSYS, "final paths exist only on Windows")
+    return _final_path(msvcrt.get_osfhandle(fd))
 
 
 def directory_guard(*, path, next_exists=True) -> dict:

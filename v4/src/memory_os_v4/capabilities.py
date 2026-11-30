@@ -25,6 +25,8 @@ def platform_status() -> dict:
 
 
 def deployed(engine, build: dict) -> dict:
+    import sqlite3  # 4.3.0 (W1): an import statement, not __import__ (the E2 guard refuses that name); same module
+
     from .brief_tokens import status
     from .ops.qualified_runtime import inspect_current
     from .config import LEXICAL_MARKER, LEXICAL_POLICY, PROFILE_LEXICAL, inert_cos_settings
@@ -54,7 +56,7 @@ def deployed(engine, build: dict) -> dict:
             "backend": cfg.store_backend,
             "instance_id": engine.store.meta.get("store_instance_id"),
             "atomic_mutations": cfg.store_backend == "sqlite_s1",
-            "sqlite_version": __import__("sqlite3").sqlite_version,  # library loaded by THIS server process
+            "sqlite_version": sqlite3.sqlite_version,  # library loaded by THIS server process
         },
         "encoding": encoding,
         "policies": {

@@ -58,8 +58,15 @@ def _violations(tree: ast.AST, *, module_level_fcntl=True):
     only as ``os.<attribute>``. Every other form is a violation whatever it does: ``import os as x``, any
     ``from os import ...``, ``import nt``/``posix``, ``os`` passed, assigned, put in a tuple or a list, returned,
     deleted, rebound (parameter, ``def``, ``class``, ``import y as os``, ``global``). Among the attributes,
-    ``os.open``, ``os.O_NOFOLLOW``, ``os.O_NONBLOCK`` and ``os.__dict__`` are refused; ``getattr``/``vars`` of os,
-    ``__import__``/``import_module`` of os, nt or posix and ``sys.modules['os']`` keep their own messages."""
+    ``os.open``, ``os.O_NOFOLLOW``, ``os.O_NONBLOCK`` and every dunder (``os.__dict__``, ``os.__getattribute__``…)
+    are refused; ``getattr``/``vars`` of os and ``sys.modules['os']`` keep their own messages. Dynamic imports and
+    code (Codex r3): ANY reference to the name ``__import__``, ``import_module`` with an argument that is not a
+    literal or that names os, nt or posix, and the names ``exec``, ``eval`` and ``compile`` (absent from the product)
+    are refused.
+
+    Bound of the guarantee: this is a STATIC guard of the source. It covers the spellings above; it does not see code
+    built at run time outside them, nor a reflective access that is not written in the syntax (for example an object
+    of another module that exposes os, or a C extension)."""
     found = []
     parents = {child: node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)}
     for node in ast.walk(tree):
@@ -87,10 +94,8 @@ def _violations(tree: ast.AST, *, module_level_fcntl=True):
         elif isinstance(node, ast.Name) and node.id == "os":
             parent = parents.get(node)
             if isinstance(parent, ast.Attribute) and parent.value is node and isinstance(node.ctx, ast.Load):
-                if parent.attr in _REFUSED:
+                if parent.attr in _REFUSED or (parent.attr.startswith("__") and parent.attr.endswith("__")):
                     found.append((node.lineno, f"os.{parent.attr}"))
-                elif parent.attr == "__dict__":
-                    found.append((node.lineno, "os.__dict__"))
             elif isinstance(parent, ast.Call) and isinstance(parent.func, ast.Name) and parent.args \
                     and parent.args[0] is node and parent.func.id in ("getattr", "vars"):
                 if parent.func.id == "vars":
@@ -101,11 +106,18 @@ def _violations(tree: ast.AST, *, module_level_fcntl=True):
                     found.append((node.lineno, f"getattr(os, {parent.args[1].value!r})"))
             else:
                 found.append((node.lineno, f"bare os ({type(parent).__name__})"))
-        elif isinstance(node, ast.Call) and node.args and isinstance(node.args[0], ast.Constant) \
-                and node.args[0].value in _OS_MODULES and (
-                    (isinstance(node.func, ast.Name) and node.func.id == "__import__")
-                    or (isinstance(node.func, ast.Attribute) and node.func.attr == "import_module")):
-            found.append((node.lineno, f"dynamic import of {node.args[0].value}"))
+        elif (isinstance(node, ast.Name) and node.id == "__import__") \
+                or (isinstance(node, ast.Attribute) and node.attr == "__import__"):
+            found.append((node.lineno, "__import__"))
+        elif isinstance(node, ast.Name) and node.id in ("exec", "eval", "compile"):
+            found.append((node.lineno, f"{node.id} (code built at run time)"))
+        elif isinstance(node, ast.Call) and ((isinstance(node.func, ast.Attribute) and node.func.attr == "import_module")
+                                             or (isinstance(node.func, ast.Name) and node.func.id == "import_module")):
+            names = [*node.args[:1], *(k.value for k in node.keywords if k.arg == "name")]
+            if not names or not all(isinstance(n, ast.Constant) and isinstance(n.value, str) for n in names):
+                found.append((node.lineno, "import_module(<dynamic>)"))
+            elif any(n.value.split(".")[0] in _OS_MODULES for n in names):
+                found.append((node.lineno, f"dynamic import of {names[0].value}"))
         elif isinstance(node, ast.Subscript) and isinstance(node.value, ast.Attribute) \
                 and node.value.attr == "modules" and isinstance(node.slice, ast.Constant) \
                 and node.slice.value in _OS_MODULES:
@@ -140,6 +152,7 @@ def test_guard_detects_every_spelling_it_refuses():
         "flags = os.O_RDONLY | os.O_NOFOLLOW": {"os.O_NOFOLLOW"},
         "x = os.O_NONBLOCK": {"os.O_NONBLOCK"},
         "os.__dict__['open']": {"os.__dict__"},
+        "os.__name__": {"os.__name__"},
         "from os import open": {"from os import open"},
         "from os import *": {"from os import *"},
         "from os import open as y\ny(p, 0)": {"from os import open"},
@@ -151,8 +164,26 @@ def test_guard_detects_every_spelling_it_refuses():
         "getattr(os, 'environ')": {"getattr(os, 'environ')"},
         "getattr(os, name)(p, 0)": {"getattr(os, <dynamic>)"},
         "vars(os)['open']": {"vars(os)"},
-        "__import__('os').open(p, 0)": {"dynamic import of os"},
+        # Dunders and dynamic imports (Codex r3).
+        "os.__getattribute__('open')(p, 0)": {"os.__getattribute__"},
+        "os.__class__": {"os.__class__"},
+        "os.__spec__": {"os.__spec__"},
+        "__import__('os').open(p, 0)": {"__import__"},
+        "__import__(name='os').open(p, 0)": {"__import__"},
+        "__import__('json')": {"__import__"},                               # any reference, whatever the argument
+        "f = __import__": {"__import__"},
+        "builtins.__import__('os')": {"__import__"},
         "importlib.import_module('nt')": {"dynamic import of nt"},
+        "importlib.import_module('os.path')": {"dynamic import of os.path"},
+        "importlib.import_module(name='posix')": {"dynamic import of posix"},
+        "importlib.import_module(name)": {"import_module(<dynamic>)"},
+        "importlib.import_module('o' + 's')": {"import_module(<dynamic>)"},
+        "import_module(n)": {"import_module(<dynamic>)"},
+        "importlib.import_module('json')": set(),
+        "exec('import os')": {"exec (code built at run time)"},
+        "eval('__imp' + 'ort__')": {"eval (code built at run time)"},
+        "compile(src, 'x', 'exec')": {"compile (code built at run time)"},
+        "re.compile('x')": set(),
         "sys.modules['os'].open(p, 0)": {"sys.modules['os']"},
         # Aliases (Codex 4.3.0 W1 r1 and r2): the name os never leaves ``os.<attribute>``, so no alias can exist.
         "import os as autre\nautre.open(p, 0)": {"import os as autre"},
@@ -564,6 +595,10 @@ def test_posix_tree_is_rglob_and_is_reparse_is_s_islnk(tmp_path):
     assert _winfs.is_reparse(os.lstat(tmp_path / "link")) and not _winfs.is_reparse(os.lstat(tmp_path / "d"))
     with pytest.raises(OSError):
         _winfs.directory_guard(path=tmp_path)
+    for windows_only in (lambda: _winfs.confined_root(tmp_path), lambda: _winfs.read_confined(tmp_path, "/"),
+                         lambda: _winfs.final_path(0)):
+        with pytest.raises(OSError):
+            windows_only()
 
 
 @posix
@@ -1409,17 +1444,56 @@ def test_windows_build_descriptor_never_enters_a_junction(tmp_path):
     assert (outside / "evil.py").read_text() == "evil = 1\n"
 
 
-@windows
-def test_windows_ingest_never_reads_through_a_reparse_point(tmp_path, monkeypatch):
-    """Codex 4.3.0 W1 r2, point 3: below the validated root, a junction to the outside and a file link to the
-    outside are neither entered nor read nor ingested."""
+def _spy_reads(monkeypatch) -> list:
+    """Windows: the final path of every open file read through ``os.read`` (the confined reads read from their own
+    handle with it), and every path read by ``Path.read_bytes``/``read_text`` (the unconfined way)."""
     import pathlib
 
+    seen = []
+    real_read = os.read
+
+    def read(fd, size):
+        try:
+            seen.append(_winfs.final_path(fd))
+        except (OSError, ValueError):
+            pass                                        # a pipe, a console: no final path
+        return real_read(fd, size)
+    monkeypatch.setattr(os, "read", read)
+    for name in ("read_bytes", "read_text"):
+        real = getattr(pathlib.Path, name)
+        monkeypatch.setattr(pathlib.Path, name, lambda self, *a, real=real, **k: seen.append(str(self)) or
+                            real(self, *a, **k))
+    return seen
+
+
+def _ingest(tmp_path, monkeypatch, home: Path, path: Path):
+    """``memory_ingest`` of ``path`` by the real handler, with a lexical engine of its own and HOME = ``home``."""
     from memory_os_v4 import server
     from memory_os_v4.config import Config
     from memory_os_v4.memory import MemoryV4
 
+    monkeypatch.setattr(server.Path, "home", classmethod(lambda cls: home))
+    data = tmp_path / f"data-{len(list(tmp_path.glob('data-*')))}"
+    engine = MemoryV4(config=Config(data_dir=str(data), retrieval_profile="lexical", store_backend="sqlite_s1",
+                                    use_dense=False))
+    try:
+        monkeypatch.setattr(server, "get_engine", lambda: engine)
+        monkeypatch.setattr(server, "_engine", engine)
+        result = server.dispatch("memory_ingest", {"path": str(path), "project": "p1"})
+        refs = sorted(item.doc_ref for item in engine.store.all(include_deleted=False) if item.kind == "doc")
+    finally:
+        engine.close()
+    print("ingest", result, refs)
+    return result, refs
+
+
+@windows
+def test_windows_ingest_never_reads_through_a_reparse_point(tmp_path, monkeypatch):
+    """Codex 4.3.0 W1 r2, point 3: below the validated root, a junction to the outside and a file link to the
+    outside are neither entered nor read nor ingested."""
     import _winapi
+
+    from memory_os_v4 import server
 
     home = tmp_path / "home"
     docs = home / "docs"
@@ -1431,30 +1505,122 @@ def test_windows_ingest_never_reads_through_a_reparse_point(tmp_path, monkeypatc
     (outside / "secret2.txt").write_text("Outside second secret never to be ingested.", encoding="utf-8")
     _winapi.CreateJunction(str(outside), str(docs / "j"))
     os.symlink(outside / "secret2.txt", docs / "s.txt")
-    reads = []
-    real_read = pathlib.Path.read_text
-    monkeypatch.setattr(pathlib.Path, "read_text", lambda self, *a, **k: reads.append(str(self)) or
-                        real_read(self, *a, **k))
-    monkeypatch.setattr(server.Path, "home", classmethod(lambda cls: home))
     try:
         assert server._ingest_files(docs) == [docs / "a.txt"]
-        engine = MemoryV4(config=Config(data_dir=str(tmp_path / "data"), retrieval_profile="lexical",
-                                        store_backend="sqlite_s1", use_dense=False))
-        try:
-            monkeypatch.setattr(server, "get_engine", lambda: engine)
-            monkeypatch.setattr(server, "_engine", engine)
-            reads.clear()
-            result = server.dispatch("memory_ingest", {"path": str(docs), "project": "p1"})
-            print("ingest", result, reads)
-            assert result.get("documents") == 1, result
-            mine = [r for r in reads if r.startswith((str(home), str(outside)))]  # other reads: the engine's own
-            assert mine == [str(docs / "a.txt")], reads
-            refs = [item.doc_ref for item in engine.store.all(include_deleted=False) if item.kind == "doc"]
-            assert refs and all("outside" not in ref and "secret" not in ref for ref in refs), refs
-        finally:
-            engine.close()
+        real_outside = _winfs.confined_root(outside)
+        seen = _spy_reads(monkeypatch)
+        result, refs = _ingest(tmp_path, monkeypatch, home, docs)
+        assert result.get("documents") == 1 and refs == [str(docs / "a.txt")], (result, refs)
+        assert not [p for p in seen if p.startswith(real_outside) or p.startswith(str(outside))], seen
+        assert [p for p in seen if p.endswith("\\a.txt")], seen                  # the spy does see the reads
     finally:
         os.rmdir(docs / "j")
+
+
+@windows
+def test_windows_ingest_refuses_a_file_replaced_by_a_link_after_the_inventory(tmp_path, monkeypatch):
+    """Codex 4.3.0 W1 r3, point B2 (a): ``b.txt`` is replaced by a link to the outside between the inventory and its
+    read (just before it): the confined read refuses it explicitly, the target is neither read nor ingested, and
+    ``a.txt`` is ingested."""
+    home = tmp_path / "home"
+    docs = home / "docs"
+    docs.mkdir(parents=True)
+    (docs / "a.txt").write_text("Inside alpha document for the ingest walk.", encoding="utf-8")
+    (docs / "b.txt").write_text("Inside beta document, replaced before its read.", encoding="utf-8")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "secret.txt").write_text("Outside secret never to be ingested.", encoding="utf-8")
+    real_read = _winfs.read_confined
+    swapped = []
+
+    def read_confined(path, root, **kwargs):
+        if Path(path).name == "b.txt" and not swapped:   # after the inventory, just before the read of b.txt
+            os.remove(docs / "b.txt")
+            os.symlink(outside / "secret.txt", docs / "b.txt")
+            swapped.append(path)
+        return real_read(path, root, **kwargs)
+    monkeypatch.setattr(_winfs, "read_confined", read_confined)
+    real_outside = _winfs.confined_root(outside)
+    seen = _spy_reads(monkeypatch)
+    result, refs = _ingest(tmp_path, monkeypatch, home, docs)
+    assert swapped and _winfs.is_link(docs / "b.txt")
+    assert result.get("documents") == 1 and refs == [str(docs / "a.txt")], (result, refs)
+    assert [m for m in result["skipped"] if "b.txt: refused, not read" in m], result
+    assert not [p for p in seen if p.startswith(real_outside)], seen
+    assert (outside / "secret.txt").read_text(encoding="utf-8") == "Outside secret never to be ingested."
+
+
+@windows
+def test_windows_ingest_refuses_a_directory_replaced_by_a_junction_after_the_inventory(tmp_path, monkeypatch):
+    """Codex 4.3.0 W1 r3, point B2 (b): the directory holding ``b.txt`` is replaced by a junction to the outside
+    (where a ``b.txt`` exists) between the inventory and the read: the handle's final path leaves the ingest root, the
+    read is refused explicitly, nothing outside is read or ingested, and ``a.txt`` is ingested."""
+    import _winapi
+
+    home = tmp_path / "home"
+    docs = home / "docs"
+    (docs / "sub").mkdir(parents=True)
+    (docs / "a.txt").write_text("Inside alpha document for the ingest walk.", encoding="utf-8")
+    (docs / "sub" / "b.txt").write_text("Inside beta document, its directory replaced.", encoding="utf-8")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "b.txt").write_text("Outside secret never to be ingested.", encoding="utf-8")
+    real_read = _winfs.read_confined
+    swapped = []
+
+    def read_confined(path, root, **kwargs):
+        if Path(path).name == "b.txt" and not swapped:
+            os.rename(docs / "sub", docs / "sub-old")
+            _winapi.CreateJunction(str(outside), str(docs / "sub"))
+            swapped.append(path)
+        return real_read(path, root, **kwargs)
+    monkeypatch.setattr(_winfs, "read_confined", read_confined)
+    real_outside = _winfs.confined_root(outside)
+    seen = _spy_reads(monkeypatch)
+    try:
+        result, refs = _ingest(tmp_path, monkeypatch, home, docs)
+        assert swapped and _winfs.is_link(docs / "sub")
+        assert result.get("documents") == 1 and refs == [str(docs / "a.txt")], (result, refs)
+        refusals = [m for m in result["skipped"] if "b.txt: refused, not read" in m]
+        assert refusals and "outside the confined root" in refusals[0], result
+        assert not [p for p in seen if p.startswith(real_outside)], seen
+    finally:
+        if os.path.lexists(docs / "sub"):
+            os.rmdir(docs / "sub")
+
+
+@windows
+def test_windows_build_descriptor_refuses_a_package_that_is_a_junction(tmp_path, monkeypatch):
+    """Codex 4.3.0 W1 r3, point B1: ``memory_os_v4`` itself is a junction to a complete payload elsewhere: with and
+    without the cache, the package root is refused before any walk and any read (spies on ``os.scandir`` and on the
+    reads). The same payload reached directly verifies, and the spies do see its reads."""
+    import _winapi
+
+    from memory_os_v4 import build_descriptor
+
+    real_site = tmp_path / "real-site"
+    real_package = _descriptor_tree(real_site, "9.9.8")
+    site = tmp_path / "site"
+    site.mkdir()
+    _winapi.CreateJunction(str(real_package), str(site / "memory_os_v4"))
+    listed = []
+    real_scandir = os.scandir
+    monkeypatch.setattr(os, "scandir", lambda path=".": listed.append(str(path)) or real_scandir(path))
+    seen = _spy_reads(monkeypatch)
+    real_root = _winfs.confined_root(real_package)
+    try:
+        for max_age in (0, 1):
+            result = build_descriptor.verify(site, "9.9.8", max_age=max_age)
+            print("junction package", max_age, result)
+            assert result["ok"] is False and result["error"].startswith("package root refused"), result
+        assert not [p for p in listed if p.startswith((str(site), str(real_site)))], listed
+        assert not [p for p in seen if p.startswith((real_root, str(real_site), str(site)))], seen
+        assert build_descriptor.verify(real_site, "9.9.8")["ok"]           # control: the payload itself is valid
+        assert [p for p in seen if p.startswith(real_root)], seen            # and the spies see its reads
+        with pytest.raises(OSError):
+            _winfs.read_confined(site / "memory_os_v4" / "fixture.py", real_root.rsplit("\\", 1)[0] + "\\other")
+    finally:
+        os.rmdir(site / "memory_os_v4")
 
 
 # The branch of the other system is not collected (a skip would block P1/TZ on the cells): see the module docstring.

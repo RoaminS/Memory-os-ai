@@ -15,6 +15,7 @@ from .projects import ProjectError, matches as project_matches
 
 import argparse
 import asyncio
+import io
 import json
 import logging
 import os
@@ -485,6 +486,17 @@ def _ingest_files(root: Path) -> list[Path]:
     return sorted(p for p in _winfs.tree(root) if not _winfs.is_link(p) and p.is_file())
 
 
+def _confined_read(f: Path, confined: str, skipped: list) -> bytes | None:
+    """Windows (Codex 4.3.0 W1 r3): the bytes of ``f`` read from a handle checked to be a plain file strictly below
+    the ingest root's real path (``_winfs.read_confined``), never by reopening the path. A file replaced by a link, or
+    a directory on its path replaced by a junction, since the inventory is refused explicitly and nothing is read."""
+    try:
+        return _winfs.read_confined(f, confined)
+    except OSError as exc:
+        skipped.append(f"{f}: refused, not read ({exc.strerror or exc}): a reparse point or outside the ingest root")
+        return None
+
+
 def _h_ingest(engine: MemoryV4, args: models.IngestIn) -> dict:
     project = _write_project_of(args.project)
     extensions = {e.lower() for e in args.extensions} if args.extensions else set(DEFAULT_INGEST_EXTENSIONS)
@@ -493,6 +505,8 @@ def _h_ingest(engine: MemoryV4, args: models.IngestIn) -> dict:
         raise ValueError(f"path not found: {args.path}")
 
     files = [root] if root.is_file() else _ingest_files(root)
+    # Windows: the real path of the validated root, once, before any read (None on POSIX: nothing changes there).
+    confined = _winfs.confined_root(root if root.is_dir() else root.parent) if _winfs.WINDOWS else None
     documents = 0
     chunks = 0
     skipped: list[str] = []
@@ -505,13 +519,23 @@ def _h_ingest(engine: MemoryV4, args: models.IngestIn) -> dict:
             except ImportError:
                 skipped.append(f"{f}: pdf skipped; install memory-os-ai[documents] (pymupdf missing)")
                 continue
+            if confined is not None:
+                data = _confined_read(f, confined, skipped)
+                if data is None:
+                    continue
             try:
-                doc = fitz.open(str(f))
+                doc = fitz.open(str(f)) if confined is None else fitz.open(stream=data, filetype="pdf")
                 text = "\n".join(page.get_text() for page in doc)
                 doc.close()
             except Exception as exc:  # pragma: no cover - depends on pdf contents
                 skipped.append(f"{f}: pdf read error ({exc})")
                 continue
+        elif suffix in extensions and confined is not None:
+            data = _confined_read(f, confined, skipped)
+            if data is None:
+                continue
+            # read_text's own decoding: UTF-8, errors ignored, universal newlines.
+            text = io.TextIOWrapper(io.BytesIO(data), encoding="utf-8", errors="ignore").read()
         elif suffix in extensions:
             try:
                 text = f.read_text(encoding="utf-8", errors="ignore")

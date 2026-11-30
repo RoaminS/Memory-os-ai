@@ -41,6 +41,31 @@ def _is_link(path: Path) -> bool:
         return False
 
 
+def _winfs():
+    """Windows only: the product's ``_winfs`` (standard library and ctypes only), imported as usual, or loaded by
+    path from beside this file when this module was itself loaded by path (``__package__`` empty)."""
+    if __package__:
+        from . import _winfs as module
+        return module
+    import importlib.util
+    import sys
+
+    name = "_memory_os_build_descriptor_winfs"
+    if name not in sys.modules:
+        spec = importlib.util.spec_from_file_location(name, Path(__file__).with_name("_winfs.py"))
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        sys.modules[name] = module
+    return sys.modules[name]
+
+
+def _package_root(root: Path):
+    """Windows (Codex 4.3.0 W1 r3): the real path of ``root/memory_os_v4``, validated BEFORE any walk and any read
+    (a reparse point, e.g. a junction to elsewhere, or anything but a directory raises ``OSError``); every file of
+    the payload is then read by ``_winfs.read_confined`` below it. POSIX: None, nothing changes."""
+    return _winfs().confined_root(root / "memory_os_v4") if _WINDOWS else None
+
+
 def _entries(directory: Path):
     """``directory.rglob('*')`` (POSIX: the same call, same entries and order). Windows: the same entries, but a
     reparse point is listed and never entered (no content reached through a junction, a cycle ends)."""
@@ -99,6 +124,11 @@ def _importable_legacy(path: Path) -> bool:
 
 
 def verify(root: Path, version: str, *, max_age=0.0) -> dict:
+    if _WINDOWS:                                # the package root before the stamp's walk and the descriptor read
+        try:
+            _package_root(root)
+        except OSError as exc:
+            return {'ok': False, 'code': 'build_unqualified', 'error': f'package root refused ({exc})'}
     if not max_age:
         return _verify(root, version)
     try:
@@ -111,9 +141,16 @@ def verify(root: Path, version: str, *, max_age=0.0) -> dict:
 def _verify(root: Path, version: str) -> dict:
     path = root / "memory_os_v4" / NAME
     try:
-        if _is_link(path) or path.stat().st_size > 1_000_000:
-            raise ValueError("unsafe descriptor")
-        record = json.loads(path.read_text(encoding="utf-8"))
+        confined = _package_root(root)          # Windows: validated before the descriptor is read; POSIX: None
+        if confined is None:
+            if _is_link(path) or path.stat().st_size > 1_000_000:
+                raise ValueError("unsafe descriptor")
+            record = json.loads(path.read_text(encoding="utf-8"))
+        else:
+            raw = _winfs().read_confined(path, confined, max_bytes=1_000_000)
+            if len(raw) > 1_000_000:
+                raise ValueError("unsafe descriptor")
+            record = json.loads(raw.decode("utf-8"))
         if record.get("schema_version") != 1 or record.get("version") != version:
             raise ValueError("descriptor version mismatch")
         if not re.fullmatch(r"[0-9a-f]{40}", str(record.get("source_commit", ""))):
@@ -147,11 +184,12 @@ def _verify(root: Path, version: str) -> dict:
                     raise ValueError("symlinked payload")
                 if item.is_file():
                     # as_posix: the inventory's names are POSIX ("memory_os_v4/x.py"); str() is the same on POSIX.
-                    actual[item.relative_to(root).as_posix()] = hashlib.sha256(item.read_bytes()).hexdigest()
+                    data = item.read_bytes() if confined is None else _winfs().read_confined(item, confined)
+                    actual[item.relative_to(root).as_posix()] = hashlib.sha256(data).hexdigest()
         if actual != files:
             raise ValueError("payload missing, modified or added")
         return {"ok": True, "commit": record["source_commit"],
-                "descriptor_sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+                "descriptor_sha256": hashlib.sha256(path.read_bytes() if confined is None else raw).hexdigest(),
                 "payload_sha256": record["payload_sha256"]}
     except (OSError, ValueError, TypeError, AttributeError) as exc:
         return {"ok": False, "code": "build_unqualified", "error": str(exc)}
