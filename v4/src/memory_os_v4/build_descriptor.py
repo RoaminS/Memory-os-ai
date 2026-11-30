@@ -60,10 +60,15 @@ def _winfs():
 
 
 def _package_root(root: Path):
-    """Windows (Codex 4.3.0 W1 r3): the real path of ``root/memory_os_v4``, validated BEFORE any walk and any read
-    (a reparse point, e.g. a junction to elsewhere, or anything but a directory raises ``OSError``); every file of
-    the payload is then read by ``_winfs.read_confined`` below it. POSIX: None, nothing changes."""
-    return _winfs().confined_root(root / "memory_os_v4") if _WINDOWS else None
+    """Windows (Codex 4.3.0 W1 r3-r4): THE root of a verification, ``root/memory_os_v4`` opened once by a handle
+    that does not follow a reparse point and is held without ``FILE_SHARE_DELETE`` (``_winfs.ConfinedRoot``), whose
+    final path must lie in the site's real path (the perimeter): validated BEFORE any walk and any read, then handed
+    down unchanged; every file of the payload is read by ``_winfs.read_confined`` against its frozen final path. A
+    reparse point, a non-directory or a final path outside the site raises ``OSError``. POSIX: None, nothing changes."""
+    if not _WINDOWS:
+        return None
+    winfs = _winfs()
+    return winfs.confined_root(root / "memory_os_v4", within=[winfs.directory_final_path(root)])
 
 
 def _entries(directory: Path):
@@ -124,24 +129,37 @@ def _importable_legacy(path: Path) -> bool:
 
 
 def verify(root: Path, version: str, *, max_age=0.0) -> dict:
-    if _WINDOWS:                                # the package root before the stamp's walk and the descriptor read
-        try:
-            _package_root(root)
-        except OSError as exc:
-            return {'ok': False, 'code': 'build_unqualified', 'error': f'package root refused ({exc})'}
+    if not _WINDOWS:
+        return _verified(root, version, max_age, None)
+    try:                                        # Windows: THE package root, before the stamp's walk and any read
+        package = _package_root(root)
+    except OSError as exc:
+        return {'ok': False, 'code': 'build_unqualified', 'error': f'package root refused ({exc})'}
+    with package:                               # held (not renamable) and handed down, never recomputed
+        return _verified(root, version, max_age, package)
+
+
+def _verified(root: Path, version: str, max_age, package) -> dict:
     if not max_age:
-        return _verify(root, version)
+        return _verify(root, version, package)
     try:
-        return _audit(root, version).run(lambda: _stamp(root), lambda: _verify(root, version),
+        return _audit(root, version).run(lambda: _stamp(root), lambda: _verify(root, version, package),
                                          lambda result: result.get('ok') is True, max_age=max_age)
     except (OSError, ValueError):
         return {'ok': False, 'code': 'build_unqualified', 'error': 'Payload changed during verification'}
 
 
-def _verify(root: Path, version: str) -> dict:
+def _verify(root: Path, version: str, package=None) -> dict:
+    if _WINDOWS and package is None:            # a direct call: its own root, held for the whole check
+        try:
+            package = _package_root(root)
+        except OSError as exc:
+            return {"ok": False, "code": "build_unqualified", "error": f"package root refused ({exc})"}
+        with package:
+            return _verify(root, version, package)
     path = root / "memory_os_v4" / NAME
     try:
-        confined = _package_root(root)          # Windows: validated before the descriptor is read; POSIX: None
+        confined = package                      # Windows: the root validated in verify(); POSIX: None
         if confined is None:
             if _is_link(path) or path.stat().st_size > 1_000_000:
                 raise ValueError("unsafe descriptor")

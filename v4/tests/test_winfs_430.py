@@ -60,9 +60,9 @@ def _violations(tree: ast.AST, *, module_level_fcntl=True):
     deleted, rebound (parameter, ``def``, ``class``, ``import y as os``, ``global``). Among the attributes,
     ``os.open``, ``os.O_NOFOLLOW``, ``os.O_NONBLOCK`` and every dunder (``os.__dict__``, ``os.__getattribute__``…)
     are refused; ``getattr``/``vars`` of os and ``sys.modules['os']`` keep their own messages. Dynamic imports and
-    code (Codex r3): ANY reference to the name ``__import__``, ``import_module`` with an argument that is not a
-    literal or that names os, nt or posix, and the names ``exec``, ``eval`` and ``compile`` (absent from the product)
-    are refused.
+    code (Codex r3-r4): any import of ``builtins``, ANY reference to the name ``__import__`` (an import alias
+    included), ``import_module`` with an argument that is not a literal or that names os, nt or posix, and the names
+    ``exec``, ``eval`` and ``compile`` (absent from the product) are refused.
 
     Bound of the guarantee: this is a STATIC guard of the source. It covers the spellings above; it does not see code
     built at run time outside them, nor a reflective access that is not written in the syntax (for example an object
@@ -70,6 +70,15 @@ def _violations(tree: ast.AST, *, module_level_fcntl=True):
     found = []
     parents = {child: node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)}
     for node in ast.walk(tree):
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            # Codex r4: the builtins module is never imported (it holds __import__), and no imported name or alias
+            # is __import__, whatever the module.
+            module = (node.module or "") if isinstance(node, ast.ImportFrom) else ""
+            if module.split(".")[0] == "builtins" or any(a.name.split(".")[0] == "builtins"
+                                                          for a in node.names if isinstance(node, ast.Import)):
+                found.append((node.lineno, "import of builtins"))
+            if any("__import__" in (a.name, a.asname) for a in node.names):
+                found.append((node.lineno, "__import__"))
         if isinstance(node, ast.Import):
             for alias in node.names:
                 top = alias.name.split(".")[0]
@@ -172,6 +181,13 @@ def test_guard_detects_every_spelling_it_refuses():
         "__import__(name='os').open(p, 0)": {"__import__"},
         "__import__('json')": {"__import__"},                               # any reference, whatever the argument
         "f = __import__": {"__import__"},
+        # builtins (Codex r4): never imported, and no import alias named __import__.
+        "from builtins import __import__ as load\nload(name='os').open(p, 0)": {"import of builtins", "__import__"},
+        "import builtins\nbuiltins.__import__('os')": {"import of builtins", "__import__"},
+        "import builtins as b": {"import of builtins"},
+        "from builtins import open": {"import of builtins"},
+        "from x import __import__": {"__import__"},
+        "from x import y as __import__": {"__import__"},
         "builtins.__import__('os')": {"__import__"},
         "importlib.import_module('nt')": {"dynamic import of nt"},
         "importlib.import_module('os.path')": {"dynamic import of os.path"},
@@ -385,6 +401,32 @@ def test_decision_key_directory_refusal_lets_a_root_ancestor_pass_whoever_this_p
     assert rights["mine"] and rights["replaceable"] and key_directory_refusal("D", rights, last=False) is not None
 
 
+def test_decision_final_path_within_is_exact_and_stops_at_component_boundaries():
+    """Codex 4.3.0 W1 r4 (non-blocking 2): the comparison of a handle's final path with the frozen root."""
+    within = _winfs.final_path_within
+    root = "\\\\?\\C:\\a\\docs"
+    assert within(root + "\\x.txt", root, strict=True) and within(root + "\\sub\\x.txt", root, strict=True)
+    assert not within(root, root, strict=True) and within(root, root, strict=False)
+    assert within(root + "\\", root, strict=False) and not within(root + "\\", root, strict=True)
+    for sibling in ("\\\\?\\C:\\a\\docs2\\x.txt", "\\\\?\\C:\\a\\docs2", "\\\\?\\C:\\a\\docs.old\\x", "\\\\?\\C:\\a\\doc"):
+        assert not within(sibling, root, strict=True) and not within(sibling, root, strict=False), sibling
+    for spelling in ("\\\\?\\C:\\a\\DOCS\\x.txt", "\\\\?\\c:\\a\\docs\\x.txt", "C:\\a\\docs\\x.txt",
+                     "\\\\.\\C:\\a\\docs\\x.txt", "\\\\?\\UNC\\srv\\share\\a\\docs\\x.txt"):
+        assert not within(spelling, root, strict=True), spelling           # another case or prefix: refused
+    unc = "\\\\?\\UNC\\srv\\share\\docs"
+    assert within(unc + "\\x", unc, strict=True) and not within("\\\\?\\UNC\\srv\\share\\docs2\\x", unc, strict=True)
+    assert not within("\\\\?\\UNC\\srv\\other\\docs\\x", unc, strict=True)
+    volume = "\\\\?\\C:\\"
+    assert within("\\\\?\\C:\\x.txt", volume, strict=True) and within("\\\\?\\C:\\a\\b", volume, strict=True)
+    assert within(volume, volume, strict=False) and not within(volume, volume, strict=True)
+    assert not within("\\\\?\\D:\\x.txt", volume, strict=True)
+    assert not within("", root, strict=False) and not within(root, "", strict=False)
+    # The perimeter (HOME) contains the root; a sibling of HOME with its name as prefix does not.
+    home = "\\\\?\\C:\\Users\\me"
+    assert within("\\\\?\\C:\\Users\\me\\docs", home, strict=False) and within(home, home, strict=False)
+    assert not within("\\\\?\\C:\\Users\\me2\\docs", home, strict=False)
+
+
 def test_decision_volume_refusal_fat_exfat_refs_and_network_shares():
     """D7 (D11 of 4.2.0): only local NTFS. The decision of ``require_local_ntfs`` on simulated volume readings."""
     assert _winfs.volume_refusal({"filesystem": "NTFS", "remote": False}) is None
@@ -596,7 +638,7 @@ def test_posix_tree_is_rglob_and_is_reparse_is_s_islnk(tmp_path):
     with pytest.raises(OSError):
         _winfs.directory_guard(path=tmp_path)
     for windows_only in (lambda: _winfs.confined_root(tmp_path), lambda: _winfs.read_confined(tmp_path, "/"),
-                         lambda: _winfs.final_path(0)):
+                         lambda: _winfs.final_path(0), lambda: _winfs.directory_final_path(tmp_path)):
         with pytest.raises(OSError):
             windows_only()
 
@@ -1507,7 +1549,7 @@ def test_windows_ingest_never_reads_through_a_reparse_point(tmp_path, monkeypatc
     os.symlink(outside / "secret2.txt", docs / "s.txt")
     try:
         assert server._ingest_files(docs) == [docs / "a.txt"]
-        real_outside = _winfs.confined_root(outside)
+        real_outside = _winfs.directory_final_path(outside)
         seen = _spy_reads(monkeypatch)
         result, refs = _ingest(tmp_path, monkeypatch, home, docs)
         assert result.get("documents") == 1 and refs == [str(docs / "a.txt")], (result, refs)
@@ -1540,7 +1582,7 @@ def test_windows_ingest_refuses_a_file_replaced_by_a_link_after_the_inventory(tm
             swapped.append(path)
         return real_read(path, root, **kwargs)
     monkeypatch.setattr(_winfs, "read_confined", read_confined)
-    real_outside = _winfs.confined_root(outside)
+    real_outside = _winfs.directory_final_path(outside)
     seen = _spy_reads(monkeypatch)
     result, refs = _ingest(tmp_path, monkeypatch, home, docs)
     assert swapped and _winfs.is_link(docs / "b.txt")
@@ -1575,7 +1617,7 @@ def test_windows_ingest_refuses_a_directory_replaced_by_a_junction_after_the_inv
             swapped.append(path)
         return real_read(path, root, **kwargs)
     monkeypatch.setattr(_winfs, "read_confined", read_confined)
-    real_outside = _winfs.confined_root(outside)
+    real_outside = _winfs.directory_final_path(outside)
     seen = _spy_reads(monkeypatch)
     try:
         result, refs = _ingest(tmp_path, monkeypatch, home, docs)
@@ -1607,7 +1649,7 @@ def test_windows_build_descriptor_refuses_a_package_that_is_a_junction(tmp_path,
     real_scandir = os.scandir
     monkeypatch.setattr(os, "scandir", lambda path=".": listed.append(str(path)) or real_scandir(path))
     seen = _spy_reads(monkeypatch)
-    real_root = _winfs.confined_root(real_package)
+    real_root = _winfs.directory_final_path(real_package)
     try:
         for max_age in (0, 1):
             result = build_descriptor.verify(site, "9.9.8", max_age=max_age)
@@ -1621,6 +1663,229 @@ def test_windows_build_descriptor_refuses_a_package_that_is_a_junction(tmp_path,
             _winfs.read_confined(site / "memory_os_v4" / "fixture.py", real_root.rsplit("\\", 1)[0] + "\\other")
     finally:
         os.rmdir(site / "memory_os_v4")
+
+
+def _handle_accounting(monkeypatch):
+    """Windows: every handle ``_winfs`` creates, and every handle it closes."""
+    created, closed = [], []
+    real_create, real_close = _winfs._create_handle, _winfs._CloseHandle
+
+    def create(*args, **kwargs):
+        handle = real_create(*args, **kwargs)
+        created.append(handle)
+        return handle
+    monkeypatch.setattr(_winfs, "_create_handle", create)
+    monkeypatch.setattr(_winfs, "_CloseHandle", lambda handle: closed.append(handle) or real_close(handle))
+    return created, closed
+
+
+@windows
+def test_windows_confined_root_is_held_and_every_refusal_closes_its_handle(tmp_path, monkeypatch):
+    """Codex 4.3.0 W1 r4: the root is held without FILE_SHARE_DELETE (renaming it is refused while held, allowed
+    after); every refusal of ``confined_root``/``read_confined`` is an ``OSError`` and closes the handle it opened."""
+    import _winapi
+
+    root = tmp_path / "root"
+    (root / "d").mkdir(parents=True)
+    (root / "a.txt").write_text("a")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "x.txt").write_text("x")
+    os.symlink(outside / "x.txt", root / "link.txt")
+    _winapi.CreateJunction(str(outside), str(root / "j"))
+    try:
+        with _winfs.confined_root(root, within=[_winfs.directory_final_path(tmp_path)]) as held:
+            assert held.final == _winfs.directory_final_path(root)
+            with pytest.raises(PermissionError) as caught:
+                os.rename(root, tmp_path / "renamed")
+            print("rename of the held root", caught.value)
+            assert _winfs.read_confined(root / "a.txt", held) == b"a"
+            created, closed = _handle_accounting(monkeypatch)
+            refusals = {"link": (root / "link.txt", errno.ELOOP), "junction": (root / "j" / "x.txt", errno.EACCES),
+                        "directory": (root / "d", None), "missing": (root / "missing.txt", errno.ENOENT)}
+            for name, (path, expected) in refusals.items():
+                with pytest.raises(OSError) as caught:
+                    _winfs.read_confined(path, held)
+                print("refused", name, repr(caught.value))
+                assert expected is None or caught.value.errno == expected, (name, caught.value)
+            with pytest.raises(PermissionError):
+                _winfs.read_confined(root / "a.txt", held.final + "-other")
+            for path, within in ((root / "a.txt", None), (root / "j", None),
+                                 (root, [_winfs.directory_final_path(outside)])):
+                with pytest.raises(OSError) as caught:
+                    _winfs.confined_root(path, within=within)
+                print("root refused", path, repr(caught.value))
+            monkeypatch.undo()
+            assert created and all(handle in closed for handle in created), (created, closed)
+        os.rename(root, tmp_path / "renamed")                             # released: allowed
+        os.rename(tmp_path / "renamed", root)
+    finally:
+        os.rmdir(root / "j")
+
+
+@windows
+def test_windows_open_rechecks_the_volume_of_the_opened_handle(tmp_path, monkeypatch):
+    """Codex 4.3.0 W1 r4, point B3: the parent reads as NTFS, the handle actually opened as ReFS (simulated volume
+    readings, in call order): refused, the handle closed, nothing truncated, no descriptor returned; a file this call
+    created exclusively is deleted, an existing file is left as it was."""
+    real_volume = _winfs.volume_of
+    readings = []
+
+    def volume(handle):                                 # 1st reading (the parent) real, the next ones ReFS
+        readings.append(handle)
+        return real_volume(handle) if len(readings) == 1 else {"filesystem": "ReFS", "remote": False}
+    data = b"keep these bytes"
+    existing = tmp_path / "existing"
+    existing.write_bytes(data)
+    cases = [("exclusive", tmp_path / "new-exclusive", os.O_WRONLY | os.O_CREAT | os.O_EXCL, False, False),
+             ("open-always", tmp_path / "new-open-always", os.O_WRONLY | os.O_CREAT, True, True),
+             ("create-trunc", existing, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, True, False),
+             ("trunc", existing, os.O_WRONLY | os.O_TRUNC, True, False)]
+    for name, path, flags, remains, empty in cases:
+        readings.clear()
+        if name == "trunc":                             # no creation: the first reading is already the handle's
+            monkeypatch.setattr(_winfs, "volume_of", lambda handle: readings.append(handle) or
+                                {"filesystem": "ReFS", "remote": False})
+        else:
+            monkeypatch.setattr(_winfs, "volume_of", volume)
+        created, closed = _handle_accounting(monkeypatch)
+        with pytest.raises(_winfs.UnsupportedVolumeError, match="ReFS") as caught:
+            _winfs.open(path, flags, 0o600)
+        monkeypatch.undo()
+        print(name, caught.value, "readings", len(readings), "exists", path.exists())
+        assert created and all(handle in closed for handle in created), (name, created, closed)
+        assert path.exists() is remains, name
+        if path == existing:
+            assert existing.read_bytes() == data, name                    # never truncated
+        elif remains:
+            assert path.stat().st_size == 0 and empty, name               # OPEN_ALWAYS's own new file: left, empty
+    assert existing.read_bytes() == data
+
+
+def _swap_directory(directory: Path, target: Path) -> str:
+    """Replace ``directory`` by a junction to ``target`` (rename, then junction): "swapped", or the refusal."""
+    import _winapi
+
+    try:
+        os.rename(directory, directory.with_name(directory.name + "-old"))
+    except OSError as exc:
+        return f"rename refused: {exc!r}"
+    _winapi.CreateJunction(str(target), str(directory))
+    return "swapped"
+
+
+@windows
+def test_windows_ingest_root_ancestor_replaced_after_the_inventory(tmp_path, monkeypatch):
+    """Codex 4.3.0 W1 r4, point B1, its exact counter-example: ``HOME\\groupe\\docs`` is ingested; just before the
+    first read, ``groupe`` is replaced by a junction to an outside directory holding a regular ``docs`` with files of
+    the same names. Either the replacement is refused (the root is held), or every read is refused (final paths
+    outside the frozen root): no outside file is read nor ingested."""
+    home = tmp_path / "home"
+    docs = home / "groupe" / "docs"
+    docs.mkdir(parents=True)
+    outside = tmp_path / "outside"
+    (outside / "docs").mkdir(parents=True)
+    for name in ("a.txt", "b.txt"):
+        (docs / name).write_text(f"Inside {name} document for the ingest walk.", encoding="utf-8")
+        (outside / "docs" / name).write_text(f"Outside secret {name} never to be ingested.", encoding="utf-8")
+    real_outside = _winfs.directory_final_path(outside)
+    real_read = _winfs.read_confined
+    outcome = []
+
+    def read_confined(path, root, **kwargs):
+        if not outcome:                                 # after the inventory, just before the first read
+            outcome.append(_swap_directory(home / "groupe", outside))
+        return real_read(path, root, **kwargs)
+    monkeypatch.setattr(_winfs, "read_confined", read_confined)
+    seen = _spy_reads(monkeypatch)
+    try:
+        result, refs = _ingest(tmp_path, monkeypatch, home, docs)
+        print("ancestor swap", outcome, result)
+        assert not [p for p in seen if p.startswith(real_outside)], seen
+        assert not [r for r in refs if "outside" in r or "secret" in r], refs
+        if outcome == ["swapped"]:
+            assert result.get("documents") == 0, result
+            assert len([m for m in result["skipped"] if "refused, not read" in m and "outside the confined root"
+                        in m]) == 2, result
+        else:
+            assert outcome[0].startswith("rename refused"), outcome
+            assert result.get("documents") == 2 and refs == [str(docs / "a.txt"), str(docs / "b.txt")], refs
+    finally:
+        if _winfs.is_link(home / "groupe"):
+            os.rmdir(home / "groupe")
+
+
+@windows
+def test_windows_ingest_root_ancestor_replaced_before_the_call(tmp_path, monkeypatch):
+    """Codex 4.3.0 W1 r4, point B1: ``groupe`` is already a junction to the outside. ``resolve_under_home`` refuses
+    the resolved path; and if that textual check is passed (a race between it and the opening, simulated by
+    returning the unresolved path), the root's FINAL path is outside HOME: refused before any inventory or read."""
+    import _winapi
+
+    from memory_os_v4 import server
+
+    home = tmp_path / "home"
+    home.mkdir()
+    outside = tmp_path / "outside"
+    (outside / "docs").mkdir(parents=True)
+    (outside / "docs" / "a.txt").write_text("Outside secret never to be ingested.", encoding="utf-8")
+    _winapi.CreateJunction(str(outside), str(home / "groupe"))
+    real_outside = _winfs.directory_final_path(outside)
+    seen = _spy_reads(monkeypatch)
+    try:
+        result, refs = _ingest(tmp_path, monkeypatch, home, home / "groupe" / "docs")
+        assert result["ok"] is False and "path traversal blocked" in result["error"] and refs == [], result
+        monkeypatch.setattr(server, "_resolve_under_home", lambda text: Path(text))
+        listed = []
+        real_files = server._ingest_files
+        monkeypatch.setattr(server, "_ingest_files", lambda root: listed.append(root) or real_files(root))
+        result, refs = _ingest(tmp_path, monkeypatch, home, home / "groupe" / "docs")
+        assert result["ok"] is False and "outside the allowed perimeter" in result["error"], result
+        assert refs == [] and listed == [], (refs, listed)                 # no inventory, no read
+        assert not [p for p in seen if p.startswith(real_outside)], seen
+    finally:
+        os.rmdir(home / "groupe")
+
+
+@windows
+def test_windows_build_descriptor_site_replaced_between_validation_and_reads(tmp_path, monkeypatch):
+    """Codex 4.3.0 W1 r4, point B2: the ``site`` directory (ancestor of the package) is replaced, just before the
+    first read, by a junction to another site holding an ordinary and coherent package. With and without the cache:
+    either the replacement is refused (the package root is held), or the reads are refused against the root frozen
+    in ``verify`` (no read of the other site, the verification fails)."""
+    from memory_os_v4 import build_descriptor
+
+    other = tmp_path / "other-site"
+    _descriptor_tree(other, "9.9.7")
+    real_other = _winfs.directory_final_path(other)
+    for max_age in (0, 1):
+        site = tmp_path / f"site-{max_age}"
+        _descriptor_tree(site, "9.9.7")
+        assert build_descriptor.verify(site, "9.9.7")["ok"]
+        real_read = _winfs.read_confined
+        outcome = []
+
+        def read_confined(path, root, site=site, outcome=outcome, real_read=real_read, **kwargs):
+            if not outcome:
+                outcome.append(_swap_directory(site, other))
+            return real_read(path, root, **kwargs)
+        monkeypatch.setattr(_winfs, "read_confined", read_confined)
+        seen = _spy_reads(monkeypatch)
+        try:
+            result = build_descriptor.verify(site, "9.9.7", max_age=max_age)
+            print("site swap", max_age, outcome, result)
+            assert not [p for p in seen if p.startswith(real_other)], seen
+            if outcome == ["swapped"]:
+                # Without the cache: the confined read's refusal. With it, the audit's second stamp sees the change too
+                # and reports it; either way the verification fails and nothing of the other site was read.
+                assert result["ok"] is False and ("outside the confined root" in result["error"] or (
+                    max_age and result["error"] == "Payload changed during verification")), result
+            else:
+                assert outcome[0].startswith("rename refused") and result["ok"] is True, (outcome, result)
+        finally:
+            monkeypatch.undo()
+            if _winfs.is_link(site):
+                os.rmdir(site)
 
 
 # The branch of the other system is not collected (a skip would block P1/TZ on the cells): see the module docstring.

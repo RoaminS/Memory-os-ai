@@ -17,7 +17,8 @@ still sees its patch. Windows (the branch below ``if WINDOWS``):
   disposition never destroys anything before the handle is checked (``CREATE_NEW``, ``OPEN_ALWAYS`` or
   ``OPEN_EXISTING``, never ``CREATE_ALWAYS``/``TRUNCATE_EXISTING``): ``O_TRUNC`` empties the very object opened, by
   its handle (``FileEndOfFileInfo``), only once it is known to be a disk file that is no reparse point (with
-  ``O_NOFOLLOW``) and no directory.
+  ``O_NOFOLLOW``) and no directory, and (``O_CREAT`` or ``O_TRUNC``) whose own volume, read on the handle, is local
+  NTFS. A refusal closes the handle; a file this call created exclusively is then deleted (checked to be that file).
 - ``mkdir_private``: ``CreateDirectoryW`` with the private DACL, then the created directory is opened by handle
   without following a reparse point and refused unless it is a directory, on local NTFS, with the private DACL
   owned by this user.
@@ -499,7 +500,7 @@ if WINDOWS:
     OWNER_SECURITY_INFORMATION, DACL_SECURITY_INFORMATION = 1, 4
     SE_DACL_PROTECTED = 0x1000
     TOKEN_QUERY, TOKEN_USER_CLASS, TOKEN_OWNER_CLASS = 0x8, 1, 4
-    FILE_END_OF_FILE_INFO_CLASS, FILE_REMOTE_PROTOCOL_INFO_CLASS = 6, 13
+    FILE_DISPOSITION_INFO_CLASS, FILE_END_OF_FILE_INFO_CLASS, FILE_REMOTE_PROTOCOL_INFO_CLASS = 4, 6, 13
     SDDL_REVISION_1 = 1
     INVALID_HANDLE_VALUE = ctypes.c_void_p(-1).value
 
@@ -761,6 +762,8 @@ if WINDOWS:
                 raise OSError(errno.ELOOP, "Too many levels of symbolic links (reparse point refused)", str(path))
             if attributes & FILE_ATTRIBUTE_DIRECTORY:
                 raise IsADirectoryError(errno.EISDIR, "Is a directory", str(path))
+            if create or truncate:          # D7 (Codex r4): the volume of THIS handle, not only of the parent seen
+                require_local_ntfs(handle=handle, path=path)        # before, before truncating or handing it out
             if created and not _read_security(handle).private(directory=False):
                 raise PermissionError(errno.EACCES, "the private DACL was not applied at creation", str(path))
             if truncate and not created:                    # the very object checked above, by its handle
@@ -769,8 +772,38 @@ if WINDOWS:
                                                    ctypes.sizeof(end)), path)
             return msvcrt.open_osfhandle(handle, O_BINARY | O_NOINHERIT | (flags & os.O_APPEND))
         except BaseException:
+            identity = None
+            if disposition == CREATE_NEW:                   # created by this very call: removed below
+                try:
+                    info = _handle_info(handle)
+                    identity = (info.dwVolumeSerialNumber, info.nFileIndexHigh, info.nFileIndexLow)
+                except OSError:
+                    pass
             _CloseHandle(handle)
+            if identity is not None:
+                _remove_created(path, identity)
             raise
+
+    def _remove_created(path, identity) -> None:
+        """Best effort, after a refusal: delete the file that THIS call created exclusively (``CREATE_NEW``), through a
+        handle that does not follow a reparse point, and only if it is still that very file (volume serial and file
+        index). The handle that was refused is closed first (it does not share deletion). A file that existed before
+        the call, or one created by ``OPEN_ALWAYS``, is never deleted: it is left as it was (never truncated)."""
+        try:
+            handle = _create_handle(path, DELETE | FILE_READ_ATTRIBUTES,
+                                    FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, OPEN_EXISTING,
+                                    FILE_FLAG_OPEN_REPARSE_POINT)
+        except OSError:
+            return
+        try:
+            info = _handle_info(handle)
+            if (info.dwVolumeSerialNumber, info.nFileIndexHigh, info.nFileIndexLow) == identity:
+                delete = ctypes.c_ubyte(1)                  # FILE_DISPOSITION_INFO {BOOLEAN DeleteFile}
+                _SetFileInformationByHandle(handle, FILE_DISPOSITION_INFO_CLASS, ctypes.byref(delete), 1)
+        except OSError:
+            pass
+        finally:
+            _CloseHandle(handle)
 
     def _mkdir_windows(path):
         _require_parent_ntfs(path)
@@ -806,15 +839,32 @@ if WINDOWS:
             raise _error(ctypes.get_last_error())
         return buffer.value
 
-    def _confined_root_windows(path) -> str:
-        handle = _meta_handle(path)                     # never follows a reparse point
+    def _confined_root_windows(path, within):
+        # Never follows a reparse point; shared for reading and writing but NOT for deletion: while this handle is
+        # held, nobody can rename, replace or delete the root itself.
+        handle = _create_handle(path, READ_CONTROL | FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                                OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
         try:
             attributes = _handle_info(handle).dwFileAttributes
             if attributes & FILE_ATTRIBUTE_REPARSE_POINT:
                 raise OSError(errno.ELOOP, "reparse point refused (confined root)", str(path))
             if not attributes & FILE_ATTRIBUTE_DIRECTORY:
                 raise NotADirectoryError(errno.ENOTDIR, "Not a directory (confined root)", str(path))
-            return _final_path(handle).rstrip("\\")
+            final = _final_path(handle)
+            if within is not None and not any(final_path_within(final, allowed, strict=False) for allowed in within):
+                raise PermissionError(errno.EACCES, f"outside the allowed perimeter (final path {final})", str(path))
+            return ConfinedRoot(handle, final, path)
+        except BaseException:
+            _CloseHandle(handle)
+            raise
+
+    def _directory_final_path_windows(path) -> str:
+        handle = _create_handle(path, FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS)          # followed: its REAL path
+        try:
+            if not _handle_info(handle).dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY:
+                raise NotADirectoryError(errno.ENOTDIR, "Not a directory", str(path))
+            return _final_path(handle)
         finally:
             _CloseHandle(handle)
 
@@ -831,7 +881,7 @@ if WINDOWS:
             if attributes & FILE_ATTRIBUTE_DIRECTORY:
                 raise IsADirectoryError(errno.EISDIR, "Is a directory", str(path))
             final = _final_path(handle)
-            if not final.startswith(root + "\\"):
+            if not final_path_within(final, root, strict=True):
                 raise PermissionError(errno.EACCES, f"outside the confined root {root} (final path {final})",
                                       str(path))
             return msvcrt.open_osfhandle(handle, os.O_RDONLY | O_BINARY | O_NOINHERIT)
@@ -875,25 +925,67 @@ def owner_sids() -> frozenset:
     return frozenset({_token_sid(TOKEN_USER_CLASS), _token_sid(TOKEN_OWNER_CLASS)})
 
 
-def confined_root(path) -> str:
-    """Windows only (Codex 4.3.0 W1 r3): the real path of the directory ``path`` (``GetFinalPathNameByHandleW`` of a
-    handle opened without following a reparse point), validated once before a walk: a reparse point or anything but
-    a directory raises ``OSError``. The ``root`` of ``read_confined``."""
+class ConfinedRoot:
+    """Windows (Codex 4.3.0 W1 r3-r4): THE root of an operation, opened once, before any inventory, by a handle that
+    does not follow a reparse point and is held open without ``FILE_SHARE_DELETE`` (the root cannot be renamed,
+    replaced or deleted while held), with its final path frozen in ``final``. It is handed down to every
+    ``read_confined`` and never recomputed. A context manager; ``close`` releases the handle."""
+
+    def __init__(self, handle, final: str, path):
+        self._handle, self.final, self.path = handle, final, path
+
+    def close(self) -> None:
+        if self._handle is not None:
+            handle, self._handle = self._handle, None
+            _CloseHandle(handle)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+
+
+def final_path_within(final: str, root: str, *, strict: bool) -> bool:
+    """Is the final path ``final`` the root's own path (``strict`` false only) or below it at a component boundary?
+    Pure. Both sides come from ``GetFinalPathNameByHandleW`` of handles (same normalization, same stored case, same
+    ``\\\\?\\`` or ``\\\\?\\UNC\\`` prefix), so the comparison is exact: another case or another prefix is another
+    spelling, refused. A volume root keeps its separator (``\\\\?\\C:\\``)."""
+    if not final or not root:
+        return False
+    base = root if root.endswith("\\") else root + "\\"
+    if final.rstrip("\\") == root.rstrip("\\"):
+        return not strict
+    return final.startswith(base)
+
+
+def confined_root(path, *, within=None) -> ConfinedRoot:
+    """Windows only: open and validate THE root (``ConfinedRoot``) of a walk and its reads, before any inventory: no
+    reparse point, a directory, and with ``within`` (final paths of the allowed perimeter, ``directory_final_path``),
+    a final path that is one of them or below one; otherwise ``OSError`` and the handle is closed."""
     if not WINDOWS:
         raise OSError(errno.ENOSYS, "confined reads exist only on Windows")
-    return _confined_root_windows(path)
+    return _confined_root_windows(path, within)
 
 
-def read_confined(path, root: str, *, max_bytes=None) -> bytes:
+def directory_final_path(path) -> str:
+    """Windows only: the real final path of the directory ``path`` (followed: a perimeter such as HOME may itself be
+    reached through a link), for the ``within`` of ``confined_root``."""
+    if not WINDOWS:
+        raise OSError(errno.ENOSYS, "final paths exist only on Windows")
+    return _directory_final_path_windows(path)
+
+
+def read_confined(path, root, *, max_bytes=None) -> bytes:
     """Windows only (Codex 4.3.0 W1 r3), the read of a file by construction confined to ``root`` (``confined_root``):
     the file is opened without following a reparse point, and THAT handle must be a disk file, no reparse point, no
-    directory, whose final path is strictly below ``root``; the bytes are then read from that very handle, never
+    directory, whose final path is strictly below ``root`` (a ``ConfinedRoot``, or its frozen final path); the bytes are then read from that very handle, never
     by reopening the path. An intermediate directory replaced by a junction, or the file by a link, after an
     inventory makes the final path leave ``root`` (or the handle a reparse point): ``OSError``, nothing read,
     whatever the race. ``max_bytes``: at most ``max_bytes + 1`` bytes are read (the caller sees the excess)."""
     if not WINDOWS:
         raise OSError(errno.ENOSYS, "confined reads exist only on Windows")
-    fd = _open_confined_windows(path, root)
+    fd = _open_confined_windows(path, root.final if isinstance(root, ConfinedRoot) else root)
     try:
         blocks, size = [], 0
         while max_bytes is None or size <= max_bytes:

@@ -486,12 +486,29 @@ def _ingest_files(root: Path) -> list[Path]:
     return sorted(p for p in _winfs.tree(root) if not _winfs.is_link(p) and p.is_file())
 
 
-def _confined_read(f: Path, confined: str, skipped: list) -> bytes | None:
-    """Windows (Codex 4.3.0 W1 r3): the bytes of ``f`` read from a handle checked to be a plain file strictly below
-    the ingest root's real path (``_winfs.read_confined``), never by reopening the path. A file replaced by a link, or
-    a directory on its path replaced by a junction, since the inventory is refused explicitly and nothing is read."""
+def _ingest_perimeter() -> list[str]:
+    """Windows (Codex 4.3.0 W1 r4): the real final paths, read by handle, of the roots ``resolve_under_home`` allows
+    (HOME, and MEMORY_WORKSPACE when set). A root that cannot be opened allows nothing."""
+    roots = [Path.home()]
+    workspace = os.environ.get("MEMORY_WORKSPACE")
+    if workspace:
+        roots.append(Path(workspace).expanduser())
+    finals = []
+    for item in roots:
+        try:
+            finals.append(_winfs.directory_final_path(item))
+        except OSError:
+            continue
+    return finals
+
+
+def _confined_read(f: Path, source: Path, confined, skipped: list) -> bytes | None:
+    """Windows (Codex 4.3.0 W1 r3-r4): the bytes of ``f`` (read at ``source``, the same entry below the frozen root)
+    from a handle checked to be a plain file strictly below the root's frozen final path (``_winfs.read_confined``),
+    never by reopening the path. A file replaced by a link, or a directory on its path replaced by a junction, since
+    the inventory is refused explicitly and nothing is read."""
     try:
-        return _winfs.read_confined(f, confined)
+        return _winfs.read_confined(source, confined)
     except OSError as exc:
         skipped.append(f"{f}: refused, not read ({exc.strerror or exc}): a reparse point or outside the ingest root")
         return None
@@ -504,13 +521,31 @@ def _h_ingest(engine: MemoryV4, args: models.IngestIn) -> dict:
     if not root.exists():
         raise ValueError(f"path not found: {args.path}")
 
-    files = [root] if root.is_file() else _ingest_files(root)
-    # Windows: the real path of the validated root, once, before any read (None on POSIX: nothing changes there).
-    confined = _winfs.confined_root(root if root.is_dir() else root.parent) if _winfs.WINDOWS else None
+    if not _winfs.WINDOWS:
+        files = [root] if root.is_file() else _ingest_files(root)
+        return _ingest_entries(engine, [(f, f) for f in files], project, extensions, None)
+    # Windows (Codex 4.3.0 W1 r4): THE root, opened by handle (no reparse point followed, held without
+    # FILE_SHARE_DELETE) BEFORE the inventory, and attached to HOME/MEMORY_WORKSPACE by its FINAL path, not only by
+    # the text that resolve_under_home checked; the inventory walks that root's final path and every read is
+    # compared with it, frozen. Displayed names and doc_ref keep the validated path.
+    single = root.is_file()
+    with _winfs.confined_root(root.parent if single else root, within=_ingest_perimeter()) as confined:
+        base = Path(confined.final)
+        if single:
+            entries = [(root, base / root.name)]
+        else:
+            entries = [(root / source.relative_to(base), source) for source in _ingest_files(base)]
+        return _ingest_entries(engine, entries, project, extensions, confined)
+
+
+def _ingest_entries(engine: MemoryV4, entries: list, project, extensions: set, confined) -> dict:
+    """The reads and the ingestion of ``memory_ingest``: ``entries`` are ``(f, source)`` pairs, ``f`` the name shown
+    and recorded, ``source`` where it is read (POSIX: ``f`` itself, by path, as before; Windows: below the frozen
+    root, by a confined read)."""
     documents = 0
     chunks = 0
     skipped: list[str] = []
-    for f in files:
+    for f, source in entries:
         suffix = f.suffix.lower()
         text: str | None = None
         if suffix == ".pdf":
@@ -520,7 +555,7 @@ def _h_ingest(engine: MemoryV4, args: models.IngestIn) -> dict:
                 skipped.append(f"{f}: pdf skipped; install memory-os-ai[documents] (pymupdf missing)")
                 continue
             if confined is not None:
-                data = _confined_read(f, confined, skipped)
+                data = _confined_read(f, source, confined, skipped)
                 if data is None:
                     continue
             try:
@@ -531,7 +566,7 @@ def _h_ingest(engine: MemoryV4, args: models.IngestIn) -> dict:
                 skipped.append(f"{f}: pdf read error ({exc})")
                 continue
         elif suffix in extensions and confined is not None:
-            data = _confined_read(f, confined, skipped)
+            data = _confined_read(f, source, confined, skipped)
             if data is None:
                 continue
             # read_text's own decoding: UTF-8, errors ignored, universal newlines.
