@@ -320,6 +320,7 @@ if WINDOWS:
     WRITE_RIGHTS = (0x2 | 0x4 | 0x10 | 0x40 | 0x100 | 0x0001_0000 | 0x0004_0000 | 0x0008_0000
                     | 0x4000_0000 | 0x1000_0000)
     SYSTEM_SID, ADMINISTRATORS_SID = "S-1-5-18", "S-1-5-32-544"
+    OWNER_RIGHTS_SID = "S-1-3-4"
     INVALID_HANDLE_VALUE = ctypes.c_void_p(-1).value
 
     class SECURITY_ATTRIBUTES(ctypes.Structure):
@@ -452,6 +453,11 @@ if WINDOWS:
             if self.aces is None:                               # NULL DACL: everyone has every right
                 return True
             trusted = {*owner_sids(), SYSTEM_SID, ADMINISTRATORS_SID}
+            # OWNER RIGHTS (S-1-3-4) grants its rights to the object's OWNER: when that owner is this user (or its
+            # TokenOwner), it is not another user. CPython 3.11.10+ puts it in the DACL that os.mkdir(path, 0o700)
+            # creates on Windows (CVE-2024-4030), e.g. pytest's pytest-of-<user> and everything below it inherit it.
+            if self.owner in owner_sids():
+                trusted.add(OWNER_RIGHTS_SID)
             return any(kind == ACCESS_ALLOWED_ACE_TYPE and not flags & INHERIT_ONLY_ACE and mask & WRITE_RIGHTS
                        and sid not in trusted for kind, flags, mask, sid in self.aces)
 

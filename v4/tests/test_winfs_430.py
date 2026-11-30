@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import ast
 import errno
+import json
 import os
 from pathlib import Path
 import stat
@@ -359,6 +360,31 @@ def test_windows_private_directory_acl_and_refusals(tmp_path):
 
 
 @windows
+def test_windows_mkdir_0o700_owner_rights_ace_is_not_another_user(tmp_path):
+    """Run 46404879336: CPython 3.11.18 creates ``os.mkdir(path, 0o700)`` with a protected DACL that holds an OWNER
+    RIGHTS (S-1-3-4) ACE (CVE-2024-4030); pytest's ``pytest-of-<user>`` and every temporary file below it inherit it.
+    OWNER RIGHTS grants its rights to the object's owner: for an object owned by this user it is not another user."""
+    directory = tmp_path / "m700"
+    os.mkdir(directory, 0o700)
+    inside = directory / "x.json"
+    inside.write_text("{}")
+    print("mkdir 0o700", _winfs.security_of(path=directory), _winfs.security_of(path=inside))
+    for path in (directory, inside):
+        info = os.stat(path)
+        assert _winfs.is_owned(info, path=path), path
+        assert not _winfs.writable_by_others(info, path=path), path
+
+
+@windows
+def test_windows_a_write_ace_for_users_is_writable_by_others(tmp_path):
+    """The positive case, never exercised before: an ACE granting a write right to BUILTIN\\Users counts."""
+    target = tmp_path / "shared.txt"
+    target.write_text("x")
+    subprocess.run(["icacls", str(target), "/grant", "*S-1-5-32-545:(W)"], check=True, capture_output=True)
+    assert _winfs.writable_by_others(os.stat(target), path=target)
+
+
+@windows
 def test_windows_ordinary_file_in_a_private_directory_is_owned_and_not_shared(tmp_path):
     """Run 46399016363 (suite B, TEMP under a profile-like DACL): every registry written by ``Path.write_text`` was
     refused (``projects.py:107``). An ordinary file of this process, under a private directory, is owned by this
@@ -368,8 +394,8 @@ def test_windows_ordinary_file_in_a_private_directory_is_owned_and_not_shared(tm
     private = tmp_path / "private"
     _winfs.mkdir_private(private)
     registry = private / "projects.json"
-    registry.write_text('{"schema_version": 1, "projects": [{"id": "prj_w1", "aliases": ["w1"], "contexts": '
-                        '[{"id": "main", "root": "/work/w1"}]}]}')
+    registry.write_text(json.dumps({"schema_version": 1, "projects": [{"id": "prj_w1", "aliases": ["w1"],
+                        "contexts": [{"id": "main", "root": str(tmp_path / "work")}]}]}))
     info = os.stat(registry)
     facts = {"owner_sids": sorted(_winfs.owner_sids()), "current": _winfs.current_sid()}
     try:
