@@ -16,6 +16,10 @@ name: Windows development measure (no gate)
 #      key (NETWORK SERVICE is not root); C:\ is expected to be owned by a system principal (recorded below).
 #   The _winfs tests run under C:\mos-w1 too. The owners and ACLs of C:\, D:\, RUNNER_TEMP and the TEMP roots are
 #   recorded (diagnostic only).
+# - 4.3.0, W2: the store tests (v4/tests/test_store_windows_430.py: writer lease LockFileEx, read-only open behind
+#   D10, recreation window Q2, offline migration lease and publication, S4 machine guard, fsync_file), like the
+#   _winfs tests: under C:\mos-w1, pytest must return 0 and the exact inventory of the module must pass; their
+#   W2-MEASURE lines are kept in store-pytest.log. This step decides the colour of the run too.
 #
 # Trigger: a push of feature/4.3.0 only. Actions pinned by SHA (the pins of linux-cells.yml), tools by exact version.
 # Writes: tools, caches, the uv Python, TEMP/TMP of suite A and the outputs under RUNNER_TEMP. Declared exceptions:
@@ -117,6 +121,19 @@ jobs:
           & $py -I -B tools/w1/winfs_report.py --junit "$env:W1OUT\winfs.xml" --output "$env:W1OUT\winfs-report.json" --platform windows --pytest-rc "$pytestRc"
           if ($LASTEXITCODE -ne 0) { throw "_winfs verdict refused" }
           if ($pytestRc -ne 0) { throw "_winfs tests: pytest returned $pytestRc" }
+      - name: W2 store tests (every Windows case passes; a skip only when declared)
+        run: |
+          $py = "$env:RUNNER_TEMP\w1env\Scripts\python.exe"
+          $env:PYTHONPATH = "$PWD\v4\src;$PWD\v4"
+          New-Item -ItemType Directory -Force "C:\mos-w1\store" | Out-Null
+          $env:TEMP = $env:TMP = $env:TMPDIR = "C:\mos-w1\store"
+          & $py -B -m pytest -c pyproject.toml -q -p no:cacheprovider -rs -s "--junitxml=$env:W1OUT\store.xml" v4/tests/test_store_windows_430.py 2>&1 |
+            Tee-Object -FilePath "$env:W1OUT\store-pytest.log"
+          $pytestRc = $LASTEXITCODE
+          "store-pytest rc=$pytestRc" | Out-File -Append -Encoding utf8 "$env:W1OUT\native-rc.txt"
+          & $py -I -B tools/w1/winfs_report.py --junit "$env:W1OUT\store.xml" --output "$env:W1OUT\store-report.json" --platform windows --pytest-rc "$pytestRc" --tests v4/tests/test_store_windows_430.py
+          if ($LASTEXITCODE -ne 0) { throw "W2 store verdict refused" }
+          if ($pytestRc -ne 0) { throw "W2 store tests: pytest returned $pytestRc" }
       - name: Portable suite on Windows, file by file (measure only, never blocking)
         if: ${{ !cancelled() }}
         continue-on-error: true

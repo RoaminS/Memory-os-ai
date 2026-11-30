@@ -62,6 +62,16 @@ def test_windows_dev_steps_measure_winfs_then_the_suite_and_keep_the_evidence():
     assert "continue-on-error: true" in private and "--budget 2700 --per-file 240" in private
     assert '$env:TEMP = $env:TMP = $env:TMPDIR = "C:\\mos-w1\\tmp"' in private
     assert '$env:TEMP = $env:TMP = $env:TMPDIR = "C:\\mos-w1\\winfs"' in winfs
+    # 4.3.0, W2: the store tests, the same verdict (exact inventory of THEIR module, pytest 0), before the suites.
+    store = next(s for s in steps if s.startswith("name: W2 store tests"))
+    assert "continue-on-error" not in store and "--tests v4/tests/test_store_windows_430.py" in store
+    assert "$pytestRc = $LASTEXITCODE" in store and '--pytest-rc "$pytestRc"' in store and "--platform windows" in store
+    assert 'if ($pytestRc -ne 0) { throw' in store and "--junitxml" in store
+    assert '$env:TEMP = $env:TMP = $env:TMPDIR = "C:\\mos-w1\\store"' in store
+    assert steps.index(winfs) < steps.index(store) < steps.index(suite)
+    inventory = load("winfs_report").inventory(ROOT / "v4/tests/test_store_windows_430.py", "windows")
+    assert inventory and all(name.startswith(("test_windows_", "test_decision_")) for name in inventory)
+    assert any(name.startswith("test_windows_") for name in inventory)
     acl = next(s for s in steps if s.startswith("name: Private TEMP root"))
     assert "SetAccessRuleProtection($true, $false)" in acl and '"S-1-5-18"' in acl and '"S-1-5-32-544"' in acl
     assert "icacls" not in WORKFLOW                                   # PowerShell's own ACL objects, nothing else
