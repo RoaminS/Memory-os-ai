@@ -243,7 +243,7 @@ def test_the_tz_matrix_jobs():
     aggregate = WORKFLOW.split("\n  tz-aggregate:\n", 1)[1].split("\n  container-arm64:\n", 1)[0]
     assert "needs: tz-matrix" in aggregate and "tools/qualify413/tz_aggregate.py" in aggregate
     assert "pattern: tz-report-*" in aggregate and (ROOT / "tools/qualify413/tz_aggregate.py").is_file()
-    assert "\n  container-x86_64:\n" in WORKFLOW and 'branches: ["feature/4.2.0"]' in WORKFLOW
+    assert "\n  container-x86_64:\n" in WORKFLOW and 'branches: ["feature/4.3.0"]' in WORKFLOW   # 4.3.0 (Lot 0.1)
 
 
 def test_tz_selection_readmits_only_the_time_policy_nodes():
