@@ -90,7 +90,7 @@ def test_sdist_manifest_covers_release_tooling_helpers_resources_and_data(monkey
     links = [link for link in re.findall(r"\]\(([^)#]+)\)", benchmarks) if not re.match(r"https?://", link)]
     assert "v4/bench/results/beam_h2_420_r1_summary.json" in links
     required.update(links)
-    required.update({"BENCHMARKS.md", "scripts/beam_h2_public_summary.py",
+    required.update({"BENCHMARKS.md", "scripts/beam_h2_public_summary.py", "v4/README.md",
                      "v4/bench/results/beam_h2_410_summary.json", "v4/bench/results/beam_h2_420_r1_summary.json",
                      "v4/bench/results/approvals/beam_h2_410_v3.json",
                      "v4/bench/results/approvals/beam_h2_420_r1_v1.json"})
