@@ -9,6 +9,7 @@ import signal
 import sqlite3
 import subprocess
 import sys
+import time
 
 import pytest
 
@@ -308,6 +309,20 @@ def test_failure_at_every_import_write_boundary_preserves_source(tmp_path):
     )
 
 
+def _wait_for_released_lease(source):
+    """Windows: the lock of a terminated process is released by the system at its cleanup, "depending upon available
+    system resources" (LockFileEx); the resumption waits for it, bounded (10 s)."""
+    from memory_os_v4.sqlite_migrate import offline_lease
+
+    for _ in range(200):
+        try:
+            with offline_lease(source.resolve()):
+                return
+        except RuntimeError:
+            time.sleep(0.05)
+    raise AssertionError("the terminated process's lease was not released within 10 s")
+
+
 @pytest.mark.parametrize("point", ["before_commit", "after_commit", "before_publish", "after_publish"])
 def test_sigkill_staging_is_not_published_and_fresh_retry_has_no_duplicates(tmp_path, point):
     source = source_fixture(tmp_path / "source")
@@ -320,6 +335,10 @@ def kill(point):
     if point==sys.argv[3]: os.kill(os.getpid(),signal.SIGKILL)
 migrate(sys.argv[1],sys.argv[2],apply=True,fault_hook=kill)
 """
+    if os.name == "nt":
+        # 4.3.0 (W2, Codex r1): no SIGKILL on Windows. os.kill(pid, SIGTERM) is TerminateProcess(pid, 15) there: the
+        # process ends at once, nothing of it runs (no finally, no atexit), as with SIGKILL. Same resumption below.
+        code = code.replace("signal.SIGKILL", "signal.SIGTERM")
     result = subprocess.run(
         [sys.executable, "-c", code, str(source), str(target), point],
         env={
@@ -331,7 +350,9 @@ migrate(sys.argv[1],sys.argv[2],apply=True,fault_hook=kill)
         text=True,
         timeout=20,
     )
-    assert result.returncode == -signal.SIGKILL, result.stderr
+    assert result.returncode == (signal.SIGTERM if os.name == "nt" else -signal.SIGKILL), result.stderr
+    if os.name == "nt":
+        _wait_for_released_lease(source)
     assert _files(source) == before and target.exists() == (point == "after_publish")
     abandoned = list(tmp_path.glob(".target.migrating-*"))
     assert len(abandoned) == int(point != "after_publish")

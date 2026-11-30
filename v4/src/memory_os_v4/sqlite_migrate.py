@@ -8,7 +8,9 @@ byte 0, never blocking: the engine's own lock byte, D9). A Windows lock is
 mandatory for the bytes it covers, so the snapshot reads writer.lock through the
 lease's own handle (checked to be that file). The publication is an atomic
 no-replace ``MoveFileExW`` (``os.rename``), retried while another process holds
-a file of the stage (E3, D8: 10 times at 50 ms, then ``file_busy``).
+a file of the stage (E3, D8: 10 times at 50 ms, then ``file_busy``). A failed migration or export never removes a
+stage another process holds, and its own error is the one raised (``_discard_stage``); its manifests are UTF-8
+(``_write_manifest``).
 """
 
 from __future__ import annotations
@@ -296,6 +298,64 @@ def _publish(stage, destination):
     _fsync_directory(destination.parent)
 
 
+def _write_manifest(path, value):
+    """``migration-intent.json`` and ``migration.json``: ``_json`` (Unicode kept as is) and a newline, flushed, synced.
+
+    4.3.0 (W2, Codex r1 B2): on Windows, the UTF-8 bytes, written in binary. The text mode wrote in the ANSI code page
+    outside Python's UTF-8 mode: a path that code page cannot represent was a ``UnicodeEncodeError``, an accented one
+    bytes that the resumption (``loads_strict`` of the bytes: UTF-8) could not read; and the newline became CRLF.
+    POSIX: the text write of 4.2.0, unchanged."""
+    text = _json(value) + "\n"
+    if _winfs.WINDOWS:
+        with path.open("wb") as fh:
+            fh.write(text.encode("utf-8"))
+            fh.flush()
+            os.fsync(fh.fileno())
+        return
+    with path.open("w") as fh:
+        fh.write(text)
+        fh.flush()
+        os.fsync(fh.fileno())
+
+
+def _discard_stage(error, stage, destination, store=None):
+    """After ``error``, close ``store`` (the stage's, when open) and remove the unpublished ``stage``; ``error`` is
+    then re-raised by the caller.
+
+    POSIX: ``store.close()`` then ``rmtree``, as in 4.2.0. Windows (4.3.0, W2, Codex r1 B1): ``rmtree`` could replace
+    ``error`` by WinError 32 (``file_busy`` of D8 included) and leave the stage half removed. So: every cursor is
+    closed where it is created (``SQLiteStore.write``), then the stage is renamed WHOLE to
+    ``.<destination>.discarding-<uuid>`` by ``MoveFileExW`` without replacement (``os.rename``), with the bounded wait
+    of D8 (``replace_retrying``: a holder that lets go in time, an antivirus, is waited for); NTFS refuses to rename a
+    directory while a file in it is open, so a renamed stage is held by nobody, and only a renamed stage is removed.
+    A stage that cannot be renamed (another process holds a file of it: ``file_busy``) stays intact under its own
+    name, an abandoned stage that the next ``migrate`` reports (``abandoned_stages``). A failure of the close, of the
+    rename or of the removal never replaces ``error``: it is added to it as a note."""
+    if not _winfs.WINDOWS:
+        if store is not None:
+            store.close()
+        if stage.exists():
+            shutil.rmtree(stage)
+        return
+    if store is not None:
+        try:
+            store.close()
+        except Exception as exc:
+            error.add_note(f"cleanup: closing the stage store failed ({type(exc).__name__}: {exc})")
+    try:
+        if not stage.exists():
+            return
+        discarding = stage.with_name("." + destination.name + ".discarding-" + uuid.uuid4().hex)
+        _winfs.replace_retrying(stage, discarding, before=None, rename=os.rename, sleep=time.sleep)
+    except Exception as exc:
+        error.add_note(f"cleanup: stage kept intact, not removed: {stage} ({type(exc).__name__}: {exc})")
+        return
+    try:
+        shutil.rmtree(discarding)
+    except Exception as exc:
+        error.add_note(f"cleanup: discarded stage partly removed: {discarding} ({type(exc).__name__}: {exc})")
+
+
 def migrate(source, destination, *, apply=False, fault_hook=None):
     source, destination = _paths(source, destination)
     with offline_lease(source) as lease:
@@ -348,10 +408,7 @@ def migrate(source, destination, *, apply=False, fault_hook=None):
         _winfs.mkdir_private(stage)
         store = None
         try:
-            with (stage / "migration-intent.json").open("w") as fh:
-                fh.write(_json({"source": str(source), "source_sha256": source_digest}) + "\n")
-                fh.flush()
-                os.fsync(fh.fileno())
+            _write_manifest(stage / "migration-intent.json", {"source": str(source), "source_sha256": source_digest})
             _fsync_directory(stage)
             with closing(WriterLock(stage)):
                 store = SQLiteStore(stage)
@@ -448,10 +505,7 @@ def migrate(source, destination, *, apply=False, fault_hook=None):
                 store = None
                 if _file_manifest(_files(source, lease)) != manifest["files"]:
                     raise ValueError("Source changed during migration; publication refused")
-                with (stage / "migration.json").open("w") as fh:
-                    fh.write(_json(manifest) + "\n")
-                    fh.flush()
-                    os.fsync(fh.fileno())
+                _write_manifest(stage / "migration.json", manifest)
                 _fsync_directory(stage)
             if fault_hook:
                 fault_hook("before_publish")
@@ -459,11 +513,8 @@ def migrate(source, destination, *, apply=False, fault_hook=None):
             if fault_hook:
                 fault_hook("after_publish")
             return manifest
-        except BaseException:
-            if store is not None:
-                store.close()
-            if stage.exists():
-                shutil.rmtree(stage)
+        except BaseException as error:
+            _discard_stage(error, stage, destination, store)
             raise
 
 
@@ -600,9 +651,8 @@ def export(source, destination, *, original=False, rollback=False, fault_hook=No
                 fault_hook('after_export_publish')
             return {"original": original, "rollback": rollback, "files": _file_manifest(files),
                     "automatic_downgrade": False, "reopening_allowed": False}
-        except BaseException:
-            if stage.exists():
-                shutil.rmtree(stage)
+        except BaseException as error:
+            _discard_stage(error, stage, destination)
             raise
         finally:
             connection.close()

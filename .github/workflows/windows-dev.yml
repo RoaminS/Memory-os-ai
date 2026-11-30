@@ -20,6 +20,9 @@ name: Windows development measure (no gate)
 #   D10, recreation window Q2, offline migration lease and publication, S4 machine guard, fsync_file), like the
 #   _winfs tests: under C:\mos-w1, pytest must return 0 and the exact inventory of the module must pass; their
 #   W2-MEASURE lines are kept in store-pytest.log. This step decides the colour of the run too.
+# - 4.3.0, W2 (Codex r1): the portable migration cases of a fault at every write boundary and of a native interruption
+#   (TerminateProcess on Windows) with its resumption (v4/tests/test_sqlite_migration.py), run by node ids under
+#   C:\mos-w1: pytest must return 0 and EXACTLY the five named cases must pass (winfs_report.py --case). Decides too.
 #
 # Trigger: a push of feature/4.3.0 only. Actions pinned by SHA (the pins of linux-cells.yml), tools by exact version.
 # Writes: tools, caches, the uv Python, TEMP/TMP of suite A and the outputs under RUNNER_TEMP. Declared exceptions:
@@ -134,6 +137,23 @@ jobs:
           & $py -I -B tools/w1/winfs_report.py --junit "$env:W1OUT\store.xml" --output "$env:W1OUT\store-report.json" --platform windows --pytest-rc "$pytestRc" --tests v4/tests/test_store_windows_430.py
           if ($LASTEXITCODE -ne 0) { throw "W2 store verdict refused" }
           if ($pytestRc -ne 0) { throw "W2 store tests: pytest returned $pytestRc" }
+      - name: W2 migration faults and native interruption (portable cases, exact names)
+        run: |
+          $py = "$env:RUNNER_TEMP\w1env\Scripts\python.exe"
+          $env:PYTHONPATH = "$PWD\v4\src;$PWD\v4"
+          New-Item -ItemType Directory -Force "C:\mos-w1\migration" | Out-Null
+          $env:TEMP = $env:TMP = $env:TMPDIR = "C:\mos-w1\migration"
+          $module = "v4/tests/test_sqlite_migration.py"
+          $kill = "test_sigkill_staging_is_not_published_and_fresh_retry_has_no_duplicates"
+          $cases = @("test_failure_at_every_import_write_boundary_preserves_source",
+                     "$kill[before_commit]", "$kill[after_commit]", "$kill[before_publish]", "$kill[after_publish]")
+          & $py -B -m pytest -c pyproject.toml -q -p no:cacheprovider -rs -s "--junitxml=$env:W1OUT\migration.xml" ($cases | ForEach-Object { "${module}::$_" }) 2>&1 |
+            Tee-Object -FilePath "$env:W1OUT\migration-pytest.log"
+          $pytestRc = $LASTEXITCODE
+          "migration-pytest rc=$pytestRc" | Out-File -Append -Encoding utf8 "$env:W1OUT\native-rc.txt"
+          & $py -I -B tools/w1/winfs_report.py --junit "$env:W1OUT\migration.xml" --output "$env:W1OUT\migration-report.json" --platform windows --pytest-rc "$pytestRc" ($cases | ForEach-Object { "--case=$_" })
+          if ($LASTEXITCODE -ne 0) { throw "W2 migration verdict refused" }
+          if ($pytestRc -ne 0) { throw "W2 migration tests: pytest returned $pytestRc" }
       - name: Portable suite on Windows, file by file (measure only, never blocking)
         if: ${{ !cancelled() }}
         continue-on-error: true

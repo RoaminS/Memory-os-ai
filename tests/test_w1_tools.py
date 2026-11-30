@@ -69,6 +69,19 @@ def test_windows_dev_steps_measure_winfs_then_the_suite_and_keep_the_evidence():
     assert 'if ($pytestRc -ne 0) { throw' in store and "--junitxml" in store
     assert '$env:TEMP = $env:TMP = $env:TMPDIR = "C:\\mos-w1\\store"' in store
     assert steps.index(winfs) < steps.index(store) < steps.index(suite)
+    # 4.3.0, W2 (Codex r1): the portable migration cases (faults, native interruption) by node ids, the verdict on
+    # EXACTLY their five JUnit names (--case), pytest 0; before the suites, never continue-on-error.
+    migration = next(s for s in steps if s.startswith("name: W2 migration faults"))
+    assert "continue-on-error" not in migration and "v4/tests/test_sqlite_migration.py" in migration
+    assert '"${module}::$_"' in migration and '"--case=$_"' in migration and "--tests" not in migration
+    for case in ("test_failure_at_every_import_write_boundary_preserves_source", "$kill[before_commit]",
+                 "$kill[after_commit]", "$kill[before_publish]", "$kill[after_publish]"):
+        assert f'"{case}"' in migration, case
+    assert '$kill = "test_sigkill_staging_is_not_published_and_fresh_retry_has_no_duplicates"' in migration
+    assert "$pytestRc = $LASTEXITCODE" in migration and '--pytest-rc "$pytestRc"' in migration
+    assert 'if ($pytestRc -ne 0) { throw' in migration and "--junitxml" in migration
+    assert '$env:TEMP = $env:TMP = $env:TMPDIR = "C:\\mos-w1\\migration"' in migration
+    assert steps.index(store) < steps.index(migration) < steps.index(suite)
     inventory = load("winfs_report").inventory(ROOT / "v4/tests/test_store_windows_430.py", "windows")
     assert inventory and all(name.startswith(("test_windows_", "test_decision_")) for name in inventory)
     assert any(name.startswith("test_windows_") for name in inventory)
@@ -187,6 +200,28 @@ def test_winfs_verdict_requires_pytest_rc_zero_and_the_exact_inventory(tmp_path)
     out = tmp_path / "r.json"
     assert report.main(["--junit", str(junit), "--output", str(out), "--pytest-rc", "1", "--tests", str(module)]) == 1
     assert json.loads(out.read_text())["pytest_rc"] == 1
+
+
+def test_winfs_verdict_by_named_cases_is_exact_and_accepts_no_skip(tmp_path):
+    """``--case`` (4.3.0, W2, Codex r1): the inventory is exactly the JUnit names given, parametrized ones included;
+    none missing, none unexpected, every one passed, no skip (not even a declared one), pytest 0."""
+    report = load("winfs_report")
+    named = ["test_boundaries", "test_kill[after_commit]", "test_kill[before_commit]"]
+    every = [(name, "") for name in named]
+    assert report.verdict(report.cases(_junit(tmp_path, every)), "windows", named, 0, named=True)["verdict"] == "ok"
+    for bad in (every[1:], [*every, ("test_kill[after_publish]", "")],
+                [every[0], every[1], ("test_kill[before_commit]", '<skipped message="declared: a reason"/>')],
+                [every[0], every[1], ("test_kill[before_commit]", '<failure message="boom"/>')]):
+        assert report.verdict(report.cases(_junit(tmp_path, bad)), "windows", named, 0, named=True)["verdict"] \
+            == "refused", bad
+    assert report.verdict(report.cases(_junit(tmp_path, every)), "windows", named, 1, named=True)["verdict"] \
+        == "refused"
+    assert report.verdict(report.cases(_junit(tmp_path, [])), "windows", [], 0, named=True)["verdict"] == "refused"
+    junit, out = _junit(tmp_path, every), tmp_path / "r.json"
+    argv = ["--junit", str(junit), "--output", str(out), "--pytest-rc", "0"]
+    assert report.main([*argv, *[f"--case={name}" for name in named]]) == 0
+    assert json.loads(out.read_text())["inventory"] == "named cases"
+    assert report.main([*argv, *[f"--case={name}" for name in named[:2]]]) == 1
 
 
 # ---------------------------------------------------------------- causes

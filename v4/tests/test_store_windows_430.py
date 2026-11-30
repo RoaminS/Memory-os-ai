@@ -105,8 +105,10 @@ for line in sys.stdin:
             live.close()
         elif command == "release":
             lease.close()
-    except Exception as exc:                  # measured, never hidden
-        reply = "ok " + type(exc).__name__ + ": " + str(exc)
+        else:
+            reply = "error unknown command " + repr(command)
+    except Exception as exc:                  # measured, never hidden, never a success
+        reply = "error " + type(exc).__name__ + ": " + str(exc)
     print(reply, flush=True)
 """
 
@@ -126,7 +128,7 @@ class ExternalWriter:
         reply = self.process.stdout.readline().strip()
         seconds = time.monotonic() - start
         measure("writer_" + command, reply=reply, seconds=round(seconds, 3))
-        assert reply.startswith("ok"), reply
+        assert reply == "ok", reply                # an exact success (Codex W2 r1): a failed close is "error ..."
         return seconds
 
     def stop(self):
@@ -391,6 +393,277 @@ def test_windows_publication_is_no_replace_and_waits_for_a_file_held_elsewhere(t
     assert not (tmp_path / "published-long").exists()
 
 
+# ------------------------------------------------- a failed migration or export on Windows (Codex W2 r1, B1 and B2)
+HOLD = """
+import sys
+with open(sys.argv[1], "rb"):
+    print("held", flush=True)
+    sys.stdin.read()
+"""
+
+
+class Holder:
+    """Another process that keeps one file open (``open(..., "rb")``: no ``FILE_SHARE_DELETE``) until released."""
+
+    def __init__(self, path):
+        self.process = subprocess.Popen([sys.executable, "-c", HOLD, str(path)], stdin=subprocess.PIPE,
+                                        stdout=subprocess.PIPE, text=True, env=_env())
+        assert self.process.stdout.readline().strip() == "held"
+
+    def release(self):
+        if self.process.poll() is None:
+            self.process.stdin.close()
+        assert self.process.wait(timeout=60) == 0
+
+
+def _exclusive_open_error(path) -> int:
+    """0 when ``path`` opens with NO sharing (``CreateFileW``, share mode 0): then no handle on it remains, in this
+    process or another; otherwise the Windows error (32: a handle is still open somewhere)."""
+    import ctypes
+    from ctypes import wintypes
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.CreateFileW.restype = wintypes.HANDLE
+    kernel32.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID,
+                                     wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE]
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    handle = kernel32.CreateFileW(str(path), 0x80000000, 0, None, 3, 0x80, None)   # GENERIC_READ, OPEN_EXISTING
+    if handle in (None, ctypes.c_void_p(-1).value):
+        return ctypes.get_last_error()
+    kernel32.CloseHandle(handle)
+    return 0
+
+
+def _tree_bytes(directory):
+    return {p.relative_to(directory).as_posix(): p.read_bytes() for p in directory.rglob("*") if p.is_file()}
+
+
+def _residue(parent, name):
+    """What a failed operation on ``parent / name`` left beside it: a stage, or a discarded stage."""
+    return sorted(p.name for p in parent.iterdir() if p.name.startswith("." + name + "."))
+
+
+def _counted_fault(ordinal, message):
+    seen = []
+
+    def fail(point):
+        seen.append(point)
+        if len(seen) == ordinal + 1:
+            raise OSError(message.format(point=point))
+    return fail
+
+
+def test_windows_migration_fault_raises_its_own_error_and_leaves_no_handle(tmp_path):
+    """B1: the complete ``migrate``, a fault injected at EVERY boundary (``after_receipt_sequence``: the ``RETURNING``
+    cursor of the CI failure, included). The error raised is the injected one, unchanged (type, message, no note);
+    nothing is left beside the target (the stage was renamed and removed: NTFS renames a directory only when no file
+    of it is open, and SQLite's files cannot be removed while open: no handle remained); the source is unchanged."""
+    from memory_os_v4.sqlite_migrate import _files, migrate
+
+    source = _migration_fixture()(tmp_path / "source")
+    before = _files(source)
+    boundaries = []
+    migrate(source, tmp_path / "trace", apply=True, fault_hook=boundaries.append)
+    assert {"after_receipt_retention", "after_receipt_sequence", "after_commit", "before_publish"} <= set(boundaries)
+    failures = []
+    for ordinal, point in enumerate(boundaries):
+        target = tmp_path / f"t{ordinal}"
+        with pytest.raises(OSError) as caught:
+            migrate(source, target, apply=True, fault_hook=_counted_fault(ordinal, f"injected {ordinal}:{{point}}"))
+        error, residue = caught.value, _residue(tmp_path, target.name)
+        if (type(error) is not OSError or str(error) != f"injected {ordinal}:{point}"
+                or getattr(error, "__notes__", None) or residue or target.exists() != (point == "after_publish")):
+            failures.append({"point": point, "error": repr(error), "notes": getattr(error, "__notes__", None),
+                             "residue": residue})
+    measure("migration_faults", boundaries=len(boundaries), failures=failures)
+    assert failures == []
+    assert _files(source) == before
+
+
+def test_windows_migration_stage_held_elsewhere_stays_intact_and_the_error_is_kept(tmp_path):
+    """B1, a stage that another process holds. (1) Held from ``before_publish`` on: the publication waits (D8), then
+    ``file_busy`` is what is raised (never a WinError 32 of the cleanup), with a note; the stage stays, byte for
+    byte, under its name; every other file of it opens with no sharing (no handle of ours). (2) A fault injected at
+    ``after_receipt_sequence`` (the store open, a ``RETURNING`` statement just run) while another process holds
+    ``migration-intent.json``: the injected error, with a note; the stage stays; the store's files open with no
+    sharing: its connection was really closed. Then, released: a new ``migrate`` reports both kept stages
+    (``abandoned_stages``), and they can be renamed (no handle anywhere)."""
+    from memory_os_v4.sqlite_migrate import migrate
+
+    source = _migration_fixture()(tmp_path / "source")
+    target = tmp_path / "target"
+    holders, kept = [], {}
+
+    def hold_before_publish(point):
+        if point == "before_publish":
+            stage = next(tmp_path.glob(".target.migrating-*"))
+            kept["busy"] = (stage, _tree_bytes(stage))
+            holders.append(Holder(stage / "migration.json"))
+
+    def hold_then_fail(point):
+        if point == "after_receipt_sequence":
+            stage = next(p for p in tmp_path.glob(".target.migrating-*") if p != kept["busy"][0])
+            kept["fault"] = (stage, (stage / "migration-intent.json").read_bytes())
+            holders.append(Holder(stage / "migration-intent.json"))
+            raise OSError("injected after_receipt_sequence")
+
+    try:
+        with pytest.raises(_winfs.FileBusyError) as busy:
+            migrate(source, target, apply=True, fault_hook=hold_before_publish)
+        stage, files = kept["busy"]
+        busy_notes = getattr(busy.value, "__notes__", [])
+        busy_open = {name: _exclusive_open_error(stage / name) for name in files if name != "migration.json"}
+        busy_intact = _tree_bytes(stage) == files
+
+        with pytest.raises(OSError) as fault:
+            migrate(source, target, apply=True, fault_hook=hold_then_fail)
+        fault_stage, intent = kept["fault"]
+        fault_notes = getattr(fault.value, "__notes__", [])
+        fault_open = {p.name: _exclusive_open_error(p) for p in fault_stage.iterdir()
+                      if p.name != "migration-intent.json"}
+        fault_intact = (fault_stage / "migration-intent.json").read_bytes() == intent
+        residue = _residue(tmp_path, "target")
+    finally:
+        for holder in holders:
+            holder.release()
+    measure("migration_stage_held", busy_error=busy.value.code, busy_notes=busy_notes, busy_open=busy_open,
+            fault_error=str(fault.value), fault_notes=fault_notes, fault_open=fault_open, residue=residue)
+    assert busy.value.code == "file_busy" and len(busy_notes) == 1 and "stage kept intact" in busy_notes[0]
+    assert busy_intact and busy_open and set(busy_open.values()) == {0}
+    assert type(fault.value) is OSError and str(fault.value) == "injected after_receipt_sequence"
+    assert len(fault_notes) == 1 and "stage kept intact" in fault_notes[0]
+    assert fault_intact and "store.sqlite3" in fault_open and set(fault_open.values()) == {0}
+    assert residue == sorted([stage.name, fault_stage.name]) and not target.exists()
+
+    report = migrate(source, target, apply=True)
+    assert report["abandoned_stages"] == sorted([stage.name, fault_stage.name])
+    for ordinal, kept_stage in enumerate((stage, fault_stage)):
+        os.rename(kept_stage, tmp_path / f"audit-{ordinal}")
+
+
+def test_windows_export_fault_keeps_its_error_and_a_stage_held_elsewhere(tmp_path):
+    """B1 for the complete ``export``: a fault injected while writing the stage raises the injected error unchanged and
+    leaves nothing; a fault injected before the publication while another process holds a file of the stage raises
+    the injected error with a note, the stage intact; released, it can be renamed, and an export succeeds."""
+    from memory_os_v4.sqlite_migrate import export, migrate
+
+    source = _migration_fixture()(tmp_path / "source")
+    target = tmp_path / "target"
+    migrate(source, target, apply=True)
+    points = []
+    export(target, tmp_path / "trace", fault_hook=points.append)
+    ordinal = points.index("after_export_file:items.jsonl")
+    with pytest.raises(OSError) as plain:
+        export(target, tmp_path / "out-a", fault_hook=_counted_fault(ordinal, "injected {point}"))
+    plain_residue = _residue(tmp_path, "out-a")
+
+    holders, kept = [], {}
+
+    def hold_then_fail(point):
+        if point == "before_export_publish":
+            stage = next(tmp_path.glob(".out-b.exporting-*"))
+            kept["stage"] = (stage, _tree_bytes(stage))
+            holders.append(Holder(stage / "items.jsonl"))
+            raise OSError("injected before_export_publish")
+
+    try:
+        with pytest.raises(OSError) as held:
+            export(target, tmp_path / "out-b", fault_hook=hold_then_fail)
+        stage, files = kept["stage"]
+        held_open = {name: _exclusive_open_error(stage / name) for name in files if name != "items.jsonl"}
+        held_intact = _tree_bytes(stage) == files
+    finally:
+        for holder in holders:
+            holder.release()
+    notes = getattr(held.value, "__notes__", [])
+    measure("export_faults", plain_error=str(plain.value), plain_notes=getattr(plain.value, "__notes__", None),
+            plain_residue=plain_residue, held_error=str(held.value), held_notes=notes, held_open=held_open)
+    assert type(plain.value) is OSError and str(plain.value) == "injected after_export_file:items.jsonl"
+    assert getattr(plain.value, "__notes__", None) is None and plain_residue == [] and not (tmp_path / "out-a").exists()
+    assert type(held.value) is OSError and str(held.value) == "injected before_export_publish"
+    assert len(notes) == 1 and "stage kept intact" in notes[0]
+    assert held_intact and held_open and set(held_open.values()) == {0} and not (tmp_path / "out-b").exists()
+    os.rename(stage, tmp_path / "audit-export")
+    assert export(target, tmp_path / "out-c")["automatic_downgrade"] is False
+
+
+UTF8_CHILD = """
+import json, locale, os, signal, sys
+from pathlib import Path
+from memory_os_v4.sqlite_migrate import export, migrate
+from memory_os_v4.sqlite_store import SQLiteStore
+step, source, target = sys.argv[1], Path(sys.argv[2]), Path(sys.argv[3])
+info = {"utf8_mode": sys.flags.utf8_mode, "encoding": locale.getpreferredencoding(False)}
+if step == "interrupted":
+    print(json.dumps(info), flush=True)
+    def kill(point):
+        if point == "after_commit":
+            os.kill(os.getpid(), signal.SIGTERM)          # TerminateProcess: the stage is abandoned as it is
+    migrate(source, target, apply=True, fault_hook=kill)
+else:
+    report = migrate(source, target, apply=True)
+    info["abandoned_stages"] = report["abandoned_stages"]
+    info["already_migrated"] = migrate(source, target)["already_migrated"]       # migration.json read again
+    info["export"] = sorted(export(target, Path(sys.argv[4]))["files"])
+    info["original"] = sorted(export(target, Path(sys.argv[5]), original=True)["files"])   # and again
+    store = SQLiteStore(target)
+    try:
+        info["item_versions"] = store._connection.execute("SELECT count(*) FROM item_versions").fetchone()[0]
+    finally:
+        store.close()
+    print(json.dumps(info), flush=True)
+"""
+
+
+def test_windows_migration_manifests_are_utf8_without_the_utf8_mode(tmp_path):
+    """B2: in child processes WITHOUT Python's UTF-8 mode (``PYTHONUTF8=0`` and ``-X utf8=0``; the workflow sets
+    ``PYTHONUTF8=1``), under a path with accents and non-Western letters: a migration interrupted natively
+    (``TerminateProcess``) leaves a stage whose ``migration-intent.json`` is UTF-8; the resumption reads it
+    (``abandoned_stages``), publishes a ``migration.json`` in UTF-8 (the stage name is in it), which is read again
+    (``already_migrated``, original export); the store reopens and exports."""
+    from memory_os_v4.sqlite_migrate import offline_lease
+    from memory_os_v4.sqlite_store import _json
+    from memory_os_v4.ops.storecheck import loads_strict
+
+    root = tmp_path / "données-日本語-Ω"
+    root.mkdir()
+    source = _migration_fixture()(root / "source")
+    target = root / "cible-é-日本語"
+    env = {**_env(), "PYTHONUTF8": "0"}
+
+    def child(*args):
+        return subprocess.run([sys.executable, "-X", "utf8=0", "-c", UTF8_CHILD, *map(str, args)], capture_output=True,
+                              text=True, errors="replace", env=env, timeout=120)
+
+    interrupted = child("interrupted", source, target)
+    first = json.loads(interrupted.stdout.splitlines()[0]) if interrupted.stdout else {}
+    assert interrupted.returncode == 15, (interrupted.returncode, interrupted.stdout, interrupted.stderr[-4000:])
+    stages = sorted(root.glob("." + target.name + ".migrating-*"))
+    assert len(stages) == 1 and not target.exists()
+    intent = (stages[0] / "migration-intent.json").read_bytes()
+    for _ in range(200):                     # the system releases a terminated process's lock at its cleanup
+        try:
+            with offline_lease(source.resolve()):
+                break
+        except RuntimeError:
+            time.sleep(0.05)
+    resumed = child("resume", source, target, root / "export-é", root / "original-Ω")
+    assert resumed.returncode == 0, (resumed.stdout, resumed.stderr[-4000:])
+    info = json.loads(resumed.stdout.splitlines()[-1])
+    manifest = (target / "migration.json").read_bytes()
+    measure("manifests_utf8", child_utf8_mode=[first.get("utf8_mode"), info["utf8_mode"]],
+            child_encoding=info["encoding"], intent_bytes=len(intent), manifest_bytes=len(manifest),
+            abandoned=info["abandoned_stages"], item_versions=info["item_versions"])
+    assert first.get("utf8_mode") == 0 and info["utf8_mode"] == 0
+    assert loads_strict(intent)["source"] == str(source.resolve())
+    assert intent == (_json(loads_strict(intent)) + "\n").encode("utf-8") and "日本語".encode() in intent
+    assert info["abandoned_stages"] == [stages[0].name] and info["already_migrated"] is True
+    assert manifest == (_json(loads_strict(manifest)) + "\n").encode("utf-8")
+    assert stages[0].name.encode("utf-8") in manifest
+    assert "items.jsonl" in info["export"] and "items.jsonl" in info["original"] and info["item_versions"] == 4
+    assert (root / "export-é" / "items.jsonl").is_file()
+
+
 # ------------------------------------------------------------------------------------- S4 machine guard (storage)
 def test_windows_machine_guard_reads_the_priority_class_and_the_page_files(tmp_path):
     """``nice 15`` is the IDLE priority class: this process (NORMAL) is refused before anything else, a child started
@@ -575,6 +848,47 @@ def test_posix_fsync_file_is_open_rb_then_fsync(tmp_path, monkeypatch):
     assert flushed == [path.stat().st_ino] and path.read_bytes() == b"x"
 
 
+def test_posix_migration_manifests_keep_their_text_write(tmp_path, monkeypatch):
+    """B2 changes Windows only: on POSIX both manifests are still written by ``Path.open("w")`` (the locale's
+    encoding: UTF-8 here, as in the harness), the bytes ``_json(...) + "\\n"`` encoded in UTF-8, a path with accents
+    and non-Western letters included."""
+    from memory_os_v4.ops.storecheck import loads_strict
+    from memory_os_v4.sqlite_migrate import migrate
+    from memory_os_v4.sqlite_store import _json
+
+    modes, real = {}, Path.open
+    monkeypatch.setattr(Path, "open", lambda self, mode="r", *a, **k: modes.setdefault(self.name, []).append(mode)
+                        or real(self, mode, *a, **k))
+    root = tmp_path / "données-日本語-Ω"
+    root.mkdir()
+    source = _migration_fixture()(root / "source")
+    target = root / "cible-é-日本語"
+    migrate(source, target, apply=True)
+    assert modes["migration-intent.json"] == ["w"] and modes["migration.json"] == ["w"]
+    intent, manifest = (target / "migration-intent.json").read_bytes(), (target / "migration.json").read_bytes()
+    digest = loads_strict(manifest)["source_sha256"]
+    assert intent == (_json({"source": str(source.resolve()), "source_sha256": digest}) + "\n").encode("utf-8")
+    assert "日本語".encode() in intent and manifest == (_json(loads_strict(manifest)) + "\n").encode("utf-8")
+
+
+def test_posix_failed_migration_closes_then_removes_the_stage(tmp_path, monkeypatch):
+    """B1 changes Windows only: on POSIX a failure still closes the stage's store, then ``rmtree`` of the stage."""
+    from memory_os_v4 import sqlite_migrate
+
+    calls, real = [], sqlite_migrate.shutil.rmtree
+    monkeypatch.setattr(sqlite_migrate.shutil, "rmtree", lambda path: calls.append(Path(path).name) or real(path))
+    monkeypatch.setattr(sqlite_migrate.os, "rename", lambda *a: calls.append("rename"))
+    source = _migration_fixture()(tmp_path / "source")
+
+    def fail(point):
+        if point == "after_receipt_sequence":
+            raise OSError("injected")
+
+    with pytest.raises(OSError, match="^injected$"):
+        sqlite_migrate.migrate(source, tmp_path / "target", apply=True, fault_hook=fail)
+    assert len(calls) == 1 and calls[0].startswith(".target.migrating-") and _residue(tmp_path, "target") == []
+
+
 def test_posix_migration_snapshot_ignores_the_lease_descriptor(tmp_path):
     """POSIX keeps reading writer.lock by its path (``flock`` is advisory): the lease argument is not used there."""
     from memory_os_v4.sqlite_migrate import _files
@@ -601,6 +915,58 @@ def test_decision_pagefile_list_is_summed_and_a_malformed_list_refused():
                 b"\x00" * 8):                                       # truncated
         with pytest.raises(RuntimeError, match="Swap cannot be attested"):
             storage.pagefile_in_use_pages(bad)
+
+
+def test_decision_stage_discard_never_replaces_the_error(tmp_path, monkeypatch):
+    """The Windows branch of ``_discard_stage``, on every system: a renamable stage is renamed to
+    ``.<destination>.discarding-<uuid>`` then removed, without a note; a stage that cannot be renamed (``file_busy``)
+    stays intact and the error gets a note; a removal or a store close that fails after that is a note too. The
+    error object is never replaced (the caller re-raises it)."""
+    from memory_os_v4 import sqlite_migrate
+
+    monkeypatch.setattr(sqlite_migrate._winfs, "WINDOWS", True)
+
+    def stage(name):
+        directory = tmp_path / (".target.migrating-" + name)
+        directory.mkdir()
+        (directory / "store.sqlite3").write_bytes(b"synthetic")
+        return directory
+
+    renamed = []
+    real_rename = os.rename
+    monkeypatch.setattr(sqlite_migrate.os, "rename", lambda a, b: renamed.append(Path(b).name) or real_rename(a, b))
+    error = OSError("original")
+    sqlite_migrate._discard_stage(error, stage("a"), tmp_path / "target")
+    assert getattr(error, "__notes__", None) is None and _residue(tmp_path, "target") == []
+    assert len(renamed) == 1 and renamed[0].startswith(".target.discarding-")
+
+    real_retrying = sqlite_migrate._winfs.replace_retrying
+
+    def busy(source, target, **kwargs):
+        raise _winfs.FileBusyError(target)
+
+    monkeypatch.setattr(sqlite_migrate._winfs, "replace_retrying", busy)
+    held = stage("b")
+    error = OSError("original")
+    sqlite_migrate._discard_stage(error, held, tmp_path / "target")
+    assert str(error) == "original" and len(error.__notes__) == 1 and "stage kept intact" in error.__notes__[0]
+    assert (held / "store.sqlite3").read_bytes() == b"synthetic"
+
+    monkeypatch.setattr(sqlite_migrate._winfs, "replace_retrying", real_retrying)
+
+    def refused(path):
+        raise PermissionError(13, "synthetic removal refusal", str(path))
+
+    class FailingStore:
+        def close(self):
+            raise sqlite3.ProgrammingError("synthetic close failure")
+
+    monkeypatch.setattr(sqlite_migrate.shutil, "rmtree", refused)
+    error = KeyError("original")
+    sqlite_migrate._discard_stage(error, stage("c"), tmp_path / "target", FailingStore())
+    assert error.args == ("original",) and len(error.__notes__) == 2
+    assert "closing the stage store failed" in error.__notes__[0] and "partly removed" in error.__notes__[1]
+    assert not any(p.name == ".target.migrating-c" for p in tmp_path.iterdir())
 
 
 def test_decision_readonly_open_is_qualified_off_windows_only(monkeypatch):

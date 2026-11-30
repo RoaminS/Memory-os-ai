@@ -327,6 +327,26 @@ class _ReadOnlyCursor:
         self._cursor.close()
 
 
+class _Written:
+    """What ``SQLiteStore.write`` returns: the outcome of one DML statement whose cursor is already closed. The read
+    API its callers use: ``fetchone``/``fetchall`` over the ``RETURNING`` rows (consumed as a cursor's), ``lastrowid``
+    and ``rowcount``."""
+
+    __slots__ = ("_rows", "lastrowid", "rowcount")
+
+    def __init__(self, rows, lastrowid, rowcount):
+        self._rows = list(rows)
+        self.lastrowid = lastrowid
+        self.rowcount = rowcount
+
+    def fetchone(self):
+        return self._rows.pop(0) if self._rows else None
+
+    def fetchall(self):
+        rows, self._rows = self._rows, []
+        return rows
+
+
 class _ReadOnlyConnection:
     """What ``open_readonly`` yields: an explicit read API over the SQLite connection, every cursor tracked.
 
@@ -749,13 +769,24 @@ class SQLiteStore(Store):
             self.fault_hook(point)
 
     def write(self, label: str, sql: str, parameters=()):
-        """All S2 DML passes here; injection runs before and after each write."""
+        """All S2 DML passes here; injection runs before and after each write.
+
+        4.3.0 (W2, Codex r1 B1): the statement's cursor is closed HERE, where it is created, whatever happens: its
+        rows (``RETURNING``) are read in full first, and what is returned is a ``_Written`` (rows, ``lastrowid``,
+        ``rowcount``), never the cursor. A cursor kept alive by a traceback (an injected fault, any error) held an
+        unfinished statement, and ``connection.close()`` then left the native connection open (``sqlite3_close_v2``
+        defers it): on Windows, the database stayed open and its directory could not be removed. Same statements,
+        same steps, same results on every system (``RETURNING`` makes all its changes at the first step)."""
         if not self._connection.in_transaction:
             raise RuntimeError("SQLite source write requires an explicit transaction")
         self._fault(f"before_{label}")
-        result = self._connection.execute(sql, parameters)
-        self._fault(f"after_{label}")
-        return result
+        cursor = self._connection.execute(sql, parameters)
+        try:
+            rows = cursor.fetchall()
+            self._fault(f"after_{label}")
+            return _Written(rows, cursor.lastrowid, cursor.rowcount)
+        finally:
+            cursor.close()
 
     def load(self) -> None:
         with self._sql_lock:
