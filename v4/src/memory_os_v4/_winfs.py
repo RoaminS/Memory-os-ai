@@ -488,7 +488,7 @@ if WINDOWS:
     _adv = ctypes.WinDLL("advapi32", use_last_error=True)
 
     GENERIC_READ, GENERIC_WRITE = 0x8000_0000, 0x4000_0000
-    READ_CONTROL, FILE_READ_ATTRIBUTES = 0x0002_0000, 0x0080
+    READ_CONTROL, FILE_READ_ATTRIBUTES, FILE_LIST_DIRECTORY = 0x0002_0000, 0x0080, 0x0001
     FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_SHARE_DELETE = 1, 2, 4
     CREATE_NEW, CREATE_ALWAYS, OPEN_EXISTING, OPEN_ALWAYS, TRUNCATE_EXISTING = 1, 2, 3, 4, 5
     FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_NORMAL, FILE_ATTRIBUTE_REPARSE_POINT = 0x10, 0x80, 0x400
@@ -841,9 +841,13 @@ if WINDOWS:
 
     def _confined_root_windows(path, within):
         # Never follows a reparse point; shared for reading and writing but NOT for deletion: while this handle is
-        # held, nobody can rename, replace or delete the root itself.
-        handle = _create_handle(path, READ_CONTROL | FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE,
-                                OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+        # held, nobody can rename, replace or delete the root itself. FILE_LIST_DIRECTORY (a data right) is required
+        # for that: a handle with only READ_CONTROL/FILE_READ_ATTRIBUTES takes no part in sharing checks (run
+        # 46450309196: the root was renamed under such a handle; its ancestors were not, NTFS refusing to rename a
+        # directory with an open handle below it).
+        handle = _create_handle(path, FILE_LIST_DIRECTORY | READ_CONTROL | FILE_READ_ATTRIBUTES,
+                                FILE_SHARE_READ | FILE_SHARE_WRITE, OPEN_EXISTING,
+                                FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
         try:
             attributes = _handle_info(handle).dwFileAttributes
             if attributes & FILE_ATTRIBUTE_REPARSE_POINT:

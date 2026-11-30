@@ -1597,8 +1597,6 @@ def test_windows_ingest_refuses_a_directory_replaced_by_a_junction_after_the_inv
     """Codex 4.3.0 W1 r3, point B2 (b): the directory holding ``b.txt`` is replaced by a junction to the outside
     (where a ``b.txt`` exists) between the inventory and the read: the handle's final path leaves the ingest root, the
     read is refused explicitly, nothing outside is read or ingested, and ``a.txt`` is ingested."""
-    import _winapi
-
     home = tmp_path / "home"
     docs = home / "docs"
     (docs / "sub").mkdir(parents=True)
@@ -1612,22 +1610,26 @@ def test_windows_ingest_refuses_a_directory_replaced_by_a_junction_after_the_inv
 
     def read_confined(path, root, **kwargs):
         if Path(path).name == "b.txt" and not swapped:
-            os.rename(docs / "sub", docs / "sub-old")
-            _winapi.CreateJunction(str(outside), str(docs / "sub"))
-            swapped.append(path)
+            swapped.append(_swap_directory(docs / "sub", outside))
         return real_read(path, root, **kwargs)
     monkeypatch.setattr(_winfs, "read_confined", read_confined)
     real_outside = _winfs.directory_final_path(outside)
     seen = _spy_reads(monkeypatch)
     try:
         result, refs = _ingest(tmp_path, monkeypatch, home, docs)
-        assert swapped and _winfs.is_link(docs / "sub")
-        assert result.get("documents") == 1 and refs == [str(docs / "a.txt")], (result, refs)
-        refusals = [m for m in result["skipped"] if "b.txt: refused, not read" in m]
-        assert refusals and "outside the confined root" in refusals[0], result
+        print("directory swap", swapped, result)
         assert not [p for p in seen if p.startswith(real_outside)], seen
+        assert str(docs / "a.txt") in refs and not [r for r in refs if "outside" in r], refs
+        if swapped == ["swapped"]:
+            assert _winfs.is_link(docs / "sub")
+            assert result.get("documents") == 1 and refs == [str(docs / "a.txt")], (result, refs)
+            refusals = [m for m in result["skipped"] if "b.txt: refused, not read" in m]
+            assert refusals and "outside the confined root" in refusals[0], result
+        else:                                           # the held root made the replacement itself impossible
+            assert swapped and swapped[0].startswith("rename refused"), swapped
+            assert result.get("documents") == 2, result
     finally:
-        if os.path.lexists(docs / "sub"):
+        if _winfs.is_link(docs / "sub"):
             os.rmdir(docs / "sub")
 
 
