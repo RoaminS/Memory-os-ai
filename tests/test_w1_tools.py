@@ -13,6 +13,9 @@ WORKFLOW = (ROOT / ".github/workflows/windows-dev.yml").read_text(encoding="utf-
 LINUX = (ROOT / ".github/workflows/linux-cells.yml").read_text(encoding="utf-8")
 
 
+W3_JOB = "\n  w3-lock:\n"
+
+
 def load(name):
     spec = importlib.util.spec_from_file_location(f"w1_{name}", ROOT / f"tools/w1/{name}.py")
     module = importlib.util.module_from_spec(spec)
@@ -48,7 +51,7 @@ def test_windows_dev_confines_writes_and_pins_its_tools():
 
 
 def test_windows_dev_steps_measure_winfs_then_the_suite_and_keep_the_evidence():
-    steps = WORKFLOW.split("      - ")
+    steps = WORKFLOW.split(W3_JOB)[0].split("      - ")                # the job windows-dev (w3-lock follows it)
     winfs = next(s for s in steps if s.startswith("name: _winfs tests"))
     assert "continue-on-error" not in winfs and "tools/w1/winfs_report.py" in winfs and "--platform windows" in winfs
     # pytest's return code is kept, handed to the verdict and required to be 0 (Codex 4.3.0 W1 r1, non-blocking).
@@ -93,6 +96,27 @@ def test_windows_dev_steps_measure_winfs_then_the_suite_and_keep_the_evidence():
     assert steps.index(cleanup) == len(steps) - 1
     upload = next(s for s in steps if "upload-artifact" in s)
     assert "!cancelled()" in upload and "name: windows-dev-w1" in upload
+
+
+def test_w3_lock_job_resolves_the_windows_lock_with_the_frozen_recipe_and_reads_e1_by_execution():
+    """4.3.0, W3: the job after windows-dev resolves the win_amd64 lock with the recipe of linux-cells.yml (same uv,
+    same input file, same --exclude-newer, binary wheels only), keeps it as an artifact, and reads the E1 facts by
+    EXECUTING each interpreter (sqlite_runtime.probe_target), the uv CPython and the python.org one."""
+    assert WORKFLOW.count(W3_JOB) == 1
+    job = WORKFLOW.split(W3_JOB)[1]
+    assert "runs-on: windows-2025" in job and "persist-credentials: false" in job
+    linux = re.search(r'resolve-lock-x86_64:.*?common="([^"]+)"', LINUX, re.S)[1].split()
+    windows = re.findall(r'"([^"]+)"', re.search(r"\$common = @\((.*?)\)", job, re.S)[1])
+    # The same recipe token for token, the platform excepted.
+    assert [t for t in linux if t != "x86_64-manylinux_2_28"] == [t for t in windows if t != "x86_64-pc-windows-msvc"]
+    assert "x86_64-manylinux_2_28" in linux and "x86_64-pc-windows-msvc" in windows
+    assert {"tools/locks/411/entree_lexical.txt", "--no-header", ":all:", "2026-11-24T00:00:00Z"} <= set(windows)
+    assert "--generate-hashes -o lock/windows-x86_64-py311.txt" in job
+    assert "--format pylock.toml -o lock/pylock.windows-x86_64-py311.toml" in job
+    assert "name: lock-windows-x86_64-py311" in job and "path: lock/" in job and "lock/SHA256SUMS" in job
+    assert "UV_PYTHON_DOWNLOADS: never" in job
+    assert "s.probe_target(sys.argv[1])" in job and '"$t\\e1-uv\\Scripts\\python.exe"' in job
+    assert '"$t\\e1-org\\Scripts\\python.exe"' in job and "cpython-3.11.18-windows-x86_64-none" in job
 
 
 def test_the_suite_runner_is_the_w0_method():
