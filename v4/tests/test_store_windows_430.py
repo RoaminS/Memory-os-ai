@@ -456,8 +456,11 @@ def _counted_fault(ordinal, message):
 def test_windows_migration_fault_raises_its_own_error_and_leaves_no_handle(tmp_path):
     """B1: the complete ``migrate``, a fault injected at EVERY boundary (``after_receipt_sequence``: the ``RETURNING``
     cursor of the CI failure, included). The error raised is the injected one, unchanged (type, message, no note);
-    nothing is left beside the target (the stage was renamed and removed: NTFS renames a directory only when no file
-    of it is open, and SQLite's files cannot be removed while open: no handle remained); the source is unchanged."""
+    nothing is left beside the target (the stage was renamed and removed); the source is unchanged. The rename alone
+    would not prove that no handle remained: a holder opened with ``FILE_SHARE_DELETE`` lets the rename succeed and
+    may still hold files, the removal of the ``.discarding-*`` then being partial and reported only as a note. Here
+    the proof is the absence of any note AND of any residue: every file of the stage was removed, so none was
+    still open."""
     from memory_os_v4.sqlite_migrate import _files, migrate
 
     source = _migration_fixture()(tmp_path / "source")
@@ -872,10 +875,18 @@ def test_posix_migration_manifests_keep_their_text_write(tmp_path, monkeypatch):
 
 
 def test_posix_failed_migration_closes_then_removes_the_stage(tmp_path, monkeypatch):
-    """B1 changes Windows only: on POSIX a failure still closes the stage's store, then ``rmtree`` of the stage."""
+    """B1 changes Windows only: on POSIX a failure still closes the stage's store, then ``rmtree`` of the stage. Both
+    calls are observed, and the close of the stage's store comes BEFORE the removal; no rename."""
     from memory_os_v4 import sqlite_migrate
 
-    calls, real = [], sqlite_migrate.shutil.rmtree
+    calls, real, real_close = [], sqlite_migrate.shutil.rmtree, sqlite_migrate.SQLiteStore.close
+
+    def close(self):
+        if Path(self.db_path).parent.name.startswith(".target.migrating-"):
+            calls.append("close")
+        return real_close(self)
+
+    monkeypatch.setattr(sqlite_migrate.SQLiteStore, "close", close)
     monkeypatch.setattr(sqlite_migrate.shutil, "rmtree", lambda path: calls.append(Path(path).name) or real(path))
     monkeypatch.setattr(sqlite_migrate.os, "rename", lambda *a: calls.append("rename"))
     source = _migration_fixture()(tmp_path / "source")
@@ -886,7 +897,8 @@ def test_posix_failed_migration_closes_then_removes_the_stage(tmp_path, monkeypa
 
     with pytest.raises(OSError, match="^injected$"):
         sqlite_migrate.migrate(source, tmp_path / "target", apply=True, fault_hook=fail)
-    assert len(calls) == 1 and calls[0].startswith(".target.migrating-") and _residue(tmp_path, "target") == []
+    assert len(calls) == 2 and calls[0] == "close", calls
+    assert calls[1].startswith(".target.migrating-") and _residue(tmp_path, "target") == []
 
 
 def test_posix_migration_snapshot_ignores_the_lease_descriptor(tmp_path):

@@ -326,8 +326,11 @@ def _discard_stage(error, stage, destination, store=None):
     ``error`` by WinError 32 (``file_busy`` of D8 included) and leave the stage half removed. So: every cursor is
     closed where it is created (``SQLiteStore.write``), then the stage is renamed WHOLE to
     ``.<destination>.discarding-<uuid>`` by ``MoveFileExW`` without replacement (``os.rename``), with the bounded wait
-    of D8 (``replace_retrying``: a holder that lets go in time, an antivirus, is waited for); NTFS refuses to rename a
-    directory while a file in it is open, so a renamed stage is held by nobody, and only a renamed stage is removed.
+    of D8 (``replace_retrying``: a holder that lets go in time, an antivirus, is waited for); only a renamed stage is
+    removed. NTFS refuses to rename a directory while a file in it is open WITHOUT ``FILE_SHARE_DELETE``; a holder
+    that opened its file with ``FILE_SHARE_DELETE`` lets the rename succeed and may still hold files of the renamed
+    stage, so a renamed stage is not proven held by nobody: its removal may then be partial, and that is reported
+    only as a note (``discarded stage partly removed``), the ``.discarding-*`` remainder being left in place.
     A stage that cannot be renamed (another process holds a file of it: ``file_busy``) stays intact under its own
     name, an abandoned stage that the next ``migrate`` reports (``abandoned_stages``). A failure of the close, of the
     rename or of the removal never replaces ``error``: it is added to it as a note."""
