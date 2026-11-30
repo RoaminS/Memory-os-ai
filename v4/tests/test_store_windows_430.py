@@ -139,8 +139,7 @@ def _stopped_store(data):
     """A real store written by the engine, then closed: store.sqlite3 and writer.lock remain."""
     from memory_os_v4 import Config, MemoryV4
 
-    with MemoryV4(config=Config(data_dir=str(data), store_backend="sqlite_s1", embed_model="hash",
-                                hash_dim=16)) as engine:
+    with MemoryV4(config=Config.lexical(data_dir=str(data))) as engine:
         engine.add_facts([{"text": "Synthetic Windows read-only fact."}], project="P")
     return data
 
@@ -259,7 +258,7 @@ def test_windows_readonly_open_ported_offline_live_and_its_refusals(tmp_path, mo
         writer.stop()
 
     from memory_os_v4 import Config, MemoryV4
-    with MemoryV4(config=Config(data_dir=str(data), store_backend="sqlite_s1", embed_model="hash", hash_dim=16)):
+    with MemoryV4(config=Config.lexical(data_dir=str(data))):
         with pytest.raises(ReadOnlyStoreError) as caught:
             with open_readonly(database):
                 pass
