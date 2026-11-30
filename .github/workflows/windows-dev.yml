@@ -227,9 +227,10 @@ jobs:
           & $uv pip compile @common --format pylock.toml -o lock/pylock.windows-x86_64-py311.toml 2>&1 | Tee-Object -FilePath "$out\compile-pylock.log"
           if ($LASTEXITCODE -ne 0) { throw "uv pip compile (pylock) failed" }
           Copy-Item tools/locks/411/entree_lexical.txt lock/
-          Get-ChildItem lock -File | Sort-Object Name | ForEach-Object {
-            "$((Get-FileHash -Algorithm SHA256 $_.FullName).Hash.ToLower())  $($_.Name)" } |
-            Out-File -Encoding ascii lock/SHA256SUMS
+          # The list is computed BEFORE SHA256SUMS is created (W3 run 46500609123: hashing the open output refused).
+          $sums = @(Get-ChildItem lock -File | Sort-Object Name | ForEach-Object {
+            "$((Get-FileHash -Algorithm SHA256 $_.FullName).Hash.ToLower())  $($_.Name)" })
+          $sums | Out-File -Encoding ascii lock/SHA256SUMS
           Get-Content lock/SHA256SUMS
       - name: E1 facts of the two interpreters, each read by executing it; anchored resource bytes
         run: |
