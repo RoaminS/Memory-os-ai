@@ -85,6 +85,19 @@ def test_windows_dev_steps_measure_winfs_then_the_suite_and_keep_the_evidence():
     assert 'if ($pytestRc -ne 0) { throw' in migration and "--junitxml" in migration
     assert '$env:TEMP = $env:TMP = $env:TMPDIR = "C:\\mos-w1\\migration"' in migration
     assert steps.index(store) < steps.index(migration) < steps.index(suite)
+    # 4.3.0, W3: the cell tests (E1 by execution, E8 in two venvs of the lock), the same verdict on THEIR module.
+    w3 = next(s for s in steps if s.startswith("name: W3 cell, E1 and E8"))
+    assert "continue-on-error" not in w3 and "--tests v4/tests/test_cell_windows_430.py" in w3
+    assert "$pytestRc = $LASTEXITCODE" in w3 and '--pytest-rc "$pytestRc"' in w3 and "--platform windows" in w3
+    assert 'if ($pytestRc -ne 0) { throw' in w3 and "--junitxml" in w3
+    assert '$env:TEMP = $env:TMP = $env:TMPDIR = "C:\\mos-w1\\cell"' in w3
+    assert '$env:MEMORY_OS_W3_PYTHON_ORG = "$env:pythonLocation\\python.exe"' in w3
+    assert '"$t\\e8-exact"' in w3 and '"$t\\e8-extra"' in w3 and '"iniconfig==2.3.0"' in w3
+    assert "--no-deps --require-hashes --only-binary \":all:\" -r \"$out\\lock-hashed.txt\"" in w3
+    assert "-r tools/build-requirements.txt" in w3 and "git worktree add --detach" in w3
+    assert steps.index(migration) < steps.index(w3) < steps.index(suite)
+    cells = load("winfs_report").inventory(ROOT / "v4/tests/test_cell_windows_430.py", "windows")
+    assert any(name.startswith("test_windows_e8_") for name in cells) and any(n.startswith("test_windows_e1_") for n in cells)
     inventory = load("winfs_report").inventory(ROOT / "v4/tests/test_store_windows_430.py", "windows")
     assert inventory and all(name.startswith(("test_windows_", "test_decision_")) for name in inventory)
     assert any(name.startswith("test_windows_") for name in inventory)

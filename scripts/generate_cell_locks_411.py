@@ -72,6 +72,13 @@ ALL_LOCK_RESOURCE_NAMES = (
         "qualified_runtime_constraints_lexical_ubuntu2404-x86_64-py311_v1.txt",
         "qualified_runtime_manifest_lexical_ubuntu2404-x86_64-py311_v1.json",
     ),
+    (
+        "lexical",
+        "windows-x86_64-py311",
+        "qualified_runtime_lexical_windows-x86_64-py311_v1.json",
+        "qualified_runtime_constraints_lexical_windows-x86_64-py311_v1.txt",
+        "qualified_runtime_manifest_lexical_windows-x86_64-py311_v1.json",
+    ),
 )
 
 RETAINED_CELLS = (
@@ -80,6 +87,7 @@ RETAINED_CELLS = (
     "macos-arm64-py313",
     "ubuntu2404-arm64-py311",
     "ubuntu2404-x86_64-py311",
+    "windows-x86_64-py311",
 )
 # Frozen input filenames per cell, inside ``--input-dir``: (requirements with hashes, PEP 751 lock).
 FROZEN_INPUT_FILES = {cell_id: (f"{cell_id}.txt", f"pylock.{cell_id}.toml") for cell_id in RETAINED_CELLS}
@@ -90,16 +98,34 @@ CELL_RESOLUTION = {
     "macos-arm64-py313": ("3.13", "aarch64-apple-darwin"),
     "ubuntu2404-arm64-py311": ("3.11", "aarch64-manylinux_2_28"),
     "ubuntu2404-x86_64-py311": ("3.11", "x86_64-manylinux_2_28"),
+    "windows-x86_64-py311": ("3.11", "x86_64-pc-windows-msvc"),
 }
 RESOLVER = "uv 0.13.9"
 DEFAULT_RESOLVED_AT = "2026-11-24"
 # Resolution date of a cell resolved later with the same frozen recipe (same uv, same --exclude-newer): the
 # x86_64 lock comes from GitHub Actions run 45879240439 (2026-11-26). Used when no --resolved-at is given.
-CELL_RESOLVED_AT = {"ubuntu2404-x86_64-py311": "2026-11-26"}
+# 4.3.0 (W3): the Windows lock comes from the job w3-lock of windows-dev.yml (run 46504533387, artifact
+# lock-windows-x86_64-py311, 2026-11-30), the same recipe on windows-2025; its closure has 38 packages: the 36 pins of the input file plus colorama (a Windows
+# dependency of click) and pywin32 (a Windows dependency of mcp).
+CELL_RESOLVED_AT = {"ubuntu2404-x86_64-py311": "2026-11-26", "windows-x86_64-py311": "2026-11-30"}
+# Extra words of the catalog ``basis`` of a cell whose closure differs from the input file (other cells unchanged).
+CELL_BASIS_NOTES = {"windows-x86_64-py311": " (38 packages on Windows: colorama via click, pywin32 via mcp)"}
 DEFAULT_EXCLUDE_NEWER = "2026-11-24T00:00:00Z"
 MANIFEST_SCHEMA_VERSION = 2
 _PYLOCK_TOP_KEYS = frozenset({"lock-version", "created-by", "requires-python", "packages"})
 _PYLOCK_PACKAGE_KEYS = frozenset({"name", "version", "wheels"})
+# 4.3.0 (W3): PEP 751 keeps the environment marker of a package that only some platforms install, even when the
+# resolution targets one platform (the Windows pylock of run 46504533387: colorama and pywin32 carry
+# ``sys_platform == 'win32'``). A marker is admitted only for a cell named here, and only when it is TRUE in the exact
+# environment of that cell; anywhere else a marker is still refused. It is never written to the manifest.
+CELL_MARKER_ENVIRONMENTS = {
+    "windows-x86_64-py311": {
+        "implementation_name": "cpython", "implementation_version": "3.11.18", "os_name": "nt",
+        "platform_machine": "AMD64", "platform_python_implementation": "CPython", "platform_release": "",
+        "platform_system": "Windows", "platform_version": "", "python_full_version": "3.11.18",
+        "python_version": "3.11", "sys_platform": "win32", "extra": "",
+    },
+}
 _PYLOCK_WHEEL_KEYS = frozenset({"name", "url", "upload-time", "size", "hashes"})
 CELL_LABELS = {
     "macos-arm64-py311": "macOS arm64 CPython 3.11",
@@ -107,6 +133,7 @@ CELL_LABELS = {
     "macos-arm64-py313": "macOS arm64 CPython 3.13",
     "ubuntu2404-arm64-py311": "Ubuntu 24.04 arm64 CPython 3.11",
     "ubuntu2404-x86_64-py311": "Ubuntu 24.04 x86_64 CPython 3.11",
+    "windows-x86_64-py311": "Windows x86_64 CPython 3.11",
 }
 # Flat resource filenames under v4/src/memory_os_v4/resources/.
 # Cell 1 keeps its historical catalog and constraints filenames unchanged.
@@ -135,6 +162,11 @@ CELL_RESOURCE_NAMES = {
         "qualified_runtime_lexical_ubuntu2404-x86_64-py311_v1.json",
         "qualified_runtime_constraints_lexical_ubuntu2404-x86_64-py311_v1.txt",
         "qualified_runtime_manifest_lexical_ubuntu2404-x86_64-py311_v1.json",
+    ),
+    "windows-x86_64-py311": (
+        "qualified_runtime_lexical_windows-x86_64-py311_v1.json",
+        "qualified_runtime_constraints_lexical_windows-x86_64-py311_v1.txt",
+        "qualified_runtime_manifest_lexical_windows-x86_64-py311_v1.json",
     ),
 }
 REQUIRED_TIKTOKEN_VERSION = "0.12.0"
@@ -237,8 +269,12 @@ def frozen_input_files(input_dir: Path) -> dict[str, tuple[Path, Path]]:
     return {cell_id: (input_dir / txt, input_dir / lock) for cell_id, (txt, lock) in FROZEN_INPUT_FILES.items()}
 
 
-def parse_pylock(text: str) -> list[dict]:
+def parse_pylock(text: str, *, marker_environment: dict | None = None) -> list[dict]:
     """Parse one PEP 751 ``pylock.<cell>.toml`` strictly; binary wheels on the allowed host only.
+
+    ``marker_environment`` (4.3.0, W3): the exact marker environment of the cell, for the cells of
+    ``CELL_MARKER_ENVIRONMENTS`` only; a package ``marker`` is then admitted when it evaluates to TRUE there (and is
+    dropped from the result). Without it, a marker is refused, as before.
 
     Returns a list sorted by name of ``{"name": <canonical>, "version", "wheels": [...]}``, each
     wheel being ``{"filename", "sha256", "size", "url"}``, sorted by ``filename``. Refused: a sdist
@@ -271,6 +307,16 @@ def parse_pylock(text: str) -> list[dict]:
         name = canonical_name(raw_name)
         if "sdist" in package:
             raise ValueError(f"sdist forbidden in pylock (binary wheels only): {name}")
+        if "marker" in package and marker_environment is not None:
+            from packaging.markers import InvalidMarker, Marker
+
+            try:
+                applies = isinstance(package["marker"], str) and Marker(package["marker"]).evaluate(marker_environment)
+            except InvalidMarker:
+                applies = False
+            if not applies:
+                raise ValueError(f"pylock marker of {name} is not true for the cell: {package['marker']!r}")
+            package = {key: value for key, value in package.items() if key != "marker"}
         unknown = sorted(set(package) - _PYLOCK_PACKAGE_KEYS)
         if unknown:
             raise ValueError(f"unsupported pylock package keys for {name}: {', '.join(unknown)}")
@@ -348,7 +394,7 @@ def build_cell_lock_files(
         raise ValueError(f"{cell_id}: ML packages forbidden in lexical lock: {', '.join(leaked_ml)}")
 
     try:
-        locked = parse_pylock(pylock_bytes.decode("utf-8"))
+        locked = parse_pylock(pylock_bytes.decode("utf-8"), marker_environment=CELL_MARKER_ENVIRONMENTS.get(cell_id))
     except UnicodeDecodeError:
         raise ValueError(f"{cell_id}: pylock is not UTF-8") from None
     except ValueError as exc:
@@ -379,8 +425,8 @@ def build_cell_lock_files(
     catalog_doc = {
         "basis": (
             f"Lexical runtime closure for {label} ({cell_id}), resolved via uv pip compile "
-            "--generate-hashes (binary wheels only) from the 36-package lexical profile; "
-            "no ML package, no model, no developer extras"
+            "--generate-hashes (binary wheels only) from the 36-package lexical profile"
+            + CELL_BASIS_NOTES.get(cell_id, "") + "; no ML package, no model, no developer extras"
         ),
         "cell_id": cell_id,
         "closure_resource": "qualified_runtime_closure_v1.json",
@@ -568,7 +614,7 @@ def build_bootstrap_test_pin(
 
 
 def compute_cell_lock_digests(resources_dir: Path) -> dict[tuple[str, str], tuple[str, str, str | None]]:
-    """Compute SHA-256 digests of ``(catalog, constraints, manifest | None)`` for all 6 locks."""
+    """Compute SHA-256 digests of ``(catalog, constraints, manifest | None)`` for all 7 locks."""
     digests: dict[tuple[str, str], tuple[str, str, str | None]] = {}
     for profile, cell_id, cat_name, con_name, man_name in ALL_LOCK_RESOURCE_NAMES:
         cat_path = resources_dir / cat_name
@@ -701,7 +747,7 @@ def validate_all_triplets_on_disk(
     expected_digests_map: dict | None = None,
     expected_constraints_map: dict | None = None,
 ) -> list[str]:
-    """Validate ALL 6 lock triplets (historical files included) using the runtime's own attestation."""
+    """Validate ALL 7 lock triplets (historical files included) using the runtime's own attestation."""
     qr = _load_qualified_runtime()
     base = resources_dir.absolute()
     failures: list[str] = []
@@ -744,7 +790,7 @@ def generate_all(
     """Generate (or verify with ``check_only=True``) flat per-cell lexical lock resources and anchored digests.
 
     ``input_files`` maps each retained cell to ``(<cell>.txt, pylock.<cell>.toml)``. Validates all
-    6 lock triplets (including historical semantic and Cell-1 lexical files) with
+    7 lock triplets (including historical semantic and Cell-1 lexical files) with
     ``qualified_runtime`` before writing anything, after writing, and during ``--check``.
     """
     qr = _load_qualified_runtime()
@@ -819,7 +865,7 @@ def generate_all(
         planned_writes.append((man_path, man_bytes))
         candidate_triplets.append(("lexical", cell_id, cat_bytes, con_bytes, man_bytes))
 
-    # Validate all 5 lexical triplets (including historical Cell-1 catalog/constraints) BEFORE any write.
+    # Validate all 6 lexical triplets (including historical Cell-1 catalog/constraints) BEFORE any write.
     if not check_only:
         for profile, cell_id, cat_bytes, con_bytes, man_bytes in candidate_triplets:
             attested = qr.validate_lock_bytes(
@@ -844,7 +890,7 @@ def generate_all(
         if constraints_script_path is not None:
             sync_constraints_script_digests(constraints_script_path, base_dir, check_only=False)
             written.append(f"{constraints_script_path.name}:CELL_CONSTRAINTS_DIGESTS")
-        # Final post-write attestation on disk across all 6 triplets with the anchored digests.
+        # Final post-write attestation on disk across all 7 triplets with the anchored digests.
         anchored_locks = (
             _parse_generated_dict(qualified_runtime_path, DIGESTS_BEGIN, DIGESTS_END)
             if qualified_runtime_path is not None
@@ -862,7 +908,7 @@ def generate_all(
             raise ValueError("post-write runtime attestation failed: " + ", ".join(post_failures))
         return {"written": written, "mismatches": mismatches}
 
-    # --check mode: verify generated payloads, anchored digests in both modules, AND all 6 triplets via runtime.
+    # --check mode: verify generated payloads, anchored digests in both modules, AND all 7 triplets via runtime.
     for path, payload in planned_writes:
         if not path.is_file() or path.read_bytes() != payload:
             mismatches.append(path.name)
@@ -895,7 +941,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument(
         "--input-dir", type=Path,
-        help="Frozen input directory holding <cell>.txt and pylock.<cell>.toml for the five retained cells",
+        help="Frozen input directory holding <cell>.txt and pylock.<cell>.toml for the six retained cells",
     )
     parser.add_argument("--output-dir", type=Path, default=RESOURCES)
     parser.add_argument(
@@ -912,7 +958,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--check", action="store_true", help="Verify existing files, anchored digests and runtime invariants without writing")
     parser.add_argument(
         "--emit-test-pin", type=Path, default=None,
-        help="Write a state='test' bootstrap pin JSON for the five cells (never 'release')",
+        help="Write a state='test' bootstrap pin JSON for the six cells (never 'release')",
     )
     args = parser.parse_args(argv)
 

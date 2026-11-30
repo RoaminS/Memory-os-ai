@@ -23,6 +23,11 @@ name: Windows development measure (no gate)
 # - 4.3.0, W2 (Codex r1): the portable migration cases of a fault at every write boundary and of a native interruption
 #   (TerminateProcess on Windows) with its resumption (v4/tests/test_sqlite_migration.py), run by node ids under
 #   C:\mos-w1: pytest must return 0 and EXACTLY the five named cases must pass (winfs_report.py --case). Decides too.
+# - 4.3.0, W3 (step "W3 cell, E1 and E8"): the cell tests (v4/tests/test_cell_windows_430.py: the runner is the cell
+#   windows-x86_64-py311, its lock is attested through _winfs, E1 by executing the CPython of uv (admitted) and the
+#   python.org one of setup-python (refused), E8: check_no_extra_packages passes in a venv holding exactly the lock of
+#   the cell and the wheel of this commit, and refuses the same with one package more), like the store tests: under
+#   C:\mos-w1, pytest must return 0 and the exact inventory of the module must pass. This step decides too.
 # - 4.3.0, W3 (job w3-lock): the win_amd64 lock of the cell windows-x86_64-py311 resolved ON windows-2025 with the
 #   frozen recipe of linux-cells.yml (uv 0.13.9, tools/locks/411/entree_lexical.txt, --only-binary :all:,
 #   --exclude-newer 2026-11-24T00:00:00Z; platform x86_64-pc-windows-msvc), kept as the artifact
@@ -161,6 +166,52 @@ jobs:
           & $py -I -B tools/w1/winfs_report.py --junit "$env:W1OUT\migration.xml" --output "$env:W1OUT\migration-report.json" --platform windows --pytest-rc "$pytestRc" ($cases | ForEach-Object { "--case=$_" })
           if ($LASTEXITCODE -ne 0) { throw "W2 migration verdict refused" }
           if ($pytestRc -ne 0) { throw "W2 migration tests: pytest returned $pytestRc" }
+      - name: W3 cell, E1 and E8 (every Windows case passes; exact inventory)
+        run: |
+          $t = $env:RUNNER_TEMP
+          $py = "$t\w1env\Scripts\python.exe"
+          $uv = "$t\uvtool\Scripts\uv.exe"
+          $out = "$env:W1OUT\w3"
+          New-Item -ItemType Directory -Force $out | Out-Null
+          function Native([string]$label, [scriptblock]$block) {
+            & $block 2>&1 | Out-File -Append -Encoding utf8 "$out\$label.log"
+            $rc = $LASTEXITCODE
+            "$label rc=$rc" | Out-File -Append -Encoding utf8 "$env:W1OUT\native-rc.txt"
+            if ($rc -ne 0) { Get-Content "$out\$label.log" -Tail 40; throw "$label failed ($rc)" }
+          }
+          # The wheel of this commit, built with the hashed build requirements (the build environment of linux-cells), in
+          # a worktree under RUNNER_TEMP: the build writes nothing into the checkout that the suites measure next.
+          Native "w3-worktree" { git worktree add --detach "$t\w3-src" HEAD }
+          Native "w3-buildenv" { & $uv venv --python "$env:CPYTHON" "$t\w3-buildenv" }
+          Native "w3-buildreq" { & $uv pip install --python "$t\w3-buildenv\Scripts\python.exe" --no-deps --require-hashes -r tools/build-requirements.txt }
+          Native "w3-wheel" { & "$t\w3-buildenv\Scripts\python.exe" -B -m build --wheel --no-isolation --outdir "$out\dist" "$t\w3-src" }
+          $wheel = (Get-ChildItem "$out\dist\memory_os_ai-*.whl").FullName
+          # E8: the embedded lock of the cell with the SHA-256 of every admitted wheel (its frozen manifest), installed
+          # alone (--no-deps, binary wheels only) with the wheel in a venv of the CPython of uv; a second venv gets
+          # one package more.
+          $manifest = "v4/src/memory_os_v4/resources/qualified_runtime_manifest_lexical_windows-x86_64-py311_v1.json"
+          Native "w3-hashed-lock" { & $py -I -B -c "import json, sys; m = json.load(open(sys.argv[1], encoding='utf-8')); open(sys.argv[2], 'w', encoding='utf-8').write(''.join(a['name'] + '==' + a['version'] + ''.join(' --hash=sha256:' + w['sha256'] for w in a['wheels']) + '\n' for a in m['artifacts']))" $manifest "$out\lock-hashed.txt" }
+          foreach ($name in @("e8-exact", "e8-extra")) {
+            Native "$name-venv" { & $uv venv --python "$env:CPYTHON" "$t\$name" }
+            Native "$name-lock" { & $uv pip install --python "$t\$name\Scripts\python.exe" --no-deps --require-hashes --only-binary ":all:" -r "$out\lock-hashed.txt" }
+            Native "$name-wheel" { & $uv pip install --python "$t\$name\Scripts\python.exe" --no-deps $wheel }
+          }
+          Native "e8-extra-package" { & $uv pip install --python "$t\e8-extra\Scripts\python.exe" --no-deps "iniconfig==2.3.0" }
+          Native "e8-exact-freeze" { & $uv pip freeze --python "$t\e8-exact\Scripts\python.exe" }
+          Native "e8-extra-freeze" { & $uv pip freeze --python "$t\e8-extra\Scripts\python.exe" }
+          $env:PYTHONPATH = "$PWD\v4\src;$PWD\v4"
+          New-Item -ItemType Directory -Force "C:\mos-w1\cell" | Out-Null
+          $env:TEMP = $env:TMP = $env:TMPDIR = "C:\mos-w1\cell"
+          $env:MEMORY_OS_W3_PYTHON_ORG = "$env:pythonLocation\python.exe"
+          $env:MEMORY_OS_W3_P4_EXACT = "$t\e8-exact"
+          $env:MEMORY_OS_W3_P4_EXTRA = "$t\e8-extra"
+          & $py -B -m pytest -c pyproject.toml -q -p no:cacheprovider -rs -s "--junitxml=$env:W1OUT\cell.xml" v4/tests/test_cell_windows_430.py 2>&1 |
+            Tee-Object -FilePath "$env:W1OUT\cell-pytest.log"
+          $pytestRc = $LASTEXITCODE
+          "cell-pytest rc=$pytestRc" | Out-File -Append -Encoding utf8 "$env:W1OUT\native-rc.txt"
+          & $py -I -B tools/w1/winfs_report.py --junit "$env:W1OUT\cell.xml" --output "$env:W1OUT\cell-report.json" --platform windows --pytest-rc "$pytestRc" --tests v4/tests/test_cell_windows_430.py
+          if ($LASTEXITCODE -ne 0) { throw "W3 cell verdict refused" }
+          if ($pytestRc -ne 0) { throw "W3 cell tests: pytest returned $pytestRc" }
       - name: Portable suite on Windows, file by file (measure only, never blocking)
         if: ${{ !cancelled() }}
         continue-on-error: true

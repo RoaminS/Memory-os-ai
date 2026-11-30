@@ -72,6 +72,11 @@ CELL_LOCKS: dict[tuple[str, str], tuple[Path, Path, Path | None]] = {
         _RES / 'qualified_runtime_constraints_lexical_ubuntu2404-x86_64-py311_v1.txt',
         _RES / 'qualified_runtime_manifest_lexical_ubuntu2404-x86_64-py311_v1.json',
     ),
+    ('lexical', 'windows-x86_64-py311'): (
+        _RES / 'qualified_runtime_lexical_windows-x86_64-py311_v1.json',
+        _RES / 'qualified_runtime_constraints_lexical_windows-x86_64-py311_v1.txt',
+        _RES / 'qualified_runtime_manifest_lexical_windows-x86_64-py311_v1.json',
+    ),
 }
 
 
@@ -83,6 +88,7 @@ EXPECTED_PROFILE_IDS: dict[tuple[str, str], str] = {
     ('lexical', 'macos-arm64-py313'): 'lexical-macos-arm64-py313-v1',
     ('lexical', 'ubuntu2404-arm64-py311'): 'lexical-ubuntu2404-arm64-py311-v1',
     ('lexical', 'ubuntu2404-x86_64-py311'): 'lexical-ubuntu2404-x86_64-py311-v1',
+    ('lexical', 'windows-x86_64-py311'): 'lexical-windows-x86_64-py311-v1',
 }
 
 # Anchored SHA-256 digests of (catalog, constraints, manifest | None) per (profile, platform cell).
@@ -118,6 +124,11 @@ CELL_LOCK_DIGESTS: dict[tuple[str, str], tuple[str, str, str | None]] = {
         '3b33c9181b464b6e11fab1c03aba872c4c1dd06fa07c96b2f70803ba25770ecb',
         '9c4b36b32fde100e5419e3cda7632f0b59ea9ca223dbc6b4c099e63ee68aa0b8',
         '518f0d2da60f2c85b98cb0fe659d438a8bce3dcfb137e7cbaad53560862aafc3',
+    ),
+    ('lexical', 'windows-x86_64-py311'): (
+        'b04fffeb91bf2527fd86d18a843eeeba9ebf939b733e68f22e6b3377f4100e5b',
+        '7bf4fba61aff8f0302be637af7a77234848deba968e5a577aa54f4cb8da47fdf',
+        'c1777e9cf0cbf866c4779f1d306faba1b82218658c7cb578f076a15af7693097',
     ),
 }
 # END GENERATED CELL_LOCK_DIGESTS
@@ -341,13 +352,15 @@ def valid_artifact_url(value: object, *, name: str | None = None, version: str |
 # - Ubuntu 24.04 cells: glibc up to 2.39 (``LINUX_GLIBC_MAX``), i.e. ``manylinux_2_17`` ..
 #   ``manylinux_2_39`` plus the ``manylinux2014`` alias, on the architecture of the cell only
 #   (``aarch64`` for arm64, ``x86_64`` for x86_64); no ``linux_<arch>``, no ``musllinux``, never the
-#   wheel of the other architecture.
+#   wheel of the other architecture;
+# - Windows x86_64 (4.3.0, W3): ``win_amd64`` only; never ``win32`` (32-bit) nor ``win_arm64``.
 CELL_WHEEL_TARGETS: dict[str, tuple[str, str, int]] = {
     'macos-arm64-py311': ('macos', 'arm64', 11),
     'macos-arm64-py312': ('macos', 'arm64', 12),
     'macos-arm64-py313': ('macos', 'arm64', 13),
     'ubuntu2404-arm64-py311': ('linux', 'aarch64', 11),
     'ubuntu2404-x86_64-py311': ('linux', 'x86_64', 11),
+    'windows-x86_64-py311': ('windows', 'amd64', 11),
 }
 MACOS_VERSION = (11, 0)
 LINUX_GLIBC_MAX = (2, 39)  # Ubuntu 24.04
@@ -362,6 +375,8 @@ def cell_wheel_tags(cell_id: str) -> frozenset:
     system, arch, minor = CELL_WHEEL_TARGETS[cell_id]
     if system == 'macos':
         platforms = list(tags.mac_platforms(MACOS_VERSION, arch))
+    elif system == 'windows':
+        platforms = [f'win_{arch}']
     else:
         glibc_major, glibc_minor = LINUX_GLIBC_MAX
         platforms = [f'manylinux_{glibc_major}_{m}_{arch}'

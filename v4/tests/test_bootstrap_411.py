@@ -644,6 +644,29 @@ def test_a_cell_that_is_not_retained_is_refused_and_never_announced_supported(m,
     assert m.verbs() == ["--version"] and tree(m.home) == before
 
 
+WINDOWS_HOST = {"os": "windows", "sys_platform": "win32", "arch": "x86_64", "machine": "AMD64", "distribution": None,
+                "wsl": False, "service_manager": {"kind": None, "available": False, "attestation": "presence only"}}
+
+
+@pytest.mark.parametrize("python, sqlite", [("3.11.9", (3, 45, 1)), ("3.11.9", (3, 53, 1)), ("3.11.18", (3, 53, 1))])
+def test_route_a_does_not_exist_on_the_windows_cell_whatever_the_sqlite(m, python, sqlite):
+    """4.3.0 (W3), E1: on windows-x86_64-py311, --python (route a) is refused before the SQLite verdict: the python.org
+    CPython (3.11.9, SQLite 3.45.1), the same with a fit SQLite, even a 3.11.18 that is not the named build; the
+    named standalone is offered (--cpython 3.11). Nothing is written, uv is only asked its version."""
+    m.host = dict(WINDOWS_HOST)
+    m.rewrite = (os.path.basename(sys.executable), lambda seen: {
+        **seen, "python": [int(part) for part in python.split(".")], "sqlite": list(sqlite), "standalone": False,
+        "build": None})
+    before = tree(m.home)
+    code, report = m.main("--profile", "lexical")
+    assert code == 1 and report["cell"]["cell_id"] == "windows-x86_64-py311"
+    assert "standalone_required" in report["blocker_codes"]
+    assert not [c for c in report["blocker_codes"] if c.startswith("sqlite_")], report["blocker_codes"]
+    message = next(b for b in report["blockers"] if b.startswith("standalone_required"))
+    assert "refused whatever its SQLite" in message and "--cpython 3.11" in message
+    assert m.verbs() == ["--version"] and tree(m.home) == before
+
+
 def test_a_python_outside_the_cells_is_offered_the_named_standalone_of_the_system(m):
     m.rewrite = (os.path.basename(sys.executable), lambda seen: {**seen, "python": [3, 10, 14]})
     code, report = m.main("--profile", "lexical")

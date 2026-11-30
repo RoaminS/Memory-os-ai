@@ -32,6 +32,7 @@ CELL_FILES = {
     ("lexical", "macos-arm64-py313"): "qualified_runtime_constraints_lexical_macos-arm64-py313_v1.txt",
     ("lexical", "ubuntu2404-arm64-py311"): "qualified_runtime_constraints_lexical_ubuntu2404-arm64-py311_v1.txt",
     ("lexical", "ubuntu2404-x86_64-py311"): "qualified_runtime_constraints_lexical_ubuntu2404-x86_64-py311_v1.txt",
+    ("lexical", "windows-x86_64-py311"): "qualified_runtime_constraints_lexical_windows-x86_64-py311_v1.txt",
 }
 # Anchored SHA-256 digests of the packaged constraints files (generated and verified by
 # scripts/generate_cell_locks_411.py --check; stdlib-only, never imports memory_os_v4).
@@ -43,6 +44,7 @@ CELL_CONSTRAINTS_DIGESTS: dict[tuple[str, str], str] = {
     ('lexical', 'macos-arm64-py313'): 'f7068c427ab1de814fa891afa8875e092d82a842e6532b28f532ee257fd9d8eb',
     ('lexical', 'ubuntu2404-arm64-py311'): 'ce22752cb9ee6ac527c12aa87264db8f0b8c2437ebcae9983f7e20f21efe194d',
     ('lexical', 'ubuntu2404-x86_64-py311'): '9c4b36b32fde100e5419e3cda7632f0b59ea9ca223dbc6b4c099e63ee68aa0b8',
+    ('lexical', 'windows-x86_64-py311'): '7bf4fba61aff8f0302be637af7a77234848deba968e5a577aa54f4cb8da47fdf',
 }
 # END GENERATED CELL_CONSTRAINTS_DIGESTS
 _HEX64 = re.compile(r"^[0-9a-f]{64}$")
@@ -56,6 +58,7 @@ _CELL_FACTS = {
                                "python": (3, 11)},
     "ubuntu2404-x86_64-py311": {"os": "linux", "arch": "x86_64", "distribution_id": "ubuntu", "version_id": "24.04",
                                 "python": (3, 11)},
+    "windows-x86_64-py311": {"os": "windows", "arch": "x86_64", "python": (3, 11)},
 }
 _OS_RELEASE_PATHS = (Path("/etc/os-release"), Path("/usr/lib/os-release"))
 _KERNEL_RELEASE_PATH = Path("/proc/sys/kernel/osrelease")
@@ -112,7 +115,8 @@ def detect_cell_id(
     arch = next((name for name, spellings in _ARCH_MACHINES.items() if lowered in spellings), None)
     if impl != "cpython" or arch is None:
         return None
-    system = "darwin" if raw_platform == "darwin" else "linux" if raw_platform.startswith("linux") else "other"
+    system = ("darwin" if raw_platform == "darwin" else "linux" if raw_platform.startswith("linux")
+              else "windows" if raw_platform == "win32" else "other")
     facts: dict[str, object] = {"os": system, "arch": arch, "python": version}
     if system == "linux":
         dist_id, ver_id, conflict = _parse_os_release(

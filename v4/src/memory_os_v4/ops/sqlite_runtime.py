@@ -38,7 +38,8 @@ STANDALONE_SQLITE_DECLARED = "3.53.1"  # declared by the build, to be read back 
 # syntax for the build itself (uv 0.13.9 help): the build is pinned by naming it here and by
 # CHECKING it after installation (``standalone_check``), never by trusting what uv picked.
 # ``megabytes`` is the size of the ``install_only.tar.gz`` asset of that build and architecture on the
-# GitHub release ``20261110``, in decimal MB rounded to 0.1 (x86_64: 49,244,720 bytes).
+# GitHub release ``20261110``, in decimal MB rounded to 0.1 (x86_64: 49,244,720 bytes; Windows x86_64,
+# ``x86_64-pc-windows-msvc``: 49,079,288 bytes).
 STANDALONE_CPYTHON = {
     "macos-arm64-py312": {"python": "3.12.16", "megabytes": 25.4, "request": "cpython-3.12.16-macos-aarch64-none"},
     "macos-arm64-py313": {"python": "3.13.18", "megabytes": 25.6, "request": "cpython-3.13.18-macos-aarch64-none"},
@@ -46,7 +47,15 @@ STANDALONE_CPYTHON = {
                                "request": "cpython-3.11.18-linux-aarch64-gnu"},
     "ubuntu2404-x86_64-py311": {"python": "3.11.18", "megabytes": 49.2,
                                 "request": "cpython-3.11.18-linux-x86_64-gnu"},
+    "windows-x86_64-py311": {"python": "3.11.18", "megabytes": 49.1,
+                             "request": "cpython-3.11.18-windows-x86_64-none"},
 }
+# E1 (4.3.0, W3): the cells where route (i) is the ONLY route. Route (a) (any durable interpreter whose SQLite
+# meets the floor) does not exist there: the interpreter must be the standalone CPython named for the cell, proven
+# by EXECUTING it (``probe_target`` then ``standalone_check``: exact Python version, SQLite read back >= the floor,
+# python-build-standalone, build ``STANDALONE_BUILD``). The python.org CPython of Windows (3.11.9, SQLite 3.45.1 for
+# the 3.11 line, W0) is refused by construction, and so would be any other build, whatever its SQLite.
+STANDALONE_ONLY_CELLS = ("windows-x86_64-py311",)
 DEFAULT_VENV = "~/.memory-os/venv"
 # "/cache/uv/" alone (4.1.0) missed the real uv cache, ~/.cache/uv: its two default spellings are named.
 EPHEMERAL_MARKERS = ("/cache/uv/", "/.cache/uv/", "/Caches/uv/", "pip-build-env", "uvx")
@@ -219,14 +228,16 @@ def standalone_plan(cell_id, *, venv=DEFAULT_VENV, uv="uv"):
         return None
     version, request = record["python"], record["request"]
     venv_path, uv_path = os.path.expanduser(str(venv)), os.path.expanduser(str(uv))
-    python = venv_path + "/bin/python"
+    windows = cell_id.startswith("windows-")  # 4.3.0 (W3): the venv layout and the shell of the CELL, not the host
+    python = venv_path + ("\\Scripts\\python.exe" if windows else "/bin/python")
     commands = [[uv_path, "python", "install", request],
                 [uv_path, "venv", "--python", request, "--managed-python", "--no-python-downloads", venv_path],
                 [python, "-c", READBACK]]
+    quote = subprocess.list2cmdline if windows else shlex.join
     return {"route": "i", "cell_id": cell_id, "download": True, "implicit_download": False,
             "uv_minimum": _dotted(UV_MINIMUM), "venv": venv, "venv_path": venv_path, "python": python,
             "request": request, "build": STANDALONE_BUILD, "commands": commands,
-            "command_lines": [shlex.join(command) for command in commands], "minimum": _dotted(MIN_VERSION),
+            "command_lines": [quote(command) for command in commands], "minimum": _dotted(MIN_VERSION),
             "sqlite_declared": STANDALONE_SQLITE_DECLARED, "sqlite_attested": None,
             "acquisitions": [{"object": "CPython " + version, "source": STANDALONE_SOURCE, "version": version,
                               "megabytes": record["megabytes"], "destination": "uv managed Python directory"}],
@@ -293,8 +304,13 @@ def standalone_check(report, cell_id) -> dict:
                 "build": None, "build_state": "unattested", "expected": None}
     build = target.get("build")
     state = "unattested" if not build else "attested" if build == STANDALONE_BUILD else "mismatch"
+    # Windows (4.3.0, W3; windows-dev run 46502423867): the sysconfig of a Windows CPython exposes its install scheme
+    # only, never ``PYTHON_BUILD_STANDALONE`` (the CPython of uv as the python.org one). There the
+    # python-build-standalone fact is the ``BUILD`` file that uv writes at the root of the managed installation,
+    # read by executing the interpreter; the python.org installation has none. Every other cell is unchanged.
+    standalone = target.get("standalone") is True or (cell_id.startswith("windows-") and state == "attested")
     facts = {"python": target.get("python") == record["python"], "sqlite": bool((report or {}).get("ok")),
-             "standalone": target.get("standalone") is True, "build": state == "attested"}
+             "standalone": standalone, "build": state == "attested"}
     code = None if all(facts.values()) else ("standalone_python_mismatch" if not facts["python"] else
                                              (report or {}).get("code") or "sqlite_runtime_unattested"
                                              if not facts["sqlite"] else "standalone_build_" + state
@@ -337,8 +353,18 @@ def attestation(report, *, python, cell_id=None, server=None, built_by=None, exe
     route = "none" if not (durable and conformant) else "i" if built_by == "python-build-standalone" else "a"
     code = report.get("code") if not conformant else None if durable else "runtime_unqualified"
     remedy = standalone_plan(cell_id) if not conformant else None
+    # E1: on a standalone-only cell, a conformant library is not enough: the interpreter must be proven, by executing
+    # it, to be the standalone CPython named for the cell. An in-process report (``inspect``) proves nothing there.
+    standalone = None
+    if cell_id in STANDALONE_ONLY_CELLS:
+        standalone = standalone_check(report if report.get("probed") else None, cell_id)
+        if route != "none" and standalone["ok"]:
+            route, built_by = "i", "python-build-standalone"     # proven by the check, not by the sysconfig flag
+        elif route != "none":
+            route, code, remedy = "none", "standalone_required", standalone_plan(cell_id)
     result = {"minimum": _dotted(MIN_VERSION), "route": route, "ok": route != "none", "code": code,
-              "durable": durable, "provider": built_by,
+              "durable": durable, "provider": built_by, "standalone_only": standalone is not None,
+              "standalone": standalone,
               "interpreter": {"version": report.get("version"), "ok": conformant, "code": report.get("code"),
                               "executable": executable or sys.executable, "target_python": str(python),
                               "read_by": "target" if report.get("probed") else "command",
@@ -348,7 +374,25 @@ def attestation(report, *, python, cell_id=None, server=None, built_by=None, exe
               "remedy": remedy, "message": None, "journal_modes": "WAL only (no DELETE fallback)"}
     if not conformant:
         result["message"] = refusal_message(report, cell_id=cell_id, remedy=remedy)
+    elif code == "standalone_required":
+        result["message"] = standalone_required_message(report, standalone, cell_id=cell_id, remedy=remedy)
     return result
+
+
+def standalone_required_message(report, standalone, *, cell_id, remedy) -> str:
+    """E1 refusal on a standalone-only cell: the interpreter is not proven to be the named standalone CPython."""
+    subject = f"the target interpreter {report['probed']}" if report.get("probed") else "this interpreter"
+    found = ("it was not read back by executing it" if not report.get("probed") else
+             f"found Python {standalone.get('python')}, build {standalone.get('build')}, "
+             f"{standalone.get('code')}")
+    item = remedy["acquisitions"][0]
+    return (f"standalone_required: cell {cell_id} admits only the standalone CPython {item['version']} build "
+            f"{STANDALONE_BUILD} obtained through uv, proven by executing it; {subject} is not ({found}); route (a) "
+            f"does not exist on this cell, whatever the SQLite of the interpreter; nothing written. Route (i), a "
+            f"DOWNLOAD you launch yourself ({item['object']}, {item['source']}, about {item['megabytes']} MB; needs "
+            f"uv >= {remedy['uv_minimum']}): " + " && ".join(remedy["command_lines"][:2])
+            + f"; then read it back ({remedy['command_lines'][2]}): it must print >= {remedy['minimum']}, install "
+            "memory-os-ai in that venv under the constraints of the cell and re-preview from it")
 
 
 def refusal_message(report, *, cell_id=None, remedy=None) -> str:
@@ -358,9 +402,12 @@ def refusal_message(report, *, cell_id=None, remedy=None) -> str:
     subject = f"the target interpreter {report['probed']}" if report.get("probed") else "this interpreter"
     unfit = ("could not be read back by executing it" if code == "sqlite_runtime_unattested" else
              f"is unfit (version {report.get('version')}, minimum {report.get('minimum')})")
-    message = (f"{code}: SQLite loaded by {subject} {unfit}; nothing written; no other journal mode and no implicit "
-               "download. Route (a): run quickstart from any durable Python of this cell whose loaded SQLite "
+    route_a = ("Route (a) does not exist on this cell (E1): only the standalone CPython named for it is admitted"
+               if cell_id in STANDALONE_ONLY_CELLS else
+               "Route (a): run quickstart from any durable Python of this cell whose loaded SQLite "
                f"meets the minimum (check: python -c \"{READBACK}\")")
+    message = (f"{code}: SQLite loaded by {subject} {unfit}; nothing written; no other journal mode and no implicit "
+               "download. " + route_a)
     if remedy is None:
         return message + ("; no standalone CPython is named for this cell" if cell_id else "") + ", then re-preview"
     item = remedy["acquisitions"][0]

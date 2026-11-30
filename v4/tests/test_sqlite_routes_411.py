@@ -187,7 +187,8 @@ def test_standalone_plan_takes_the_venv_and_the_uv_binary_of_the_caller():
 def test_no_standalone_cpython_is_named_outside_the_four_cells(cell_id):
     assert sqlite_runtime.standalone_plan(cell_id) is None
     assert set(sqlite_runtime.STANDALONE_CPYTHON) == {"macos-arm64-py312", "macos-arm64-py313",
-                                                      "ubuntu2404-arm64-py311", "ubuntu2404-x86_64-py311"}
+                                                      "ubuntu2404-arm64-py311", "ubuntu2404-x86_64-py311",
+                                                      "windows-x86_64-py311"}         # 4.3.0 W3: E1, route (i) only
 
 
 def test_each_standalone_request_names_the_architecture_and_libc_of_its_cell():
@@ -196,8 +197,10 @@ def test_each_standalone_request_names_the_architecture_and_libc_of_its_cell():
         "macos-arm64-py312": "cpython-3.12.16-macos-aarch64-none",
         "macos-arm64-py313": "cpython-3.13.18-macos-aarch64-none",
         "ubuntu2404-arm64-py311": "cpython-3.11.18-linux-aarch64-gnu",
-        "ubuntu2404-x86_64-py311": "cpython-3.11.18-linux-x86_64-gnu"}
+        "ubuntu2404-x86_64-py311": "cpython-3.11.18-linux-x86_64-gnu",
+        "windows-x86_64-py311": "cpython-3.11.18-windows-x86_64-none"}
     # megabytes: the install_only.tar.gz asset of release 20261110 (49,244,720 bytes for linux x86_64).
+    assert round(49_079_288 / 1e6, 1) == sqlite_runtime.STANDALONE_CPYTHON["windows-x86_64-py311"]["megabytes"]
     assert round(49_244_720 / 1e6, 1) == sqlite_runtime.STANDALONE_CPYTHON["ubuntu2404-x86_64-py311"]["megabytes"]
     assert round(49_469_868 / 1e6, 1) == sqlite_runtime.STANDALONE_CPYTHON["ubuntu2404-arm64-py311"]["megabytes"]
 

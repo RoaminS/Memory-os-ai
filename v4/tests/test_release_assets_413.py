@@ -144,9 +144,11 @@ def make_wheel(directory: Path, version: str = V) -> Path:
 
 
 X86 = "ubuntu2404-x86_64-py311"
-# The six retained (cell, profile) pairs of 4.1.3, independent of the interpreter running the tests.
-SIX = [("macos-arm64-py311", "lexical"), ("macos-arm64-py311", "semantic"), ("macos-arm64-py312", "lexical"),
-       ("macos-arm64-py313", "lexical"), ("ubuntu2404-arm64-py311", "lexical"), (X86, "lexical")]
+# The retained (cell, profile) pairs, independent of the interpreter running the tests: the six of 4.1.3, plus
+# windows-x86_64-py311 lexical (4.3.0, W3: the bootstrap template retains the Windows cell).
+PAIRS = [("macos-arm64-py311", "lexical"), ("macos-arm64-py311", "semantic"), ("macos-arm64-py312", "lexical"),
+         ("macos-arm64-py313", "lexical"), ("ubuntu2404-arm64-py311", "lexical"), (X86, "lexical"),
+         ("windows-x86_64-py311", "lexical")]
 
 
 def _generator():
@@ -168,7 +170,7 @@ def embedded_locks() -> dict:
     URLs, SHA-256 and sizes). Semantic: the embedded constraints of macos-arm64-py311 (the package has no artifact
     manifest for it), one synthetic https artifact per pin."""
     gen, locks = _generator(), {}
-    for cell_id, profile in SIX:
+    for cell_id, profile in PAIRS:
         _, constraints, manifest = qualified_runtime.CELL_LOCKS[(profile, cell_id)]
         if profile == "lexical":
             entry = gen.build_bootstrap_cell_entry(cell_id, constraints_path=constraints, manifest_path=manifest)
@@ -186,13 +188,13 @@ def embedded_locks() -> dict:
 
 
 def release_pin(wheel: Path, version: str = V) -> dict:
-    """The release pin of ``wheel`` over the six retained pairs, valid for the template's load_pin."""
+    """The release pin of ``wheel`` over the retained pairs (seven since 4.3.0), valid for the template's load_pin."""
     pin = {"schema_version": 1, "state": "release", "package": "memory-os-ai", "version": version,
            "wheel": {"filename": wheel.name, "sha256": bs.sha256_file(wheel), "size": wheel.stat().st_size,
                      "content_sha256": bs.wheel_content_fingerprint(wheel),
                      "source": "https://files.pythonhosted.org/packages/" + wheel.name},
            "cells": copy.deepcopy(embedded_locks())}
-    assert bs.load_pin(json.dumps(pin))["ok"] and pairs(pin) == SIX
+    assert bs.load_pin(json.dumps(pin))["ok"] and pairs(pin) == PAIRS
     return pin
 
 
@@ -240,8 +242,8 @@ def test_the_correct_set_gives_the_exact_sha256sums(tmp_path):
     written = (assets / "SHA256SUMS").read_text()
     assert written == expected == result["sums"] and result["version"] == V and result["tag"] == TAG
     assert [(p["cell_id"], p["profile"], p["state"], p["reason"]) for p in result["proofs"]] == \
-        [(cell_id, profile, "PASS", "manifest_matches_artifact_cell_and_lock") for cell_id, profile in SIX]
-    assert len(result["proofs"]) == 6 and ra.retained_pairs(ra.load_template()) == SIX
+        [(cell_id, profile, "PASS", "manifest_matches_artifact_cell_and_lock") for cell_id, profile in PAIRS]
+    assert len(result["proofs"]) == 7 and ra.retained_pairs(ra.load_template()) == PAIRS
     assert names == sorted(["install.sh", "memory_os_bootstrap.py", f"memory-os-ai-{V}.p9-manifest.json",
                             f"memory_os_ai-{V}-py3-none-any.whl", f"memory_os_ai-{V}.tar.gz"])
     assert [line.split("  ")[1] for line in written.splitlines()] == names       # sorted, one line per asset
@@ -341,7 +343,7 @@ REFUSED_PIN = "the bootstrap refuses its own pin"
     (lambda pin: pin.update(state="template"), REFUSED_PIN + ": release_pin_unfilled"),
     (lambda pin: pin.update(version="9.9.9"), REFUSED_PIN),
     (lambda pin: pin.update(cells="invalide"), REFUSED_PIN + ": release_pin_invalid"),
-    (lambda pin: pin.update(cells={}), "exactly the 6 retained.*missing .*extra \\[\\]"),
+    (lambda pin: pin.update(cells={}), "exactly the 7 retained.*missing .*extra \\[\\]"),
     (lambda pin: pin["cells"][X86].update(lexical={"constraints": [], "artifacts": []}), REFUSED_PIN),
     (lambda pin: pin["cells"][X86]["lexical"].update(lock_sha256="0" * 64), REFUSED_PIN),
     (lambda pin: pin["wheel"].pop("content_sha256"), REFUSED_PIN + ": release_pin_invalid"),
@@ -375,7 +377,7 @@ def test_a_pin_that_omits_a_retained_pair_is_refused_before_any_sha256sums(tmp_p
     put_pin(assets, pin)
     (assets / f"memory-os-ai-{V}.p9-manifest.json").write_text(json.dumps(p9_manifest(pin)))
     assert bs.load_pin(json.dumps(pin))["ok"]                       # the template itself accepts such a pin
-    with pytest.raises(ra.AssetError, match=re.escape(f"exactly the 6 retained cell/profile pairs: missing {missing}, extra []")):
+    with pytest.raises(ra.AssetError, match=re.escape(f"exactly the 7 retained cell/profile pairs: missing {missing}, extra []")):
         ra.check(assets)
     assert ra.main([str(assets)]) == 1 and not (assets / "SHA256SUMS").exists()
 
@@ -396,8 +398,8 @@ def test_a_pin_with_an_extra_cell_or_profile_is_refused(tmp_path, change):
 
 def test_the_six_pairs_are_those_of_the_template():
     template = ra.load_template()
-    assert len(template.CELLS) == 5 and tuple(template.SEMANTIC_CELLS) == ("macos-arm64-py311",)
-    assert ra.retained_pairs(template) == SIX
+    assert len(template.CELLS) == 6 and tuple(template.SEMANTIC_CELLS) == ("macos-arm64-py311",)
+    assert ra.retained_pairs(template) == PAIRS
 
 
 def test_an_extra_pair_of_the_template_is_reported_as_missing_from_the_pin(tmp_path):

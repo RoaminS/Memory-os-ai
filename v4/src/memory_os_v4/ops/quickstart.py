@@ -1931,7 +1931,9 @@ def prepare(settings, *, clients=DEFAULT_CLIENTS, home=None, python=None, backen
     # not the interpreter running this command, it is executed to read back its own library (and
     # its own version, hence its own cell): this command never answers for another interpreter.
     target_report, target_facts = sqlite_report, {}
-    if (os.path.abspath(python) != os.path.abspath(sys.executable) and Path(python).is_file()
+    # E1 (4.3.0, W3): on Windows the interpreter is ALWAYS executed, the running one included: the only cell there
+    # admits the named standalone CPython alone, proven by what the interpreter says of itself (standalone_check).
+    if ((os.path.abspath(python) != os.path.abspath(sys.executable) or os.name == 'nt') and Path(python).is_file()
             and os.access(python, os.X_OK) and not sqlite_runtime.is_ephemeral(python)):
         target_report = sqlite_runtime.probe_target(python)
         probed = target_report.get('target')
@@ -1951,6 +1953,9 @@ def prepare(settings, *, clients=DEFAULT_CLIENTS, home=None, python=None, backen
         block(sqlite_report.get('code') or 'sqlite_runtime_unavailable', sqlite_runtime.refusal_message(
             sqlite_report, cell_id=detected.get('cell_id'),
             remedy=sqlite_runtime.standalone_plan(detected.get('cell_id'))))
+    elif backend == 'sqlite' and sqlite_attestation.get('code') == 'standalone_required':
+        # E1: a fit library on a standalone-only cell, but the interpreter is not the named standalone CPython.
+        block('standalone_required', sqlite_attestation['message'])
     identity = readiness.build_identity()
     # 4.1.1: one of the retained cells, with its attested embedded lock for this profile; semantic stays on its cell.
     cell_acceptance = cell.acceptance(detected, profile=effective)

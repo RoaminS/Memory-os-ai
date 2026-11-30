@@ -104,8 +104,8 @@ PACKAGE = "memory-os-ai"
 MODULE = "memory_os_v4"
 PROFILES = ("lexical", "semantic")
 EXTRAS = {"lexical": "ops,brief", "semantic": "ops,brief,semantic"}
-# The five retained cells: exact facts, the architecture included, compared one by one (same tables
-# as ops/cell.py: ARCH_MACHINES and _CELL_FACTS).
+# The six retained cells: exact facts, the architecture included, compared one by one (same tables
+# as ops/cell.py: ARCH_MACHINES and _CELL_FACTS). 4.3.0 (W3): windows-x86_64-py311 (sys.platform win32).
 ARCH_MACHINES = {"arm64": frozenset({"arm64", "aarch64"}), "x86_64": frozenset({"x86_64", "amd64"})}
 CELLS = {
     "macos-arm64-py311": {"os": "darwin", "arch": "arm64", "python": (3, 11)},
@@ -115,6 +115,7 @@ CELLS = {
                                "python": (3, 11)},
     "ubuntu2404-x86_64-py311": {"os": "linux", "arch": "x86_64", "distribution_id": "ubuntu", "version_id": "24.04",
                                 "python": (3, 11)},
+    "windows-x86_64-py311": {"os": "windows", "arch": "x86_64", "python": (3, 11)},
 }
 SEMANTIC_CELLS = ("macos-arm64-py311",)
 MIN_SQLITE = (3, 51, 3)
@@ -133,7 +134,12 @@ STANDALONE = {
                                "request": "cpython-3.11.18-linux-aarch64-gnu"},
     "ubuntu2404-x86_64-py311": {"python": "3.11.18", "megabytes": 49.2,
                                 "request": "cpython-3.11.18-linux-x86_64-gnu"},
+    "windows-x86_64-py311": {"python": "3.11.18", "megabytes": 49.1,
+                             "request": "cpython-3.11.18-windows-x86_64-none"},
 }
+# E1 (4.3.0, W3): cells where route (i) is the only route (same list as ops/sqlite_runtime.py): --python is
+# refused there, whatever the SQLite of the interpreter (the python.org CPython of Windows above all).
+STANDALONE_ONLY_CELLS = ("windows-x86_64-py311",)
 DEFAULT_VENV = "~/.memory-os/venv"
 EPHEMERAL_MARKERS = ("/cache/uv/", "/.cache/uv/", "/Caches/uv/", "pip-build-env", "uvx")
 NOT_TESTED, UNSIGNED = "non testé", ("unsigned manifest (manifeste non signé): the preview reports what the local "
@@ -496,7 +502,8 @@ def detect_host(*, sys_platform=None, machine=None, os_release=_READ, kernel_rel
     environ = os.environ if environ is None else environ
     which = shutil.which if which is None else which
     exists = os.path.exists if exists is None else exists
-    system = "darwin" if raw_platform == "darwin" else "linux" if raw_platform.startswith("linux") else "other"
+    system = ("darwin" if raw_platform == "darwin" else "linux" if raw_platform.startswith("linux")
+              else "windows" if raw_platform == "win32" else "other")
     arch = architecture(raw_machine) or raw_machine.lower() or "unknown"  # display: an unknown machine as read
     distribution, wsl = None, False
     manager = {"kind": None, "available": False, "attestation": "presence only"}
@@ -506,10 +513,11 @@ def detect_host(*, sys_platform=None, machine=None, os_release=_READ, kernel_rel
             kernel_release = _read_first((KERNEL_RELEASE_PATH,)) or platform.release()
         wsl = ("microsoft" in (kernel_release or "").lower()
                or bool(environ.get("WSL_DISTRO_NAME")) or bool(environ.get("WSL_INTEROP")))
-        runtime = environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
+        getuid = getattr(os, "getuid", None)  # 4.3.0 (W3): absent on a Windows host simulating a Linux
+        runtime = environ.get("XDG_RUNTIME_DIR") or (f"/run/user/{getuid()}" if getuid else None)
         manager = {"kind": "systemd-user", "attestation": "presence only",
                    "available": bool(which("systemctl")) and bool(exists("/run/systemd/system"))
-                   and bool(exists(os.path.join(runtime, "systemd")))}
+                   and bool(runtime) and bool(exists(os.path.join(runtime, "systemd")))}
     elif system == "darwin":
         manager = {"kind": "launchd", "available": bool(exists("/bin/launchctl")), "attestation": "presence only"}
     return {"os": system, "sys_platform": raw_platform, "arch": arch, "machine": raw_machine,
@@ -533,6 +541,8 @@ def match_cell(host: dict, python_version, implementation: str = "cpython") -> d
     else:
         if host["os"] == "darwin":
             base = "macos"
+        elif host["os"] == "windows":
+            base = "windows"
         elif host["os"] == "linux":
             base = "-".join(re.sub(r"[^0-9A-Za-z._]", "", part) or "unknown" for part in
                             (distribution.get("id") or "linux", distribution.get("version_id")) if part is not None)
@@ -956,6 +966,12 @@ def build_plan(options, *, pin=None, run=subprocess.run, environ=None, host=None
         elif not probe["ok"]:
             block("python_unprobed", f"{base_python} could not be executed to read back its version and its SQLite; "
                   "give a durable CPython with --python /path/to/python" + offer + "; nothing written")
+        elif target["cell_id"] in STANDALONE_ONLY_CELLS:
+            # E1: before the SQLite verdict: on this cell route (a) does not exist, whatever the library.
+            block("standalone_required", f"cell {target['cell_id']} admits only the standalone CPython "
+                  f"{STANDALONE[target['cell_id']]['python']} build {STANDALONE_BUILD} obtained through uv (route i); "
+                  f"{base_python} (Python {probe['python']}, SQLite {probe['sqlite']}) is refused whatever its SQLite"
+                  + offer + "; nothing written")
         elif not probe["sqlite_ok"]:
             block(probe["sqlite_code"], f"SQLite loaded by {base_python} is unfit (version {probe['sqlite']}, minimum "
                   f"{_dotted(MIN_SQLITE)}); no other journal mode and no implicit download. Route (a): give any "
@@ -1261,7 +1277,10 @@ def apply_plan(plan: dict, options, *, pin=None, run=subprocess.run, environ=Non
                                     "rule": "the build must be PROVEN: by the BUILD file uv writes in a managed "
                                             "installation, or by the exact sys.version pinned in the release; "
                                             "an exact Python version alone does not identify a build"}
-            if probe["python"] != expected["python"] or not probe["standalone"] or build_state == "mismatch":
+            # Windows (4.3.0, W3): no PYTHON_BUILD_STANDALONE in a Windows sysconfig; the BUILD file of the managed
+            # installation is the standalone fact there (ops/sqlite_runtime.standalone_check).
+            standalone_fact = probe["standalone"] or (cell_id.startswith("windows-") and build_state == "attested")
+            if probe["python"] != expected["python"] or not standalone_fact or build_state == "mismatch":
                 raise Refused("standalone_mismatch", f"the venv interpreter is not the named standalone CPython "
                               f"{expected['python']} build {STANDALONE_BUILD} (found {probe['python']}, build "
                               f"{probe['build']}); nothing installed")

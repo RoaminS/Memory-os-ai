@@ -94,10 +94,15 @@ def synthetic_frozen_texts(expected: dict[str, str]) -> tuple[str, str]:
 
 
 def write_synthetic_frozen_inputs(gen, in_dir: Path, expected: dict[str, str]) -> dict:
-    compiled, pylock = synthetic_frozen_texts(expected)
+    """The same synthetic set for every cell, except the Windows cell (4.3.0, W3), whose closure is its own: the 36
+    plus colorama and pywin32, so that its embedded constraints stay byte-identical as every other cell's."""
     in_dir.mkdir()
     inputs = gen.frozen_input_files(in_dir)
-    for txt_path, pylock_path in inputs.values():
+    for cell_id, (txt_path, pylock_path) in inputs.items():
+        own = expected if cell_id != "windows-x86_64-py311" else {**expected, **{
+            name: version for name, version in qualified_runtime.expected_versions(
+                profile="lexical", extras=("ops", "brief"), cell_id=cell_id).items() if name not in expected}}
+        compiled, pylock = synthetic_frozen_texts(own)
         txt_path.write_text(compiled, encoding="utf-8")
         pylock_path.write_text(pylock, encoding="utf-8")
     return inputs
@@ -854,7 +859,7 @@ def test_lock_generator_parses_refuses_bad_input_and_builds_valid_bootstrap_test
         inputs, out_dir,
         qualified_runtime_path=qr_copy, constraints_script_path=con_copy,
     )
-    assert len(written["written"]) == 15
+    assert len(written["written"]) == 18                    # 4.3.0 (W3): + the 3 resources of windows-x86_64-py311
     assert "qualified_runtime.py:CELL_LOCK_DIGESTS" in written["written"]
     assert "memory_os_constraints.py:CELL_CONSTRAINTS_DIGESTS" in written["written"]
     checked = gen.generate_all(
@@ -892,7 +897,7 @@ def test_lock_generator_parses_refuses_bad_input_and_builds_valid_bootstrap_test
 
     # Build a state='test' bootstrap pin from the REAL embedded L5 resources and validate via L3 load_pin/fill_pin.
     pin = gen.build_bootstrap_test_pin(RESOURCES)
-    assert pin["state"] == "test" and set(pin["cells"]) == set(RETAINED_CELLS)
+    assert pin["state"] == "test" and set(pin["cells"]) == {*RETAINED_CELLS, "windows-x86_64-py311"}   # 4.3.0 W3
     loaded = bootstrap.load_pin(json.dumps(pin))
     assert loaded["ok"] is True and loaded["state"] == "test"
     filled_source = bootstrap.fill_pin((ROOT / "scripts/memory_os_bootstrap.py").read_text(encoding="utf-8"), pin)
@@ -1590,8 +1595,8 @@ def test_frozen_generation_refuses_bad_pylock_before_writing_and_check_detects_d
         )
 
     # A sdist in the LAST cell's pylock: nothing at all is written, for any cell.
-    assert gen.RETAINED_CELLS[-1] == "ubuntu2404-x86_64-py311"
-    last_pylock = inputs["ubuntu2404-x86_64-py311"][1]
+    assert gen.RETAINED_CELLS[-1] == "windows-x86_64-py311"
+    last_pylock = inputs["windows-x86_64-py311"][1]
     good = last_pylock.read_text(encoding="utf-8")
     last_pylock.write_text(good.replace(
         'name = "numpy"\n', 'name = "numpy"\nsdist = { url = "https://files.pythonhosted.org/packages/ab/cd/numpy-2.4.2.tar.gz" }\n',
@@ -1603,7 +1608,7 @@ def test_frozen_generation_refuses_bad_pylock_before_writing_and_check_detects_d
     last_pylock.write_text(good, encoding="utf-8")
 
     written = run()
-    assert len(written["written"]) == 15 and run(check_only=True)["mismatches"] == []
+    assert len(written["written"]) == 18 and run(check_only=True)["mismatches"] == []
     # The historical cell-1 catalog and constraints, and the constraints of every cell, are byte-identical.
     for name, payload in snapshot.items():
         if "constraints" in name or name in {"qualified_runtime_lexical_v1.json", "qualified_runtime_v1.json"}:
@@ -1613,12 +1618,13 @@ def test_frozen_generation_refuses_bad_pylock_before_writing_and_check_detects_d
     # --check sees a pylock that no longer matches the embedded manifest (its SHA-256 is recorded).
     last_pylock.write_text(good + "\n", encoding="utf-8")
     drift = run(check_only=True)["mismatches"]
-    assert drift == ["qualified_runtime_manifest_lexical_ubuntu2404-x86_64-py311_v1.json"]
+    assert drift == ["qualified_runtime_manifest_lexical_windows-x86_64-py311_v1.json"]
     last_pylock.write_text(good, encoding="utf-8")
     arm64_pylock = inputs["ubuntu2404-arm64-py311"][1]
-    arm64_pylock.write_text(good + "\n", encoding="utf-8")
+    arm64_good = arm64_pylock.read_text(encoding="utf-8")
+    arm64_pylock.write_text(arm64_good + "\n", encoding="utf-8")
     assert run(check_only=True)["mismatches"] == ["qualified_runtime_manifest_lexical_ubuntu2404-arm64-py311_v1.json"]
-    arm64_pylock.write_text(good, encoding="utf-8")
+    arm64_pylock.write_text(arm64_good, encoding="utf-8")
     # --check runs the runtime attestation on disk: a manifest edited by hand is caught twice.
     man_path = out_dir / "qualified_runtime_manifest_lexical_macos-arm64-py313_v1.json"
     mdoc = json.loads(man_path.read_text(encoding="utf-8"))
@@ -1846,7 +1852,13 @@ def test_cell_wheel_tags_are_the_packaging_tags_of_an_explicit_frozen_target():
     assert qualified_runtime.CELL_WHEEL_TARGETS == {
         "macos-arm64-py311": ("macos", "arm64", 11), "macos-arm64-py312": ("macos", "arm64", 12),
         "macos-arm64-py313": ("macos", "arm64", 13), UBUNTU_CELL: ("linux", "aarch64", 11),
-        X86_CELL: ("linux", "x86_64", 11)}
+        X86_CELL: ("linux", "x86_64", 11), "windows-x86_64-py311": ("windows", "amd64", 11)}
+    # 4.3.0 (W3): the Windows cell admits win_amd64 and pure wheels of CPython 3.11 only.
+    windows = qualified_runtime.cell_wheel_tags("windows-x86_64-py311")
+    assert {tag.platform for tag in windows} == {"win_amd64", "any"}
+    assert windows == frozenset((
+        *tags.cpython_tags(python_version=(3, 11), abis=["cp311"], platforms=["win_amd64"]),
+        *tags.compatible_tags(python_version=(3, 11), interpreter="cp311", platforms=["win_amd64"])))
     mac = list(tags.mac_platforms((11, 0), "arm64"))
     assert mac[:2] == ["macosx_11_0_arm64", "macosx_11_0_universal2"] and "macosx_10_9_universal2" in mac
     linux = [f"manylinux_2_{m}_aarch64" for m in range(39, 16, -1)] + ["manylinux2014_aarch64"]
@@ -1868,7 +1880,7 @@ def test_cell_wheel_tags_are_the_packaging_tags_of_an_explicit_frozen_target():
         assert platforms_seen == {*platforms, "any"}
         foreign = "aarch64" if cell_id == X86_CELL else "x86_64"
         assert not any("musllinux" in p or p.startswith("linux_") or foreign in p for p in platforms_seen)
-    assert set(qualified_runtime.CELL_WHEEL_TARGETS) == set(RETAINED_CELLS)
+    assert set(qualified_runtime.CELL_WHEEL_TARGETS) == {*RETAINED_CELLS, "windows-x86_64-py311"}
 
 
 @pytest.mark.parametrize("source_cell, target_cell", [

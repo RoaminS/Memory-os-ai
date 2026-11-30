@@ -52,6 +52,7 @@ RETAINED = {
     "macos-arm64-py313": lambda: simulate(python_version=(3, 13, 18), sqlite_version="3.53.1"),
     "ubuntu2404-arm64-py311": lambda: linux(),
     "ubuntu2404-x86_64-py311": lambda: linux(machine="x86_64"),
+    "windows-x86_64-py311": lambda: simulate(sys_platform="win32", machine="AMD64"),           # 4.3.0, W3
 }
 NOT_RETAINED = {
     "ubuntu-24.04-arm64-py312": lambda: linux(python=(3, 12, 16)),        # the fallback: named, not retained
@@ -82,8 +83,11 @@ NOT_RETAINED = {
     "macos-x86_64-py313": lambda: simulate(machine="AMD64", python_version=(3, 13, 18)),
     "macos-arm64-py310": lambda: simulate(python_version=(3, 10, 14)),
     "macos-arm64-py314": lambda: simulate(python_version=(3, 14, 0)),
-    "win32-x86_64-py311": lambda: simulate(sys_platform="win32", machine="AMD64"),
-    "win32-arm64-py311": lambda: simulate(sys_platform="win32", machine="ARM64"),
+    # 4.3.0 (W3): Windows is retained on x86_64 with CPython 3.11 only; ARM64 and 3.12/3.13 stay refused (§3).
+    "windows-arm64-py311": lambda: simulate(sys_platform="win32", machine="ARM64"),
+    "windows-x86_64-py312": lambda: simulate(sys_platform="win32", machine="AMD64", python_version=(3, 12, 16)),
+    "windows-x86_64-py313": lambda: simulate(sys_platform="win32", machine="AMD64", python_version=(3, 13, 18)),
+    "cygwin-x86_64-py311": lambda: simulate(sys_platform="cygwin", machine="x86_64"),
 }
 
 
@@ -100,7 +104,7 @@ def test_the_five_retained_cells_are_identified(cell_id):
 
 def test_retained_cells_are_exactly_the_contract_ones():
     assert cell.RETAINED_CELLS == ("macos-arm64-py311", "macos-arm64-py312", "macos-arm64-py313",
-                                   "ubuntu2404-arm64-py311", "ubuntu2404-x86_64-py311")
+                                   "ubuntu2404-arm64-py311", "ubuntu2404-x86_64-py311", "windows-x86_64-py311")
     assert cell.SEMANTIC_CELLS == ("macos-arm64-py311",)
     assert set(RETAINED) == set(cell.RETAINED_CELLS)
 
@@ -264,6 +268,7 @@ def test_the_decision_is_an_explicit_fact_table_for_every_retained_cell():
         "os": "linux", "arch": "arm64", "distribution_id": "ubuntu", "version_id": "24.04", "python": (3, 11)}
     assert cell._CELL_FACTS["ubuntu2404-x86_64-py311"] == {
         "os": "linux", "arch": "x86_64", "distribution_id": "ubuntu", "version_id": "24.04", "python": (3, 11)}
+    assert cell._CELL_FACTS["windows-x86_64-py311"] == {"os": "windows", "arch": "x86_64", "python": (3, 11)}
     for minor in (11, 12, 13):
         assert cell._CELL_FACTS[f"macos-arm64-py3{minor}"] == {"os": "darwin", "arch": "arm64", "python": (3, minor)}
     # Every cell names its architecture: no cell is reachable from an unknown machine.
@@ -341,7 +346,8 @@ def test_all_retained_cells_embed_attested_lexical_locks_and_semantic_stays_refe
         assert lock["catalog"] == str(qualified_runtime.CATALOGS[profile])
         assert lock["constraints"] == str(qualified_runtime.CONSTRAINTS[profile])
         assert lock["profile_id"] == qualified_runtime.EXPECTED_PROFILE_IDS[(profile, "macos-arm64-py311")]
-    for cell_id in ("macos-arm64-py312", "macos-arm64-py313", "ubuntu2404-arm64-py311", "ubuntu2404-x86_64-py311"):
+    for cell_id in ("macos-arm64-py312", "macos-arm64-py313", "ubuntu2404-arm64-py311", "ubuntu2404-x86_64-py311",
+                    "windows-x86_64-py311"):
         lock = qualified_runtime.cell_lock(cell_id, profile="lexical")
         assert lock is not None and lock["profile_id"] == f"lexical-{cell_id}-v1"
         assert Path(lock["catalog"]).is_file() and Path(lock["constraints"]).is_file() and Path(lock["manifest"]).is_file()

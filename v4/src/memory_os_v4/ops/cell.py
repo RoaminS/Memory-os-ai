@@ -1,8 +1,9 @@
 """Read-only detection of the platform cell of THIS interpreter (4.1.1, lot L1).
 
-A cell is (system, architecture, Python minor). Four cells are retained for 4.1.1 and 4.1.3 adds a
-fifth, ``ubuntu2404-x86_64-py311`` (lexical); every other combination is refused with an actionable
-message, never announced as supported. Detection reads ``sys``/``platform``/``sqlite3`` and a few
+A cell is (system, architecture, Python minor). Four cells are retained for 4.1.1, 4.1.3 adds a
+fifth, ``ubuntu2404-x86_64-py311`` (lexical), and 4.3.0 (W3) a sixth, ``windows-x86_64-py311``
+(lexical; Windows on x86_64 with CPython 3.11 only: Windows ARM64 and CPython 3.12/3.13 on Windows stay
+refused); every other combination is refused with an actionable message, never announced as supported. Detection reads ``sys``/``platform``/``sqlite3`` and a few
 well-known files; it starts no process, writes nothing and never touches the network. Every input can be injected, so a test simulates any cell without
 forcing the rest of the process to another platform.
 
@@ -11,7 +12,10 @@ lock of the cell for the requested profile (``qualified_runtime.cell_lock``). Th
 profile stays limited to ``macos-arm64-py311``.
 
 Declared limits: the service manager is detected by presence only (nothing is started or queried);
-the SQLite floor is reported here but enforced by ``sqlite_runtime.inspect``.
+Windows has none in 4.3.0 (D11: ``serve`` in the foreground only); the SQLite floor is reported here but
+enforced by ``sqlite_runtime.inspect``. On ``windows-x86_64-py311`` the interpreter must moreover be the
+standalone CPython named for the cell (E1, ``sqlite_runtime.STANDALONE_ONLY_CELLS``): proven by executing
+it, never by this in-process report.
 """
 from __future__ import annotations
 
@@ -22,8 +26,10 @@ import re
 import shutil
 import sys
 
+from .. import _winfs
+
 RETAINED_CELLS = ("macos-arm64-py311", "macos-arm64-py312", "macos-arm64-py313", "ubuntu2404-arm64-py311",
-                  "ubuntu2404-x86_64-py311")
+                  "ubuntu2404-x86_64-py311", "windows-x86_64-py311")
 SEMANTIC_CELLS = ("macos-arm64-py311",)
 # The architecture fact: the lowercased ``platform.machine()`` must be one of the exact spellings of
 # an architecture; any other machine has no architecture fact (``None``) and matches no cell.
@@ -39,6 +45,7 @@ _CELL_FACTS = {
                                "python": (3, 11)},
     "ubuntu2404-x86_64-py311": {"os": "linux", "arch": "x86_64", "distribution_id": "ubuntu", "version_id": "24.04",
                                 "python": (3, 11)},
+    "windows-x86_64-py311": {"os": "windows", "arch": "x86_64", "python": (3, 11)},
 }
 OS_RELEASE_PATHS = (Path("/etc/os-release"), Path("/usr/lib/os-release"))
 KERNEL_RELEASE_PATH = Path("/proc/sys/kernel/osrelease")
@@ -51,6 +58,13 @@ def architecture(machine) -> str | None:
     """The architecture fact of a ``platform.machine()`` value: exact spelling, lowercased; else ``None``."""
     lowered = (machine or "").lower()
     return next((name for name, spellings in ARCH_MACHINES.items() if lowered in spellings), None)
+
+
+def system_of(sys_platform) -> str:
+    """``darwin``, ``linux`` or ``windows`` (``sys.platform`` exactly ``win32``, 4.3.0 W3), else ``other``."""
+    raw = sys_platform or ""
+    return ("darwin" if raw == "darwin" else "linux" if raw.startswith("linux") else "windows" if raw == "win32"
+            else "other")
 
 
 def _dotted(version) -> str:
@@ -100,9 +114,10 @@ def _service_manager(system, environ, which, exists) -> dict:
                 "attestation": "presence only"}
     if system == "linux":
         systemctl = which("systemctl")
-        runtime = environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
+        # 4.3.0 (W3): a Linux simulated on a Windows host (no ``os.getuid``) has no default runtime directory.
+        runtime = environ.get("XDG_RUNTIME_DIR") or (None if _winfs.WINDOWS else f"/run/user/{os.getuid()}")
         evidence = {"systemctl": systemctl, "system_booted": bool(exists(SYSTEMD_BOOTED)),
-                    "user_manager_dir": bool(exists(Path(runtime) / "systemd"))}
+                    "user_manager_dir": bool(runtime) and bool(exists(Path(runtime) / "systemd"))}
         return {"kind": "systemd-user", "available": bool(systemctl) and evidence["system_booted"]
                 and evidence["user_manager_dir"], "evidence": evidence, "attestation": "presence only"}
     return {"kind": None, "available": False, "evidence": {}, "attestation": "presence only"}
@@ -132,7 +147,7 @@ def detect(*, sys_platform=None, machine=None, python_version=None, implementati
         from ..sqlite_store import MIN_SQLITE as sqlite_minimum  # the engine floor, never a second constant
     loaded = _sqlite_triplet(sqlite_version)
 
-    system = "darwin" if raw_platform == "darwin" else "linux" if raw_platform.startswith("linux") else "other"
+    system = system_of(raw_platform)
     arch_fact = architecture(raw_machine)
     arch = arch_fact or raw_machine.lower() or "unknown"  # display: an unknown machine is shown as read
     python = f"{version[0]}.{version[1]}"
@@ -158,6 +173,8 @@ def detect(*, sys_platform=None, machine=None, python_version=None, implementati
     else:
         if system == "darwin":
             base = "macos"
+        elif system == "windows":
+            base = "windows"
         elif system == "linux":
             base = "-".join(re.sub(r"[^0-9A-Za-z._]", "", part) or "unknown" for part in
                             (distribution["id"] or "linux", distribution["version_id"]) if part is not None)
