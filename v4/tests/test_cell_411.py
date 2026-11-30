@@ -750,7 +750,14 @@ def test_machine_guard_darwin_branch_is_unchanged(tmp_path, monkeypatch):
 
 
 def test_machine_guard_refuses_other_platforms(tmp_path, monkeypatch):
-    monkeypatch.setattr(storage, "sys_platform", lambda: "win32")
+    monkeypatch.setattr(storage, "sys_platform", lambda: "freebsd14")
     monkeypatch.setattr(storage.shutil, "disk_usage", lambda *a: SimpleNamespace(free=50_000_000_000))
     with pytest.raises(RuntimeError, match="Unqualified swap measurement platform"):
         storage.machine_guard(ops_settings(tmp_path), require_nice=False)
+    # 4.3.0 (W2): Windows is measured (page files, v4/tests/test_store_windows_430.py), with the same 8.5 GB limit.
+    monkeypatch.setattr(storage, "sys_platform", lambda: "win32")
+    monkeypatch.setattr(storage, "windows_pagefile_used_bytes", lambda: storage.SWAP_LIMIT_BYTES + 1)
+    with pytest.raises(RuntimeError, match="Swap exceeds 8.5 GB"):
+        storage.machine_guard(ops_settings(tmp_path), require_nice=False)
+    monkeypatch.setattr(storage, "windows_pagefile_used_bytes", lambda: 0)
+    assert storage.machine_guard(ops_settings(tmp_path), require_nice=False)["swap_bytes"] == 0

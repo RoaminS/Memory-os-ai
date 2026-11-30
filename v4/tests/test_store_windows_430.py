@@ -442,6 +442,102 @@ def test_windows_fsync_file_flushes_through_a_write_handle(tmp_path):
     assert caught.value.errno == errno.ELOOP
 
 
+# ---------------------------------------------------------------------------------------- S4 leases and the flow
+S4_LEASE = """
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+from memory_os_v4.ops import sqlite_backup as s4
+try:
+    s4.lease(SimpleNamespace(ops_dir=Path(sys.argv[1])))
+    print("acquired")
+except BlockingIOError:
+    print("busy")
+"""
+
+
+def test_windows_s4_lease_is_private_and_exclusive(tmp_path):
+    """The S4 lease (one backup or drill per ops installation): a private file (``is_private`` on its handle) locked
+    by ``LockFileEx``; another process is refused while it is held, and takes it once released."""
+    from memory_os_v4.ops import sqlite_backup as s4
+
+    ops = tmp_path / "ops"
+    fd = s4.lease(SimpleNamespace(ops_dir=ops))
+    try:
+        assert _winfs.is_private(os.fstat(fd), mode=0o600, fd=fd, effective=False)
+        held = _run(S4_LEASE, ops)
+    finally:
+        os.close(fd)
+    released = _run(S4_LEASE, ops)
+    measure("s4_lease", held=held, released=released)
+    assert held == "busy" and released == "acquired"
+
+
+S4_FLOW = """
+import json, sys
+from contextlib import closing
+from pathlib import Path
+from memory_os_v4 import Config, MemoryV4
+from memory_os_v4.ops import sqlite_backup as s4, storage
+from memory_os_v4.ops.backup import load_or_create_key
+from memory_os_v4.ops.settings import OpsSettings
+from memory_os_v4.sqlite_store import SQLiteStore
+root = Path(sys.argv[1])
+store = root / "lexical-store"
+facts = ["The harbour ferry Mistral leaves the north quay at 07:40 on weekdays.",
+         "Camille Rousseau repairs accordion bellows in the workshop on Rue des Tanneurs.",
+         "Invoice QL-410-0007 covers twelve oak barrels delivered to the Verdier cellar.",
+         "Backup tape LTO-0410 holds the cartography scans of the estuary dredging plan."]
+queries = ["ferry Mistral north quay", "accordion bellows workshop", "oak barrels invoice", "backup tape estuary"]
+def rankings(engine):
+    return {q: [hit.item.text for hit in engine.search(q, top_k=4, project="w2", rerank=False)] for q in queries}
+report = {"priority_class": storage.windows_priority_class(), "pagefile_used_bytes": storage.windows_pagefile_used_bytes()}
+with MemoryV4(config=Config.lexical(data_dir=str(store))) as engine:
+    engine.add_facts([{"text": text} for text in facts], project="w2", event_time=1795000000.0)
+    report["after_write"] = rankings(engine)
+settings = OpsSettings.from_env()
+load_or_create_key(settings.backup_key)
+with closing(SQLiteStore(store)):
+    backup = s4.backup(settings, apply=True)
+    drill = (s4.restore_drill(settings, archive=settings.backup_dir / backup["archive"], apply=True)
+             if backup.get("ok") else None)
+report["backup"], report["restore"] = backup, drill
+if backup.get("ok") and drill and drill.get("ok"):
+    restored = root / "restored"
+    s4.verify_archive(settings.backup_dir / backup["archive"], s4.load_key(settings.backup_key), restored)
+    with MemoryV4(config=Config.lexical(data_dir=str(restored), write_mode="read_only")) as engine:
+        report["after_restore"] = rankings(engine)
+print("W2-FLOW " + json.dumps(report, default=str, sort_keys=True))
+"""
+
+
+def test_windows_s4_online_backup_and_restore_drill_of_a_lexical_store(tmp_path):
+    """A measure toward P6-W (D10), NOT P6-W itself (that is W7, after Point B): in a child process of IDLE priority
+    (the S4 guard), a brand-new lexical store is written, backed up online by S4 (writer open), its archive drilled
+    in quarantine and restored; the rankings after the restore equal those after the write."""
+    home = tmp_path / "home"
+    home.mkdir()
+    env = {**_env(), "HOME": str(home), "USERPROFILE": str(home), "MEMORY_V4_DIR": str(tmp_path / "lexical-store"),
+           "MEMORY_V4_OPS_DIR": str(tmp_path / "ops"), "MEMORY_V4_BACKUP_DIR": str(tmp_path / "backups"),
+           "MEMORY_V4_BACKUP_KEY": str(tmp_path / "backup.key"),
+           "MEMORY_V4_TOKEN_FILE": str(tmp_path / "never-a-real.token"),
+           "MEMORY_V4_SQLITE_STORAGE_POLICY": "adaptive_v1", "MEMORY_V4_URL": "http://127.0.0.1:9/mcp/"}
+    done = subprocess.run([sys.executable, "-c", S4_FLOW, str(tmp_path)], capture_output=True, text=True, env=env,
+                          timeout=600, creationflags=subprocess.IDLE_PRIORITY_CLASS)
+    line = next((x for x in done.stdout.splitlines() if x.startswith("W2-FLOW ")), None)
+    assert done.returncode == 0 and line, (done.returncode, done.stdout[-2000:], done.stderr[-4000:])
+    report = json.loads(line[len("W2-FLOW "):])
+    backup, drill = report["backup"] or {}, report["restore"] or {}
+    measure("s4_flow", priority_class=hex(report["priority_class"]), pagefile_used_bytes=report["pagefile_used_bytes"],
+            backup_ok=backup.get("ok"), backup_error=backup.get("error"), drill_ok=drill.get("ok"),
+            drill_error=drill.get("error"), rankings_equal=report.get("after_restore") == report["after_write"])
+    assert report["priority_class"] == storage.IDLE_PRIORITY_CLASS
+    assert backup.get("ok") is True, backup
+    assert drill.get("ok") is True, drill
+    assert report["after_write"] and all(report["after_write"].values())
+    assert report["after_restore"] == report["after_write"]
+
+
 # ------------------------------------------------------------------------------------------------- POSIX branch
 def test_posix_writer_lease_makes_the_same_flock_calls(tmp_path, monkeypatch):
     """D9 on POSIX: ``_winfs.lock``/``unlock`` are ``flock(LOCK_EX | LOCK_NB)`` and ``flock(LOCK_UN)``, the calls of
