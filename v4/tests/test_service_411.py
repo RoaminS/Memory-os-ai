@@ -446,7 +446,11 @@ def test_fake_killed_while_saving_leaves_the_old_state_readable(scripts, argv):
     before = (scripts.bin / "state.json").read_bytes()
     died = scripts(argv, capture_output=True, text=True, timeout=30)
     assert died.returncode == 9
-    assert (scripts.bin / "state.json").read_bytes() == before        # old state, byte for byte
+    # Codex 4.3.0 Lot 0 r1 (point 2): the fake did write its NEW state, completely, before dying ...
+    written = sorted(scripts.bin.glob(".state.json.*.tmp"))
+    assert len(written) == 1 and json.loads(written[0].read_text())["loaded"] is True
+    # ... and state.json, never opened for writing, is still the old state, byte for byte
+    assert (scripts.bin / "state.json").read_bytes() == before
     assert scripts.state()["loaded"] is False
     scripts.set(crash_in_save=False)
     done = scripts(argv, capture_output=True, text=True, timeout=30)

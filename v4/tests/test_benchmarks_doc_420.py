@@ -162,9 +162,46 @@ def test_the_r1_numbers_of_section_6_are_the_exact_fractions_of_its_summary():
     for arm, shown in (("lexical", "18.0 s"), ("semantic", "951.9 s")):
         assert f"{s['arms'][arm]['seconds']:.1f} s" == shown and shown in text, arm
     assert f"{s['arms']['semantic']['usage']['encoder_calls']:,} encoder calls" in text
+    # Codex 4.3.0 Lot 0 r1 (point 3): the counts, the decision and the run date as the page writes them
+    assert f"Recall@10 ({s['scored']} scored questions, {s['clusters']} conversations)" in text
+    assert f"{s['executed']} of {s['expected']} questions were executed in each arm, with {s['failed']} failures" in text
+    assert "**Decision (unchanged):** the semantic profile stays the recommended one; the lexical profile is offered as" \
+           " the\n  light profile, with this gap published." in text
+    assert f"on the frozen 4.2.0\ncommit `{s['source_commit']}`" in text and s["run_id"] == "h2-lexical-parity-v1"
+    # the summary holds no date: the run date (2026-11-29, retrieve of plan d672894b…) is the one of the 4.2.0
+    # contract journal; it is pinned here so that a change of the page is a reviewed change
+    assert "## 6. Results on 4.2.0 (R1, 29 November 2026)" in DOC
     # the same exact fractions as H2 on 4.1.0, as the page says
     h2 = summary()
     assert s["recall_at_10"] == h2["recall_at_10"] and s["paired_delta"]["exact"] == h2["paired_delta"]["exact"]
+
+
+def _manifest_covers(relative: str) -> bool:
+    """Whether a MANIFEST.in ``include`` or ``recursive-include`` rule (not undone by an ``exclude``) covers a path."""
+    from fnmatch import fnmatch
+    covered = False
+    for line in (ROOT / "MANIFEST.in").read_text(encoding="utf-8").splitlines():
+        words = line.split()
+        if not words or words[0].startswith("#"):
+            continue
+        if words[0] == "include" and any(fnmatch(relative, pattern) for pattern in words[1:]):
+            covered = True
+        elif words[0] == "recursive-include" and relative.startswith(words[1].rstrip("/") + "/") \
+                and any(fnmatch(relative.rsplit("/", 1)[-1], pattern) for pattern in words[2:]):
+            covered = True
+        elif words[0] == "exclude" and any(fnmatch(relative, pattern) for pattern in words[1:]):
+            covered = False
+    return covered
+
+
+def test_every_file_the_page_links_to_or_its_tests_read_travels_with_the_sdist():
+    """Codex 4.3.0 Lot 0 r1 (point 1): a file added for the page (the R1 summary) must be covered by MANIFEST.in,
+    or the page and these tests break in the sdist."""
+    links = [link for link in re.findall(r"\]\(([^)#]+)\)", DOC) if not re.match(r"https?://", link)]
+    read = [str(p.relative_to(ROOT)) for p in (SUMMARY, SUMMARY_R1, RECORD_R1, ROOT / "BENCHMARKS.md",
+                                               ROOT / "scripts/beam_h2_public_summary.py")]
+    missing = [path for path in links + read if not _manifest_covers(path)]
+    assert not missing, missing
 
 
 def test_every_relative_link_of_the_page_resolves():
