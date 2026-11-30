@@ -298,7 +298,15 @@ state = json.load(open(os.path.join(here, "state.json")))
 with open(os.path.join(here, "argv.log"), "a") as log:
     log.write(json.dumps([tool] + sys.argv[1:]) + "\n")
 def save():
-    json.dump(state, open(os.path.join(here, "state.json"), "w"))
+    # 4.3.0 (Lot 0.2): atomic. The new state goes to a temporary file of the same directory, then replaces
+    # state.json in one rename: a fake killed at any point (a short test timeout) leaves the old state or the new
+    # one, never a truncated file (cause of the tz-matrix (UTC) failure of run 46311915285).
+    tmp = os.path.join(here, ".state.json.%d.tmp" % os.getpid())
+    with open(tmp, "w") as out:
+        json.dump(state, out)
+    if state.get("crash_in_save"):  # test hook: die between the write and the rename
+        os._exit(9)
+    os.replace(tmp, os.path.join(here, "state.json"))
 service = state.get("service")
 verb = sys.argv[1] if tool == "launchctl" else sys.argv[2]
 time.sleep(state.get("delay", {}).get(verb, 0))
@@ -421,6 +429,28 @@ class Scripts:
 @pytest.fixture
 def scripts(tmp_path, monkeypatch):
     return Scripts(tmp_path, monkeypatch)
+
+
+def test_fake_state_is_never_rewritten_in_place():
+    """4.3.0 (Lot 0.2): the fakes never open state.json for writing; a new state only arrives by one rename."""
+    assert '"state.json"), "w"' not in FAKE and "os.replace(tmp, os.path.join(here, \"state.json\"))" in FAKE
+    assert FAKE.count("os.replace(") == 1 and FAKE.count("save()") >= 2
+
+
+@pytest.mark.parametrize("argv", [["launchctl", "bootstrap", "gui/501", "x.plist"], ["systemctl", "--user", "start", "x"]])
+def test_fake_killed_while_saving_leaves_the_old_state_readable(scripts, argv):
+    """A fake that dies between writing its new state and the rename (as a short timeout can kill it) leaves the
+    previous state.json intact and readable, so the next call still works: the cause of the tz-matrix (UTC) failure
+    of run 46311915285 (a truncated state.json) cannot recur."""
+    scripts.set(loaded=False, crash_in_save=True)
+    before = (scripts.bin / "state.json").read_bytes()
+    died = scripts(argv, capture_output=True, text=True, timeout=30)
+    assert died.returncode == 9
+    assert (scripts.bin / "state.json").read_bytes() == before        # old state, byte for byte
+    assert scripts.state()["loaded"] is False
+    scripts.set(crash_in_save=False)
+    done = scripts(argv, capture_output=True, text=True, timeout=30)
+    assert done.returncode == 0 and scripts.state()["loaded"] is True  # the next call reads it and saves normally
 
 
 def planned(tmp_path, manager) -> dict:
