@@ -3,13 +3,60 @@ from __future__ import annotations
 
 from functools import lru_cache
 
+import errno
 import hashlib
 import os
 import json
 from pathlib import Path
 import re
+import stat
 
 NAME = "_build_identity.json"
+
+# 4.3.0 (W1, Codex r2): on Windows a junction is a directory for ``is_symlink()`` and ``rglob()`` enters it (Python
+# 3.11). This module is loaded by path (``scripts/qualify_distribution_d1a.py``), so it cannot import ``_winfs``: the
+# two helpers below are its standard-library equivalents. POSIX: the very calls made before 4.3.0.
+_WINDOWS = os.name == "nt"
+_REPARSE_POINT = 0x400                       # FILE_ATTRIBUTE_REPARSE_POINT
+_IGNORED_ERRNOS = (errno.ENOENT, errno.ENOTDIR, errno.EBADF, errno.ELOOP)
+_IGNORED_WINERRORS = (21, 123, 1921)        # as pathlib's is_symlink ignores them
+
+
+def _is_reparse(info) -> bool:
+    return stat.S_ISLNK(info.st_mode) or bool(getattr(info, "st_file_attributes", 0) & _REPARSE_POINT)
+
+
+def _is_link(path: Path) -> bool:
+    """``path.is_symlink()`` (POSIX: the same call). Windows: any reparse point, junctions included (``os.lstat``
+    never follows a name-surrogate reparse point since Python 3.8), errors ignored as ``is_symlink`` ignores them."""
+    if not _WINDOWS:
+        return path.is_symlink()
+    try:
+        return _is_reparse(os.lstat(path))
+    except OSError as exc:
+        if exc.errno in _IGNORED_ERRNOS or getattr(exc, "winerror", None) in _IGNORED_WINERRORS:
+            return False
+        raise
+    except ValueError:
+        return False
+
+
+def _entries(directory: Path):
+    """``directory.rglob('*')`` (POSIX: the same call, same entries and order). Windows: the same entries, but a
+    reparse point is listed and never entered (no content reached through a junction, a cycle ends)."""
+    if not _WINDOWS:
+        return directory.rglob('*')
+    found, pending = [], [directory]
+    while pending:
+        current = pending.pop()
+        with os.scandir(current) as listing:
+            for entry in listing:
+                item = current / entry.name
+                found.append(item)
+                info = entry.stat(follow_symlinks=False)
+                if stat.S_ISDIR(info.st_mode) and not _is_reparse(info):
+                    pending.append(item)
+    return found
 
 
 @lru_cache(maxsize=4)
@@ -23,17 +70,17 @@ def _stamp(root):
     # Include directory entries, permissions and symlinks: additions/removals
     # or replacements must invalidate without waiting for the TTL.
     payload = tuple((str(p.relative_to(root)), file_stamp(p))
-                    for p in (root/'memory_os_v4', *sorted((root/'memory_os_v4').rglob('*')))
+                    for p in (root/'memory_os_v4', *sorted(_entries(root/'memory_os_v4')))
                     if '__pycache__' not in p.parts and p.suffix not in {'.pyc', '.pyo'})
     # 4.1.3: a memory_os_ai leftover is stamped on EXACTLY the entries _importable_legacy inspects (every entry,
     # __pycache__ included, and the link itself), so v3 code appearing after a pass does not wait for the TTL.
     legacy = root/'memory_os_ai'
     if not os.path.lexists(legacy):
         return payload
-    if legacy.is_symlink() or not legacy.is_dir():
+    if _is_link(legacy) or not legacy.is_dir():
         return payload + (('memory_os_ai', file_stamp(legacy)),)
     return payload + tuple((str(p.relative_to(root)), file_stamp(p))
-                           for p in (legacy, *sorted(legacy.rglob('*'))))
+                           for p in (legacy, *sorted(_entries(legacy))))
 
 
 def _importable_legacy(path: Path) -> bool:
@@ -41,10 +88,10 @@ def _importable_legacy(path: Path) -> bool:
     a link, a regular file, or any file other than ``__pycache__/*.pyc`` caches."""
     if not os.path.lexists(path):
         return False
-    if path.is_symlink() or not path.is_dir():
+    if _is_link(path) or not path.is_dir():
         return True
-    for item in path.rglob("*"):
-        if item.is_symlink():
+    for item in _entries(path):
+        if _is_link(item):
             return True
         if item.is_file() and not (item.parent.name == "__pycache__" and item.suffix == ".pyc"):
             return True
@@ -64,7 +111,7 @@ def verify(root: Path, version: str, *, max_age=0.0) -> dict:
 def _verify(root: Path, version: str) -> dict:
     path = root / "memory_os_v4" / NAME
     try:
-        if path.is_symlink() or path.stat().st_size > 1_000_000:
+        if _is_link(path) or path.stat().st_size > 1_000_000:
             raise ValueError("unsafe descriptor")
         record = json.loads(path.read_text(encoding="utf-8"))
         if record.get("schema_version") != 1 or record.get("version") != version:
@@ -91,15 +138,16 @@ def _verify(root: Path, version: str) -> dict:
         actual = {}
         for package in ("memory_os_v4",):  # 4.1.3: no legacy v3 package
             directory = root / package
-            if directory.is_symlink():
+            if _is_link(directory):
                 raise ValueError("symlinked package")
-            for item in directory.rglob("*"):
+            for item in _entries(directory):
                 if "__pycache__" in item.parts or item.suffix in {".pyc", ".pyo"} or item == path:
                     continue
-                if item.is_symlink():
+                if _is_link(item):
                     raise ValueError("symlinked payload")
                 if item.is_file():
-                    actual[str(item.relative_to(root))] = hashlib.sha256(item.read_bytes()).hexdigest()
+                    # as_posix: the inventory's names are POSIX ("memory_os_v4/x.py"); str() is the same on POSIX.
+                    actual[item.relative_to(root).as_posix()] = hashlib.sha256(item.read_bytes()).hexdigest()
         if actual != files:
             raise ValueError("payload missing, modified or added")
         return {"ok": True, "commit": record["source_commit"],

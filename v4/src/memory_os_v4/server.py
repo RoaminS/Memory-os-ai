@@ -32,6 +32,7 @@ from mcp.server.stdio import stdio_server
 from mcp.types import TextContent, Tool
 from pydantic import BaseModel, ValidationError
 
+from . import _winfs
 from .config import Config
 from .brief_tokens import TokenizerUnavailable
 from .instructions import build_instructions
@@ -474,6 +475,16 @@ def _h_forget(engine: MemoryV4, args: models.ForgetIn) -> dict:
     return {"forgotten": forgotten}
 
 
+def _ingest_files(root: Path) -> list[Path]:
+    """The files ``memory_ingest`` reads below the validated ``root``. POSIX: ``sorted(p for p in root.rglob("*")
+    if p.is_file())``, unchanged. Windows (4.3.0, W1, Codex r2): ``_winfs.tree`` never enters a reparse point
+    (``rglob`` enters a junction before Python 3.12), and an entry that is itself a reparse point (a junction, a
+    file link) is never read: nothing outside ``root`` is reached through one."""
+    if not _winfs.WINDOWS:
+        return sorted(p for p in root.rglob("*") if p.is_file())
+    return sorted(p for p in _winfs.tree(root) if not _winfs.is_link(p) and p.is_file())
+
+
 def _h_ingest(engine: MemoryV4, args: models.IngestIn) -> dict:
     project = _write_project_of(args.project)
     extensions = {e.lower() for e in args.extensions} if args.extensions else set(DEFAULT_INGEST_EXTENSIONS)
@@ -481,7 +492,7 @@ def _h_ingest(engine: MemoryV4, args: models.IngestIn) -> dict:
     if not root.exists():
         raise ValueError(f"path not found: {args.path}")
 
-    files = [root] if root.is_file() else sorted(p for p in root.rglob("*") if p.is_file())
+    files = [root] if root.is_file() else _ingest_files(root)
     documents = 0
     chunks = 0
     skipped: list[str] = []

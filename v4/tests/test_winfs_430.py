@@ -6,9 +6,9 @@ Four groups:
 - ``test_windows_*``: the Windows branch, measured on ``windows-2025`` by ``.github/workflows/windows-dev.yml``. On
   Windows, none of them may be skipped except with a reason starting ``declared:`` (a reparse point that the runner
   cannot create); ``tools/w1/winfs_report.py`` checks it from the JUnit file, with the exact inventory of this module.
-- ``test_guard_*``: the E2 guard, on every system: no ``os.open`` of the product outside ``_winfs.py`` (whatever the
-  name the os module is bound to), no ``O_NOFOLLOW``/``O_NONBLOCK`` taken from ``os``, no module-level
-  ``import fcntl``.
+- ``test_guard_*``: the E2 guard, on every system, by whitelist: outside ``_winfs.py`` the product imports os only
+  as ``import os`` and uses the name only as ``os.<attribute>`` (no alias can exist), never ``os.open``,
+  ``os.O_NOFOLLOW`` nor ``os.O_NONBLOCK``; no module-level ``import fcntl``.
 - ``test_decision_*``: the pure decisions of the Windows branch (ACL parsing and reading, the key path rule, the
   volume rule, the retry loop of ``replace``), on built inputs, on every system.
 
@@ -52,56 +52,64 @@ _OS_MODULES = ("os", "nt", "posix")                  # nt/posix: the C modules b
 _REFUSED = ("open", "O_NOFOLLOW", "O_NONBLOCK")
 
 
-def _os_aliases(tree: ast.AST) -> set:
-    """Every name bound to the os module in ``tree`` (flow-insensitive, so conservative): ``os`` itself,
-    ``import os as x``, ``import nt``, then ``y = x`` chains until nothing changes."""
-    aliases = {"os"}
+def _violations(tree: ast.AST, *, module_level_fcntl=True):
+    """The E2 guard, by WHITELIST (Codex 4.3.0 W1 r2, after two refusals of alias heuristics): in the code it covers,
+    the os module enters only as ``import os`` (``import os.path`` binds the same name), and the name ``os`` is used
+    only as ``os.<attribute>``. Every other form is a violation whatever it does: ``import os as x``, any
+    ``from os import ...``, ``import nt``/``posix``, ``os`` passed, assigned, put in a tuple or a list, returned,
+    deleted, rebound (parameter, ``def``, ``class``, ``import y as os``, ``global``). Among the attributes,
+    ``os.open``, ``os.O_NOFOLLOW``, ``os.O_NONBLOCK`` and ``os.__dict__`` are refused; ``getattr``/``vars`` of os,
+    ``__import__``/``import_module`` of os, nt or posix and ``sys.modules['os']`` keep their own messages."""
+    found = []
+    parents = {child: node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)}
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
-            aliases |= {a.asname or a.name for a in node.names if a.name in _OS_MODULES}
-    while True:
-        more = set()
-        for node in ast.walk(tree):
-            value = getattr(node, "value", None)
-            if isinstance(node, (ast.Assign, ast.AnnAssign, ast.NamedExpr)) and isinstance(value, ast.Name) \
-                    and value.id in aliases:
-                targets = node.targets if isinstance(node, ast.Assign) else [node.target]
-                more |= {t.id for t in targets if isinstance(t, ast.Name)}
-        if more <= aliases:
-            return aliases
-        aliases |= more
-
-
-def _violations(tree: ast.AST, *, module_level_fcntl=True):
-    found = []
-    aliases = _os_aliases(tree)
-
-    def spelled(name, attr):
-        return f"os.{attr}" if name == "os" else f"os.{attr} (as {name})"
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id in aliases:
-            if node.attr in _REFUSED:
-                found.append((node.lineno, spelled(node.value.id, node.attr)))
-            elif node.attr == "__dict__":
-                found.append((node.lineno, f"{node.value.id}.__dict__"))
-        if isinstance(node, ast.ImportFrom) and node.module in _OS_MODULES:
             for alias in node.names:
-                if alias.name in (*_REFUSED, "*"):
-                    found.append((node.lineno, f"from {node.module} import {alias.name}"))
-        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in ("getattr", "vars") \
-                and node.args and isinstance(node.args[0], ast.Name) and node.args[0].id in aliases:
-            name = node.args[0].id
-            if node.func.id == "vars":
-                found.append((node.lineno, f"vars({name})"))
-            elif len(node.args) < 2 or not isinstance(node.args[1], ast.Constant):
-                found.append((node.lineno, f"getattr({name}, <dynamic>)"))
-            elif node.args[1].value in _REFUSED:
-                found.append((node.lineno, f"getattr({name}, {node.args[1].value!r})"))
-        if isinstance(node, ast.Call) and node.args and isinstance(node.args[0], ast.Constant) \
+                top = alias.name.split(".")[0]
+                if top in ("nt", "posix"):
+                    found.append((node.lineno, f"import {alias.name}"))
+                elif top == "os" and alias.asname is not None and alias.asname != "os":
+                    found.append((node.lineno, f"import {alias.name} as {alias.asname}"))
+                elif top != "os" and alias.asname == "os":
+                    found.append((node.lineno, f"os rebound (import {alias.name} as os)"))
+        elif isinstance(node, ast.ImportFrom):
+            module = node.module or ""
+            if not node.level and module.split(".")[0] in _OS_MODULES:
+                found += [(node.lineno, f"from {module} import {alias.name}") for alias in node.names]
+            elif any((alias.asname or alias.name) == "os" for alias in node.names):
+                found.append((node.lineno, f"os rebound (from {'.' * node.level}{module} import ...)"))
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and node.name == "os":
+            found.append((node.lineno, "os rebound (def/class os)"))
+        elif isinstance(node, ast.arg) and node.arg == "os":
+            found.append((node.lineno, "os rebound (parameter)"))
+        elif isinstance(node, (ast.Global, ast.Nonlocal)) and "os" in node.names:
+            found.append((node.lineno, "os rebound (global/nonlocal)"))
+        elif isinstance(node, ast.Name) and node.id == "os":
+            parent = parents.get(node)
+            if isinstance(parent, ast.Attribute) and parent.value is node and isinstance(node.ctx, ast.Load):
+                if parent.attr in _REFUSED:
+                    found.append((node.lineno, f"os.{parent.attr}"))
+                elif parent.attr == "__dict__":
+                    found.append((node.lineno, "os.__dict__"))
+            elif isinstance(parent, ast.Call) and isinstance(parent.func, ast.Name) and parent.args \
+                    and parent.args[0] is node and parent.func.id in ("getattr", "vars"):
+                if parent.func.id == "vars":
+                    found.append((node.lineno, "vars(os)"))
+                elif len(parent.args) < 2 or not isinstance(parent.args[1], ast.Constant):
+                    found.append((node.lineno, "getattr(os, <dynamic>)"))
+                else:
+                    found.append((node.lineno, f"getattr(os, {parent.args[1].value!r})"))
+            else:
+                found.append((node.lineno, f"bare os ({type(parent).__name__})"))
+        elif isinstance(node, ast.Call) and node.args and isinstance(node.args[0], ast.Constant) \
                 and node.args[0].value in _OS_MODULES and (
                     (isinstance(node.func, ast.Name) and node.func.id == "__import__")
                     or (isinstance(node.func, ast.Attribute) and node.func.attr == "import_module")):
             found.append((node.lineno, f"dynamic import of {node.args[0].value}"))
+        elif isinstance(node, ast.Subscript) and isinstance(node.value, ast.Attribute) \
+                and node.value.attr == "modules" and isinstance(node.slice, ast.Constant) \
+                and node.slice.value in _OS_MODULES:
+            found.append((node.lineno, f"sys.modules[{node.slice.value!r}]"))
     if module_level_fcntl:
         for node in tree.body:
             names = ([a.name for a in node.names] if isinstance(node, ast.Import)
@@ -131,30 +139,54 @@ def test_guard_detects_every_spelling_it_refuses():
         "fd = os.open": {"os.open"},
         "flags = os.O_RDONLY | os.O_NOFOLLOW": {"os.O_NOFOLLOW"},
         "x = os.O_NONBLOCK": {"os.O_NONBLOCK"},
+        "os.__dict__['open']": {"os.__dict__"},
         "from os import open": {"from os import open"},
         "from os import *": {"from os import *"},
+        "from os import open as y\ny(p, 0)": {"from os import open"},
+        "from os import environ": {"from os import environ"},              # whitelist: no from-import of os at all
+        "from os.path import join": {"from os.path import join"},
+        "from posix import open": {"from posix import open"},
         "f = getattr(os, 'O_NOFOLLOW', 0)": {"getattr(os, 'O_NOFOLLOW')"},
         "f = getattr(os, 'open')": {"getattr(os, 'open')"},
-        # Aliases (Codex 4.3.0 W1 r1): every name bound to the os module is os.
-        "import os as autre\nautre.open(p, 0)": {"os.open (as autre)"},
-        "import os as o\nx = o\nx.O_NOFOLLOW": {"os.O_NOFOLLOW (as x)"},
-        "import os as o\nx = o\ny = x\ny.open(p, 0)": {"os.open (as y)"},
-        "from os import open as y\ny(p, 0)": {"from os import open"},
-        "from os import O_NONBLOCK as nb": {"from os import O_NONBLOCK"},
-        "import nt\nnt.open(p, 0)": {"os.open (as nt)"},
-        "from posix import open": {"from posix import open"},
-        "import os as o\ngetattr(o, 'open')(p, 0)": {"getattr(o, 'open')"},
+        "getattr(os, 'environ')": {"getattr(os, 'environ')"},
         "getattr(os, name)(p, 0)": {"getattr(os, <dynamic>)"},
-        "os.__dict__['open']": {"os.__dict__"},
         "vars(os)['open']": {"vars(os)"},
         "__import__('os').open(p, 0)": {"dynamic import of os"},
-        "importlib.import_module('os')": {"dynamic import of os"},
-        "import os.path as p\np.join('a')": set(),                      # os.path is not os
-        "x = os.path\nx.open": set(),
+        "importlib.import_module('nt')": {"dynamic import of nt"},
+        "sys.modules['os'].open(p, 0)": {"sys.modules['os']"},
+        # Aliases (Codex 4.3.0 W1 r1 and r2): the name os never leaves ``os.<attribute>``, so no alias can exist.
+        "import os as autre\nautre.open(p, 0)": {"import os as autre"},
+        "import os.path as p": {"import os.path as p"},
+        "import nt\nnt.open(p, 0)": {"import nt"},
+        "import posix": {"import posix"},
+        "import os\nautre, = (os,)\nautre.open(p, 0)": {"bare os (Tuple)"},           # the destructuring of r2
+        "import os\n[autre] = [os]": {"bare os (List)"},
+        "import os\nx = os\nx.open(p, 0)": {"bare os (Assign)"},
+        "import os\nx = y = os": {"bare os (Assign)"},
+        "import os\n(x := os)": {"bare os (NamedExpr)"},
+        "import os\nf(os)": {"bare os (Call)"},
+        "import os\nf(module=os)": {"bare os (keyword)"},
+        "import os\nd = {'m': os}": {"bare os (Dict)"},
+        "import os\ng = lambda: os": {"bare os (Lambda)"},
+        "import os\nx = os if c else None": {"bare os (IfExp)"},
+        "import os\ndef f():\n    return os": {"bare os (Return)"},
+        "import os\ndel os": {"bare os (Delete)"},
+        "os = None": {"bare os (Assign)"},
+        "def f(os):\n    pass": {"os rebound (parameter)"},
+        "def os():\n    pass": {"os rebound (def/class os)"},
+        "import json as os": {"os rebound (import json as os)"},
+        "from x import y as os": {"os rebound (from x import ...)"},
+        "def f():\n    global os": {"os rebound (global/nonlocal)"},
         "import fcntl": {"module-level import fcntl"},
+        # Allowed: the whitelist itself.
+        "import os\nos.environ.get('X')": set(),
+        "import os.path\nos.path.join('a')": set(),
+        "def f():\n    import os\n    return os.getpid()": set(),
         "def f():\n    import fcntl\n": set(),                       # lazy and behind a platform test: allowed
         "_winfs.open(p, os.O_RDONLY | _winfs.O_NOFOLLOW)": set(),
         "open(p, 'rb')": set(),
+        "x.os.open": set(),                                             # an attribute named os of something else
+        "x = {'os': 1}": set(),
     }
     for source, expected in sources.items():
         assert {what for _, what in _violations(ast.parse(source))} == expected, source
@@ -285,6 +317,41 @@ def test_decision_directory_rights_runner_drive_root_and_open_dacls():
     assert mine == {"owner": ME, "mine": True, "root": False, "shared": False, "replaceable": False}
     assert _winfs.directory_rights(ME, [(0, 0, 0x4, AU)], mine={ME})["shared"]             # mine: no sticky
     assert _winfs.directory_rights(BU, [(0, 0, 0x1F01FF, "S-1-3-4")], mine={ME})["shared"]   # OWNER RIGHTS of BU
+
+
+def test_decision_key_directory_refusal_lets_a_root_ancestor_pass_whoever_this_process_is():
+    """Codex 4.3.0 W1 r2, point 1: an ancestor owned by Administrators while this process's TokenOwner is
+    Administrators is "mine" AND "root"; with only a create right for others it is "shared" but not "replaceable",
+    and must pass as it does when it is not "mine". The directory of the key stays strict (no create exception)."""
+    from memory_os_v4.ops.backup import key_directory_refusal
+
+    def guard(mine, root, shared, replaceable):
+        return {"owner": "S-1-5-32-544", "mine": mine, "root": root, "shared": shared, "replaceable": replaceable}
+    for mine, root, shared, replaceable, passes in (
+            (True, True, True, False, True),        # the counter-example of r2
+            (False, True, True, False, True), (True, False, False, False, True), (True, True, False, False, True),
+            (True, False, True, False, False), (True, True, True, True, False), (False, True, True, True, False),
+            (False, False, False, False, False), (False, False, True, True, False)):
+        refusal = key_directory_refusal("D", guard(mine, root, shared, replaceable), last=False)
+        assert (refusal is None) is passes, (mine, root, shared, replaceable, refusal)
+    for mine, root, shared, replaceable, passes in (
+            (True, True, True, False, False), (True, False, True, False, False), (False, True, False, False, False),
+            (True, False, False, False, True), (True, True, False, False, True)):
+        refusal = key_directory_refusal("D", guard(mine, root, shared, replaceable), last=True)
+        assert (refusal is None) is passes, ("last", mine, root, shared, replaceable, refusal)
+    assert "entries replaceable by others: True" in key_directory_refusal("D", guard(True, True, True, True),
+                                                                          last=False)
+    assert "writable by others: True" in key_directory_refusal("D", guard(True, False, True, False), last=False)
+    assert "neither this user nor" in key_directory_refusal("D", guard(False, False, False, False), last=False)
+    assert "not private to this user" in key_directory_refusal("D", guard(True, True, True, False), last=True)
+    # From the DACL: Administrators-owned, Authenticated Users may create, this process's owners include BA.
+    rights = _winfs.directory_rights(BA, [(0, 3, 0x1F01FF, SY), (0, 3, 0x1F01FF, BA), (0, 0, 0x4, AU)],
+                                     mine={ME, BA})
+    assert rights == {"owner": BA, "mine": True, "root": True, "shared": True, "replaceable": False}
+    assert key_directory_refusal("D", rights, last=False) is None
+    assert key_directory_refusal("D", rights, last=True) is not None
+    rights = _winfs.directory_rights(BA, [(0, 3, 0x1F01FF, SY), (0, 3, 0x1F01FF, WD)], mine={ME, BA})
+    assert rights["mine"] and rights["replaceable"] and key_directory_refusal("D", rights, last=False) is not None
 
 
 def test_decision_volume_refusal_fat_exfat_refs_and_network_shares():
@@ -497,6 +564,23 @@ def test_posix_tree_is_rglob_and_is_reparse_is_s_islnk(tmp_path):
     assert _winfs.is_reparse(os.lstat(tmp_path / "link")) and not _winfs.is_reparse(os.lstat(tmp_path / "d"))
     with pytest.raises(OSError):
         _winfs.directory_guard(path=tmp_path)
+
+
+@posix
+def test_posix_build_descriptor_and_ingest_walks_are_the_pathlib_calls(tmp_path):
+    """Codex 4.3.0 W1 r2, points 2 and 3: on POSIX the walks of ``build_descriptor`` and of ``memory_ingest`` are the
+    very calls made before 4.3.0 (``rglob``, ``is_symlink``)."""
+    from memory_os_v4 import build_descriptor, server
+
+    (tmp_path / "d" / "e").mkdir(parents=True)
+    (tmp_path / "d" / "f.txt").write_text("x")
+    (tmp_path / "link").symlink_to(tmp_path / "d")
+    (tmp_path / "flink.txt").symlink_to(tmp_path / "d" / "f.txt")
+    assert list(build_descriptor._entries(tmp_path)) == list(tmp_path.rglob("*"))
+    for path in (tmp_path / "link", tmp_path / "flink.txt", tmp_path / "d", tmp_path / "missing"):
+        assert build_descriptor._is_link(path) is path.is_symlink(), path
+    assert server._ingest_files(tmp_path) == sorted(p for p in tmp_path.rglob("*") if p.is_file())
+    assert tmp_path / "flink.txt" in server._ingest_files(tmp_path)          # POSIX unchanged: a file link is read
 
 
 # ------------------------------------------------------------------------------------------------- Windows branch
@@ -1042,25 +1126,38 @@ def test_windows_object_and_callback_aces_count_as_writable_by_others(tmp_path):
 def test_windows_backup_key_ancestor_owned_by_system_is_judged_by_its_dacl(tmp_path):
     """Codex 4.3.0 W1 r1, point 2: an ancestor owned by SYSTEM passes when it only lets others CREATE entries (the
     sticky /tmp, as Authenticated Users on C:\\) and is refused when its DACL lets anyone else replace or modify an
-    entry (Everyone full control, delete-child, write-DAC, a conditional ACE)."""
+    entry (Everyone full control, delete-child, write-DAC, a conditional ACE).
+
+    Codex r2, point 1: the same with an ancestor owned by Administrators. On the runner (elevated administrator) the
+    TokenOwner is Administrators, so that ancestor is both "mine" and "root" (and "shared" by the create right): the
+    root rule still lets it pass, and the Everyone case is still refused."""
     from memory_os_v4.ops import backup
     from memory_os_v4.ops.auth import SecretFileError
 
     me = _winfs.current_sid()
-    base = f"O:SYD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;{me})"
+    owners = sorted(_winfs.owner_sids())
+    print("owner sids", owners)
+    assert "S-1-5-32-544" in owners                     # the runner is an elevated administrator (TokenOwner BA)
+
+    def base(owner):
+        return f"O:{owner}D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;{me})"
     # SDDL: LC = 0x4 (FILE_ADD_SUBDIRECTORY on a directory), 0x40 = FILE_DELETE_CHILD, WD = WRITE_DAC as a right.
-    cases = {"sticky": (base + "(A;;LC;;;AU)", True), "everyone": (base + "(A;OICI;FA;;;WD)", False),
-             "delete-child": (base + "(A;;0x40;;;AU)", False), "write-dac": (base + "(A;;WD;;;BU)", False),
-             "conditional": (base + "(XA;;FA;;;WD;(Member_of {SID(BA)}))", False)}
-    for name, (sddl, accepted) in cases.items():
+    cases = {"sticky": ("SY", "(A;;LC;;;AU)", True), "everyone": ("SY", "(A;OICI;FA;;;WD)", False),
+             "delete-child": ("SY", "(A;;0x40;;;AU)", False), "write-dac": ("SY", "(A;;WD;;;BU)", False),
+             "conditional": ("SY", "(XA;;FA;;;WD;(Member_of {SID(BA)}))", False),
+             "ba-sticky": ("BA", "(A;;LC;;;AU)", True), "ba-add-file": ("BA", "(A;;0x2;;;AU)", True),
+             "ba-everyone": ("BA", "(A;OICI;FA;;;WD)", False), "ba-delete-child": ("BA", "(A;;0x40;;;AU)", False)}
+    sids = {"SY": "S-1-5-18", "BA": "S-1-5-32-544"}
+    for name, (owner, extra, accepted) in cases.items():
         ancestor = tmp_path / name
         _winfs.mkdir_private(ancestor)
         _winfs.mkdir_private(ancestor / "inner")
-        _set_security(ancestor, sddl, owner=True)
+        _set_security(ancestor, base(owner) + extra, owner=True)
         guard = _winfs.directory_guard(path=ancestor)
         print(name, guard, _winfs.security_of(path=ancestor))
-        assert guard["owner"] == "S-1-5-18" and guard["root"] and not guard["mine"]
-        assert guard["replaceable"] is (not accepted), name
+        assert guard["owner"] == sids[owner] and guard["root"], name
+        assert guard["mine"] is (owner == "BA"), name     # Administrators-owned: "mine" for this elevated process
+        assert guard["shared"] and guard["replaceable"] is (not accepted), name
         key = ancestor / "inner" / "keys" / "backup.key"
         if accepted:
             assert len(backup.new_backup_key(key)) == 16 and _winfs.is_private(os.stat(key), mode=0o600, path=key)
@@ -1246,6 +1343,118 @@ def test_windows_non_ntfs_or_network_volumes_are_refused_before_creation(tmp_pat
             _winfs.mkdir_private(tmp_path / f"{name}.dir")
         assert not (tmp_path / f"{name}.key").exists() and not (tmp_path / f"{name}.dir").exists()
         print(name, caught.value)
+
+
+def _descriptor_tree(root: Path, version: str) -> Path:
+    """A minimal installed payload with its build descriptor (as ``test_ready_audit_408`` builds one)."""
+    import hashlib
+
+    from memory_os_v4.build_descriptor import NAME
+
+    package = root / "memory_os_v4"
+    package.mkdir(parents=True)
+    payload = package / "fixture.py"
+    payload.write_text("synthetic = 1\n")
+    files = {"memory_os_v4/fixture.py": hashlib.sha256(payload.read_bytes()).hexdigest()}
+    canonical = json.dumps(files, sort_keys=True, separators=(",", ":")).encode()
+    (package / NAME).write_text(json.dumps({"schema_version": 1, "version": version, "source_commit": "a" * 40,
+                                            "source_inventory_sha256": "b" * 64, "files": files,
+                                            "payload_sha256": hashlib.sha256(canonical).hexdigest()}))
+    return package
+
+
+@windows
+def test_windows_build_descriptor_never_enters_a_junction(tmp_path):
+    """Codex 4.3.0 W1 r2, point 2: the payload check lists a junction (to the outside, or a loop) and refuses it
+    without entering it; the legacy leftover check sees a junction as a link. Nominal payload: verified."""
+    import _winapi
+
+    from memory_os_v4 import build_descriptor
+
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "evil.py").write_text("evil = 1\n")
+    root = tmp_path / "site"
+    package = _descriptor_tree(root, "9.9.9")
+    assert build_descriptor.verify(root, "9.9.9")["ok"], build_descriptor.verify(root, "9.9.9")
+    junctions = [package / "j", package / "loop", root / "memory_os_ai"]
+    _winapi.CreateJunction(str(outside), str(package / "j"))
+    _winapi.CreateJunction(str(package), str(package / "loop"))          # a cycle
+    try:
+        entries = sorted(build_descriptor._entries(package))
+        print("entries", entries)
+        assert package / "j" in entries and package / "loop" in entries
+        assert not [p for p in entries if p.parent in (package / "j", package / "loop")]
+        assert build_descriptor._is_link(package / "j") and not (package / "j").is_symlink()
+        assert not build_descriptor._is_link(package) and not build_descriptor._is_link(package / "missing")
+        result = build_descriptor.verify(root, "9.9.9")
+        print("verify", result)
+        assert result["ok"] is False and result["error"] == "symlinked payload"
+        stamp = build_descriptor._stamp(root)
+        assert not [name for name, _ in stamp if "evil" in name or "loop\\" in name or "j\\" in name]
+        _winapi.CreateJunction(str(outside), str(root / "memory_os_ai"))  # a legacy leftover that is a junction
+        assert build_descriptor._importable_legacy(root / "memory_os_ai")
+    finally:
+        for junction in junctions:
+            if os.path.lexists(junction):
+                os.rmdir(junction)
+    legacy = root / "memory_os_ai"
+    (legacy / "__pycache__").mkdir(parents=True)
+    _winapi.CreateJunction(str(outside), str(legacy / "__pycache__" / "j"))
+    try:
+        assert build_descriptor._importable_legacy(legacy)               # a junction inside it: a link, refused
+    finally:
+        os.rmdir(legacy / "__pycache__" / "j")
+    assert not build_descriptor._importable_legacy(legacy)               # empty leftover: tolerated, as before
+    assert (outside / "evil.py").read_text() == "evil = 1\n"
+
+
+@windows
+def test_windows_ingest_never_reads_through_a_reparse_point(tmp_path, monkeypatch):
+    """Codex 4.3.0 W1 r2, point 3: below the validated root, a junction to the outside and a file link to the
+    outside are neither entered nor read nor ingested."""
+    import pathlib
+
+    from memory_os_v4 import server
+    from memory_os_v4.config import Config
+    from memory_os_v4.memory import MemoryV4
+
+    import _winapi
+
+    home = tmp_path / "home"
+    docs = home / "docs"
+    docs.mkdir(parents=True)
+    (docs / "a.txt").write_text("Inside alpha document for the ingest walk.", encoding="utf-8")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "secret.txt").write_text("Outside secret never to be ingested.", encoding="utf-8")
+    (outside / "secret2.txt").write_text("Outside second secret never to be ingested.", encoding="utf-8")
+    _winapi.CreateJunction(str(outside), str(docs / "j"))
+    os.symlink(outside / "secret2.txt", docs / "s.txt")
+    reads = []
+    real_read = pathlib.Path.read_text
+    monkeypatch.setattr(pathlib.Path, "read_text", lambda self, *a, **k: reads.append(str(self)) or
+                        real_read(self, *a, **k))
+    monkeypatch.setattr(server.Path, "home", classmethod(lambda cls: home))
+    try:
+        assert server._ingest_files(docs) == [docs / "a.txt"]
+        engine = MemoryV4(config=Config(data_dir=str(tmp_path / "data"), retrieval_profile="lexical",
+                                        store_backend="sqlite_s1", use_dense=False))
+        try:
+            monkeypatch.setattr(server, "get_engine", lambda: engine)
+            monkeypatch.setattr(server, "_engine", engine)
+            reads.clear()
+            result = server.dispatch("memory_ingest", {"path": str(docs), "project": "p1"})
+            print("ingest", result, reads)
+            assert result.get("documents") == 1, result
+            mine = [r for r in reads if r.startswith((str(home), str(outside)))]  # other reads: the engine's own
+            assert mine == [str(docs / "a.txt")], reads
+            refs = [item.doc_ref for item in engine.store.all(include_deleted=False) if item.kind == "doc"]
+            assert refs and all("outside" not in ref and "secret" not in ref for ref in refs), refs
+        finally:
+            engine.close()
+    finally:
+        os.rmdir(docs / "j")
 
 
 # The branch of the other system is not collected (a skip would block P1/TZ on the cells): see the module docstring.

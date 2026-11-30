@@ -164,6 +164,31 @@ def _check_key_directories(path: Path) -> None:
     directory_ok(current, os.lstat(current), last=True)
 
 
+def key_directory_refusal(where, guard: dict, *, last: bool):
+    """The decision of ``_check_key_directories_windows`` on one directory, from ``_winfs.directory_rights`` (pure:
+    tested on every system). None when the directory passes, else the refusal message.
+
+    ``last`` (the directory that will hold the key): owned by this user and writable by nobody else, no exception.
+    An ancestor: owned by this user and writable by nobody else, OR owned by root (SYSTEM, Administrators,
+    TrustedInstaller) with no entry replaceable by anyone else (the create rights are the sticky ``/tmp``)."""
+    owner, shared = guard["owner"], guard["shared"]
+    if last:
+        if not guard["mine"] or shared:
+            return (f"{where}: the directory of the backup key is not private to this user "
+                    f"(owner {owner}, writable by others: {shared}); nothing created")
+        return None
+    if (guard["mine"] and not shared) or (guard["root"] and not guard["replaceable"]):
+        return None
+    if guard["root"]:
+        return (f"{where}: a directory of the backup key path may be changed by another user "
+                f"(owner {owner}, entries replaceable by others: True); nothing created")
+    if guard["mine"]:
+        return (f"{where}: a directory of the backup key path may be changed by another user "
+                f"(owner {owner}, writable by others: {shared}); nothing created")
+    return (f"{where}: a directory of the backup key path may be changed by another user "
+            f"(owner {owner}: neither this user nor SYSTEM, Administrators or TrustedInstaller); nothing created")
+
+
 def _check_key_directories_windows(path: Path) -> None:
     """4.3.0 (W1): the walk of ``_check_key_directories`` with the Windows equivalents of ``_winfs``. From the drive
     root, every existing directory of the key's path is checked; any reparse point (symbolic link, junction) is
@@ -172,17 +197,20 @@ def _check_key_directories_windows(path: Path) -> None:
 
     - the deepest existing directory (``last``): owned by this user and writable by nobody else (SYSTEM and
       Administrators excepted, as root is on POSIX), as ``owner == getuid() and not mode & 0o022``;
-    - a directory traversed owned by this user: writable by nobody else, as ``mode & 0o022`` refuses it on POSIX
-      (the sticky exception is root's only);
-    - a directory traversed owned by SYSTEM, Administrators or TrustedInstaller (root's part): nobody else may
-      replace or modify an entry of it, nor the directory itself (``replaceable``: DELETE, FILE_DELETE_CHILD,
-      WRITE_DAC, WRITE_OWNER, GENERIC_ALL, GENERIC_WRITE, MAXIMUM_ALLOWED, attribute writes). This is POSIX's
-      "root-owned, sticky when writable by others": the right to CREATE an entry (FILE_ADD_FILE,
-      FILE_ADD_SUBDIRECTORY, e.g. Authenticated Users' "create folders" on C:\\) is the sticky ``/tmp``: it never
-      lets anyone remove or replace an entry of someone else, since Windows removes or renames an entry only with
-      DELETE on it or FILE_DELETE_CHILD on its directory. A traversed directory always has its next entry (the walk
-      stops at the first missing one, whose parent is then ``last``), so the create rights never count here;
-    - any other owner: refused.
+    - a directory traversed (an ancestor) passes when EITHER rule below holds, whoever this process is (Codex 4.3.0
+      W1 r2: an elevated administrator's TokenOwner is Administrators, so an Administrators-owned ancestor is both
+      "mine" and "root"; the root rule must still apply to it):
+
+      - owned by this user and writable by nobody else, as ``mode & 0o022`` refuses it on POSIX;
+      - owned by SYSTEM, Administrators or TrustedInstaller (root's part), and nobody else may replace or modify an
+        entry of it, nor the directory itself (``replaceable``: DELETE, FILE_DELETE_CHILD, WRITE_DAC, WRITE_OWNER,
+        GENERIC_ALL, GENERIC_WRITE, MAXIMUM_ALLOWED, attribute writes). This is POSIX's "root-owned, sticky when
+        writable by others": the right to CREATE an entry (FILE_ADD_FILE, FILE_ADD_SUBDIRECTORY, e.g. Authenticated
+        Users' "create folders" on C:\\) is the sticky ``/tmp``: it never lets anyone remove or replace an entry of
+        someone else, since Windows removes or renames an entry only with DELETE on it or FILE_DELETE_CHILD on its
+        directory. A traversed directory always has its next entry (the walk stops at the first missing one, whose
+        parent is then ``last``), so the create rights never count here;
+    - anything else: refused (``key_directory_refusal``).
 
     An ACE that is not interpreted counts as a write by someone else, a condition of a callback ACE as true, and a
     deny ACE never narrows anything (``_winfs.aces_grant``). Declared limit: administrators keep the ownership
@@ -196,21 +224,9 @@ def _check_key_directories_windows(path: Path) -> None:
         except OSError as exc:
             raise SecretFileError(f"{where}: the security of a directory of the backup key path cannot be read "
                                   f"({type(exc).__name__}); nothing created") from None
-        owner, shared = guard["owner"], guard["shared"]
-        if last:
-            if not guard["mine"] or shared:
-                raise SecretFileError(f"{where}: the directory of the backup key is not private to this user "
-                                      f"(owner {owner}, writable by others: {shared}); nothing created")
-        elif guard["mine"] and shared:
-            raise SecretFileError(f"{where}: a directory of the backup key path may be changed by another user "
-                                  f"(owner {owner}, writable by others: {shared}); nothing created")
-        elif not guard["mine"] and not guard["root"]:
-            raise SecretFileError(f"{where}: a directory of the backup key path may be changed by another user "
-                                  f"(owner {owner}: neither this user nor SYSTEM, Administrators or "
-                                  "TrustedInstaller); nothing created")
-        elif not guard["mine"] and guard["replaceable"]:
-            raise SecretFileError(f"{where}: a directory of the backup key path may be changed by another user "
-                                  f"(owner {owner}, entries replaceable by others: True); nothing created")
+        refusal = key_directory_refusal(where, guard, last=last)
+        if refusal is not None:
+            raise SecretFileError(refusal)
 
     current = Path(path.anchor)
     directory_ok(current, os.stat(current), last=False)
