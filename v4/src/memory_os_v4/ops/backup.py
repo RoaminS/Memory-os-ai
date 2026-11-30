@@ -204,10 +204,13 @@ def _check_key_directories_windows(path: Path) -> None:
         elif guard["mine"] and shared:
             raise SecretFileError(f"{where}: a directory of the backup key path may be changed by another user "
                                   f"(owner {owner}, writable by others: {shared}); nothing created")
-        elif not guard["mine"] and (not guard["root"] or guard["replaceable"]):
+        elif not guard["mine"] and not guard["root"]:
             raise SecretFileError(f"{where}: a directory of the backup key path may be changed by another user "
-                                  f"(owner {owner}, entries replaceable by others: {guard['replaceable']}); "
-                                  "nothing created")
+                                  f"(owner {owner}: neither this user nor SYSTEM, Administrators or "
+                                  "TrustedInstaller); nothing created")
+        elif not guard["mine"] and guard["replaceable"]:
+            raise SecretFileError(f"{where}: a directory of the backup key path may be changed by another user "
+                                  f"(owner {owner}, entries replaceable by others: True); nothing created")
 
     current = Path(path.anchor)
     directory_ok(current, os.stat(current), last=False)
