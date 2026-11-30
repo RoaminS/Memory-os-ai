@@ -176,22 +176,64 @@ def test_the_r1_numbers_of_section_6_are_the_exact_fractions_of_its_summary():
     assert s["recall_at_10"] == h2["recall_at_10"] and s["paired_delta"]["exact"] == h2["paired_delta"]["exact"]
 
 
-def _manifest_covers(relative: str) -> bool:
-    """Whether a MANIFEST.in ``include`` or ``recursive-include`` rule (not undone by an ``exclude``) covers a path."""
-    from fnmatch import fnmatch
+def _glob(pattern: str) -> re.Pattern:
+    """A MANIFEST.in glob as setuptools reads it: ``*`` and ``?`` never cross ``/`` (Codex 4.3.0 Lot 0 r2, point 1).
+    Character classes are not supported here and refuse, rather than being matched approximately."""
+    if "[" in pattern or "]" in pattern:
+        raise ValueError(f"unsupported MANIFEST.in pattern: {pattern}")
+    return re.compile("".join("[^/]*" if c == "*" else "[^/]" if c == "?" else re.escape(c) for c in pattern) + r"\Z")
+
+
+def _manifest_covers(relative: str, text: str | None = None) -> bool:
+    """Whether MANIFEST.in, read rule by rule in order, leaves a path in the sdist. Every directive of the
+    setuptools manifest template is handled (include, exclude, recursive-include, recursive-exclude, global-include,
+    global-exclude, graft, prune); any other line refuses (Codex 4.3.0 Lot 0 r2, point 1)."""
+    text = (ROOT / "MANIFEST.in").read_text(encoding="utf-8") if text is None else text
+    name = relative.rsplit("/", 1)[-1]
+
+    def under(directory: str) -> bool:
+        return relative.startswith(directory.rstrip("/") + "/")
+
     covered = False
-    for line in (ROOT / "MANIFEST.in").read_text(encoding="utf-8").splitlines():
+    for line in text.splitlines():
         words = line.split()
         if not words or words[0].startswith("#"):
             continue
-        if words[0] == "include" and any(fnmatch(relative, pattern) for pattern in words[1:]):
-            covered = True
-        elif words[0] == "recursive-include" and relative.startswith(words[1].rstrip("/") + "/") \
-                and any(fnmatch(relative.rsplit("/", 1)[-1], pattern) for pattern in words[2:]):
-            covered = True
-        elif words[0] == "exclude" and any(fnmatch(relative, pattern) for pattern in words[1:]):
-            covered = False
+        verb, args = words[0], words[1:]
+        if verb in ("include", "exclude"):
+            hit = any(_glob(p).match(relative) for p in args)
+        elif verb in ("recursive-include", "recursive-exclude"):
+            hit = len(args) >= 2 and under(args[0]) and any(_glob(p).match(name) for p in args[1:])
+        elif verb in ("global-include", "global-exclude"):
+            hit = any(_glob(p).match(name) for p in args)
+        elif verb in ("graft", "prune"):
+            hit = len(args) == 1 and under(args[0])
+        else:
+            raise ValueError(f"unsupported MANIFEST.in line: {line}")
+        if hit:
+            covered = verb in ("include", "recursive-include", "global-include", "graft")
     return covered
+
+
+@pytest.mark.parametrize("rules, path, expected", [
+    ("include v4/bench/*.json", "v4/bench/results/beam_h2_420_r1_summary.json", False),   # * never crosses /
+    ("include v4/bench/results/*.json", "v4/bench/results/beam_h2_420_r1_summary.json", True),
+    ("recursive-include v4/bench *.json", "v4/bench/results/beam_h2_420_r1_summary.json", True),
+    ("recursive-include v4/bench *.json\nrecursive-exclude v4/bench/results *.json",
+     "v4/bench/results/beam_h2_420_r1_summary.json", False),
+    ("include BENCHMARKS.md\nglobal-exclude *.md", "BENCHMARKS.md", False),
+    ("graft v4/bench\nprune v4/bench/results", "v4/bench/results/x.json", False),
+    ("include a.json\nexclude a.json\ninclude a.json", "a.json", True),                    # order matters
+    ("include x.json", "y/x.json", False),
+])
+def test_the_manifest_matcher_follows_the_setuptools_rules(rules, path, expected):
+    assert _manifest_covers(path, rules) is expected
+
+
+@pytest.mark.parametrize("rules", ["include v4/[ab].json", "unknown-directive x"])
+def test_the_manifest_matcher_refuses_what_it_does_not_read(rules):
+    with pytest.raises(ValueError, match="unsupported"):
+        _manifest_covers("v4/a.json", rules)
 
 
 def test_every_file_the_page_links_to_or_its_tests_read_travels_with_the_sdist():
