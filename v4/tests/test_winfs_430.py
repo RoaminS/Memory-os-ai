@@ -1667,18 +1667,102 @@ def test_windows_build_descriptor_refuses_a_package_that_is_a_junction(tmp_path,
         os.rmdir(site / "memory_os_v4")
 
 
-def _handle_accounting(monkeypatch):
-    """Windows: every handle ``_winfs`` creates, and every handle it closes."""
-    created, closed = [], []
+class _HandleLedger:
+    """Codex 4.3.0 W1 r5: every acquisition and every release of a handle, PAIRED, in order. Windows reuses the value
+    of a closed handle, so membership (``all(h in closed for h in created)``) hides a leak: ``created=[h, h]``,
+    ``closed=[h]`` passes. Here each value carries a counter: an acquisition adds one, a SUCCESSFUL release removes
+    one. A failed ``CloseHandle``, a release of a value that is not held (double close, or a handle not acquired
+    here) and any value still held at the end are problems; with no acquisition at all nothing was measured, which
+    is not balanced either."""
+
+    def __init__(self):
+        self.events = []
+
+    def acquired(self, handle):
+        self.events.append(("acquired", handle, True))
+
+    def released(self, handle, ok):
+        self.events.append(("released", handle, bool(ok)))
+
+    def problems(self) -> list:
+        held, problems = {}, []
+        for kind, handle, ok in self.events:
+            if kind == "acquired":
+                held[handle] = held.get(handle, 0) + 1
+            elif not ok:
+                problems.append(("close failed", handle))
+            elif not held.get(handle):
+                problems.append(("released but not held", handle))
+            else:
+                held[handle] -= 1
+        return problems + [("leaked", handle, count) for handle, count in held.items() if count]
+
+    def balanced(self) -> bool:
+        return any(kind == "acquired" for kind, _, _ in self.events) and not self.problems()
+
+    def report(self):
+        return {"problems": self.problems(), "events": self.events}
+
+
+def _handle_accounting(monkeypatch) -> _HandleLedger:
+    """Windows: every handle ``_winfs`` creates (``_create_handle``) and every ``CloseHandle`` it makes, with its
+    result, in one ``_HandleLedger``. The SIDs of the process are read first: ``_token_sid`` opens and closes a token
+    handle outside ``_create_handle`` the first time only, and is cached after."""
+    _winfs.owner_sids()
+    ledger = _HandleLedger()
     real_create, real_close = _winfs._create_handle, _winfs._CloseHandle
 
     def create(*args, **kwargs):
         handle = real_create(*args, **kwargs)
-        created.append(handle)
+        ledger.acquired(handle)
         return handle
+
+    def close(handle):
+        ok = real_close(handle)
+        ledger.released(handle, ok)
+        return ok
     monkeypatch.setattr(_winfs, "_create_handle", create)
-    monkeypatch.setattr(_winfs, "_CloseHandle", lambda handle: closed.append(handle) or real_close(handle))
-    return created, closed
+    monkeypatch.setattr(_winfs, "_CloseHandle", close)
+    return ledger
+
+
+def test_decision_handle_ledger_pairs_every_acquisition_with_one_successful_release():
+    """Codex 4.3.0 W1 r5, the counter-example itself: Windows hands a closed handle's value out again, so the former
+    check ``all(handle in closed for handle in created)`` passes ``created=[h, h]``, ``closed=[h]`` (one leak). The
+    ledger refuses it, and also a failed ``CloseHandle``, a double close and a release of a handle not acquired here;
+    a reused value correctly paired (acquire, release, acquire, release) is balanced; nothing measured is not."""
+    h, k = 0x1A4, 0x2B8
+
+    def former(created, closed):                     # the predicate of W1 r4 (test_winfs_430.py:1721 and :1758)
+        return bool(created) and all(handle in closed for handle in created)
+
+    def ledger_of(*events):
+        ledger = _HandleLedger()
+        for event in events:
+            ledger.acquired(event[1]) if event[0] == "+" else ledger.released(event[1], event[2])
+        return ledger
+
+    leak = ledger_of(("+", h), ("+", h), ("-", h, True))
+    assert former([h, h], [h]) is True                                  # the leak the former check hid
+    assert not leak.balanced() and leak.problems() == [("leaked", h, 1)]
+
+    reused = ledger_of(("+", h), ("-", h, True), ("+", h), ("-", h, True), ("+", k), ("-", k, True))
+    assert reused.balanced() and reused.problems() == []
+
+    failed = ledger_of(("+", h), ("-", h, False))
+    assert former([h], [h]) is True                                     # a failed close also passed
+    assert not failed.balanced() and failed.problems() == [("close failed", h), ("leaked", h, 1)]
+
+    double = ledger_of(("+", h), ("-", h, True), ("-", h, True))
+    assert not double.balanced() and double.problems() == [("released but not held", h)]
+
+    foreign = ledger_of(("-", k, True))
+    assert not foreign.balanced() and foreign.problems() == [("released but not held", k)]
+
+    early = ledger_of(("-", h, True), ("+", h))                        # released BEFORE it was acquired: order counts
+    assert not early.balanced() and early.problems() == [("released but not held", h), ("leaked", h, 1)]
+
+    assert not _HandleLedger().balanced()                               # nothing acquired: nothing measured
 
 
 @windows
@@ -1702,7 +1786,7 @@ def test_windows_confined_root_is_held_and_every_refusal_closes_its_handle(tmp_p
                 os.rename(root, tmp_path / "renamed")
             print("rename of the held root", caught.value)
             assert _winfs.read_confined(root / "a.txt", held) == b"a"
-            created, closed = _handle_accounting(monkeypatch)
+            ledger = _handle_accounting(monkeypatch)
             refusals = {"link": (root / "link.txt", errno.ELOOP), "junction": (root / "j" / "x.txt", errno.EACCES),
                         "directory": (root / "d", None), "missing": (root / "missing.txt", errno.ENOENT)}
             for name, (path, expected) in refusals.items():
@@ -1718,7 +1802,7 @@ def test_windows_confined_root_is_held_and_every_refusal_closes_its_handle(tmp_p
                     _winfs.confined_root(path, within=within)
                 print("root refused", path, repr(caught.value))
             monkeypatch.undo()
-            assert created and all(handle in closed for handle in created), (created, closed)
+            assert ledger.balanced(), ledger.report()
         os.rename(root, tmp_path / "renamed")                             # released: allowed
         os.rename(tmp_path / "renamed", root)
     finally:
@@ -1750,12 +1834,12 @@ def test_windows_open_rechecks_the_volume_of_the_opened_handle(tmp_path, monkeyp
                                 {"filesystem": "ReFS", "remote": False})
         else:
             monkeypatch.setattr(_winfs, "volume_of", volume)
-        created, closed = _handle_accounting(monkeypatch)
+        ledger = _handle_accounting(monkeypatch)
         with pytest.raises(_winfs.UnsupportedVolumeError, match="ReFS") as caught:
             _winfs.open(path, flags, 0o600)
         monkeypatch.undo()
         print(name, caught.value, "readings", len(readings), "exists", path.exists())
-        assert created and all(handle in closed for handle in created), (name, created, closed)
+        assert ledger.balanced(), (name, ledger.report())
         assert path.exists() is remains, name
         if path == existing:
             assert existing.read_bytes() == data, name                    # never truncated
