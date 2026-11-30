@@ -1,16 +1,19 @@
 """4.3.0, W1: the portable file layer ``memory_os_v4._winfs`` (contract 4.3.0 §3, E2, E3, D7, D8, D23).
 
-Three groups:
+Four groups:
 
 - ``test_posix_*``: the POSIX branch is the exact call the product made before 4.3.0 (macOS and Linux).
 - ``test_windows_*``: the Windows branch, measured on ``windows-2025`` by ``.github/workflows/windows-dev.yml``. On
   Windows, none of them may be skipped except with a reason starting ``declared:`` (a reparse point that the runner
-  cannot create); ``tools/w1/winfs_report.py`` checks it from the JUnit file.
+  cannot create); ``tools/w1/winfs_report.py`` checks it from the JUnit file, with the exact inventory of this module.
+- ``test_guard_*``: the E2 guard, on every system: no ``os.open`` of the product outside ``_winfs.py`` (whatever the
+  name the os module is bound to), no ``O_NOFOLLOW``/``O_NONBLOCK`` taken from ``os``, no module-level
+  ``import fcntl``.
+- ``test_decision_*``: the pure decisions of the Windows branch (ACL parsing and reading, the key path rule, the
+  volume rule, the retry loop of ``replace``), on built inputs, on every system.
 
 The tests of the OTHER system are not collected at all (removed at the end of this module), never skipped: the P1 and
 TZ gates of the cells block on any skip that their lists do not declare (run 46395083163).
-- ``test_guard_*``: the E2 guard, on every system: no ``os.open`` of the product outside ``_winfs.py``, no
-  ``O_NOFOLLOW``/``O_NONBLOCK`` taken from ``os``, no module-level ``import fcntl``.
 """
 from __future__ import annotations
 
@@ -45,21 +48,60 @@ def _product_files():
     return sorted(p for p in SRC.rglob("*.py") if "egg-info" not in p.parts)
 
 
+_OS_MODULES = ("os", "nt", "posix")                  # nt/posix: the C modules behind os
+_REFUSED = ("open", "O_NOFOLLOW", "O_NONBLOCK")
+
+
+def _os_aliases(tree: ast.AST) -> set:
+    """Every name bound to the os module in ``tree`` (flow-insensitive, so conservative): ``os`` itself,
+    ``import os as x``, ``import nt``, then ``y = x`` chains until nothing changes."""
+    aliases = {"os"}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            aliases |= {a.asname or a.name for a in node.names if a.name in _OS_MODULES}
+    while True:
+        more = set()
+        for node in ast.walk(tree):
+            value = getattr(node, "value", None)
+            if isinstance(node, (ast.Assign, ast.AnnAssign, ast.NamedExpr)) and isinstance(value, ast.Name) \
+                    and value.id in aliases:
+                targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+                more |= {t.id for t in targets if isinstance(t, ast.Name)}
+        if more <= aliases:
+            return aliases
+        aliases |= more
+
+
 def _violations(tree: ast.AST, *, module_level_fcntl=True):
     found = []
+    aliases = _os_aliases(tree)
+
+    def spelled(name, attr):
+        return f"os.{attr}" if name == "os" else f"os.{attr} (as {name})"
     for node in ast.walk(tree):
-        if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id == "os":
-            if node.attr in ("open", "O_NOFOLLOW", "O_NONBLOCK"):
-                found.append((node.lineno, f"os.{node.attr}"))
-        if isinstance(node, ast.ImportFrom) and node.module == "os":
+        if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id in aliases:
+            if node.attr in _REFUSED:
+                found.append((node.lineno, spelled(node.value.id, node.attr)))
+            elif node.attr == "__dict__":
+                found.append((node.lineno, f"{node.value.id}.__dict__"))
+        if isinstance(node, ast.ImportFrom) and node.module in _OS_MODULES:
             for alias in node.names:
-                if alias.name in ("open", "O_NOFOLLOW", "O_NONBLOCK", "*"):
-                    found.append((node.lineno, f"from os import {alias.name}"))
-        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "getattr" \
-                and len(node.args) >= 2 and isinstance(node.args[0], ast.Name) and node.args[0].id == "os" \
-                and isinstance(node.args[1], ast.Constant) and node.args[1].value in ("open", "O_NOFOLLOW",
-                                                                                      "O_NONBLOCK"):
-            found.append((node.lineno, f"getattr(os, {node.args[1].value!r})"))
+                if alias.name in (*_REFUSED, "*"):
+                    found.append((node.lineno, f"from {node.module} import {alias.name}"))
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in ("getattr", "vars") \
+                and node.args and isinstance(node.args[0], ast.Name) and node.args[0].id in aliases:
+            name = node.args[0].id
+            if node.func.id == "vars":
+                found.append((node.lineno, f"vars({name})"))
+            elif len(node.args) < 2 or not isinstance(node.args[1], ast.Constant):
+                found.append((node.lineno, f"getattr({name}, <dynamic>)"))
+            elif node.args[1].value in _REFUSED:
+                found.append((node.lineno, f"getattr({name}, {node.args[1].value!r})"))
+        if isinstance(node, ast.Call) and node.args and isinstance(node.args[0], ast.Constant) \
+                and node.args[0].value in _OS_MODULES and (
+                    (isinstance(node.func, ast.Name) and node.func.id == "__import__")
+                    or (isinstance(node.func, ast.Attribute) and node.func.attr == "import_module")):
+            found.append((node.lineno, f"dynamic import of {node.args[0].value}"))
     if module_level_fcntl:
         for node in tree.body:
             names = ([a.name for a in node.names] if isinstance(node, ast.Import)
@@ -92,6 +134,23 @@ def test_guard_detects_every_spelling_it_refuses():
         "from os import open": {"from os import open"},
         "from os import *": {"from os import *"},
         "f = getattr(os, 'O_NOFOLLOW', 0)": {"getattr(os, 'O_NOFOLLOW')"},
+        "f = getattr(os, 'open')": {"getattr(os, 'open')"},
+        # Aliases (Codex 4.3.0 W1 r1): every name bound to the os module is os.
+        "import os as autre\nautre.open(p, 0)": {"os.open (as autre)"},
+        "import os as o\nx = o\nx.O_NOFOLLOW": {"os.O_NOFOLLOW (as x)"},
+        "import os as o\nx = o\ny = x\ny.open(p, 0)": {"os.open (as y)"},
+        "from os import open as y\ny(p, 0)": {"from os import open"},
+        "from os import O_NONBLOCK as nb": {"from os import O_NONBLOCK"},
+        "import nt\nnt.open(p, 0)": {"os.open (as nt)"},
+        "from posix import open": {"from posix import open"},
+        "import os as o\ngetattr(o, 'open')(p, 0)": {"getattr(o, 'open')"},
+        "getattr(os, name)(p, 0)": {"getattr(os, <dynamic>)"},
+        "os.__dict__['open']": {"os.__dict__"},
+        "vars(os)['open']": {"vars(os)"},
+        "__import__('os').open(p, 0)": {"dynamic import of os"},
+        "importlib.import_module('os')": {"dynamic import of os"},
+        "import os.path as p\np.join('a')": set(),                      # os.path is not os
+        "x = os.path\nx.open": set(),
         "import fcntl": {"module-level import fcntl"},
         "def f():\n    import fcntl\n": set(),                       # lazy and behind a platform test: allowed
         "_winfs.open(p, os.O_RDONLY | _winfs.O_NOFOLLOW)": set(),
@@ -110,8 +169,8 @@ def test_guard_winfs_is_standard_library_only_and_imports_nothing_of_the_package
         elif isinstance(node, ast.ImportFrom):
             assert node.level == 0, "no relative import: memory_os_constraints loads this file by path"
             imported.add(node.module.split(".")[0])
-    assert imported <= {"__future__", "errno", "os", "stat", "time", "pathlib", "tempfile", "fcntl", "ctypes",
-                        "msvcrt"}, imported
+    assert imported <= {"__future__", "errno", "os", "stat", "struct", "time", "pathlib", "tempfile", "fcntl",
+                        "ctypes", "msvcrt"}, imported
 
 
 def test_guard_the_constraints_locator_loads_winfs_by_path_without_the_package():
@@ -130,6 +189,190 @@ def test_guard_the_relay_journal_imports_no_fcntl_at_load():
         if path.exists():
             tree = ast.parse(path.read_text(encoding="utf-8"))
             assert not [n for n in tree.body if isinstance(n, ast.Import) and any(a.name == "fcntl" for a in n.names)]
+
+
+# ------------------------------------------------- pure decisions (every system: the Windows rules, on built inputs)
+ME, BU, AU, WD = "S-1-5-21-1-2-3-1001", "S-1-5-32-545", "S-1-5-11", "S-1-1-0"
+SY, BA, TI = "S-1-5-18", "S-1-5-32-544", "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464"
+APP = "S-1-15-3-65536-1888954469-739942743-1668119174-2468466756-4239452838-1296943325-355587736-700089176"
+GUID = bytes(range(16))
+
+
+def _sid_bytes(text: str) -> bytes:
+    parts = text.split("-")
+    assert parts[:2] == ["S", "1"]
+    subs = [int(x) for x in parts[3:]]
+    return bytes([1, len(subs)]) + int(parts[2]).to_bytes(6, "big") + b"".join(x.to_bytes(4, "little") for x in subs)
+
+
+def _ace(kind: int, flags: int, mask: int, sid: str, *, object_flags=None, tail=b"") -> bytes:
+    body = mask.to_bytes(4, "little")
+    if object_flags is not None:
+        body += object_flags.to_bytes(4, "little") + GUID * bool(object_flags & 1) + GUID * bool(object_flags & 2)
+    body += _sid_bytes(sid) + tail
+    body += b"\0" * (-len(body) % 4)
+    return bytes([kind, flags]) + (4 + len(body)).to_bytes(2, "little") + body
+
+
+def _acl(*aces: bytes, revision=4) -> bytes:
+    data = b"".join(aces)
+    return bytes([revision, 0]) + (8 + len(data)).to_bytes(2, "little") + len(aces).to_bytes(2, "little") + b"\0\0" \
+        + data
+
+
+# The runner's C:\ (run 46409392444, acl-diagnostic.txt): owner TrustedInstaller,
+# D:AI(A;OICIIO;SDGXGWGR;;;AU)(A;;LC;;;AU)(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;BU)(A;;0x1000a1;;;APP)
+RUNNER_C_ROOT = _acl(_ace(0, 0x0B, 0x0001_0000 | 0x2000_0000 | 0x4000_0000 | 0x8000_0000, AU), _ace(0, 0, 0x4, AU),
+                     _ace(0, 3, 0x1F01FF, SY), _ace(0, 3, 0x1F01FF, BA), _ace(0, 3, 0x1200A9, BU),
+                     _ace(0, 0, 0x1000A1, APP))
+
+
+def test_decision_parse_acl_reads_every_allow_and_deny_form():
+    """Codex 4.3.0 W1 r1, point 1: object and callback ACEs were read as a zero mask and ignored."""
+    data = _acl(_ace(0, 0, 0x1F01FF, ME), _ace(1, 0, 0x2, BU),
+                _ace(5, 0, 0x1F01FF, BU, object_flags=1), _ace(5, 0, 0x2, WD, object_flags=3),
+                _ace(5, 0, 0x4, AU, object_flags=0), _ace(6, 0, 0x2, BU, object_flags=2),
+                _ace(9, 0, 0x1F01FF, WD, tail=b"artx\x01\x02\x03"), _ace(10, 0x08, 0x40, BU, tail=b"artx"),
+                _ace(11, 0, 0x10000, AU, object_flags=1, tail=b"artx"), _ace(12, 0, 0x2, WD, object_flags=0),
+                _ace(4, 0, 0x2, BU), _ace(21, 0x08, 0x2, BU), _ace(0, 3, 0x1F01FF, TI))
+    assert _winfs.parse_acl(data) == [
+        (0, 0, 0x1F01FF, ME), (1, 0, 0x2, BU), (5, 0, 0x1F01FF, BU), (5, 0, 0x2, WD), (5, 0, 0x4, AU),
+        (6, 0, 0x2, BU), (9, 0, 0x1F01FF, WD), (10, 0x08, 0x40, BU), (11, 0, 0x10000, AU), (12, 0, 0x2, WD),
+        (4, 0, None, None), (21, 0x08, None, None), (0, 3, 0x1F01FF, TI)]
+    assert _winfs.parse_acl(_acl()) == []
+    for broken in (b"\x02\x00\x08", _acl(_ace(0, 0, 1, ME))[:-4], _acl(_ace(0, 0, 1, ME))[:8] + b"\x00\x00\x02\x00",
+                   bytes([2, 0, 16, 0, 1, 0, 0, 0, 0, 0, 4, 0, 0, 0, 0, 0]),                 # ACE shorter than 8
+                   _acl(bytes([0, 0, 16, 0]) + b"\xff\x01\x1f\x00" + bytes([1, 15, 0, 0, 0, 0, 0, 5]))):  # SID overrun
+        with pytest.raises(ValueError):
+            _winfs.parse_acl(broken)
+
+
+def test_decision_aces_grant_counts_object_callback_and_unknown_aces():
+    trusted = {ME, SY, BA}
+    write = _winfs.WRITE_RIGHTS
+    assert not _winfs.aces_grant([(0, 0, 0x1F01FF, ME), (0, 3, 0x1F01FF, SY), (0, 0, 0x1200A9, BU)], write,
+                                 trusted=trusted)
+    assert _winfs.aces_grant(None, write, trusted=trusted)                                   # NULL DACL
+    assert _winfs.aces_grant([(5, 0, 0x1F01FF, BU)], write, trusted=trusted)                 # object ACE
+    assert _winfs.aces_grant([(9, 0, 0x2, WD)], write, trusted=trusted)                      # callback: condition true
+    assert _winfs.aces_grant([(11, 0, 0x10000, AU)], write, trusted=trusted)                 # callback object
+    assert _winfs.aces_grant([(1, 0, 0x1F01FF, BU), (0, 0, 0x2, BU)], write, trusted=trusted)  # deny never narrows
+    assert not _winfs.aces_grant([(0, 0x0B, 0x1F01FF, BU)], write, trusted=trusted)          # inherit-only: not here
+    assert _winfs.aces_grant([(4, 0, None, None)], write, trusted=trusted)                   # not interpreted
+    assert _winfs.aces_grant([(21, 0x08, None, None)], write, trusted=trusted)
+    assert _winfs.aces_grant([(17, 0, 0x2, ME)], write, trusted=trusted)                     # a type out of place
+    assert not _winfs.aces_grant([(0, 0, 0x1200A9, BU), (1, 0, 0x2, BU)], write, trusted=trusted)
+
+
+def test_decision_directory_rights_runner_drive_root_and_open_dacls():
+    """Codex 4.3.0 W1 r1, point 2: a root-owned ancestor passes only when nobody else may replace or modify an entry
+    of it; Authenticated Users' "create folders" on C:\\ is the sticky /tmp and passes while the next entry exists."""
+    root = _winfs.parse_acl(RUNNER_C_ROOT)
+    rights = _winfs.directory_rights(TI, root, mine={ME, BA})
+    assert rights == {"owner": TI, "mine": False, "root": True, "shared": True, "replaceable": False}
+    assert _winfs.directory_rights(TI, root, mine={ME}, next_exists=False)["replaceable"]  # AU could create it
+    for added in ((0, 0, 0x1F01FF, WD), (0, 3, 0x1F01FF, WD), (0, 0, 0x40, AU), (0, 0, 0x10000, BU),
+                  (0, 0, 0x40000, AU), (0, 0, 0x80000, AU), (0, 0, 0x1000_0000, AU), (0, 0, 0x4000_0000, AU),
+                  (0, 0, 0x100, AU), (5, 0, 0x1F01FF, WD), (9, 0, 0x40, WD), (11, 0, 0x10000, AU),
+                  (4, 0, None, None)):
+        assert _winfs.directory_rights(TI, [*root, added], mine={ME})["replaceable"], added
+    for owner in (SY, BA, TI):
+        assert _winfs.directory_rights(owner, [(0, 3, 0x1F01FF, SY), (0, 0, 0x4, BU)], mine={ME}) == {
+            "owner": owner, "mine": False, "root": True, "shared": True, "replaceable": False}
+    other = _winfs.directory_rights("S-1-5-20", [(0, 3, 0x1F01FF, SY)], mine={ME})        # NETWORK SERVICE (D:\)
+    assert not other["mine"] and not other["root"]
+    mine = _winfs.directory_rights(ME, [(0, 3, 0x1F01FF, ME), (0, 3, 0x1F01FF, "S-1-3-4")], mine={ME})
+    assert mine == {"owner": ME, "mine": True, "root": False, "shared": False, "replaceable": False}
+    assert _winfs.directory_rights(ME, [(0, 0, 0x4, AU)], mine={ME})["shared"]             # mine: no sticky
+    assert _winfs.directory_rights(BU, [(0, 0, 0x1F01FF, "S-1-3-4")], mine={ME})["shared"]   # OWNER RIGHTS of BU
+
+
+def test_decision_volume_refusal_fat_exfat_refs_and_network_shares():
+    """D7 (D11 of 4.2.0): only local NTFS. The decision of ``require_local_ntfs`` on simulated volume readings."""
+    assert _winfs.volume_refusal({"filesystem": "NTFS", "remote": False}) is None
+    for name in ("FAT", "FAT32", "exFAT", "ReFS", "CDFS", "UDF", "ntfs"):
+        assert _winfs.volume_refusal({"filesystem": name, "remote": False}) == name
+    assert _winfs.volume_refusal({"filesystem": "", "remote": False}) == "?"
+    assert _winfs.volume_refusal({"filesystem": "NTFS", "remote": True}) == "a network share"
+    assert _winfs.volume_refusal({"filesystem": "NTFS"}) == "a network share"               # remoteness unknown
+    classify = _winfs.classify_volume
+    assert classify("NTFS", remote_protocol=False, final_path="\\\\?\\C:\\mos-w1\\x") == {"filesystem": "NTFS",
+                                                                                         "remote": False}
+    assert classify("NTFS", remote_protocol=True, final_path="\\\\?\\C:\\x")["remote"]       # SMB redirector
+    assert classify("NTFS", remote_protocol=False, final_path="\\\\?\\UNC\\srv\\share\\x")["remote"]
+    assert classify("NTFS", remote_protocol=False, final_path="\\\\?\\unc\\srv\\share\\x")["remote"]
+    assert _winfs.volume_refusal(classify("NTFS", remote_protocol=False, final_path="\\\\?\\UNC\\s\\x")) \
+        == "a network share"
+
+
+def _busy(winerror=32):
+    error = PermissionError(13, "The process cannot access the file because it is being used by another process")
+    error.winerror = winerror
+    return error
+
+
+def test_decision_replace_retrying_runs_the_last_look_before_every_attempt(tmp_path):
+    """Codex 4.3.0 W1 r1, point 3: the Windows loop of ``replace`` (E3, D8) with a simulated rename."""
+    events = []
+
+    def rename(source, target):
+        events.append("rename")
+        if events.count("rename") < 3:
+            raise _busy()
+    _winfs.replace_retrying("s", tmp_path / "t", before=lambda: events.append("before"), rename=rename,
+                            sleep=lambda delay: events.append(delay))
+    assert events == ["before", "rename", _winfs.REPLACE_DELAY] * 2 + ["before", "rename"]
+    events.clear()
+    with pytest.raises(_winfs.FileBusyError) as caught:
+        _winfs.replace_retrying("s", tmp_path / "t", before=lambda: events.append("before"),
+                                rename=lambda s, t: (events.append("rename"), (_ for _ in ()).throw(_busy(5))),
+                                sleep=lambda delay: None)
+    assert events == ["before", "rename"] * (_winfs.REPLACE_ATTEMPTS + 1)
+    assert caught.value.code == "file_busy" and caught.value.__cause__.winerror == 5
+    for error in (_busy(2), FileNotFoundError(2, "missing")):                               # not a sharing refusal
+        def refuse(s, t, error=error):
+            raise error
+        with pytest.raises(type(error)):
+            _winfs.replace_retrying("s", tmp_path / "t", before=None, rename=refuse, sleep=pytest.fail)
+
+    def stop():
+        raise RuntimeError("target changed")
+    with pytest.raises(RuntimeError):
+        _winfs.replace_retrying("s", tmp_path / "t", before=stop, rename=pytest.fail, sleep=pytest.fail)
+
+
+def test_decision_atomic_write_never_replaces_a_target_changed_during_the_busy_wait(tmp_path, monkeypatch):
+    """Codex 4.3.0 W1 r1, point 3: another process holds the target (simulated ``file_busy``), changes it while
+    ``replace`` waits, then lets go: the next attempt looks again, finds the change and replaces nothing."""
+    import hashlib
+
+    from memory_os_v4.ops import quickstart
+
+    target = tmp_path / "config.json"
+    target.write_bytes(b'{"old": 1}')
+    expected = hashlib.sha256(b'{"old": 1}').hexdigest()
+    renames = []
+
+    def rename(source, destination):
+        renames.append(destination)
+        if len(renames) == 1:
+            raise _busy()
+        os.replace(source, destination)
+
+    def wait(delay):                                   # the holder changes the target during the wait
+        target.write_bytes(b'{"theirs": 2}')
+    monkeypatch.setattr(quickstart._winfs, "replace", lambda source, destination, *, before=None:
+                        _winfs.replace_retrying(source, destination, before=before, rename=rename, sleep=wait))
+    with pytest.raises(quickstart.EntryChanged):
+        quickstart._atomic_write(target, '{"ours": 3}', expected=expected)
+    assert target.read_bytes() == b'{"theirs": 2}' and renames == [target]
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["config.json"]                  # temporary file removed
+    renames.clear()                                    # unchanged during the wait: the second attempt replaces
+    monkeypatch.setattr(quickstart._winfs, "replace", lambda source, destination, *, before=None:
+                        _winfs.replace_retrying(source, destination, before=before, rename=rename,
+                                                sleep=lambda delay: None))
+    quickstart._atomic_write(target, '{"ours": 3}', expected=hashlib.sha256(b'{"theirs": 2}').hexdigest())
+    assert target.read_bytes() == b'{"ours": 3}' and len(renames) == 2
 
 
 # --------------------------------------------------------------------------------------------------- POSIX branch
@@ -223,6 +466,37 @@ def test_posix_secret_round_trip_is_byte_exact(tmp_path):
     write_secret_file(tmp_path / "keys" / "k", KEY)
     assert (tmp_path / "keys" / "k").stat().st_size == 32
     assert read_secret_file(tmp_path / "keys" / "k", max_bytes=32, exact=32) == KEY
+
+
+@posix
+def test_posix_replace_is_the_last_look_then_os_replace(tmp_path, monkeypatch):
+    events = []
+    real = os.replace
+    monkeypatch.setattr(os, "replace", lambda s, t: events.append("replace") or real(s, t))
+    (tmp_path / "s").write_bytes(b"new")
+    _winfs.replace(tmp_path / "s", tmp_path / "t", before=lambda: events.append("before"))
+    assert events == ["before", "replace"] and (tmp_path / "t").read_bytes() == b"new"
+
+    def stop():
+        raise RuntimeError("changed")
+    (tmp_path / "s").write_bytes(b"newer")
+    with pytest.raises(RuntimeError):
+        _winfs.replace(tmp_path / "s", tmp_path / "t", before=stop)
+    assert (tmp_path / "t").read_bytes() == b"new" and events == ["before", "replace"]
+
+
+@posix
+def test_posix_tree_is_rglob_and_is_reparse_is_s_islnk(tmp_path):
+    (tmp_path / "d" / "e").mkdir(parents=True)
+    (tmp_path / "d" / "f").write_bytes(b"x")
+    (tmp_path / "link").symlink_to(tmp_path / "d")
+    assert list(_winfs.tree(tmp_path)) == list(tmp_path.rglob("*"))
+    assert sorted(_winfs.tree(tmp_path)) == sorted(tmp_path.rglob("*"))
+    assert tmp_path / "link" in list(_winfs.tree(tmp_path)) and tmp_path / "link" / "f" not in list(
+        _winfs.tree(tmp_path))
+    assert _winfs.is_reparse(os.lstat(tmp_path / "link")) and not _winfs.is_reparse(os.lstat(tmp_path / "d"))
+    with pytest.raises(OSError):
+        _winfs.directory_guard(path=tmp_path)
 
 
 # ------------------------------------------------------------------------------------------------- Windows branch
@@ -672,6 +946,306 @@ def test_windows_p4_plain_file_read_no_longer_raises(tmp_path):
     plain.write_bytes(b"line\r\n\x1a tail")
     assert qualified_runtime._read_plain_file(plain) == b"line\r\n\x1a tail"
     assert memory_os_constraints._read_plain_regular_file(plain) == b"line\r\n\x1a tail"
+
+
+# Codex 4.3.0 W1 r1: ACLs set on purpose, in a CHILD process (SeRestorePrivilege, needed to give a directory to
+# SYSTEM, is never enabled in the test process itself: with it, backup semantics would bypass access checks there).
+_SET_SECURITY = r"""
+import ctypes, sys
+from ctypes import wintypes
+adv = ctypes.WinDLL("advapi32", use_last_error=True)
+k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+class LUID(ctypes.Structure):
+    _fields_ = [("LowPart", wintypes.DWORD), ("HighPart", wintypes.LONG)]
+class LUID_AND_ATTRIBUTES(ctypes.Structure):
+    _fields_ = [("Luid", LUID), ("Attributes", wintypes.DWORD)]
+class TOKEN_PRIVILEGES(ctypes.Structure):
+    _fields_ = [("PrivilegeCount", wintypes.DWORD), ("Privileges", LUID_AND_ATTRIBUTES * 1)]
+k32.GetCurrentProcess.restype = wintypes.HANDLE
+k32.CloseHandle.argtypes = [wintypes.HANDLE]
+k32.LocalFree.argtypes = [ctypes.c_void_p]
+adv.OpenProcessToken.argtypes = [wintypes.HANDLE, wintypes.DWORD, ctypes.POINTER(wintypes.HANDLE)]
+adv.LookupPrivilegeValueW.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR, ctypes.POINTER(LUID)]
+adv.AdjustTokenPrivileges.argtypes = [wintypes.HANDLE, wintypes.BOOL, ctypes.POINTER(TOKEN_PRIVILEGES),
+                                      wintypes.DWORD, ctypes.c_void_p, ctypes.c_void_p]
+adv.ConvertStringSecurityDescriptorToSecurityDescriptorW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD,
+                                                                     ctypes.POINTER(ctypes.c_void_p), ctypes.c_void_p]
+adv.SetFileSecurityW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, ctypes.c_void_p]
+path, sddl, info = sys.argv[1], sys.argv[2], int(sys.argv[3])
+if info & 1:
+    token = wintypes.HANDLE()
+    if not adv.OpenProcessToken(k32.GetCurrentProcess(), 0x28, ctypes.byref(token)):
+        print("token", ctypes.get_last_error()); sys.exit(3)
+    luid = LUID()
+    if not adv.LookupPrivilegeValueW(None, "SeRestorePrivilege", ctypes.byref(luid)):
+        print("lookup", ctypes.get_last_error()); sys.exit(3)
+    wanted = TOKEN_PRIVILEGES(1, (LUID_AND_ATTRIBUTES * 1)(LUID_AND_ATTRIBUTES(luid, 2)))
+    ok = adv.AdjustTokenPrivileges(token, False, ctypes.byref(wanted), 0, None, None)
+    code = ctypes.get_last_error()
+    k32.CloseHandle(token)
+    if not ok or code == 1300:
+        print("privilege", code); sys.exit(3)
+descriptor = ctypes.c_void_p()
+if not adv.ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl, 1, ctypes.byref(descriptor), None):
+    print("sddl", ctypes.get_last_error()); sys.exit(4)
+try:
+    if not adv.SetFileSecurityW(path, info, descriptor):
+        print("set", ctypes.get_last_error()); sys.exit(5)
+finally:
+    k32.LocalFree(descriptor)
+print("OK")
+"""
+
+
+def _set_security(path, sddl: str, *, owner=False) -> None:
+    """``SetFileSecurityW`` of ``sddl`` (DACL, and the owner when asked) on ``path``, from a child process."""
+    done = subprocess.run([sys.executable, "-I", "-c", _SET_SECURITY, str(path), sddl, str(5 if owner else 4)],
+                          capture_output=True, text=True, timeout=60)
+    print("set security", path, sddl, done.returncode, done.stdout.strip(), done.stderr[-500:])
+    assert done.returncode == 0 and done.stdout.strip() == "OK", (done.stdout, done.stderr[-2000:])
+
+
+@windows
+def test_windows_object_and_callback_aces_count_as_writable_by_others(tmp_path):
+    """Codex 4.3.0 W1 r1, point 1: an object ACE (``OA``) and a conditional callback ACE (``XA``) that grant a write
+    to another principal are read with their SID and mask, and make the file shared and not private, by path and by
+    descriptor."""
+    me = _winfs.current_sid()
+    for name, ace, kind, sid in (
+            ("object", "(OA;;FA;bf967aba-0de6-11d0-a285-00aa003049e2;;BU)", 5, "S-1-5-32-545"),
+            ("callback", "(XA;;FA;;;WD;(Member_of {SID(BA)}))", 9, "S-1-1-0"),
+            ("callback-write", "(XA;;0x2;;;BU;(Member_of {SID(BU)}))", 9, "S-1-5-32-545")):
+        target = tmp_path / name
+        fd = _winfs.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        os.close(fd)
+        assert _winfs.is_private(os.stat(target), mode=0o600, path=target)
+        _set_security(target, f"D:P(A;;FA;;;{me}){ace}")
+        security = _winfs.security_of(path=target)
+        print(name, security)
+        assert [a for a in security["aces"] if a[0] == kind and a[3] == sid], security
+        info = os.stat(target)
+        assert _winfs.writable_by_others(info, path=target), name
+        assert not _winfs.is_private(info, mode=0o600, path=target), name
+        fd = _winfs.open(target, os.O_RDONLY | _winfs.O_NOFOLLOW)
+        try:
+            assert _winfs.writable_by_others(os.fstat(fd), fd=fd)
+            assert _winfs.owner_fields(os.fstat(fd), fd=fd)["acl"] == "other"
+        finally:
+            os.close(fd)
+    deny = tmp_path / "deny-first"                      # a deny ACE before the allow one never narrows the answer
+    deny.write_bytes(b"x")
+    _set_security(deny, f"D:P(D;;FA;;;BG)(A;;FA;;;{me})(A;;FA;;;BG)")             # BG: Guests
+    assert _winfs.writable_by_others(os.stat(deny), path=deny)
+
+
+@windows
+def test_windows_backup_key_ancestor_owned_by_system_is_judged_by_its_dacl(tmp_path):
+    """Codex 4.3.0 W1 r1, point 2: an ancestor owned by SYSTEM passes when it only lets others CREATE entries (the
+    sticky /tmp, as Authenticated Users on C:\\) and is refused when its DACL lets anyone else replace or modify an
+    entry (Everyone full control, delete-child, write-DAC, a conditional ACE)."""
+    from memory_os_v4.ops import backup
+    from memory_os_v4.ops.auth import SecretFileError
+
+    me = _winfs.current_sid()
+    base = f"O:SYD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;{me})"
+    # SDDL: LC = 0x4 (FILE_ADD_SUBDIRECTORY on a directory), 0x40 = FILE_DELETE_CHILD, WD = WRITE_DAC as a right.
+    cases = {"sticky": (base + "(A;;LC;;;AU)", True), "everyone": (base + "(A;OICI;FA;;;WD)", False),
+             "delete-child": (base + "(A;;0x40;;;AU)", False), "write-dac": (base + "(A;;WD;;;BU)", False),
+             "conditional": (base + "(XA;;FA;;;WD;(Member_of {SID(BA)}))", False)}
+    for name, (sddl, accepted) in cases.items():
+        ancestor = tmp_path / name
+        _winfs.mkdir_private(ancestor)
+        _winfs.mkdir_private(ancestor / "inner")
+        _set_security(ancestor, sddl, owner=True)
+        guard = _winfs.directory_guard(path=ancestor)
+        print(name, guard, _winfs.security_of(path=ancestor))
+        assert guard["owner"] == "S-1-5-18" and guard["root"] and not guard["mine"]
+        assert guard["replaceable"] is (not accepted), name
+        key = ancestor / "inner" / "keys" / "backup.key"
+        if accepted:
+            assert len(backup.new_backup_key(key)) == 16 and _winfs.is_private(os.stat(key), mode=0o600, path=key)
+        else:
+            with pytest.raises(SecretFileError, match="may be changed by another user"):
+                backup.new_backup_key(key)
+            assert not key.parent.exists()
+
+
+@windows
+def test_windows_atomic_write_rechecks_the_target_held_by_another_handle(tmp_path, monkeypatch):
+    """Codex 4.3.0 W1 r1, point 3, for real: a handle holds the target (sharing violation on os.replace); the target
+    is changed through it during the retries, then released: the change is kept, nothing replaced."""
+    import hashlib
+
+    from memory_os_v4.ops import quickstart
+
+    target = tmp_path / "config.json"
+    target.write_bytes(b'{"old": 1}')
+    looks = []
+    real = quickstart._verify_target
+    monkeypatch.setattr(quickstart, "_verify_target", lambda *a: looks.append(1) or real(*a))
+    held = open(target, "r+b")                                        # noqa: SIM115 - closed by the timer
+
+    def change():
+        held.seek(0)
+        held.write(b'{"theirs": 2}')
+        held.truncate()
+        held.flush()
+    timers = [threading.Timer(0.15, change), threading.Timer(0.3, held.close)]
+    for timer in timers:
+        timer.start()
+    try:
+        with pytest.raises(quickstart.EntryChanged):
+            quickstart._atomic_write(target, '{"ours": 3}', expected=hashlib.sha256(b'{"old": 1}').hexdigest())
+    finally:
+        for timer in timers:
+            timer.join()
+        held.close()
+    print("last looks", len(looks))
+    assert len(looks) >= 2 and target.read_bytes() == b'{"theirs": 2}'
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["config.json"]
+
+
+@windows
+def test_windows_o_trunc_never_destroys_before_the_check(tmp_path):
+    """Codex 4.3.0 W1 r1, point 4: ``O_TRUNC`` opens without destroying, checks the handle, then empties that very
+    object. A link or a junction refused by ``O_NOFOLLOW`` keeps every byte of its target."""
+    import _winapi
+
+    data = b"keep \x1a\r\n bytes"
+    plain = tmp_path / "plain"
+    plain.write_bytes(data)
+    for flags in (os.O_WRONLY | os.O_TRUNC, os.O_RDWR | os.O_TRUNC | _winfs.O_NOFOLLOW,
+                  os.O_WRONLY | os.O_CREAT | os.O_TRUNC, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | _winfs.O_NOFOLLOW):
+        plain.write_bytes(data)
+        fd = _winfs.open(plain, flags, 0o600)
+        try:
+            assert os.fstat(fd).st_size == 0 and os.write(fd, b"z") == 1
+        finally:
+            os.close(fd)
+        assert plain.read_bytes() == b"z", flags
+    assert not _winfs.is_private(os.stat(plain), mode=0o600, path=plain)   # existing: its DACL is not touched
+    fresh = tmp_path / "fresh"
+    fd = _winfs.open(fresh, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | _winfs.O_NOFOLLOW, 0o600)
+    try:
+        assert _winfs.is_private(os.fstat(fd), mode=0o600, fd=fd)
+    finally:
+        os.close(fd)
+    with pytest.raises(OSError) as caught:
+        _winfs.open(plain, os.O_RDONLY | os.O_TRUNC)
+    assert caught.value.errno == errno.EINVAL
+    real = tmp_path / "real"
+    real.write_bytes(data)
+    link = tmp_path / "link"
+    os.symlink(real, link)
+    for flags in (os.O_WRONLY | os.O_TRUNC | _winfs.O_NOFOLLOW, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | _winfs.O_NOFOLLOW,
+                  os.O_RDWR | os.O_CREAT | os.O_TRUNC | _winfs.O_NOFOLLOW):
+        with pytest.raises(OSError) as caught:
+            _winfs.open(link, flags, 0o600)
+        assert caught.value.errno == errno.ELOOP, flags
+        assert real.read_bytes() == data and _winfs.is_reparse(os.lstat(link))
+    directory = tmp_path / "directory"
+    _winfs.mkdir_private(directory)
+    (directory / "inside").write_bytes(data)
+    junction = tmp_path / "junction"
+    _winapi.CreateJunction(str(directory), str(junction))
+    for flags in (os.O_WRONLY | os.O_TRUNC | _winfs.O_NOFOLLOW, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | _winfs.O_NOFOLLOW,
+                  os.O_WRONLY | os.O_TRUNC, os.O_WRONLY | os.O_CREAT | os.O_TRUNC):
+        with pytest.raises(OSError):
+            _winfs.open(junction, flags, 0o600)
+        assert (directory / "inside").read_bytes() == data and _winfs.is_reparse(os.lstat(junction))
+    fd = _winfs.open(link, os.O_WRONLY | os.O_TRUNC)                   # without O_NOFOLLOW: followed, as POSIX
+    os.close(fd)
+    assert real.read_bytes() == b""
+
+
+@windows
+def test_windows_junctions_are_never_entered_by_backup_and_quickstart(tmp_path):
+    """Codex 4.3.0 W1 r1, point 5: ``snapshot``, ``verify_manifest``, ``_sqlite_store_entries``, the migration
+    snapshot and ``target_identity`` see a junction as a link, list it and never enter it (a loop included)."""
+    import _winapi
+
+    from memory_os_v4 import sqlite_migrate
+    from memory_os_v4.ops import backup, quickstart
+
+    outside = tmp_path / "outside"
+    _winfs.mkdir_private(outside)
+    (outside / "secret.txt").write_bytes(b"not for the archive")
+    (outside / "x.sqlite3").write_bytes(b"")
+    store = tmp_path / "store"
+    _winfs.mkdir_private(store)
+    (store / "items.jsonl").write_bytes(b"")
+    _winapi.CreateJunction(str(outside), str(store / "j"))
+    _winapi.CreateJunction(str(store), str(store / "loop"))           # a junction to its own directory
+    try:
+        listed = sorted(_winfs.tree(store))
+        assert listed == [store / "items.jsonl", store / "j", store / "loop"], listed
+        with pytest.raises(backup.BackupError, match="link or special file refused in store: j"):
+            backup.snapshot(store)
+        assert backup._sqlite_store_entries(store) == []
+        with pytest.raises(ValueError, match="Linked snapshot entry refused"):
+            sqlite_migrate._files(store)
+        (store / "MANIFEST.json").write_bytes(json.dumps({"files": {"items.jsonl": {"bytes": 0, "sha256": "0" * 64}},
+                                                          "items": 0}).encode())
+        _manifest, problems = backup.verify_manifest(store)
+        print("verify_manifest", problems)
+        assert "special:j" in problems and "special:loop" in problems
+        assert not [p for p in problems if "secret" in p or "x.sqlite3" in p or p.startswith(("extra:j/", "extra:loop/"))]
+        identity = quickstart.target_identity(store / "j", count_entries=True)
+        assert identity["kind"] == "link" and identity["acl"] is None and "entries" not in identity
+        assert quickstart.target_identity(outside, count_entries=True)["entries"] == 2
+    finally:                                            # the junctions only (RemoveDirectoryW), never their targets
+        for junction in (store / "loop", store / "j"):
+            os.rmdir(junction)
+
+
+@windows
+def test_windows_mkdir_private_checks_the_created_directory_by_handle(tmp_path, monkeypatch):
+    """Codex 4.3.0 W1 r1, point 6 (D7): after CreateDirectoryW the directory is read by handle; a DACL that is not
+    the private one, or a volume that is not local NTFS, is refused, and the handle is closed on every path."""
+    opened, closed = [], []
+    real_meta, real_close = _winfs._meta_handle, _winfs._CloseHandle
+    monkeypatch.setattr(_winfs, "_meta_handle", lambda path: opened.append(real_meta(path)) or opened[-1])
+    monkeypatch.setattr(_winfs, "_CloseHandle", lambda handle: closed.append(handle) or real_close(handle))
+    _winfs.mkdir_private(tmp_path / "nominal")
+    assert opened and all(handle in closed for handle in opened)
+    real_sddl = _winfs._sddl
+    monkeypatch.setattr(_winfs, "_sddl", lambda sid, directory: real_sddl(sid, directory) + "(A;OICI;FA;;;BU)")
+    opened.clear()
+    closed.clear()
+    with pytest.raises(PermissionError, match="private DACL was not applied"):
+        _winfs.mkdir_private(tmp_path / "shared")
+    assert opened and all(handle in closed for handle in opened) and (tmp_path / "shared").is_dir()
+    monkeypatch.setattr(_winfs, "_sddl", real_sddl)
+    readings = []
+    real_volume = _winfs.volume_of
+
+    def volume(handle):                                 # the parent is NTFS, the created directory is not
+        readings.append(real_volume(handle))
+        return readings[-1] if len(readings) == 1 else {"filesystem": "exFAT", "remote": False}
+    monkeypatch.setattr(_winfs, "volume_of", volume)
+    opened.clear()
+    closed.clear()
+    with pytest.raises(_winfs.UnsupportedVolumeError, match="exFAT"):
+        _winfs.mkdir_private(tmp_path / "exfat")
+    assert opened and all(handle in closed for handle in opened) and len(readings) == 2
+
+
+@windows
+def test_windows_non_ntfs_or_network_volumes_are_refused_before_creation(tmp_path, monkeypatch):
+    """D7 (D11 of 4.2.0), the counter-proofs on simulated volume readings: FAT, FAT32, exFAT, ReFS and a network
+    share are refused for a private file and a private directory, and nothing is created."""
+    for volume in ({"filesystem": "FAT32", "remote": False}, {"filesystem": "FAT", "remote": False},
+                   {"filesystem": "exFAT", "remote": False}, {"filesystem": "ReFS", "remote": False},
+                   {"filesystem": "NTFS", "remote": True}):
+        monkeypatch.setattr(_winfs, "volume_of", lambda handle, volume=volume: dict(volume))
+        name = volume["filesystem"] + ("-remote" if volume["remote"] else "")
+        with pytest.raises(_winfs.UnsupportedVolumeError) as caught:
+            _winfs.open(tmp_path / f"{name}.key", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        assert caught.value.code == "unsupported_volume"
+        with pytest.raises(_winfs.UnsupportedVolumeError):
+            _winfs.mkdir_private(tmp_path / f"{name}.dir")
+        assert not (tmp_path / f"{name}.key").exists() and not (tmp_path / f"{name}.dir").exists()
+        print(name, caught.value)
 
 
 # The branch of the other system is not collected (a skip would block P1/TZ on the cells): see the module docstring.

@@ -13,7 +13,14 @@ still sees its patch. Windows (the branch below ``if WINDOWS``):
   opened (never a pipe, a console or a device). A file is CREATED with a protected DACL holding one ACE, full access
   for the current user, owned by that user (``O:<SID>D:P(A;;FA;;;<SID>)``, no ``SYSTEM``), in the very
   ``CreateFileW`` call: no window with an inherited DACL. Creation is refused outside a local NTFS volume (D11 of
-  4.2.0: FAT, exFAT, ReFS and network shares are refused for secrets and the store).
+  4.2.0: FAT, exFAT, ReFS and network shares are refused for secrets and the store; ``volume_refusal``). The
+  disposition never destroys anything before the handle is checked (``CREATE_NEW``, ``OPEN_ALWAYS`` or
+  ``OPEN_EXISTING``, never ``CREATE_ALWAYS``/``TRUNCATE_EXISTING``): ``O_TRUNC`` empties the very object opened, by
+  its handle (``FileEndOfFileInfo``), only once it is known to be a disk file that is no reparse point (with
+  ``O_NOFOLLOW``) and no directory.
+- ``mkdir_private``: ``CreateDirectoryW`` with the private DACL, then the created directory is opened by handle
+  without following a reparse point and refused unless it is a directory, on local NTFS, with the private DACL
+  owned by this user.
 - ``is_private``: the equivalent of ``mode == 0o600/0o700 and st_uid == geteuid()``, read through the descriptor
   (``GetSecurityInfo``): owner = current user, DACL protected, exactly one ACE that allows full access to the current
   user (directories: inherited by files and sub-directories, ``OICI``), on local NTFS.
@@ -21,10 +28,18 @@ still sees its patch. Windows (the branch below ``if WINDOWS``):
   objects this process creates (``TokenOwner``: ``Administrators`` for an elevated administrator).
 - ``writable_by_others``: the equivalent of ``mode & 0o022``: an ACE allows a write to a principal other than the
   current user, ``SYSTEM`` or ``Administrators`` (the Windows ``root``; declared limit: administrators keep the
-  ownership take-over).
+  ownership take-over). The ACL is parsed here (``parse_acl``): the allow ACEs (plain, object, callback, callback
+  object) are read with their SID and mask whatever their object type or condition (a condition may hold: it is
+  never assumed false); deny ACEs never reduce what an allow ACE grants; an ACE of any other type cannot be
+  interpreted and counts as a write by someone else (``aces_grant``).
+- ``directory_guard``: the Windows reading of a directory on the path of the backup key (``backup.py``), with
+  ``replaceable``: someone else may replace or modify an entry of this directory (``REPLACE_RIGHTS``).
 - ``lock``/``unlock``: ``LockFileEx`` on byte 0, never blocking (exclusive or shared), ``UnlockFileEx``.
 - ``replace``: ``os.replace``; a target held open by another process (winerror 5 or 32, E3) is retried 10 times at
-  50 ms, then ``FileBusyError`` (``file_busy``) naming the path. Never delete-then-rename (D8).
+  50 ms, then ``FileBusyError`` (``file_busy``) naming the path. Never delete-then-rename (D8). ``before`` (the
+  caller's last look at the target) runs before EVERY attempt, so a target changed during a wait is never replaced.
+- ``tree``: the entries below a directory; a reparse point is listed and never entered (``rglob`` enters a junction
+  before Python 3.12).
 - ``sync_dir``: no effect (a directory cannot be flushed on Windows; declared limit D23).
 
 Identity: ``os.fstat`` of a descriptor (``st_dev`` = volume serial, ``st_ino`` = file index, ``st_nlink``) on both
@@ -36,6 +51,7 @@ from __future__ import annotations
 import errno
 import os
 import stat
+import struct
 import time
 
 WINDOWS = os.name == "nt"
@@ -131,21 +147,56 @@ def makedirs_private(path, *, exist_ok=True) -> None:
         raise NotADirectoryError(errno.ENOTDIR, "Not a directory", str(path))
 
 
-def replace(source, target) -> None:
-    """``os.replace`` (POSIX). Windows: bounded retries while another process holds a file, then ``file_busy``."""
+def replace(source, target, *, before=None) -> None:
+    """``before()`` (when given: the caller's last look at the target, which raises to stop), then ``os.replace``
+    (POSIX). Windows: bounded retries while another process holds a file, then ``file_busy``; ``before`` runs again
+    before every attempt (a target changed while the holder had it is never replaced)."""
     if not WINDOWS:
+        if before is not None:
+            before()
         os.replace(source, target)
         return
+    replace_retrying(source, target, before=before, rename=os.replace, sleep=time.sleep)
+
+
+def replace_retrying(source, target, *, before, rename, sleep) -> None:
+    """The Windows loop of ``replace`` (E3, D8), with its rename and its wait as parameters so that the loop itself
+    is tested on every system: ``before()``, ``rename``; a sharing refusal (winerror 5 or 32, not a directory) waits
+    ``REPLACE_DELAY`` and starts again, at most ``REPLACE_ATTEMPTS`` more times, then ``FileBusyError``."""
     for attempt in range(REPLACE_ATTEMPTS + 1):
+        if before is not None:
+            before()
         try:
-            os.replace(source, target)
+            rename(source, target)
             return
         except PermissionError as exc:
             if getattr(exc, "winerror", None) not in _BUSY_WINERRORS or os.path.isdir(target):
                 raise
             if attempt == REPLACE_ATTEMPTS:
                 raise FileBusyError(target) from exc
-            time.sleep(REPLACE_DELAY)
+            sleep(REPLACE_DELAY)
+
+
+def tree(root):
+    """The entries below ``root``. POSIX: ``Path(root).rglob("*")``, the same call (same entries, same order).
+    Windows: the same entries, but a reparse point (symbolic link, junction) is listed and never entered (``rglob``
+    enters a junction before Python 3.12), and a directory that cannot be listed raises."""
+    from pathlib import Path
+
+    root = Path(root)
+    if not WINDOWS:
+        return root.rglob("*")
+    found, pending = [], [root]
+    while pending:
+        directory = pending.pop()
+        with os.scandir(directory) as entries:
+            for entry in entries:
+                path = directory / entry.name
+                found.append(path)
+                info = entry.stat(follow_symlinks=False)
+                if stat.S_ISDIR(info.st_mode) and not is_reparse(info):
+                    pending.append(path)
+    return found
 
 
 def mkstemp(*, dir, prefix):  # noqa: A002 - tempfile's own keyword
@@ -289,6 +340,140 @@ def is_reparse(info) -> bool:
     return WINDOWS and bool(getattr(info, "st_file_attributes", 0) & 0x400)  # FILE_ATTRIBUTE_REPARSE_POINT
 
 
+# --------------------------------------------------------------- ACL and volume decisions (pure: tested everywhere)
+# ACE types (winnt.h). Allow: plain, object, callback, callback object. Deny: the same four.
+ACCESS_ALLOWED_ACE_TYPE, ACCESS_DENIED_ACE_TYPE = 0, 1
+ACCESS_ALLOWED_OBJECT_ACE_TYPE, ACCESS_DENIED_OBJECT_ACE_TYPE = 5, 6
+ACCESS_ALLOWED_CALLBACK_ACE_TYPE, ACCESS_DENIED_CALLBACK_ACE_TYPE = 9, 10
+ACCESS_ALLOWED_CALLBACK_OBJECT_ACE_TYPE, ACCESS_DENIED_CALLBACK_OBJECT_ACE_TYPE = 11, 12
+ALLOW_ACE_TYPES = frozenset({0, 5, 9, 11})
+DENY_ACE_TYPES = frozenset({1, 6, 10, 12})
+_OBJECT_ACE_TYPES = frozenset({5, 6, 11, 12})
+ACE_OBJECT_TYPE_PRESENT, ACE_INHERITED_OBJECT_TYPE_PRESENT = 0x1, 0x2
+OBJECT_INHERIT_ACE, CONTAINER_INHERIT_ACE, INHERIT_ONLY_ACE = 0x1, 0x2, 0x8
+FILE_ALL_ACCESS = 0x001F_01FF
+
+FILE_ADD_FILE, FILE_ADD_SUBDIRECTORY, FILE_WRITE_EA, FILE_DELETE_CHILD = 0x2, 0x4, 0x10, 0x40
+FILE_WRITE_ATTRIBUTES, DELETE, WRITE_DAC, WRITE_OWNER = 0x100, 0x0001_0000, 0x0004_0000, 0x0008_0000
+MAXIMUM_ALLOWED, GENERIC_ALL, GENERIC_WRITE = 0x0200_0000, 0x1000_0000, 0x4000_0000
+# Rights that change a file, its attributes, its ACL or its owner (generic ones included): ``mode & 0o022``.
+WRITE_RIGHTS = (FILE_ADD_FILE | FILE_ADD_SUBDIRECTORY | FILE_WRITE_EA | FILE_DELETE_CHILD | FILE_WRITE_ATTRIBUTES
+                | DELETE | WRITE_DAC | WRITE_OWNER | GENERIC_WRITE | GENERIC_ALL)
+# Rights on a directory that let someone replace or modify an EXISTING entry of it, or the directory itself: delete
+# or rename it (DELETE), delete or rename any entry (FILE_DELETE_CHILD), take or grant any right (WRITE_DAC,
+# WRITE_OWNER, GENERIC_ALL, MAXIMUM_ALLOWED), and, conservatively, GENERIC_WRITE and the attribute writes. Creating
+# a NEW entry (FILE_ADD_FILE, FILE_ADD_SUBDIRECTORY) is not among them: like the sticky bit of /tmp, it never lets
+# anyone remove or replace an entry of someone else (Windows: removing an entry needs DELETE on it or
+# FILE_DELETE_CHILD on its directory). It counts only when the entry does not exist yet (``directory_rights``).
+REPLACE_RIGHTS = (DELETE | FILE_DELETE_CHILD | WRITE_DAC | WRITE_OWNER | GENERIC_ALL | MAXIMUM_ALLOWED | GENERIC_WRITE
+                  | FILE_WRITE_ATTRIBUTES | FILE_WRITE_EA)
+CREATE_RIGHTS = FILE_ADD_FILE | FILE_ADD_SUBDIRECTORY
+
+SYSTEM_SID, ADMINISTRATORS_SID, OWNER_RIGHTS_SID = "S-1-5-18", "S-1-5-32-544", "S-1-3-4"
+
+
+def _sid_from(data: bytes, offset: int, end: int) -> str:
+    """The string form of the binary SID at ``offset`` (as ``ConvertSidToStringSidW`` writes it)."""
+    if offset + 8 > end:
+        raise ValueError("truncated SID")
+    revision, count = data[offset], data[offset + 1]
+    if revision != 1 or count > 15 or offset + 8 + 4 * count > end:
+        raise ValueError("invalid SID")
+    authority = int.from_bytes(data[offset + 2:offset + 8], "big")
+    subs = struct.unpack_from(f"<{count}I", data, offset + 8)
+    text = str(authority) if authority < 1 << 32 else f"0x{authority:012X}"
+    return "-".join(["S", "1", text, *map(str, subs)])
+
+
+def parse_acl(data: bytes) -> list:
+    """The ACEs of a binary ACL, in order, as ``(type, flags, mask, sid)``. Allow and deny ACEs, plain, object,
+    callback and callback object, give their mask and SID (an object ACE's GUIDs and a callback ACE's condition are
+    skipped: neither ever narrows what this module counts). Any other type gives ``(type, flags, None, None)``: not
+    interpreted, it counts as a write by someone else (``aces_grant``). A malformed ACL raises ``ValueError``."""
+    if len(data) < 8:
+        raise ValueError("truncated ACL")
+    _revision, _sbz1, size, count, _sbz2 = struct.unpack_from("<BBHHH", data, 0)
+    if size < 8 or size > len(data):
+        raise ValueError("invalid ACL size")
+    aces, offset = [], 8
+    for _ in range(count):
+        if offset + 4 > size:
+            raise ValueError("truncated ACE")
+        kind, flags, ace_size = struct.unpack_from("<BBH", data, offset)
+        end = offset + ace_size
+        if ace_size < 8 or end > size:
+            raise ValueError("invalid ACE size")
+        if kind in ALLOW_ACE_TYPES or kind in DENY_ACE_TYPES:
+            (mask,) = struct.unpack_from("<I", data, offset + 4)
+            at = offset + 8
+            if kind in _OBJECT_ACE_TYPES:
+                if at + 4 > end:
+                    raise ValueError("truncated object ACE")
+                (present,) = struct.unpack_from("<I", data, at)
+                at += 4 + 16 * bool(present & ACE_OBJECT_TYPE_PRESENT) \
+                    + 16 * bool(present & ACE_INHERITED_OBJECT_TYPE_PRESENT)
+            aces.append((kind, flags, mask, _sid_from(data, at, end)))
+        else:
+            aces.append((kind, flags, None, None))
+        offset = end
+    return aces
+
+
+def aces_grant(aces, rights: int, *, trusted) -> bool:
+    """True when the DACL ``aces`` (``parse_acl``; None: a NULL DACL, every right to everyone) may give one of
+    ``rights`` on the object itself to a SID outside ``trusted``: an allow ACE of any of the four forms that is not
+    inherit-only (its condition, if any, is taken as true), or an ACE that is not interpreted. Deny ACEs are
+    ignored: they never narrow the answer (conservative, whatever their order)."""
+    if aces is None:
+        return True
+    for kind, flags, mask, sid in aces:
+        if kind in DENY_ACE_TYPES:
+            continue
+        if kind not in ALLOW_ACE_TYPES or mask is None:
+            return True
+        if not flags & INHERIT_ONLY_ACE and mask & rights and sid not in trusted:
+            return True
+    return False
+
+
+def directory_rights(owner, aces, *, mine, next_exists=True) -> dict:
+    """The reading of one directory on the path of the backup key (``backup._check_key_directories_windows``), from
+    its owner SID and its DACL: ``mine`` (owner is this user: ``owner_sids``), ``root`` (owner is SYSTEM,
+    Administrators or TrustedInstaller), ``shared`` (``writable_by_others``: any write right to anyone but this user,
+    SYSTEM or Administrators) and ``replaceable`` (someone but this user and root may replace or modify an entry:
+    ``REPLACE_RIGHTS``, plus ``CREATE_RIGHTS`` when the next entry does not exist yet). OWNER RIGHTS (S-1-3-4) is
+    the owner itself: trusted when the owner is."""
+    mine = frozenset(mine)
+    root_owned = owner in SYSTEM_OWNER_SIDS
+    trusted = {*mine, SYSTEM_SID, ADMINISTRATORS_SID}
+    if owner in mine:
+        trusted.add(OWNER_RIGHTS_SID)
+    rooted = {*trusted, *SYSTEM_OWNER_SIDS}
+    if owner in mine or root_owned:
+        rooted.add(OWNER_RIGHTS_SID)
+    rights = REPLACE_RIGHTS | (0 if next_exists else CREATE_RIGHTS)
+    return {"owner": owner, "mine": owner in mine, "root": root_owned,
+            "shared": aces_grant(aces, WRITE_RIGHTS, trusted=trusted),
+            "replaceable": aces_grant(aces, rights, trusted=rooted)}
+
+
+def volume_refusal(volume: dict):
+    """None for a local NTFS volume (``volume_of``), else what it is (D11 of 4.2.0: FAT, exFAT, ReFS, any other file
+    system, or a network share, are refused)."""
+    if volume.get("remote") is not False:
+        return "a network share"
+    if volume.get("filesystem") != "NTFS":
+        return volume.get("filesystem") or "?"
+    return None
+
+
+def classify_volume(filesystem, *, remote_protocol: bool, final_path: str) -> dict:
+    """``volume_of`` from its three readings: the file system name, whether ``FileRemoteProtocolInfo`` answered (a
+    redirector, i.e. a network file system), and the final path (``\\\\?\\UNC\\…``: a share)."""
+    unc = (final_path or "").upper().startswith("\\\\?\\UNC\\")
+    return {"filesystem": filesystem, "remote": bool(remote_protocol) or unc}
+
+
 # -------------------------------------------------------------------------------------------------- Windows branch
 if WINDOWS:
     import ctypes
@@ -306,21 +491,13 @@ if WINDOWS:
     FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT = 0x0200_0000, 0x0020_0000
     FILE_TYPE_DISK = 1
     ERROR_ALREADY_EXISTS, ERROR_LOCK_VIOLATION = 183, 33
-    FILE_ALL_ACCESS = 0x001F_01FF
     LOCKFILE_FAIL_IMMEDIATELY, LOCKFILE_EXCLUSIVE_LOCK = 1, 2
     SE_FILE_OBJECT = 1
     OWNER_SECURITY_INFORMATION, DACL_SECURITY_INFORMATION = 1, 4
     SE_DACL_PROTECTED = 0x1000
-    ACCESS_ALLOWED_ACE_TYPE = 0
-    OBJECT_INHERIT_ACE, CONTAINER_INHERIT_ACE, INHERIT_ONLY_ACE = 0x1, 0x2, 0x8
     TOKEN_QUERY, TOKEN_USER_CLASS, TOKEN_OWNER_CLASS = 0x8, 1, 4
-    FILE_REMOTE_PROTOCOL_INFO_CLASS = 13
+    FILE_END_OF_FILE_INFO_CLASS, FILE_REMOTE_PROTOCOL_INFO_CLASS = 6, 13
     SDDL_REVISION_1 = 1
-    # Rights that change a file, its attributes, its ACL or its owner (generic ones included).
-    WRITE_RIGHTS = (0x2 | 0x4 | 0x10 | 0x40 | 0x100 | 0x0001_0000 | 0x0004_0000 | 0x0008_0000
-                    | 0x4000_0000 | 0x1000_0000)
-    SYSTEM_SID, ADMINISTRATORS_SID = "S-1-5-18", "S-1-5-32-544"
-    OWNER_RIGHTS_SID = "S-1-3-4"
     INVALID_HANDLE_VALUE = ctypes.c_void_p(-1).value
 
     class SECURITY_ATTRIBUTES(ctypes.Structure):
@@ -342,9 +519,6 @@ if WINDOWS:
         _fields_ = [("AclRevision", ctypes.c_ubyte), ("Sbz1", ctypes.c_ubyte), ("AclSize", wintypes.WORD),
                     ("AceCount", wintypes.WORD), ("Sbz2", wintypes.WORD)]
 
-    class ACE_HEADER(ctypes.Structure):
-        _fields_ = [("AceType", ctypes.c_ubyte), ("AceFlags", ctypes.c_ubyte), ("AceSize", wintypes.WORD)]
-
     def _fn(dll, name, restype, *argtypes):
         function = getattr(dll, name)
         function.restype, function.argtypes = restype, list(argtypes)
@@ -359,6 +533,8 @@ if WINDOWS:
                                       ctypes.POINTER(BY_HANDLE_FILE_INFORMATION))
     _GetFileInformationByHandleEx = _fn(_k32, "GetFileInformationByHandleEx", wintypes.BOOL, wintypes.HANDLE,
                                         ctypes.c_int, ctypes.c_void_p, wintypes.DWORD)
+    _SetFileInformationByHandle = _fn(_k32, "SetFileInformationByHandle", wintypes.BOOL, wintypes.HANDLE,
+                                      ctypes.c_int, ctypes.c_void_p, wintypes.DWORD)
     _GetVolumeInformationByHandleW = _fn(_k32, "GetVolumeInformationByHandleW", wintypes.BOOL, wintypes.HANDLE,
                                          wintypes.LPWSTR, wintypes.DWORD, ctypes.POINTER(wintypes.DWORD),
                                          ctypes.POINTER(wintypes.DWORD), ctypes.POINTER(wintypes.DWORD),
@@ -389,7 +565,6 @@ if WINDOWS:
                            ctypes.POINTER(ctypes.c_void_p))
     _GetSecurityDescriptorControl = _fn(_adv, "GetSecurityDescriptorControl", wintypes.BOOL, ctypes.c_void_p,
                                         ctypes.POINTER(wintypes.WORD), ctypes.POINTER(wintypes.DWORD))
-    _GetAce = _fn(_adv, "GetAce", wintypes.BOOL, ctypes.c_void_p, wintypes.DWORD, ctypes.POINTER(ctypes.c_void_p))
 
     def _error(code, path=None):
         return OSError(0, ctypes.FormatError(code).strip(), None if path is None else str(path), code)
@@ -449,17 +624,17 @@ if WINDOWS:
             return (self.owner == me and self.protected and self.aces is not None
                     and self.aces == [(ACCESS_ALLOWED_ACE_TYPE, flags, FILE_ALL_ACCESS, me)])
 
-        def writable_by_others(self) -> bool:
-            if self.aces is None:                               # NULL DACL: everyone has every right
-                return True
+        def trusted(self) -> set:
             trusted = {*owner_sids(), SYSTEM_SID, ADMINISTRATORS_SID}
             # OWNER RIGHTS (S-1-3-4) grants its rights to the object's OWNER: when that owner is this user (or its
             # TokenOwner), it is not another user. CPython 3.11.10+ puts it in the DACL that os.mkdir(path, 0o700)
             # creates on Windows (CVE-2024-4030), e.g. pytest's pytest-of-<user> and everything below it inherit it.
             if self.owner in owner_sids():
                 trusted.add(OWNER_RIGHTS_SID)
-            return any(kind == ACCESS_ALLOWED_ACE_TYPE and not flags & INHERIT_ONLY_ACE and mask & WRITE_RIGHTS
-                       and sid not in trusted for kind, flags, mask, sid in self.aces)
+            return trusted
+
+        def writable_by_others(self) -> bool:
+            return aces_grant(self.aces, WRITE_RIGHTS, trusted=self.trusted())
 
     def _read_security(handle) -> _Security:
         owner, dacl, descriptor = ctypes.c_void_p(), ctypes.c_void_p(), ctypes.c_void_p()
@@ -470,18 +645,12 @@ if WINDOWS:
         try:
             control, revision = wintypes.WORD(), wintypes.DWORD()
             _check(_GetSecurityDescriptorControl(descriptor, ctypes.byref(control), ctypes.byref(revision)))
-            aces = None
+            aces = None                                     # NULL DACL: everyone has every right
             if dacl.value:
-                aces = []
-                for index in range(ACL.from_address(dacl.value).AceCount):
-                    ace = ctypes.c_void_p()
-                    _check(_GetAce(dacl, index, ctypes.byref(ace)))
-                    header = ACE_HEADER.from_address(ace.value)
-                    if header.AceType == ACCESS_ALLOWED_ACE_TYPE or header.AceType == 1:   # allowed / denied
-                        mask = wintypes.DWORD.from_address(ace.value + 4).value
-                        aces.append((header.AceType, header.AceFlags, mask, _sid_string(ace.value + 8)))
-                    else:                                   # object or callback ACE: never part of a private DACL
-                        aces.append((header.AceType, header.AceFlags, 0, None))
+                try:
+                    aces = parse_acl(ctypes.string_at(dacl.value, ACL.from_address(dacl.value).AclSize))
+                except ValueError as exc:
+                    raise OSError(errno.EINVAL, f"unreadable DACL ({exc})") from None
             owner_sid = _sid_string(owner) if owner.value else None
             return _Security(owner_sid, bool(control.value & SE_DACL_PROTECTED), aces)
         finally:
@@ -530,14 +699,14 @@ if WINDOWS:
                                                     len(remote_info)))
         final = ctypes.create_unicode_buffer(1024)
         size = _GetFinalPathNameByHandleW(handle, final, len(final), 0)
-        unc = 0 < size < len(final) and final.value.upper().startswith("\\\\?\\UNC\\")
-        return {"filesystem": name.value, "remote": remote or unc}
+        return classify_volume(name.value, remote_protocol=remote,
+                               final_path=final.value if 0 < size < len(final) else "")
 
     def require_local_ntfs(*, handle, path=None) -> None:
-        volume = volume_of(handle)
-        if volume["remote"] or volume["filesystem"] != "NTFS":
-            raise UnsupportedVolumeError(path if path is not None else "<handle>",
-                                         ("a network share" if volume["remote"] else volume["filesystem"] or "?"))
+        """``UnsupportedVolumeError`` unless ``handle`` is on local NTFS (``volume_refusal``)."""
+        refusal = volume_refusal(volume_of(handle))
+        if refusal is not None:
+            raise UnsupportedVolumeError(path if path is not None else "<handle>", refusal)
 
     def _require_parent_ntfs(path):
         parent = os.path.dirname(os.path.abspath(os.fspath(path))) or "."
@@ -565,9 +734,10 @@ if WINDOWS:
         if create:
             if mode & 0o077:
                 raise ValueError("_winfs.open: only private creation (mode 0600) exists on Windows")
-            disposition = CREATE_NEW if exclusive else CREATE_ALWAYS if truncate else OPEN_ALWAYS
+            # Never CREATE_ALWAYS: it would empty (and, without O_NOFOLLOW, follow) before anything is checked.
+            disposition = CREATE_NEW if exclusive else OPEN_ALWAYS
         else:
-            disposition = TRUNCATE_EXISTING if truncate else OPEN_EXISTING
+            disposition = OPEN_EXISTING                     # never TRUNCATE_EXISTING, for the same reason
         options = FILE_ATTRIBUTE_NORMAL | (FILE_FLAG_OPEN_REPARSE_POINT if flags & O_NOFOLLOW else 0)
         descriptor = None
         if create:
@@ -590,6 +760,10 @@ if WINDOWS:
                 raise IsADirectoryError(errno.EISDIR, "Is a directory", str(path))
             if created and not _read_security(handle).private(directory=False):
                 raise PermissionError(errno.EACCES, "the private DACL was not applied at creation", str(path))
+            if truncate and not created:                    # the very object checked above, by its handle
+                end = ctypes.c_longlong(0)
+                _check(_SetFileInformationByHandle(handle, FILE_END_OF_FILE_INFO_CLASS, ctypes.byref(end),
+                                                   ctypes.sizeof(end)), path)
             return msvcrt.open_osfhandle(handle, O_BINARY | O_NOINHERIT | (flags & os.O_APPEND))
         except BaseException:
             _CloseHandle(handle)
@@ -602,6 +776,24 @@ if WINDOWS:
             _check(_CreateDirectoryW(os.fspath(path), ctypes.byref(descriptor.attributes)), path)
         finally:
             descriptor.close()
+        _verify_created_directory(path)
+
+    def _verify_created_directory(path):
+        """D7: the directory just created, read by handle without following a reparse point, must be a directory
+        on local NTFS with the private DACL owned by this user; otherwise refused (it is left in place: what is
+        there now may not be ours to remove). The handle is closed on every path."""
+        handle = _meta_handle(path)
+        try:
+            attributes = _handle_info(handle).dwFileAttributes
+            if attributes & FILE_ATTRIBUTE_REPARSE_POINT:
+                raise OSError(errno.ELOOP, "reparse point refused (the created directory was replaced)", str(path))
+            if not attributes & FILE_ATTRIBUTE_DIRECTORY:
+                raise NotADirectoryError(errno.ENOTDIR, "the created directory was replaced", str(path))
+            require_local_ntfs(handle=handle, path=path)
+            if not _read_security(handle).private(directory=True):
+                raise PermissionError(errno.EACCES, "the private DACL was not applied at creation", str(path))
+        finally:
+            _CloseHandle(handle)
 
     def _overlapped() -> OVERLAPPED:
         return OVERLAPPED(0, 0, 0, 0, None)                 # byte 0
@@ -637,6 +829,15 @@ def owner_sids() -> frozenset:
     if not WINDOWS:
         raise OSError(errno.ENOSYS, "SIDs exist only on Windows")
     return frozenset({_token_sid(TOKEN_USER_CLASS), _token_sid(TOKEN_OWNER_CLASS)})
+
+
+def directory_guard(*, path, next_exists=True) -> dict:
+    """Windows only: ``directory_rights`` of the directory ``path``, read by handle without following a reparse
+    point (an unreadable descriptor raises ``OSError``)."""
+    if not WINDOWS:
+        raise OSError(errno.ENOSYS, "security descriptors exist only on Windows")
+    security = _security(path=path)
+    return directory_rights(security.owner, security.aces, mine=owner_sids(), next_exists=next_exists)
 
 
 def security_of(*, fd=None, path=None) -> dict:

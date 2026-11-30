@@ -76,7 +76,7 @@ def offline_lease(source):
 def _files(source):
     files = {}
     size = 0
-    for path in sorted(source.rglob("*")):
+    for path in sorted(_winfs.tree(source)):   # 4.3.0 (W1): Windows never enters a junction (``_winfs.tree``)
         if _winfs.is_link(path):
             raise ValueError("Linked snapshot entry refused")
         if path.is_dir():

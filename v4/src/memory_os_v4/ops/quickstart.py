@@ -659,8 +659,9 @@ def _atomic_write(path: Path, text: str, *, expected) -> None:
             fh.flush()
             os.fsync(fh.fileno())
         os.chmod(tmp, mode)
-        _verify_target(path, expected)  # never follows a link; nothing but os.replace after it
-        _winfs.replace(tmp, path)                   # Windows: a target held open elsewhere is file_busy (E3)
+        # The last look (never follows a link), then nothing but os.replace. Windows: a target held open elsewhere
+        # is retried, then file_busy (E3); the last look runs again before EVERY attempt.
+        _winfs.replace(tmp, path, before=lambda: _verify_target(path, expected))
         _winfs.sync_dir(path.parent)
     except BaseException:
         Path(tmp).unlink(missing_ok=True)
@@ -1556,7 +1557,7 @@ def target_identity(path, *, count_entries=False) -> dict | None:
         return None
     except OSError:
         return {"kind": "unreadable"}
-    kind = ("link" if stat.S_ISLNK(status.st_mode) else "directory" if stat.S_ISDIR(status.st_mode)
+    kind = ("link" if _winfs.is_reparse(status) else "directory" if stat.S_ISDIR(status.st_mode)
             else "file" if stat.S_ISREG(status.st_mode) else "other")
     # POSIX "mode"/"uid"; Windows "acl"/"owner" (``_winfs.owner_fields``; a link or other object: None, None).
     owner = (_winfs.owner_fields(status, path=path) if kind in ("file", "directory") or not _winfs.WINDOWS

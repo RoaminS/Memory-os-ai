@@ -167,28 +167,47 @@ def _check_key_directories(path: Path) -> None:
 def _check_key_directories_windows(path: Path) -> None:
     """4.3.0 (W1): the walk of ``_check_key_directories`` with the Windows equivalents of ``_winfs``. From the drive
     root, every existing directory of the key's path is checked; any reparse point (symbolic link, junction) is
-    refused, there is no "link owned by root" exception. A directory traversed must be owned by this user, or by
-    SYSTEM, Administrators or TrustedInstaller (root's part); one owned by this user must not be writable by anyone
-    else. The deepest existing directory must be owned by this user and writable by nobody else (SYSTEM and
-    Administrators excepted, as root is on POSIX). Declared limit: administrators keep the ownership take-over."""
+    refused, there is no "link owned by root" exception. The rule of each directory is the POSIX one, read in the
+    DACL (``_winfs.directory_rights``):
+
+    - the deepest existing directory (``last``): owned by this user and writable by nobody else (SYSTEM and
+      Administrators excepted, as root is on POSIX), as ``owner == getuid() and not mode & 0o022``;
+    - a directory traversed owned by this user: writable by nobody else, as ``mode & 0o022`` refuses it on POSIX
+      (the sticky exception is root's only);
+    - a directory traversed owned by SYSTEM, Administrators or TrustedInstaller (root's part): nobody else may
+      replace or modify an entry of it, nor the directory itself (``replaceable``: DELETE, FILE_DELETE_CHILD,
+      WRITE_DAC, WRITE_OWNER, GENERIC_ALL, GENERIC_WRITE, MAXIMUM_ALLOWED, attribute writes). This is POSIX's
+      "root-owned, sticky when writable by others": the right to CREATE an entry (FILE_ADD_FILE,
+      FILE_ADD_SUBDIRECTORY, e.g. Authenticated Users' "create folders" on C:\\) is the sticky ``/tmp``: it never
+      lets anyone remove or replace an entry of someone else, since Windows removes or renames an entry only with
+      DELETE on it or FILE_DELETE_CHILD on its directory. A traversed directory always has its next entry (the walk
+      stops at the first missing one, whose parent is then ``last``), so the create rights never count here;
+    - any other owner: refused.
+
+    An ACE that is not interpreted counts as a write by someone else, a condition of a callback ACE as true, and a
+    deny ACE never narrows anything (``_winfs.aces_grant``). Declared limit: administrators keep the ownership
+    take-over."""
 
     def directory_ok(where, status, *, last):
         if not stat.S_ISDIR(status.st_mode):
             raise SecretFileError(f"{where}: on the backup key path, not a directory; nothing created")
         try:
-            owner = _winfs.security_of(path=where)["owner"]
+            guard = _winfs.directory_guard(path=where, next_exists=True)
         except OSError as exc:
             raise SecretFileError(f"{where}: the security of a directory of the backup key path cannot be read "
                                   f"({type(exc).__name__}); nothing created") from None
-        mine = owner in _winfs.owner_sids()
-        shared = _winfs.writable_by_others(status, path=where)
+        owner, shared = guard["owner"], guard["shared"]
         if last:
-            if not mine or shared:
+            if not guard["mine"] or shared:
                 raise SecretFileError(f"{where}: the directory of the backup key is not private to this user "
                                       f"(owner {owner}, writable by others: {shared}); nothing created")
-        elif not (mine or owner in _winfs.SYSTEM_OWNER_SIDS) or (mine and shared):
+        elif guard["mine"] and shared:
             raise SecretFileError(f"{where}: a directory of the backup key path may be changed by another user "
                                   f"(owner {owner}, writable by others: {shared}); nothing created")
+        elif not guard["mine"] and (not guard["root"] or guard["replaceable"]):
+            raise SecretFileError(f"{where}: a directory of the backup key path may be changed by another user "
+                                  f"(owner {owner}, entries replaceable by others: {guard['replaceable']}); "
+                                  "nothing created")
 
     current = Path(path.anchor)
     directory_ok(current, os.stat(current), last=False)
@@ -256,6 +275,8 @@ def _sqlite_store_entries(store: Path) -> list[str]:
         for name in names + _dirs:
             if name.endswith(SQLITE_MARKERS):
                 found.append(Path(directory, name).relative_to(store).as_posix())
+        if _winfs.WINDOWS:              # 4.3.0 (W1): os.walk enters a junction; a reparse point is listed, never entered
+            _dirs[:] = [name for name in _dirs if not _winfs.is_reparse(os.lstat(Path(directory, name)))]
     return sorted(found)
 
 
@@ -263,10 +284,11 @@ def _sqlite_store_entries(store: Path) -> list[str]:
 def snapshot(store: Path) -> dict[str, bytes]:
     store = store.resolve(strict=True)
     files: dict[str, bytes] = {}
-    for path in sorted(store.rglob("*")):
+    for path in sorted(_winfs.tree(store)):       # 4.3.0 (W1): Windows never enters a junction (``_winfs.tree``)
         rel = path.relative_to(store).as_posix()
-        mode = path.lstat().st_mode
-        if stat.S_ISLNK(mode) or not (stat.S_ISREG(mode) or stat.S_ISDIR(mode)):
+        status = path.lstat()
+        mode = status.st_mode
+        if _winfs.is_reparse(status) or not (stat.S_ISREG(mode) or stat.S_ISDIR(mode)):
             raise BackupError(f"link or special file refused in store: {rel}")
         if rel.endswith(SQLITE_MARKERS):
             raise BackupError("SQLite store: use the online backup API (ADR-001 S4), not a file copy")
@@ -334,10 +356,11 @@ def verify_manifest(root: Path) -> tuple[dict, list[str]]:
         return manifest, [f"manifest:unsafe path {k!r}" for k in bad_keys]
     problems: list[str] = []
     actual: set[str] = set()
-    for p in root.rglob("*"):
+    for p in _winfs.tree(root):                 # 4.3.0 (W1): Windows never enters a junction (``_winfs.tree``)
         rel = p.relative_to(root).as_posix()
-        mode = p.lstat().st_mode
-        if stat.S_ISLNK(mode) or not (stat.S_ISREG(mode) or stat.S_ISDIR(mode)):
+        status = p.lstat()
+        mode = status.st_mode
+        if _winfs.is_reparse(status) or not (stat.S_ISREG(mode) or stat.S_ISDIR(mode)):
             problems.append(f"special:{rel}")
         elif stat.S_ISREG(mode) and rel != "MANIFEST.json":
             actual.add(rel)
