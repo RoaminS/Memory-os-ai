@@ -8,7 +8,12 @@ name: Windows development measure (no gate)
 # - the _winfs tests (v4/tests/test_winfs_430.py): every test_windows_* case must pass, a skip only with a declared
 #   reason (tools/w1/winfs_report.py); this step decides the colour of the run;
 # - the portable suite file by file (tools/w1/w1_suite.py: the W0 method and per-file bound), counts per file in the
-#   artifact, to compare with the 2576 failing cases of W0 (tools/w1/causes.py, run locally on the artifacts).
+#   artifact, to compare with the 2576 failing cases of W0 (tools/w1/causes.py, run locally on the artifacts):
+#   A) with TEMP as in W0 (a directory of RUNNER_TEMP, whose ACL is inherited from the runner's D:\);
+#   B) with TEMP in a directory of RUNNER_TEMP whose DACL is the one of a user profile (protected: this user, SYSTEM,
+#      Administrators, full control, inherited by children; owner this user), to separate what the runner's ACL
+#      causes (run 46395083423: files and directories writable by other principals) from what the product does.
+#   The owners and ACLs of D:\, RUNNER_TEMP and both TEMP roots are recorded (diagnostic only).
 #
 # Trigger: a push of feature/4.3.0 only. Actions pinned by SHA (the pins of linux-cells.yml), tools by exact version.
 # Writes: tools, caches, the uv Python, TEMP/TMP and the outputs under RUNNER_TEMP. Declared exception: setup-python's
@@ -32,7 +37,7 @@ env:
 jobs:
   windows-dev:
     runs-on: windows-2025
-    timeout-minutes: 90
+    timeout-minutes: 140
     defaults:
       run:
         shell: pwsh
@@ -73,6 +78,28 @@ jobs:
           Get-Content "$env:W1OUT\w1-runtime.log"
           $sqlite = (Select-String -Path "$env:W1OUT\w1-runtime.log" -Pattern '^sqlite (\d+)\.(\d+)\.(\d+)').Matches[0].Groups
           if ([version]"$($sqlite[1]).$($sqlite[2]).$($sqlite[3])" -lt [version]"3.51.3") { throw "E1: SQLite of the venv below 3.51.3" }
+      - name: Private TEMP root for suite B, and the runner's ACLs (diagnostic)
+        run: |
+          $t = $env:RUNNER_TEMP
+          $root = "$t\w1priv"
+          New-Item -ItemType Directory -Force $root | Out-Null
+          $me = [System.Security.Principal.WindowsIdentity]::GetCurrent().User
+          $acl = New-Object System.Security.AccessControl.DirectorySecurity
+          $acl.SetAccessRuleProtection($true, $false)
+          foreach ($sid in @($me, (New-Object System.Security.Principal.SecurityIdentifier "S-1-5-18"),
+                             (New-Object System.Security.Principal.SecurityIdentifier "S-1-5-32-544"))) {
+            $acl.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule($sid, "FullControl",
+              "ContainerInherit,ObjectInherit", "None", "Allow")))
+          }
+          $acl.SetOwner($me)
+          Set-Acl -Path $root -AclObject $acl
+          New-Item -ItemType Directory -Force "$root\tmp" | Out-Null
+          foreach ($path in @("D:\", $t, "$t\w1tmp", $root, "$root\tmp")) {
+            "== $path" | Out-File -Append -Encoding utf8 "$env:W1OUT\acl-diagnostic.txt"
+            Get-Acl -Path $path | Format-List Owner, AccessToString, Sddl |
+              Out-File -Append -Encoding utf8 "$env:W1OUT\acl-diagnostic.txt"
+          }
+          Get-Content "$env:W1OUT\acl-diagnostic.txt"
       - name: _winfs tests (every Windows case passes; a skip only when declared)
         run: |
           $py = "$env:RUNNER_TEMP\w1env\Scripts\python.exe"
@@ -90,6 +117,15 @@ jobs:
           $py = "$env:RUNNER_TEMP\w1env\Scripts\python.exe"
           & $py -I -B tools/w1/w1_suite.py --python $py --output "$env:W1OUT\suite" --budget 2700 --per-file 240
           "w1-suite rc=$LASTEXITCODE" | Out-File -Append -Encoding utf8 "$env:W1OUT\native-rc.txt"
+      - name: Portable suite B, TEMP under a profile-like private DACL (measure only, never blocking)
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 55
+        run: |
+          $py = "$env:RUNNER_TEMP\w1env\Scripts\python.exe"
+          $env:TEMP = $env:TMP = $env:TMPDIR = "$env:RUNNER_TEMP\w1priv\tmp"
+          & $py -I -B tools/w1/w1_suite.py --python $py --output "$env:W1OUT\suite-private" --budget 2700 --per-file 240
+          "w1-suite-private rc=$LASTEXITCODE" | Out-File -Append -Encoding utf8 "$env:W1OUT\native-rc.txt"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         with:

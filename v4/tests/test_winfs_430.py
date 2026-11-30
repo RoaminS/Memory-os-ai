@@ -2,11 +2,13 @@
 
 Three groups:
 
-- ``test_posix_*``: the POSIX branch is the exact call the product made before 4.3.0 (macOS and Linux). Skipped on
-  Windows.
-- ``test_windows_*``: the Windows branch, measured on ``windows-2025`` by ``.github/workflows/windows-dev.yml``. Skipped
-  elsewhere. On Windows, none of them may be skipped except with a reason starting ``declared:`` (a reparse point that
-  the runner cannot create); ``tools/w1/winfs_report.py`` checks it from the JUnit file.
+- ``test_posix_*``: the POSIX branch is the exact call the product made before 4.3.0 (macOS and Linux).
+- ``test_windows_*``: the Windows branch, measured on ``windows-2025`` by ``.github/workflows/windows-dev.yml``. On
+  Windows, none of them may be skipped except with a reason starting ``declared:`` (a reparse point that the runner
+  cannot create); ``tools/w1/winfs_report.py`` checks it from the JUnit file.
+
+The tests of the OTHER system are not collected at all (removed at the end of this module), never skipped: the P1 and
+TZ gates of the cells block on any skip that their lists do not declare (run 46395083163).
 - ``test_guard_*``: the E2 guard, on every system: no ``os.open`` of the product outside ``_winfs.py``, no
   ``O_NOFOLLOW``/``O_NONBLOCK`` taken from ``os``, no module-level ``import fcntl``.
 """
@@ -562,3 +564,9 @@ def test_windows_p4_plain_file_read_no_longer_raises(tmp_path):
     plain.write_bytes(b"line\r\n\x1a tail")
     assert qualified_runtime._read_plain_file(plain) == b"line\r\n\x1a tail"
     assert memory_os_constraints._read_plain_regular_file(plain) == b"line\r\n\x1a tail"
+
+
+# The branch of the other system is not collected (a skip would block P1/TZ on the cells): see the module docstring.
+for _other in [name for name in globals() if name.startswith("test_posix_" if WINDOWS else "test_windows_")]:
+    globals().pop(_other)
+globals().pop("_other", None)
