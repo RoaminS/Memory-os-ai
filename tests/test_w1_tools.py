@@ -51,6 +51,9 @@ def test_windows_dev_steps_measure_winfs_then_the_suite_and_keep_the_evidence():
     steps = WORKFLOW.split("      - ")
     winfs = next(s for s in steps if s.startswith("name: _winfs tests"))
     assert "continue-on-error" not in winfs and "tools/w1/winfs_report.py" in winfs and "--platform windows" in winfs
+    # pytest's return code is kept, handed to the verdict and required to be 0 (Codex 4.3.0 W1 r1, non-blocking).
+    assert "$pytestRc = $LASTEXITCODE" in winfs and '--pytest-rc "$pytestRc"' in winfs
+    assert 'if ($pytestRc -ne 0) { throw' in winfs
     assert "v4/tests/test_winfs_430.py" in winfs and "--junitxml" in winfs
     suite = next(s for s in steps if s.startswith("name: Portable suite on Windows"))
     assert "continue-on-error: true" in suite and "!cancelled()" in suite and "timeout-minutes:" in suite
@@ -129,18 +132,51 @@ def _junit(tmp_path, cases):
 
 def test_winfs_verdict_requires_every_windows_case_and_declared_skips_only(tmp_path):
     report = load("winfs_report")
+    expected = ["test_guard_x", "test_windows_a", "test_windows_link"]
     ok = report.verdict(report.cases(_junit(tmp_path, [
-        ("test_guard_x", ""), ("test_windows_a", ""), ("test_posix_a", '<skipped message="POSIX branch"/>'),
-        ("test_windows_link", '<skipped message="declared: no symbolic link on this runner (1314)"/>')])), "windows")
+        ("test_guard_x", ""), ("test_windows_a", ""),
+        ("test_windows_link", '<skipped message="declared: no symbolic link on this runner (1314)"/>')])),
+        "windows", expected, 0)
     assert ok["verdict"] == "ok" and [d["name"] for d in ok["declared_skips"]] == ["test_windows_link"]
-    for bad in ([("test_windows_a", '<skipped message="Windows branch"/>'), ("test_windows_b", "")],
-                [("test_windows_a", '<failure message="boom"/>')],
-                [("test_guard_x", '<error message="boom"/>'), ("test_windows_a", "")],
-                [("test_guard_x", ""), ("test_posix_a", "")]):
-        assert report.verdict(report.cases(_junit(tmp_path, bad)), "windows")["verdict"] == "refused", bad
-    posix = report.verdict(report.cases(_junit(tmp_path, [("test_posix_a", ""), ("test_windows_a",
-                                                         '<skipped message="Windows branch"/>')])), "posix")
+    for bad in ([("test_guard_x", ""), ("test_windows_a", '<skipped message="Windows branch"/>'),
+                 ("test_windows_link", "")],
+                [("test_guard_x", ""), ("test_windows_a", '<failure message="boom"/>'), ("test_windows_link", "")],
+                [("test_guard_x", '<error message="boom"/>'), ("test_windows_a", ""), ("test_windows_link", "")],
+                [("test_guard_x", '<skipped message="declared: guards never skip"/>'), ("test_windows_a", ""),
+                 ("test_windows_link", "")]):
+        assert report.verdict(report.cases(_junit(tmp_path, bad)), "windows", expected, 0)["verdict"] == "refused", bad
+    posix = report.verdict(report.cases(_junit(tmp_path, [("test_guard_x", ""), ("test_posix_a", "")])), "posix",
+                           ["test_guard_x", "test_posix_a"], 0)
     assert posix["verdict"] == "ok"
+
+
+def test_winfs_verdict_requires_pytest_rc_zero_and_the_exact_inventory(tmp_path):
+    """Codex 4.3.0 W1 r1 (non-blocking): one passed case was enough, and the return code of pytest was ignored."""
+    report = load("winfs_report")
+    expected = ["test_decision_x", "test_guard_x", "test_windows_a"]
+    every = [("test_decision_x", ""), ("test_guard_x", ""), ("test_windows_a", "")]
+    assert report.verdict(report.cases(_junit(tmp_path, every)), "windows", expected, 0)["verdict"] == "ok"
+    for rc in (1, 2, 5, None, "", "x"):
+        refused = report.verdict(report.cases(_junit(tmp_path, every)), "windows", expected, rc)
+        assert refused["verdict"] == "refused" and "pytest returned" in refused["problems"][0], rc
+    missing = report.verdict(report.cases(_junit(tmp_path, every[1:])), "windows", expected, 0)
+    assert missing["verdict"] == "refused" and missing["missing"] == ["test_decision_x"]
+    extra = report.verdict(report.cases(_junit(tmp_path, [*every, ("test_windows_new", "")])), "windows", expected, 0)
+    assert extra["verdict"] == "refused" and extra["unexpected"] == ["test_windows_new"]
+    twice = report.verdict(report.cases(_junit(tmp_path, [*every, ("test_windows_a", "")])), "windows", expected, 0)
+    assert twice["verdict"] == "refused" and "test_windows_a: run more than once" in twice["problems"]
+    # The inventory is the module itself: every top-level test of this system, the other system's removed.
+    module = tmp_path / "test_m.py"
+    module.write_text("def test_guard_a():\n    pass\ndef test_windows_b():\n    pass\ndef test_posix_c():\n"
+                      "    pass\ndef test_decision_d():\n    pass\ndef helper():\n    pass\n")
+    assert report.inventory(module, "windows") == ["test_decision_d", "test_guard_a", "test_windows_b"]
+    assert report.inventory(module, "posix") == ["test_decision_d", "test_guard_a", "test_posix_c"]
+    real = report.inventory(report.TESTS, "windows")
+    assert len(real) >= 35 and not [n for n in real if n.startswith("test_posix_")]
+    junit = _junit(tmp_path, every)
+    out = tmp_path / "r.json"
+    assert report.main(["--junit", str(junit), "--output", str(out), "--pytest-rc", "1", "--tests", str(module)]) == 1
+    assert json.loads(out.read_text())["pytest_rc"] == 1
 
 
 # ---------------------------------------------------------------- causes

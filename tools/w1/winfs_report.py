@@ -1,19 +1,28 @@
 """4.3.0, W1: verdict of the ``_winfs`` tests (``v4/tests/test_winfs_430.py``) from their JUnit file.
 
-    python -I -B tools/w1/winfs_report.py --junit <file.xml> --output <report.json> [--platform windows|posix]
+    python -I -B tools/w1/winfs_report.py --junit <file.xml> --output <report.json> --pytest-rc <rc>
+        [--platform windows|posix] [--tests v4/tests/test_winfs_430.py]
 
-On Windows every ``test_windows_*`` and ``test_guard_*`` case must pass; a ``test_windows_*`` case may be skipped only
-with a reason that starts with ``declared:`` (a reparse point that the runner cannot create), and it is listed. No
-failure, no error, at least one Windows case passed. On POSIX the same holds for ``test_posix_*`` and ``test_guard_*``.
+The verdict is ``ok`` only when ALL of these hold (Codex 4.3.0 W1 r1, non-blocking point 1):
+
+- pytest returned 0 (``--pytest-rc``; a missing or non-integer value is a refusal);
+- the JUnit cases are EXACTLY the expected inventory, read from the test module itself (its top-level ``test_*``
+  functions, minus those of the other system, which the module removes): none missing, none unexpected, none twice;
+- no failure, no error; a skip only for a case of this system (``test_windows_*`` on Windows) whose reason starts
+  with ``declared:`` (listed in the report); every other case passed.
+
 Exit code 0 when the verdict is ``ok``, 1 otherwise (the workflow shows it; it is still no gate of the release).
 """
 from __future__ import annotations
 
 import argparse
+import ast
 import json
 from pathlib import Path
 import sys
 import xml.etree.ElementTree as ET
+
+TESTS = Path(__file__).resolve().parents[2] / "v4/tests/test_winfs_430.py"
 
 
 def cases(junit: Path) -> list[dict]:
@@ -30,32 +39,61 @@ def cases(junit: Path) -> list[dict]:
     return out
 
 
-def verdict(found: list[dict], platform: str) -> dict:
+def inventory(tests: Path, platform: str) -> list[str]:
+    """The top-level ``test_*`` functions of the module that run on ``platform``."""
+    other = "test_posix_" if platform == "windows" else "test_windows_"
+    tree = ast.parse(tests.read_text(encoding="utf-8"), filename=str(tests))
+    return sorted(node.name for node in tree.body if isinstance(node, ast.FunctionDef)
+                  and node.name.startswith("test_") and not node.name.startswith(other))
+
+
+def verdict(found: list[dict], platform: str, expected: list[str], pytest_rc) -> dict:
     own = "test_windows_" if platform == "windows" else "test_posix_"
-    mine = [c for c in found if c["name"].startswith((own, "test_guard_"))]
-    problems = [f"{c['name']}: {c['outcome']}" for c in found if c["outcome"] in ("failure", "error")]
+    problems = []
+    if pytest_rc != 0:
+        problems.append(f"pytest returned {pytest_rc!r}, not 0")
+    names = [c["name"] for c in found]
+    missing = sorted(set(expected) - set(names))
+    unexpected = sorted(set(names) - set(expected))
+    twice = sorted({n for n in names if names.count(n) > 1})
+    problems += [f"{n}: expected, not run" for n in missing]
+    problems += [f"{n}: run, not in the inventory" for n in unexpected]
+    problems += [f"{n}: run more than once" for n in twice]
     declared = []
-    for case in mine:
-        if case["outcome"] == "skipped":
+    for case in found:
+        if case["outcome"] in ("failure", "error"):
+            problems.append(f"{case['name']}: {case['outcome']}")
+        elif case["outcome"] == "skipped":
             reason = case["reason"].split("Skipped: ", 1)[-1]
             if case["name"].startswith(own) and reason.startswith("declared:"):
                 declared.append({"name": case["name"], "reason": reason})
             else:
                 problems.append(f"{case['name']}: skipped without a declared reason ({reason})")
-    passed = [c["name"] for c in mine if c["outcome"] == "passed"]
+    passed = [c["name"] for c in found if c["outcome"] == "passed"]
     if not any(name.startswith(own) for name in passed):
         problems.append(f"no {own}* case passed")
-    return {"format": "memory-os-w1-winfs-v1", "platform": platform, "cases": len(found), "passed": len(passed),
-            "declared_skips": declared, "problems": problems, "verdict": "ok" if not problems else "refused"}
+    return {"format": "memory-os-w1-winfs-v2", "platform": platform, "pytest_rc": pytest_rc,
+            "expected": len(expected), "cases": len(found), "passed": len(passed), "declared_skips": declared,
+            "missing": missing, "unexpected": unexpected, "problems": problems,
+            "verdict": "ok" if not problems else "refused"}
+
+
+def _rc(text: str):
+    try:
+        return int(text)
+    except (TypeError, ValueError):
+        return text
 
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--junit", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--pytest-rc", required=True)
     parser.add_argument("--platform", choices=("windows", "posix"), default="windows")
+    parser.add_argument("--tests", type=Path, default=TESTS)
     args = parser.parse_args(argv)
-    report = verdict(cases(args.junit), args.platform)
+    report = verdict(cases(args.junit), args.platform, inventory(args.tests, args.platform), _rc(args.pytest_rc))
     args.output.write_text(json.dumps(report, indent=1, sort_keys=True), encoding="utf-8")
     print(json.dumps(report, indent=1, sort_keys=True))
     return 0 if report["verdict"] == "ok" else 1

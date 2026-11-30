@@ -5,8 +5,8 @@ name: Windows development measure (no gate)
 # (git show d6a576d:.github/workflows/w0-windows.yml), keeping only:
 # - the lexical environment: uv 0.13.9, CPython 3.11.18 from uv (E1: SQLite version read by RUNNING the venv), the
 #   lexical closure (dependencies + ops + brief), the pytest pins, pytest-asyncio 1.3.0, uvicorn 0.41.0, pywin32 312;
-# - the _winfs tests (v4/tests/test_winfs_430.py): every test_windows_* case must pass, a skip only with a declared
-#   reason (tools/w1/winfs_report.py); this step decides the colour of the run;
+# - the _winfs tests (v4/tests/test_winfs_430.py): pytest must return 0 and every case of the module's inventory must
+#   pass, a skip only with a declared reason (tools/w1/winfs_report.py); this step decides the colour of the run;
 # - the portable suite file by file (tools/w1/w1_suite.py: the W0 method and per-file bound), counts per file in the
 #   artifact, to compare with the 2576 failing cases of W0 (tools/w1/causes.py, run locally on the artifacts):
 #   A) with TEMP as in W0 (a directory of RUNNER_TEMP, whose ACL is inherited from the runner's D:\);
@@ -110,9 +110,13 @@ jobs:
           $env:TEMP = $env:TMP = $env:TMPDIR = "C:\mos-w1\winfs"
           & $py -B -m pytest -c pyproject.toml -q -p no:cacheprovider -rs -s "--junitxml=$env:W1OUT\winfs.xml" v4/tests/test_winfs_430.py 2>&1 |
             Tee-Object -FilePath "$env:W1OUT\winfs-pytest.log"
-          "winfs-pytest rc=$LASTEXITCODE" | Out-File -Append -Encoding utf8 "$env:W1OUT\native-rc.txt"
-          & $py -I -B tools/w1/winfs_report.py --junit "$env:W1OUT\winfs.xml" --output "$env:W1OUT\winfs-report.json" --platform windows
+          $pytestRc = $LASTEXITCODE
+          "winfs-pytest rc=$pytestRc" | Out-File -Append -Encoding utf8 "$env:W1OUT\native-rc.txt"
+          # The verdict needs pytest's return code 0 AND the exact inventory of the module (none missing, none
+          # unexpected, a skip only when declared): tools/w1/winfs_report.py.
+          & $py -I -B tools/w1/winfs_report.py --junit "$env:W1OUT\winfs.xml" --output "$env:W1OUT\winfs-report.json" --platform windows --pytest-rc "$pytestRc"
           if ($LASTEXITCODE -ne 0) { throw "_winfs verdict refused" }
+          if ($pytestRc -ne 0) { throw "_winfs tests: pytest returned $pytestRc" }
       - name: Portable suite on Windows, file by file (measure only, never blocking)
         if: ${{ !cancelled() }}
         continue-on-error: true
