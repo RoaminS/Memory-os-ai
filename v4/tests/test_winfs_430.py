@@ -1813,7 +1813,8 @@ def test_windows_confined_root_is_held_and_every_refusal_closes_its_handle(tmp_p
 def test_windows_open_rechecks_the_volume_of_the_opened_handle(tmp_path, monkeypatch):
     """Codex 4.3.0 W1 r4, point B3: the parent reads as NTFS, the handle actually opened as ReFS (simulated volume
     readings, in call order): refused, the handle closed, nothing truncated, no descriptor returned; a file this call
-    created exclusively is deleted, an existing file is left as it was."""
+    created is deleted (``CREATE_NEW``, and since Codex W1 r5 ``OPEN_ALWAYS`` too), an existing file is left as it
+    was, whatever the flags."""
     real_volume = _winfs.volume_of
     readings = []
 
@@ -1823,11 +1824,12 @@ def test_windows_open_rechecks_the_volume_of_the_opened_handle(tmp_path, monkeyp
     data = b"keep these bytes"
     existing = tmp_path / "existing"
     existing.write_bytes(data)
-    cases = [("exclusive", tmp_path / "new-exclusive", os.O_WRONLY | os.O_CREAT | os.O_EXCL, False, False),
-             ("open-always", tmp_path / "new-open-always", os.O_WRONLY | os.O_CREAT, True, True),
-             ("create-trunc", existing, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, True, False),
-             ("trunc", existing, os.O_WRONLY | os.O_TRUNC, True, False)]
-    for name, path, flags, remains, empty in cases:
+    cases = [("exclusive", tmp_path / "new-exclusive", os.O_WRONLY | os.O_CREAT | os.O_EXCL, False),
+             ("open-always", tmp_path / "new-open-always", os.O_WRONLY | os.O_CREAT, False),
+             ("open-always-existing", existing, os.O_WRONLY | os.O_CREAT, True),
+             ("create-trunc", existing, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, True),
+             ("trunc", existing, os.O_WRONLY | os.O_TRUNC, True)]
+    for name, path, flags, remains in cases:
         readings.clear()
         if name == "trunc":                             # no creation: the first reading is already the handle's
             monkeypatch.setattr(_winfs, "volume_of", lambda handle: readings.append(handle) or
@@ -1843,9 +1845,62 @@ def test_windows_open_rechecks_the_volume_of_the_opened_handle(tmp_path, monkeyp
         assert path.exists() is remains, name
         if path == existing:
             assert existing.read_bytes() == data, name                    # never truncated
-        elif remains:
-            assert path.stat().st_size == 0 and empty, name               # OPEN_ALWAYS's own new file: left, empty
     assert existing.read_bytes() == data
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["existing"]     # nothing created by a refused call is left
+
+
+@windows
+def test_windows_open_always_creation_refused_is_removed_only_if_still_that_file(tmp_path, monkeypatch):
+    """Codex 4.3.0 W1 r5: a file created by ``OPEN_ALWAYS`` (``O_CREAT`` without ``O_EXCL``) and then refused is
+    removed by handle like a ``CREATE_NEW`` one, but only once its identity (volume serial, file index) is checked:
+    - refused for its volume (simulated ReFS on the handle): removed, nothing left whose DACL nobody verified;
+    - refused for its DACL (simulated: not private): removed too;
+    - replaced between the refusal and the removal (the race, real: the created file is renamed away and another
+      file put at its path): the other file is NOT removed, and the created one is not touched either."""
+    real_volume, real_security, real_remove = _winfs.volume_of, _winfs._read_security, _winfs._remove_created
+
+    def refs_after_parent():
+        readings = []
+
+        def volume(handle):
+            readings.append(handle)
+            return real_volume(handle) if len(readings) == 1 else {"filesystem": "ReFS", "remote": False}
+        return volume
+
+    target = tmp_path / "created-by-open-always"
+    monkeypatch.setattr(_winfs, "volume_of", refs_after_parent())
+    ledger = _handle_accounting(monkeypatch)
+    with pytest.raises(_winfs.UnsupportedVolumeError, match="ReFS"):
+        _winfs.open(target, os.O_RDWR | os.O_CREAT | _winfs.O_NOFOLLOW, 0o600)
+    monkeypatch.undo()
+    assert ledger.balanced(), ledger.report()
+    assert not target.exists()
+
+    class NotPrivate:
+        def private(self, *, directory):
+            return False
+    monkeypatch.setattr(_winfs, "_read_security", lambda handle: NotPrivate())
+    ledger = _handle_accounting(monkeypatch)
+    with pytest.raises(PermissionError, match="private DACL"):
+        _winfs.open(target, os.O_WRONLY | os.O_CREAT, 0o600)
+    monkeypatch.undo()
+    assert ledger.balanced(), ledger.report()
+    assert not target.exists()
+
+    moved, other = tmp_path / "moved-away", b"another file, put there after the refusal"
+
+    def swap_then_remove(path, identity):
+        os.rename(path, moved)                          # the created file goes away (its handle is closed by now)
+        Path(path).write_bytes(other)                   # and another file takes its path
+        return real_remove(path, identity)
+    monkeypatch.setattr(_winfs, "volume_of", refs_after_parent())
+    monkeypatch.setattr(_winfs, "_remove_created", swap_then_remove)
+    with pytest.raises(_winfs.UnsupportedVolumeError):
+        _winfs.open(target, os.O_WRONLY | os.O_CREAT, 0o600)
+    monkeypatch.undo()
+    assert target.read_bytes() == other                 # not the file this call created: never removed
+    assert moved.exists() and moved.stat().st_size == 0
+    assert real_security is _winfs._read_security and real_volume is _winfs.volume_of
 
 
 def _swap_directory(directory: Path, target: Path) -> str:

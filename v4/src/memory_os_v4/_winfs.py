@@ -18,7 +18,10 @@ still sees its patch. Windows (the branch below ``if WINDOWS``):
   ``OPEN_EXISTING``, never ``CREATE_ALWAYS``/``TRUNCATE_EXISTING``): ``O_TRUNC`` empties the very object opened, by
   its handle (``FileEndOfFileInfo``), only once it is known to be a disk file that is no reparse point (with
   ``O_NOFOLLOW``) and no directory, and (``O_CREAT`` or ``O_TRUNC``) whose own volume, read on the handle, is local
-  NTFS. A refusal closes the handle; a file this call created exclusively is then deleted (checked to be that file).
+  NTFS. A refusal closes the handle; a file that THIS call created (``CREATE_NEW``, or ``OPEN_ALWAYS`` that did not
+  answer ``ERROR_ALREADY_EXISTS``) is then deleted by handle, checked to be that very file (Codex 4.3.0 W1 r5: a file
+  refused for its volume is never left behind, since its DACL is not what was checked); a file that existed before the
+  call is left as it was, never truncated.
 - ``mkdir_private``: ``CreateDirectoryW`` with the private DACL, then the created directory is opened by handle
   without following a reparse point and refused unless it is a directory, on local NTFS, with the private DACL
   owned by this user.
@@ -773,7 +776,7 @@ if WINDOWS:
             return msvcrt.open_osfhandle(handle, O_BINARY | O_NOINHERIT | (flags & os.O_APPEND))
         except BaseException:
             identity = None
-            if disposition == CREATE_NEW:                   # created by this very call: removed below
+            if created:                     # created by this very call (CREATE_NEW, or OPEN_ALWAYS that found nothing)
                 try:
                     info = _handle_info(handle)
                     identity = (info.dwVolumeSerialNumber, info.nFileIndexHigh, info.nFileIndexLow)
@@ -785,10 +788,18 @@ if WINDOWS:
             raise
 
     def _remove_created(path, identity) -> None:
-        """Best effort, after a refusal: delete the file that THIS call created exclusively (``CREATE_NEW``), through a
-        handle that does not follow a reparse point, and only if it is still that very file (volume serial and file
-        index). The handle that was refused is closed first (it does not share deletion). A file that existed before
-        the call, or one created by ``OPEN_ALWAYS``, is never deleted: it is left as it was (never truncated)."""
+        """Best effort, after a refusal: delete the file that THIS call created (``CREATE_NEW``, or ``OPEN_ALWAYS``
+        whose ``CreateFileW`` did not answer ``ERROR_ALREADY_EXISTS``), through a handle that does not follow a reparse
+        point, and only if it is still that very file (volume serial and file index). The handle that was refused is
+        closed first (it does not share deletion). A file that existed before the call is never deleted: it is left as
+        it was (never truncated).
+
+        Codex 4.3.0 W1 r5: the volume is checked on the handle BEFORE the DACL, so a file created by ``OPEN_ALWAYS``
+        and then refused for its volume (ReFS, FAT…) was left empty with a DACL nobody verified. It is now removed
+        like a ``CREATE_NEW`` one: nothing created by a refused call is left behind, so no unverified "private" file
+        exists. Verifying the DACL before the refusal instead was not chosen: on FAT/exFAT there is no DACL to read,
+        and the file would still be left. Limit: the deletion is best effort (a third party holding the file open
+        without sharing deletion keeps it; it is then empty, and the call has raised)."""
         try:
             handle = _create_handle(path, DELETE | FILE_READ_ATTRIBUTES,
                                     FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, OPEN_EXISTING,
