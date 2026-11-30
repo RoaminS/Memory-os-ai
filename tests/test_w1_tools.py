@@ -1,0 +1,158 @@
+"""4.3.0, W1: static checks of the Windows measure workflow (``windows-dev.yml``, no gate) and local checks of its
+tools (``tools/w1``): the suite runner (W0 method), the ``_winfs`` verdict and the cause classifier of Point A."""
+import importlib.util
+import json
+from pathlib import Path
+import re
+import subprocess
+import sys
+import time
+
+ROOT = Path(__file__).resolve().parents[1]
+WORKFLOW = (ROOT / ".github/workflows/windows-dev.yml").read_text(encoding="utf-8")
+LINUX = (ROOT / ".github/workflows/linux-cells.yml").read_text(encoding="utf-8")
+
+
+def load(name):
+    spec = importlib.util.spec_from_file_location(f"w1_{name}", ROOT / f"tools/w1/{name}.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+# ---------------------------------------------------------------- workflow
+def test_windows_dev_runs_on_feature_430_pinned_like_linux_cells_and_read_only():
+    assert re.search(r"^on:\n  push:\n    branches: \[\"feature/4.3.0\"\]\n\n", WORKFLOW, re.M)
+    for forbidden in ("workflow_dispatch", "pull_request", "secrets.", "windows-latest", "main"):
+        assert forbidden not in WORKFLOW.split("\non:")[1], forbidden
+    uses = re.findall(r"uses:\s*(\S+)", WORKFLOW)
+    assert uses and all(re.fullmatch(r"[\w.-]+/[\w.-]+@[0-9a-f]{40}", use) for use in uses), uses
+    pins = set(re.findall(r"uses:\s*(\S+)", LINUX))
+    assert set(uses) <= pins, set(uses) - pins                        # the very pins of linux-cells.yml
+    assert {u.split("@")[0] for u in uses} == {"actions/checkout", "actions/setup-python", "actions/upload-artifact"}
+    assert "permissions:\n  contents: read" in WORKFLOW and "persist-credentials: false" in WORKFLOW
+    assert "runs-on: windows-2025" in WORKFLOW
+    assert [line for line in WORKFLOW.splitlines() if "8765" in line and not line.lstrip().startswith("#")] == []
+
+
+def test_windows_dev_confines_writes_and_pins_its_tools():
+    for variable in ("UV_CACHE_DIR=$t\\uv-cache", "UV_PYTHON_INSTALL_DIR=$t\\uv-python", "UV_PYTHON_BIN_DIR=$t\\uv-bin",
+                     "PIP_CACHE_DIR=$t\\pip-cache", "TEMP=$t\\w1tmp", "TMP=$t\\w1tmp", "W1OUT=$t\\w1-out"):
+        assert variable in WORKFLOW, variable
+    for pin in ('UV_VERSION: "0.13.9"', 'CPYTHON: "3.11.18"', '"uvicorn==0.41.0"', '"pywin32==312"',
+                '"pytest-asyncio==1.3.0"', "scripts/qualify_410_pytest_pins.txt", 'UV_EXCLUDE_NEWER: "2026-11-24'):
+        assert pin in WORKFLOW, pin
+    assert "path: ${{ runner.temp }}/w1-out/" in WORKFLOW
+    # E1: the SQLite version is read by running the venv's interpreter, and below 3.51.3 the step fails.
+    assert "w1env\\Scripts\\python.exe" in WORKFLOW and "sqlite3.sqlite_version" in WORKFLOW and '"3.51.3"' in WORKFLOW
+
+
+def test_windows_dev_steps_measure_winfs_then_the_suite_and_keep_the_evidence():
+    steps = WORKFLOW.split("      - ")
+    winfs = next(s for s in steps if s.startswith("name: _winfs tests"))
+    assert "continue-on-error" not in winfs and "tools/w1/winfs_report.py" in winfs and "--platform windows" in winfs
+    assert "v4/tests/test_winfs_430.py" in winfs and "--junitxml" in winfs
+    suite = next(s for s in steps if s.startswith("name: Portable suite on Windows"))
+    assert "continue-on-error: true" in suite and "!cancelled()" in suite and "timeout-minutes:" in suite
+    assert "tools/w1/w1_suite.py" in suite and "--budget 2700 --per-file 240" in suite   # the W0 bounds
+    upload = next(s for s in steps if "upload-artifact" in s)
+    assert "!cancelled()" in upload and "name: windows-dev-w1" in upload
+
+
+def test_the_suite_runner_is_the_w0_method():
+    w0 = subprocess.run(["git", "show", "d6a576d:tools/w0/w0_suite.py"], cwd=ROOT, capture_output=True, text=True)
+    if w0.returncode:                                                 # a source tree without the W0 history
+        return
+    current = (ROOT / "tools/w1/w1_suite.py").read_text(encoding="utf-8")
+    body = lambda text: text.split("from __future__ import annotations", 1)[1]          # noqa: E731
+    assert body(current) == body(w0.stdout).replace('"memory-os-w0-suite-v2"', '"memory-os-w1-suite-v1"')
+
+
+# ---------------------------------------------------------------- suite runner
+JUNIT = """<testsuites><testsuite>
+<testcase classname="" name="v4.tests.test_broken"><error message="collection failure">x</error></testcase>
+<testcase classname="t" name="a"/><testcase classname="t" name="b"><failure message="f"/></testcase>
+<testcase classname="t" name="c"><skipped message="s"/></testcase>
+<testcase classname="t" name="d"><error message="fixture boom"/></testcase>
+</testsuite></testsuites>"""
+
+
+def test_suite_counts_and_classes(tmp_path):
+    suite = load("w1_suite")
+    junit = tmp_path / "j.xml"
+    junit.write_text(JUNIT)
+    counts = suite.junit_counts(junit)
+    assert counts == {"junit": True, "tests": 5, "failures": 1, "errors": 1, "collection_errors": 1, "skipped": 1}
+    assert suite.classify(2, False, counts) == "collection_error"
+    assert suite.classify(None, True, {}) == "timeout"
+    assert suite.classify(0, False, {"junit": True, "tests": 3}) == "passed"
+    assert suite.classify(1, False, {"junit": False}) == "no_report"
+
+
+def test_suite_runner_keeps_counts_per_file_and_honours_the_bound(tmp_path):
+    suite = load("w1_suite")
+    tests = tmp_path / "tests"
+    (tests / "s4").mkdir(parents=True)
+    (tests / "test_ok.py").write_text("def test_one():\n    assert True\n")
+    (tests / "test_broken.py").write_text("import module_that_does_not_exist_w1\n")
+    (tests / "s4" / "test_ok.py").write_text("def test_two():\n    assert True\n")
+    (tests / "test_slow.py").write_text("import time\ndef test_slow():\n    time.sleep(60)\n")
+    out = tmp_path / "out"
+    begun = time.monotonic()
+    assert suite.main(["--python", sys.executable, "--output", str(out), "--tests", str(tests),
+                       "--per-file", "8"]) == 0
+    assert time.monotonic() - begun < 50
+    report = json.loads((out / "suite.json").read_text())
+    assert report["format"] == "memory-os-w1-suite-v1" and report["gate_value"] is None
+    assert report["files"]["test_ok.py"]["class"] == report["files"]["s4/test_ok.py"]["class"] == "passed"
+    assert report["files"]["test_broken.py"]["class"] == "collection_error"
+    assert report["files"]["test_slow.py"]["class"] == "timeout"
+
+
+# ---------------------------------------------------------------- _winfs verdict
+def _junit(tmp_path, cases):
+    body = "".join(f'<testcase classname="t" name="{name}">{inner}</testcase>' for name, inner in cases)
+    path = tmp_path / "winfs.xml"
+    path.write_text(f"<testsuites><testsuite>{body}</testsuite></testsuites>")
+    return path
+
+
+def test_winfs_verdict_requires_every_windows_case_and_declared_skips_only(tmp_path):
+    report = load("winfs_report")
+    ok = report.verdict(report.cases(_junit(tmp_path, [
+        ("test_guard_x", ""), ("test_windows_a", ""), ("test_posix_a", '<skipped message="POSIX branch"/>'),
+        ("test_windows_link", '<skipped message="declared: no symbolic link on this runner (1314)"/>')])), "windows")
+    assert ok["verdict"] == "ok" and [d["name"] for d in ok["declared_skips"]] == ["test_windows_link"]
+    for bad in ([("test_windows_a", '<skipped message="Windows branch"/>'), ("test_windows_b", "")],
+                [("test_windows_a", '<failure message="boom"/>')],
+                [("test_guard_x", '<error message="boom"/>'), ("test_windows_a", "")],
+                [("test_guard_x", ""), ("test_posix_a", "")]):
+        assert report.verdict(report.cases(_junit(tmp_path, bad)), "windows")["verdict"] == "refused", bad
+    posix = report.verdict(report.cases(_junit(tmp_path, [("test_posix_a", ""), ("test_windows_a",
+                                                         '<skipped message="Windows branch"/>')])), "posix")
+    assert posix["verdict"] == "ok"
+
+
+# ---------------------------------------------------------------- causes
+def test_causes_first_rule_wins_and_every_run_uses_the_same_rules(tmp_path):
+    causes = load("causes")
+    assert causes.classify("AttributeError: module 'os' has no attribute 'getuid'") == "w1_getuid"
+    assert causes.classify("failed on setup with \"AttributeError: module 'os' has no attribute 'O_NOFOLLOW'\"") \
+        == "w1_nofollow"
+    assert causes.classify("ModuleNotFoundError: No module named 'fcntl'") == "w1_fcntl"
+    assert causes.classify("OSError: file_busy: C:\\x is held open") == "w1_file_busy"
+    assert causes.classify("The semantic retrieval profile needs packages that are not installed (faiss)") \
+        == "env_semantic"
+    assert causes.classify("assert 1 == 0") == "other"
+    for name in ("w0", "w1"):
+        (tmp_path / name / "junit").mkdir(parents=True)
+        (tmp_path / name / "junit" / "s4__test_a.xml").write_text(
+            "<testsuites><testsuite><testcase name='t1'><failure message=\"AttributeError: module 'os' has no "
+            "attribute 'getuid'\"/></testcase><testcase name='t2'/></testsuite></testsuites>" if name == "w0" else
+            "<testsuites><testsuite><testcase name='t1'/><testcase name='t2'/></testsuite></testsuites>")
+        (tmp_path / name / "suite.json").write_text(json.dumps({"summary": {"tests": 2}, "files": {
+            "s4/test_a.py": {"class": "failures" if name == "w0" else "passed", "tests": 2, "junit": True}}}))
+    result = causes.compare(tmp_path / "w0", tmp_path / "w1")
+    assert result["causes"] == [{"cause": "w1_getuid", "lot": "W1", "w0": 1, "w1": 0}]
+    assert result["files"]["s4/test_a.py"]["w0"]["causes"] == {"w1_getuid": 1}
+    assert result["files"]["s4/test_a.py"]["w1"]["causes"] == {}

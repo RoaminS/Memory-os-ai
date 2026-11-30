@@ -1,0 +1,98 @@
+name: Windows development measure (no gate)
+
+# 4.3.0, W1 (contract 4.3.0 §3 and §5, Point A of D22). MEASURE ONLY: no value of gate, nothing here qualifies or
+# blocks a release (the qualifying workflow is windows-cell.yml, W7). On windows-2025 (D6), from the W0 workflow
+# (git show d6a576d:.github/workflows/w0-windows.yml), keeping only:
+# - the lexical environment: uv 0.13.9, CPython 3.11.18 from uv (E1: SQLite version read by RUNNING the venv), the
+#   lexical closure (dependencies + ops + brief), the pytest pins, pytest-asyncio 1.3.0, uvicorn 0.41.0, pywin32 312;
+# - the _winfs tests (v4/tests/test_winfs_430.py): every test_windows_* case must pass, a skip only with a declared
+#   reason (tools/w1/winfs_report.py); this step decides the colour of the run;
+# - the portable suite file by file (tools/w1/w1_suite.py: the W0 method and per-file bound), counts per file in the
+#   artifact, to compare with the 2576 failing cases of W0 (tools/w1/causes.py, run locally on the artifacts).
+#
+# Trigger: a push of feature/4.3.0 only. Actions pinned by SHA (the pins of linux-cells.yml), tools by exact version.
+# Writes: tools, caches, the uv Python, TEMP/TMP and the outputs under RUNNER_TEMP. Declared exception: setup-python's
+# tool cache (preinstalled on the image), used only to install uv.
+# Never the production port; no secret; checkout without persisted credentials; artifacts only.
+
+on:
+  push:
+    branches: ["feature/4.3.0"]
+
+permissions:
+  contents: read
+
+env:
+  UV_VERSION: "0.13.9"
+  CPYTHON: "3.11.18"
+  UV_NO_CONFIG: "1"
+  UV_EXCLUDE_NEWER: "2026-11-24T00:00:00Z"
+  PYTHONUTF8: "1"
+
+jobs:
+  windows-dev:
+    runs-on: windows-2025
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11"
+      - name: Confine tool writes under RUNNER_TEMP
+        run: |
+          $t = $env:RUNNER_TEMP
+          New-Item -ItemType Directory -Force "$t\w1tmp", "$t\w1-out" | Out-Null
+          "UV_CACHE_DIR=$t\uv-cache", "UV_PYTHON_INSTALL_DIR=$t\uv-python", "UV_PYTHON_BIN_DIR=$t\uv-bin",
+            "UV_TOOL_DIR=$t\uv-tools", "PIP_CACHE_DIR=$t\pip-cache", "PIP_DISABLE_PIP_VERSION_CHECK=1",
+            "TEMP=$t\w1tmp", "TMP=$t\w1tmp", "TMPDIR=$t\w1tmp", "W1OUT=$t\w1-out" |
+            Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+      - name: Lexical environment (uv in a temporary venv; uv CPython; SQLite read from the venv, E1)
+        run: |
+          $t = $env:RUNNER_TEMP
+          function Native([string]$label, [scriptblock]$block) {
+            & $block 2>&1 | Out-File -Append -Encoding utf8 "$env:W1OUT\$label.log"
+            $rc = $LASTEXITCODE
+            "$label rc=$rc" | Out-File -Append -Encoding utf8 "$env:W1OUT\native-rc.txt"
+            if ($rc -ne 0) { Get-Content "$env:W1OUT\$label.log" -Tail 40; throw "$label failed ($rc)" }
+          }
+          Native "uv-tool-venv" { python -m venv "$t\uvtool" }
+          Native "uv-tool-install" { & "$t\uvtool\Scripts\python.exe" -m pip install "uv==$env:UV_VERSION" }
+          $uv = "$t\uvtool\Scripts\uv.exe"
+          Native "uv-python-install" { & $uv python install "$env:CPYTHON" }
+          Native "w1-venv" { & $uv venv --python "$env:CPYTHON" "$t\w1env" }
+          $py = "$t\w1env\Scripts\python.exe"
+          Native "gen-requirements" { & $py -I -c "import tomllib, pathlib, os; p = tomllib.loads(pathlib.Path('pyproject.toml').read_text(encoding='utf-8'))['project']; pathlib.Path(os.environ['W1OUT'], 'requirements-lexical.in').write_text('\n'.join(p['dependencies'] + p['optional-dependencies']['ops'] + p['optional-dependencies']['brief']) + '\n', encoding='utf-8')" }
+          Native "w1-install" { & $uv pip install --python $py -r "$env:W1OUT\requirements-lexical.in" -r scripts/qualify_410_pytest_pins.txt "pytest-asyncio==1.3.0" "uvicorn==0.41.0" "pywin32==312" }
+          Native "w1-freeze" { & $uv pip freeze --python $py }
+          Native "w1-runtime" { & $py -I -c "import sys, sqlite3, platform; print(sys.version); print('sqlite', sqlite3.sqlite_version); print(platform.platform())" }
+          Get-Content "$env:W1OUT\w1-runtime.log"
+          $sqlite = (Select-String -Path "$env:W1OUT\w1-runtime.log" -Pattern '^sqlite (\d+)\.(\d+)\.(\d+)').Matches[0].Groups
+          if ([version]"$($sqlite[1]).$($sqlite[2]).$($sqlite[3])" -lt [version]"3.51.3") { throw "E1: SQLite of the venv below 3.51.3" }
+      - name: _winfs tests (every Windows case passes; a skip only when declared)
+        run: |
+          $py = "$env:RUNNER_TEMP\w1env\Scripts\python.exe"
+          $env:PYTHONPATH = "$PWD\v4\src;$PWD\v4"
+          & $py -B -m pytest -c pyproject.toml -q -p no:cacheprovider -rs -s "--junitxml=$env:W1OUT\winfs.xml" v4/tests/test_winfs_430.py 2>&1 |
+            Tee-Object -FilePath "$env:W1OUT\winfs-pytest.log"
+          "winfs-pytest rc=$LASTEXITCODE" | Out-File -Append -Encoding utf8 "$env:W1OUT\native-rc.txt"
+          & $py -I -B tools/w1/winfs_report.py --junit "$env:W1OUT\winfs.xml" --output "$env:W1OUT\winfs-report.json" --platform windows
+          if ($LASTEXITCODE -ne 0) { throw "_winfs verdict refused" }
+      - name: Portable suite on Windows, file by file (measure only, never blocking)
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 55
+        run: |
+          $py = "$env:RUNNER_TEMP\w1env\Scripts\python.exe"
+          & $py -I -B tools/w1/w1_suite.py --python $py --output "$env:W1OUT\suite" --budget 2700 --per-file 240
+          "w1-suite rc=$LASTEXITCODE" | Out-File -Append -Encoding utf8 "$env:W1OUT\native-rc.txt"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: windows-dev-w1
+          path: ${{ runner.temp }}/w1-out/
+          if-no-files-found: error
