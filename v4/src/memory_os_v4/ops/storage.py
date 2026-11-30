@@ -1,4 +1,10 @@
-"""Read-only space estimates shared by health, doctor and SQLite S4 guards."""
+"""Read-only space estimates shared by health, doctor and SQLite S4 guards.
+
+4.3.0 (W2): the S4 machine guard on Windows. "nice 15" reads as the IDLE priority class (``start /low``; nice 15
+and above have no other Windows class: BELOW_NORMAL is the reading of nice 10), and the swap in use is the page
+files' ``TotalInUse`` (``NtQuerySystemInformation(SystemPageFileInformation)``, what ``Win32_PageFileUsage``
+reports), with the same 8.5 GB limit; a reading that fails is refused, as on macOS and Linux.
+"""
 
 from __future__ import annotations
 
@@ -6,6 +12,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import struct
 import subprocess
 import sys
 
@@ -14,6 +21,9 @@ from .. import _winfs
 FLOOR = 5_000_000_000
 SWAP_LIMIT_BYTES = 8_500_000_000  # one threshold for every swap guard (provision.guard, machine_guard)
 PROC_MEMINFO = Path("/proc/meminfo")
+IDLE_PRIORITY_CLASS = 0x40
+SYSTEM_PAGEFILE_INFORMATION = 18
+STATUS_INFO_LENGTH_MISMATCH = 0xC0000004
 
 
 def sys_platform():
@@ -34,6 +44,68 @@ def linux_swap_used_bytes():
     if len(rows) != 2 or int(rows["SwapFree"]) > int(rows["SwapTotal"]):
         raise RuntimeError("Swap cannot be attested")
     return (int(rows["SwapTotal"]) - int(rows["SwapFree"])) * 1024
+
+
+def pagefile_in_use_pages(buffer: bytes) -> int:
+    """Pure: the pages in use of every page file in a ``SYSTEM_PAGEFILE_INFORMATION`` list (``NextEntryOffset``,
+    ``TotalSize``, ``TotalInUse``, ``PeakUsage`` as ULONG, then a UNICODE_STRING): the sum of ``TotalInUse``. An empty
+    buffer is no page file (0). A list that leaves the buffer (each offset moves forward: it ends) or whose usage
+    exceeds its size is refused."""
+    total, offset = 0, 0
+    while buffer:
+        if offset + 16 > len(buffer):
+            raise RuntimeError("Swap cannot be attested (malformed page file list)")
+        following, size, in_use, _peak = struct.unpack_from("<4I", buffer, offset)
+        if in_use > size:
+            raise RuntimeError("Swap cannot be attested (page file usage above its size)")
+        total += in_use
+        if not following:
+            break
+        offset += following
+    return total
+
+
+def windows_pagefile_used_bytes():
+    """Windows: bytes in use in the page files (the swap), read by ``NtQuerySystemInformation``; refused if unread."""
+    import ctypes
+    import mmap
+
+    ntdll = ctypes.WinDLL("ntdll")
+    query = ntdll.NtQuerySystemInformation
+    query.restype = ctypes.c_ulong
+    query.argtypes = [ctypes.c_int, ctypes.c_void_p, ctypes.c_ulong, ctypes.POINTER(ctypes.c_ulong)]
+    size = 4096
+    for _ in range(8):
+        buffer, returned = ctypes.create_string_buffer(size), ctypes.c_ulong(0)
+        status = query(SYSTEM_PAGEFILE_INFORMATION, buffer, size, ctypes.byref(returned))
+        if status == STATUS_INFO_LENGTH_MISMATCH:
+            size = max(size * 2, returned.value)
+            continue
+        if status != 0 or returned.value > size:
+            raise RuntimeError("Swap cannot be attested; operation refused")
+        return pagefile_in_use_pages(buffer.raw[:returned.value]) * mmap.PAGESIZE
+    raise RuntimeError("Swap cannot be attested; operation refused")
+
+
+def windows_priority_class() -> int:
+    """Windows: ``GetPriorityClass`` of this process; refused if it cannot be read."""
+    import ctypes
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.GetCurrentProcess.restype = ctypes.c_void_p
+    kernel32.GetPriorityClass.restype = ctypes.c_ulong
+    kernel32.GetPriorityClass.argtypes = [ctypes.c_void_p]
+    value = kernel32.GetPriorityClass(kernel32.GetCurrentProcess())
+    if not value:
+        raise RuntimeError("Process priority cannot be attested; operation refused")
+    return value
+
+
+def low_priority() -> bool:
+    """POSIX: nice 15 or more (``os.getpriority``, as before 4.3.0). Windows: the IDLE priority class."""
+    if _winfs.WINDOWS:
+        return windows_priority_class() == IDLE_PRIORITY_CLASS
+    return os.getpriority(os.PRIO_PROCESS, 0) >= 15
 
 
 def nearest_existing(path):
@@ -105,7 +177,7 @@ def machine_guard(settings, *, require_nice=True):
         raise RuntimeError(
             f"storage_margin_insufficient: policy={space['policy']} reserve={space['reserve_bytes']} required={space['required_bytes']} bytes"
         )
-    if require_nice and os.getpriority(os.PRIO_PROCESS, 0) < 15:
+    if require_nice and not low_priority():
         raise RuntimeError("SQLite S4 requires nice 15, concurrency 1")
     platform_name = sys_platform()
     if platform_name == "darwin":
@@ -118,6 +190,8 @@ def machine_guard(settings, *, require_nice=True):
         swap = float(match[1]) * {"K": 1024, "M": 1024**2, "G": 1024**3}[match[2]]
     elif platform_name.startswith("linux"):
         swap = linux_swap_used_bytes()
+    elif platform_name == "win32":
+        swap = windows_pagefile_used_bytes()
     else:
         raise RuntimeError("Unqualified swap measurement platform")
     if swap > SWAP_LIMIT_BYTES:

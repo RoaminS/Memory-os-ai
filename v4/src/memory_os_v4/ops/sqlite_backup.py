@@ -128,8 +128,7 @@ def sync_directory(path):
 
 def register(settings, name, record):
     _log(settings, name, record)
-    with (settings.ops_dir / "logs" / name).open("rb") as fh:
-        os.fsync(fh.fileno())
+    _winfs.fsync_file(settings.ops_dir / "logs" / name)     # POSIX: open("rb") + fsync, as before (4.3.0, W2)
     sync_directory(settings.ops_dir / "logs")
     sync_directory(settings.ops_dir)
 
@@ -366,8 +365,7 @@ def snapshot(source, destination, guard=lambda: None, fault=lambda point: None):
             raise BackupError("Destination is not a standalone database")
         dst.close()
         dst = None
-        with destination.open("rb") as fh:
-            os.fsync(fh.fileno())
+        _winfs.fsync_file(destination)                  # POSIX: open("rb") + fsync, as before (4.3.0, W2)
         fault("after_snapshot_verify")
         return before
     finally:

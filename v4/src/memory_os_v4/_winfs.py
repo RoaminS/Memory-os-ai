@@ -48,6 +48,9 @@ still sees its patch. Windows (the branch below ``if WINDOWS``):
   file is opened without following a reparse point, the handle is checked (disk file, no reparse point, final path
   strictly below the root's real path) and read; a substitution after an inventory is refused, whatever the race.
 - ``sync_dir``: no effect (a directory cannot be flushed on Windows; declared limit D23).
+- ``fsync_file`` (4.3.0, W2): ``FlushFileBuffers`` needs write access (an ``fsync`` of a read-only descriptor is
+  ``EBADF`` there), so the existing file is opened for writing (``open``: never created nor truncated, no reparse
+  point followed) and flushed through that handle.
 
 Identity: ``os.fstat`` of a descriptor (``st_dev`` = volume serial, ``st_ino`` = file index, ``st_nlink``) on both
 systems. The identity dictionaries of the product keep their POSIX keys ``mode``/``uid``; on Windows
@@ -118,6 +121,22 @@ def sync_dir(path, *, nofollow=False) -> None:
         os.fsync(fd)
     finally:
         os.close(fd)
+
+
+def fsync_file(path) -> None:
+    """``fsync`` of an existing file. POSIX: ``Path(path).open("rb")`` then ``os.fsync``, the calls the product made
+    before 4.3.0. Windows: through a write handle of that file (``O_WRONLY | O_NOFOLLOW``, no creation, no truncation)."""
+    if WINDOWS:
+        fd = _open_windows(path, os.O_WRONLY | O_NOFOLLOW, 0)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        return
+    from pathlib import Path
+
+    with Path(path).open("rb") as fh:
+        os.fsync(fh.fileno())
 
 
 def mkdir_private(path) -> None:

@@ -111,6 +111,5 @@ def sync_sources(data_dir: Path) -> None:
     for name in ("items.jsonl", "blocks.jsonl", "meta.json"):
         path = data_dir / name
         if path.exists():
-            with path.open("rb") as fh:
-                os.fsync(fh.fileno())
+            _winfs.fsync_file(path)                     # POSIX: open("rb") + fsync, as before (4.3.0, W2)
     _winfs.sync_dir(data_dir)                           # no effect on Windows (D23), as before

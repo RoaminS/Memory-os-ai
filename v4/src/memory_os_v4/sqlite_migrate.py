@@ -1,7 +1,14 @@
 """Strict offline migration on copies; immutable originals and verified exports.
 
 No implicit backend switch. CLI defaults to dry-run. Read-only kernel leases
-require an existing writer.lock and refuse a running engine. macOS/Linux only.
+require an existing writer.lock and refuse a running engine.
+
+4.3.0 (W2): Windows too. The lease is ``_winfs.lock`` (``LockFileEx``, exclusive,
+byte 0, never blocking: the engine's own lock byte, D9). A Windows lock is
+mandatory for the bytes it covers, so the snapshot reads writer.lock through the
+lease's own handle (checked to be that file). The publication is an atomic
+no-replace ``MoveFileExW`` (``os.rename``), retried while another process holds
+a file of the stage (E3, D8: 10 times at 50 ms, then ``file_busy``).
 """
 
 from __future__ import annotations
@@ -55,8 +62,7 @@ def _paths(source, destination):
 
 @contextmanager
 def offline_lease(source):
-    if os.name == "nt":
-        raise RuntimeError("Read-only offline migration lease not qualified on Windows")
+    """The exclusive, non-blocking lease on the existing ``source/writer.lock``; yields its descriptor (read-only)."""
     path = source / "writer.lock"
     if not path.is_file() or _winfs.is_link(path) or path.stat().st_nlink != 1:
         raise ValueError("Existing regular writer.lock required; source is never changed to create one")
@@ -68,12 +74,27 @@ def offline_lease(source):
             raise RuntimeError(
                 "Source has an active writer; migration/export requires offline maintenance"
             ) from exc
-        yield
+        yield fd
     finally:
         os.close(fd)
 
 
-def _files(source):
+def _read_through_lease(path, lease):
+    """Windows: the bytes of the leased writer.lock, read through the lease's own descriptor (another handle may not
+    read a byte range that ``LockFileEx`` locks), after checking that the path is still that very file."""
+    held, current = os.fstat(lease), os.lstat(path)
+    if (held.st_dev, held.st_ino) != (current.st_dev, current.st_ino):
+        raise ValueError("writer.lock changed under the offline lease")
+    os.lseek(lease, 0, os.SEEK_SET)
+    blocks = []
+    while True:
+        block = os.read(lease, 1 << 16)
+        if not block:
+            return b"".join(blocks)
+        blocks.append(block)
+
+
+def _files(source, lease=None):
     files = {}
     size = 0
     for path in sorted(_winfs.tree(source)):   # 4.3.0 (W1): Windows never enters a junction (``_winfs.tree``)
@@ -86,7 +107,11 @@ def _files(source):
         size += path.stat().st_size
         if size > MAX_SOURCE_BYTES:
             raise ValueError("Snapshot exceeds qualified 128 MiB bound")
-        files[path.relative_to(source).as_posix()] = path.read_bytes()
+        name = path.relative_to(source).as_posix()
+        if _winfs.WINDOWS and lease is not None and name == "writer.lock":
+            files[name] = _read_through_lease(path, lease)     # 4.3.0 (W2): the lock is mandatory on Windows
+        else:
+            files[name] = path.read_bytes()
     return files
 
 
@@ -246,6 +271,13 @@ def _fsync_directory(path):
 def _publish(stage, destination):
     if destination.exists():
         raise ValueError("Destination exists; never overwrite")
+    if _winfs.WINDOWS:
+        # 4.3.0 (W2): MoveFileExW without MOVEFILE_REPLACE_EXISTING (``os.rename``) is an atomic no-replace rename on
+        # one volume: a destination created after the check raises FileExistsError. Every handle of the stage is
+        # closed by now (E3); one held by another process is waited for (D8), then ``file_busy``.
+        _winfs.replace_retrying(stage, destination, before=None, rename=os.rename, sleep=time.sleep)
+        _fsync_directory(destination.parent)
+        return
     # Atomic no-replace, including a destination created after the existence check.
     libc = ctypes.CDLL(None, use_errno=True)
     if hasattr(libc, "renamex_np"):  # Darwin, sys/stdio.h RENAME_EXCL=0x4.
@@ -266,8 +298,8 @@ def _publish(stage, destination):
 
 def migrate(source, destination, *, apply=False, fault_hook=None):
     source, destination = _paths(source, destination)
-    with offline_lease(source):
-        files = _files(source)
+    with offline_lease(source) as lease:
+        files = _files(source, lease)
         expected = _inventory(files)
         manifest = {
             "format": "memory-os-jsonl-sqlite-v1",
@@ -414,7 +446,7 @@ def migrate(source, destination, *, apply=False, fault_hook=None):
                 store._connection.execute("PRAGMA wal_checkpoint(TRUNCATE)")
                 store.close()
                 store = None
-                if _file_manifest(_files(source)) != manifest["files"]:
+                if _file_manifest(_files(source, lease)) != manifest["files"]:
                     raise ValueError("Source changed during migration; publication refused")
                 with (stage / "migration.json").open("w") as fh:
                     fh.write(_json(manifest) + "\n")
@@ -452,10 +484,10 @@ def export(source, destination, *, original=False, rollback=False, fault_hook=No
     if original and rollback:
         raise ValueError('Rollback requires the current semantic authority, never an original byte restore')
     source, destination = _paths(source, destination)
-    with offline_lease(source):
+    with offline_lease(source) as lease:
         if destination.exists():
             raise ValueError("Export destination exists; never overwrite")
-        before = _file_manifest(_files(source))
+        before = _file_manifest(_files(source, lease))
         connection = _connect_offline(source)
         stage = destination.parent / ("." + destination.name + ".exporting-" + uuid.uuid4().hex)
         try:
@@ -559,7 +591,7 @@ def export(source, destination, *, original=False, rollback=False, fault_hook=No
             ):
                 _fsync_directory(directory)
             _fsync_directory(stage)
-            if _file_manifest(_files(source)) != before:
+            if _file_manifest(_files(source, lease)) != before:
                 raise ValueError("SQLite export source changed; publication refused")
             if fault_hook:
                 fault_hook('before_export_publish')

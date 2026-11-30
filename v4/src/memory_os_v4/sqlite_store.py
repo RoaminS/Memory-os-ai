@@ -263,6 +263,14 @@ def _windows() -> bool:
     return os.name == "nt"
 
 
+def _readonly_qualified() -> bool:
+    """D10 (contract 4.3.0): the read-only open is PORTED to Windows (W2: ``LockFileEx`` shared lock on byte 0 of
+    writer.lock, side files held without ``FILE_SHARE_DELETE``, ``immutable=1`` offline) but QUALIFIED there only
+    with P6-W green (W7). Until then it stays refused on Windows (``readonly_open_unqualified_platform``); the W2
+    Windows tests measure the ported path through this function (``v4/tests/test_store_windows_430.py``)."""
+    return not _windows()
+
+
 def _try_shared_lock(fd: int) -> bool:
     try:
         _winfs.lock(fd, shared=True)
@@ -406,10 +414,14 @@ def open_readonly(database, *, timeout: float = 5.0):
       with ``store_side_files_recreated``, never silently. A read-only mount of the DIAGNOSTIC does not prevent a
       service from writing through another mount of the same store.
 
-    Windows is not a retained cell: refused (``readonly_open_unqualified_platform``) rather than risking a write.
+    Windows (4.3.0, W2, D10): the same protocol, with ``LockFileEx`` (a shared lock on byte 0 of writer.lock, the
+    byte the engine locks exclusively) and the side files held open WITHOUT ``FILE_SHARE_DELETE``: once they are held,
+    the service can neither delete nor rename them, so SQLite cannot recreate them under this read (the pair stays
+    until the reader closes; measured by the W2 Windows tests). Still refused there
+    (``readonly_open_unqualified_platform``) rather than risking a write, until P6-W is green (``_readonly_qualified``).
     """
     database = Path(database)
-    if _windows():
+    if not _readonly_qualified():
         raise ReadOnlyStoreError("readonly_open_unqualified_platform", "no lock-protected read-only open on Windows")
     # A linked database (symbolic or hard link) could be read under ANOTHER directory's lock, without its WAL:
     # refused here, before any resolution, for every caller.
