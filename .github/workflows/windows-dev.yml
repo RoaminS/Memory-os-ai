@@ -58,6 +58,7 @@ env:
 
 jobs:
   windows-dev:
+    needs: w3-build
     runs-on: windows-2025
     timeout-minutes: 140
     defaults:
@@ -166,6 +167,10 @@ jobs:
           & $py -I -B tools/w1/winfs_report.py --junit "$env:W1OUT\migration.xml" --output "$env:W1OUT\migration-report.json" --platform windows --pytest-rc "$pytestRc" ($cases | ForEach-Object { "--case=$_" })
           if ($LASTEXITCODE -ne 0) { throw "W2 migration verdict refused" }
           if ($pytestRc -ne 0) { throw "W2 migration tests: pytest returned $pytestRc" }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: w3-dist
+          path: ${{ runner.temp }}/w3-dist
       - name: W3 cell, E1 and E8 (every Windows case passes; exact inventory)
         run: |
           $t = $env:RUNNER_TEMP
@@ -179,13 +184,10 @@ jobs:
             "$label rc=$rc" | Out-File -Append -Encoding utf8 "$env:W1OUT\native-rc.txt"
             if ($rc -ne 0) { Get-Content "$out\$label.log" -Tail 40; throw "$label failed ($rc)" }
           }
-          # The wheel of this commit, built with the hashed build requirements (the build environment of linux-cells), in
-          # a worktree under RUNNER_TEMP: the build writes nothing into the checkout that the suites measure next.
-          Native "w3-worktree" { git worktree add --detach "$t\w3-src" HEAD }
-          Native "w3-buildenv" { & $uv venv --python "$env:CPYTHON" "$t\w3-buildenv" }
-          Native "w3-buildreq" { & $uv pip install --python "$t\w3-buildenv\Scripts\python.exe" --no-deps --require-hashes -r tools/build-requirements.txt }
-          Native "w3-wheel" { & "$t\w3-buildenv\Scripts\python.exe" -B -m build --wheel --no-isolation --outdir "$out\dist" "$t\w3-src" }
-          $wheel = (Get-ChildItem "$out\dist\memory_os_ai-*.whl").FullName
+          # The wheel of this commit, built on Linux by the job w3-build exactly as linux-cells builds it (the sealed build
+          # refuses a Windows checkout: run 46513566397), checked against its SHA256SUMS.
+          $wheel = (Get-ChildItem "$t\w3-dist\memory_os_ai-*.whl").FullName
+          Native "w3-wheel-sha256" { & $py -I -B -c "import hashlib, pathlib, sys; w = pathlib.Path(sys.argv[1]); sums = dict(reversed(line.split()) for line in (w.parent / 'SHA256SUMS').read_text().splitlines()); digest = hashlib.sha256(w.read_bytes()).hexdigest(); print(w.name, digest); sys.exit(0 if sums.get(w.name) == digest else 1)" $wheel }
           # E8: the embedded lock of the cell with the SHA-256 of every admitted wheel (its frozen manifest), installed
           # alone (--no-deps, binary wheels only) with the wheel in a venv of the CPython of uv; a second venv gets
           # one package more.
@@ -321,4 +323,37 @@ jobs:
         with:
           name: w3-facts
           path: ${{ runner.temp }}/w3-out/
+          if-no-files-found: error
+
+  w3-build:
+    # The wheel of this commit for the W3 step of windows-dev: the build job of linux-cells.yml (CPython 3.11.18 from uv,
+    # the hashed tools/build-requirements.txt, SOURCE_DATE_EPOCH = commit date, umask 022), kept as the artifact w3-dist.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11"
+      - run: python -m pip install "uv==${UV_VERSION}"
+      - name: Build environment (CPython from uv, hashed build requirements)
+        run: |
+          uv python install "${CPYTHON}"
+          uv venv --python "${CPYTHON}" "${RUNNER_TEMP}/buildenv"
+          uv pip install --python "${RUNNER_TEMP}/buildenv/bin/python" --no-deps --require-hashes \
+            -r tools/build-requirements.txt
+      - name: Build the wheel of this commit (reproducible)
+        run: |
+          umask 022
+          export SOURCE_DATE_EPOCH="$(git log -1 --format=%ct HEAD)"
+          MEMORY_OS_BUILD_SOURCE_COMMIT="${GITHUB_SHA}" "${RUNNER_TEMP}/buildenv/bin/python" -B -m build --wheel \
+            --no-isolation --outdir dist
+          (cd dist && sha256sum * > SHA256SUMS && cat SHA256SUMS)
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: w3-dist
+          path: dist/
           if-no-files-found: error

@@ -379,7 +379,9 @@ def _p4(venv):
              "print(json.dumps({'package': memory_os_v4.__file__, 'pythonpath': os.environ.get('PYTHONPATH'),\n"
              " 'runtime': q.inspect_current(profile='lexical', extras=('ops', 'brief'), cell_id=cell),\n"
              " 'extra': q.inspect_no_extra_packages(profile='lexical', extras=('ops', 'brief'), cell_id=cell)}))\n")
-    env = {key: os.environ[key] for key in ("SYSTEMROOT", "WINDIR", "PATH", "TEMP", "TMP") if key in os.environ}
+    # The environment of the runner without any PYTHON* variable (``platform.machine()`` of CPython 3.11 on Windows
+    # reads PROCESSOR_ARCHITECTURE; the home directory, USERPROFILE): the product must come from the venv itself.
+    env = {key: value for key, value in os.environ.items() if not key.upper().startswith("PYTHON")}
     done = subprocess.run([str(python), "-I", "-B", "-c", probe], capture_output=True, text=True, timeout=120,
                           env=env, cwd=str(Path(venv)))
     assert done.returncode == 0, done.stderr

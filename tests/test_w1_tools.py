@@ -32,7 +32,8 @@ def test_windows_dev_runs_on_feature_430_pinned_like_linux_cells_and_read_only()
     assert uses and all(re.fullmatch(r"[\w.-]+/[\w.-]+@[0-9a-f]{40}", use) for use in uses), uses
     pins = set(re.findall(r"uses:\s*(\S+)", LINUX))
     assert set(uses) <= pins, set(uses) - pins                        # the very pins of linux-cells.yml
-    assert {u.split("@")[0] for u in uses} == {"actions/checkout", "actions/setup-python", "actions/upload-artifact"}
+    assert {u.split("@")[0] for u in uses} == {"actions/checkout", "actions/setup-python", "actions/upload-artifact",
+                                               "actions/download-artifact"}       # 4.3.0 W3: the wheel of w3-build
     assert "permissions:\n  contents: read" in WORKFLOW and "persist-credentials: false" in WORKFLOW
     assert "runs-on: windows-2025" in WORKFLOW
     assert [line for line in WORKFLOW.splitlines() if "8765" in line and not line.lstrip().startswith("#")] == []
@@ -94,7 +95,14 @@ def test_windows_dev_steps_measure_winfs_then_the_suite_and_keep_the_evidence():
     assert '$env:MEMORY_OS_W3_PYTHON_ORG = "$env:pythonLocation\\python.exe"' in w3
     assert '"$t\\e8-exact"' in w3 and '"$t\\e8-extra"' in w3 and '"iniconfig==2.3.0"' in w3
     assert "--no-deps --require-hashes --only-binary \":all:\" -r \"$out\\lock-hashed.txt\"" in w3
-    assert "-r tools/build-requirements.txt" in w3 and "git worktree add --detach" in w3
+    assert "w3-wheel-sha256" in w3 and "w3-dist" in w3 and "worktree" not in w3
+    # The wheel comes from the job w3-build, the build of linux-cells.yml (the sealed build refuses Windows).
+    build = WORKFLOW.split("\n  w3-build:\n")[1]
+    assert "runs-on: ubuntu-24.04" in build and "-r tools/build-requirements.txt" in build and "--require-hashes" in build
+    assert 'SOURCE_DATE_EPOCH="$(git log -1 --format=%ct HEAD)"' in build and "umask 022" in build
+    assert "name: w3-dist" in build and "needs: w3-build" in WORKFLOW.split(W3_JOB)[0]
+    download = next(s for s in steps if "download-artifact" in s)
+    assert "name: w3-dist" in download and steps.index(download) == steps.index(w3) - 1
     assert steps.index(migration) < steps.index(w3) < steps.index(suite)
     cells = load("winfs_report").inventory(ROOT / "v4/tests/test_cell_windows_430.py", "windows")
     assert any(name.startswith("test_windows_e8_") for name in cells) and any(n.startswith("test_windows_e1_") for n in cells)
