@@ -1,0 +1,335 @@
+{
+ "arms": {
+  "lexical": {
+   "arm": "lexical",
+   "config_patch": {},
+   "encoder": null,
+   "engine": "memory_os_v4",
+   "engine_version": "4.2.0",
+   "ml_free": true,
+   "python": "3.11.14 (main, Oct  9 2025, 16:16:55) [Clang 17.0.0 (clang-1700.4.4.1)]",
+   "question_ids_sha256": "875598e90ed7f1249eb36a8f0a6a20d61c525971b15c6ce8fab3c90adda0ad5c",
+   "questions": 400,
+   "rankings_sha256": "0907818eeca2026fe8e08d2a0c0f4ae71c1df5d55df9566fbf5864ebd43936f7",
+   "runtime_sha256": "d98247cfa80067505dbfa32592910849f679282169b540935c6e1f3ce02bc164",
+   "runtime_verified": true,
+   "seconds": 17.960778957931325,
+   "usage": null
+  },
+  "semantic": {
+   "arm": "semantic",
+   "config_patch": {},
+   "encoder": {
+    "batch_size": 32,
+    "device": "mps",
+    "encoder_source_sha256": "c2c335c468d7dedf7cff0ca2ce281c83d7c12fc9c65fd2c5b93adbbfcc5d60a7",
+    "max_seq_length": 512,
+    "model": "ibm-granite/granite-embedding-97m-multilingual-r2",
+    "model_revision": "835ad14087e140460703cf0fae09f97d469d65c2",
+    "normalized": true,
+    "output_dtype": "float32",
+    "parameter_dtypes": [
+     "torch.bfloat16"
+    ],
+    "runtime": {
+     "numpy": "2.4.2",
+     "sentence-transformers": "5.2.3",
+     "torch": "2.10.0",
+     "transformers": "5.2.0"
+    }
+   },
+   "engine": "memory_os_v4",
+   "engine_version": "4.2.0",
+   "ml_free": false,
+   "python": "3.11.14 (main, Oct  9 2025, 16:16:55) [Clang 17.0.0 (clang-1700.4.4.1)]",
+   "question_ids_sha256": "875598e90ed7f1249eb36a8f0a6a20d61c525971b15c6ce8fab3c90adda0ad5c",
+   "questions": 400,
+   "rankings_sha256": "cda9b4855e90bca681cf6e764f044202330827d801b2a0e0fbbb27be3fef7797",
+   "runtime_sha256": "d98247cfa80067505dbfa32592910849f679282169b540935c6e1f3ce02bc164",
+   "runtime_verified": true,
+   "seconds": 951.8564485420939,
+   "usage": {
+    "encoder_calls": 16075,
+    "encoder_input_tokens": 5856026,
+    "encoder_texts": 21707,
+    "model_device": "mps",
+    "model_dtype": "torch.bfloat16",
+    "padded_input_tokens": 6299419,
+    "reranker_calls": 0
+   }
+  }
+ },
+ "bootstrap": {
+  "ci_indexes": [
+   49,
+   1949
+  ],
+  "confidence": 0.95,
+  "method": "percentile",
+  "replicates": 2000,
+  "seed": 20261010,
+  "unit": "whole conversation; question-weighted within sampled conversations"
+ },
+ "ci_criterion_met": false,
+ "claim": "retrospective parity check on BEAM 100K only; no claim of superior recall, no statistical independence, nothing about generated answers or agent tasks",
+ "clusters": 20,
+ "complete": true,
+ "dataset_sha256": "613b85b9e5eca98b88de25bedb7490f1dbf61ae4c361d544452feea19bfa18a3",
+ "decision": "semantic_stays_recommended_lexical_light_profile_gap_published",
+ "executed": 400,
+ "expected": 400,
+ "failed": 0,
+ "format": "memory-os-beam-h2-public-summary-v2",
+ "manifest_sha256": "d672894bd8c7b55eaa188a59f0a666a8def97ffcf052dbb87c0f2044372f6358",
+ "minimum_clusters": 20,
+ "paired_delta": {
+  "ci95": [
+   -0.03746807151979566,
+   0.00403903217283499
+  ],
+  "ci95_exact": [
+   "-2347/62640",
+   "79493/19681200"
+  ],
+  "definition": "lexical minus semantic",
+  "exact": "-36629/2186800",
+  "mean": -0.01675004572891897
+ },
+ "plan_public": {
+  "arm_order": [
+   "lexical",
+   "semantic"
+  ],
+  "arms": {
+   "lexical": {
+    "batch_facts": false,
+    "block_char_limit": 2000,
+    "bm25_profile": "scoped_literal",
+    "candidates": 100,
+    "chunk_overlap": 12,
+    "chunk_tokens": 48,
+    "data_dir": "<fresh private sqlite_s1 store per arm and per conversation>",
+    "dedup_cos": 0.92,
+    "dense_norm": "minmax",
+    "device": "auto",
+    "embed_batch_size": 32,
+    "embed_dtype": "native",
+    "embed_max_seq_length": 512,
+    "embed_model": "ibm-granite/granite-embedding-97m-multilingual-r2",
+    "entity_expansion": false,
+    "episode_ttl_days": 120,
+    "expansion_decay": 0.5,
+    "expansion_seed": 10,
+    "facet_channel": false,
+    "facet_share": 0.3,
+    "facet_weight": 2.0,
+    "full_candidate_scoring": false,
+    "fusion": "cc",
+    "half_life_default_days": 90.0,
+    "half_life_doc_days": 365.0,
+    "half_life_episode_days": 30.0,
+    "half_life_fact_days": 180.0,
+    "hash_dim": 64,
+    "index_keywords": true,
+    "lexical_first": false,
+    "lexical_guard_k": 3,
+    "maintenance_mode": "disabled",
+    "multi_query_rrf_k": 20,
+    "multi_vector": false,
+    "multi_vector_candidate_mult": 4,
+    "neighbor_decay": 0.6,
+    "neighbor_expansion": false,
+    "neighbor_seed": 20,
+    "neighbor_window": 1,
+    "project_registry": null,
+    "recency_only_with_at_time": false,
+    "rerank_device": "auto",
+    "rerank_model": null,
+    "rerank_top_n": 30,
+    "rerank_weight": 0.5,
+    "retrieval_profile": "lexical",
+    "sqlite_embedding_namespace": "v1",
+    "store_backend": "sqlite_s1",
+    "supersede_cos": 0.8,
+    "temporal_bm25_boost": 1.5,
+    "temporal_query_mode": "off",
+    "use_bm25": true,
+    "use_dense": false,
+    "use_entities": true,
+    "use_recency": false,
+    "use_stemming": true,
+    "w_bm25": 1.5,
+    "w_dense": 1.0,
+    "w_entity": 0.5,
+    "work_state": false,
+    "write_mode": "read_write"
+   },
+   "semantic": {
+    "batch_facts": false,
+    "block_char_limit": 2000,
+    "bm25_profile": "scoped_literal",
+    "candidates": 100,
+    "chunk_overlap": 12,
+    "chunk_tokens": 48,
+    "data_dir": "<fresh private sqlite_s1 store per arm and per conversation>",
+    "dedup_cos": 0.92,
+    "dense_norm": "minmax",
+    "device": "auto",
+    "embed_batch_size": 32,
+    "embed_dtype": "native",
+    "embed_max_seq_length": 512,
+    "embed_model": "ibm-granite/granite-embedding-97m-multilingual-r2",
+    "entity_expansion": false,
+    "episode_ttl_days": 120,
+    "expansion_decay": 0.5,
+    "expansion_seed": 10,
+    "facet_channel": false,
+    "facet_share": 0.3,
+    "facet_weight": 2.0,
+    "full_candidate_scoring": false,
+    "fusion": "cc",
+    "half_life_default_days": 90.0,
+    "half_life_doc_days": 365.0,
+    "half_life_episode_days": 30.0,
+    "half_life_fact_days": 180.0,
+    "hash_dim": 64,
+    "index_keywords": true,
+    "lexical_first": false,
+    "lexical_guard_k": 3,
+    "maintenance_mode": "disabled",
+    "multi_query_rrf_k": 20,
+    "multi_vector": false,
+    "multi_vector_candidate_mult": 4,
+    "neighbor_decay": 0.6,
+    "neighbor_expansion": false,
+    "neighbor_seed": 20,
+    "neighbor_window": 1,
+    "project_registry": null,
+    "recency_only_with_at_time": false,
+    "rerank_device": "auto",
+    "rerank_model": null,
+    "rerank_top_n": 30,
+    "rerank_weight": 0.5,
+    "retrieval_profile": "semantic",
+    "sqlite_embedding_namespace": "v1",
+    "store_backend": "sqlite_s1",
+    "supersede_cos": 0.8,
+    "temporal_bm25_boost": 1.5,
+    "temporal_query_mode": "off",
+    "use_bm25": true,
+    "use_dense": true,
+    "use_entities": true,
+    "use_recency": false,
+    "use_stemming": true,
+    "w_bm25": 1.5,
+    "w_dense": 1.0,
+    "w_entity": 0.5,
+    "work_state": false,
+    "write_mode": "read_write"
+   }
+  },
+  "budgets": {
+   "concurrency": 1,
+   "conversation_seconds": 3600,
+   "downloads": 0,
+   "encoder_calls": 100000,
+   "free_bytes": 5000000000,
+   "llm_calls": 0,
+   "nice": 15,
+   "retrieval_seconds": 28800,
+   "swap_bytes": 8500000000
+  },
+  "capture": "memory_chat_save of observable chat content/role/session/id and explicit time_anchor only; lossless 1,024-character quotes; no metadata or gold enrichment",
+  "chunk_chars": 1024,
+  "context_bytes": 12000,
+  "decision": {
+   "always": "no claim of superior recall",
+   "met": "threshold met with every question executed in both arms and 0 failure: the lexical profile may become the recommended default",
+   "not_met": "semantic stays recommended, lexical is offered as the light profile and the gap is published"
+  },
+  "ingest_bytes": 16000000,
+  "metric": "Recall@10 of annotated turns after packing to the shared context budget",
+  "missing_evidence": "questions without annotated evidence are executed in both arms and excluded from the recall denominator only",
+  "model": {
+   "expected": {
+    "device": "mps",
+    "parameter_devices": [
+     "mps"
+    ],
+    "parameter_dtypes": [
+     "torch.bfloat16"
+    ]
+   },
+   "id": "ibm-granite/granite-embedding-97m-multilingual-r2",
+   "revision": "835ad14087e140460703cf0fae09f97d469d65c2"
+  },
+  "query_bytes": 4096,
+  "retrospective": {
+   "independence_claim": false,
+   "prior_exposure": [
+    "BEAM 100K was already observed before the H2 threshold was set: C4 Recall@10 0.462 versus same-arm BM25 0.445 (v4/docs/BEAM_RESULT_V2.md, plan beam-c4-retrieval-v2).",
+    "The arms move from private JSONL stores behind MCP stdio (v2 campaign) to fresh sqlite_s1 stores driven in process; the measure holds on this frozen corpus only and is not an independent test.",
+    "A rerun of the same C4 arm on MPS over BEAM 100K was observed as well (mps-beam-reuse-v1, Recall@10 0.4625, v4/bench/results/mps_beam_reuse_v1_summary.json)."
+   ],
+   "tuning_allowed": false
+  },
+  "run_id": "h2-lexical-parity-v1",
+  "scoring": "by the supervisor, after BOTH arms completed AND every final gate passed (freeze, runtime, resources, time, worker attestations); workers never read annotations into their output; any error leaves an explicit invalid result and no score",
+  "search": {
+   "at_time": null,
+   "kinds": [
+    "fact"
+   ],
+   "queries": null,
+   "rerank": false,
+   "tool": "memory_search"
+  },
+  "seed": 20261010,
+  "spec": {
+   "conversations": 20,
+   "dataset_sha256": "613b85b9e5eca98b88de25bedb7490f1dbf61ae4c361d544452feea19bfa18a3",
+   "messages": 5732,
+   "minimum_clusters": 20,
+   "questions": 400,
+   "revision": "3205395e897e7318c7b094ef4e6047b9b82dbb03",
+   "scored": 355,
+   "synthetic": false
+  },
+  "statistic": "paired delta lexical minus semantic over scored questions",
+  "top_k": 10,
+  "version": "beam-h2-lexical-parity-v3"
+ },
+ "plan_sha256": "65918273d9ec5e91e54eda97d27f31329e36b5c240af00795211fd3d8ff3421a",
+ "plan_withheld": [
+  "spec.model_cache"
+ ],
+ "point_criterion_met": true,
+ "private_plan_sha256": "65918273d9ec5e91e54eda97d27f31329e36b5c240af00795211fd3d8ff3421a",
+ "private_result_sha256": "66032678679d6d9a56a0737c752ad649e1a2de2c21cd410fb0111919bb8336b9",
+ "questions_sha256": "f9b3a54aabb92b4adbb7f45ddb3e1bef8f18399cb15c8e55b9fda2fba6d001e6",
+ "rankings_sha256": {
+  "lexical": "0907818eeca2026fe8e08d2a0c0f4ae71c1df5d55df9566fbf5864ebd43936f7",
+  "semantic": "cda9b4855e90bca681cf6e764f044202330827d801b2a0e0fbbb27be3fef7797"
+ },
+ "recall_at_10": {
+  "lexical": {
+   "exact": "8677261/19681200",
+   "value": 0.44089085015141355
+  },
+  "semantic": {
+   "exact": "4503461/9840600",
+   "value": 0.4576408958803325
+  }
+ },
+ "run_id": "h2-lexical-parity-v1",
+ "scored": 355,
+ "source_commit": "ec1933147c4ee2e71e084efdedc32727b15561e2",
+ "synthetic": false,
+ "threshold": {
+  "ci_lower_margin": "3/100",
+  "point_margin": "1/50",
+  "rule": "lexical Recall@10 >= semantic Recall@10 - 2/100 AND lower bound of the paired CI95 >= -3/100; a missing interval never passes"
+ },
+ "threshold_met": false,
+ "version": "beam-h2-lexical-parity-v3"
+}

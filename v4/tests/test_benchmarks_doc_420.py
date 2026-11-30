@@ -16,6 +16,11 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 SUMMARY = ROOT / "v4/bench/results/beam_h2_410_summary.json"
+# 4.3.0 (Lot 0.3): the replay R1 of H2 on the frozen 4.2.0 commit, published as data (its reviewed record and its
+# summary, byte-identical to the assets of the GitHub Release v4.2.0).
+SUMMARY_R1 = ROOT / "v4/bench/results/beam_h2_420_r1_summary.json"
+RECORD_R1 = ROOT / "v4/bench/results/approvals/beam_h2_420_r1_v1.json"
+COMMIT_420 = "ec1933147c4ee2e71e084efdedc32727b15561e2"
 DOC = (ROOT / "BENCHMARKS.md").read_text(encoding="utf-8")
 LOCOMO_SPEAKERS = ("Caroline", "Melanie", "Gina", "Joanna", "Nate", "Audrey", "Deborah", "Jolene", "Calvin",
                    "Samantha")
@@ -29,15 +34,22 @@ def load_tool():
     return module
 
 
-def reviewed_record(tool=None) -> dict:
-    """The one reviewed approval record (v4/bench/results/approvals/beam_h2_410_v3.json), as the tool loads it."""
+def reviewed_record(tool=None, path=SUMMARY) -> dict:
+    """The reviewed approval record of a published summary (by default the H2 one,
+    v4/bench/results/approvals/beam_h2_410_v3.json), as the tool loads it."""
     tool = tool or load_tool()
-    s = summary()
+    s = summary(path)
     return tool.load_approvals()[(s["private_result_sha256"], s["private_plan_sha256"])]
 
 
-def summary() -> dict:
-    return json.loads(SUMMARY.read_text(encoding="utf-8"))
+def summary(path=SUMMARY) -> dict:
+    return json.loads(Path(path).read_text(encoding="utf-8"))
+
+
+def section(title: str) -> str:
+    """The text of one numbered section of BENCHMARKS.md, from its heading to the next ``## `` heading."""
+    assert DOC.count(title) == 1, title
+    return DOC.split(title)[1].split("\n## ")[0]
 
 
 def tracked_files() -> list[str]:
@@ -93,10 +105,66 @@ def test_the_resolved_configurations_are_published_and_differ_in_two_fields_only
         assert str(value) in DOC, key
 
 
-def test_nothing_is_claimed_for_4_2_0_without_a_replay():
-    section = DOC.split("## 6. Results on 4.2.0")[1].split("## 7.")[0]
-    assert "**Empty.**" in section and not re.search(r"\b0\.\d{3,}", section)
-    assert "H2 is therefore not claimed for 4.2.0" in DOC
+def test_the_4_1_0_numbers_are_not_transferred_and_nothing_is_claimed_for_4_3_0():
+    """4.3.0 (Lot 0.3): H2 belongs to 4.1.0, R1 to 4.2.0; no number is claimed for 4.3.0 without a new run."""
+    assert "**H2 was therefore not transferred to 4.2.0**" in section("## 5. Results on 4.1.0")
+    assert "| Measured on 4.3.0 | **nothing**" in DOC and "**Nothing is claimed for 4.3.0**" in DOC
+    assert "Results on 4.3.0" not in DOC and "**Empty.**" not in DOC
+
+
+# ---------------------------------------------------------------- R1 (H2 replayed on 4.2.0), published in 4.3.0
+def test_the_r1_files_are_the_bytes_published_with_v4_2_0_and_the_page_cites_them():
+    record_sha = hashlib.sha256(RECORD_R1.read_bytes()).hexdigest()
+    summary_sha = hashlib.sha256(SUMMARY_R1.read_bytes()).hexdigest()
+    assert (summary_sha, record_sha) == ("dfd17c145ea256d6d4e2da522f013af12fbef1d526fcf05b4553da54c6680a5b",
+                                         "e6e069f96d8c75ddd8db36f2ec63f08f646e09ebf658791f2a664cd31d9f4bde")
+    assert DOC.count(summary_sha) >= 2 and DOC.count(record_sha) >= 2   # header and table; record in §6 and table
+    s = summary(SUMMARY_R1)
+    assert s["format"] == "memory-os-beam-h2-public-summary-v2" and s["plan_withheld"] == ["spec.model_cache"]
+    assert s["source_commit"] == COMMIT_420 and s["synthetic"] is False and s["complete"] is True
+    for key in ("source_commit", "manifest_sha256", "plan_sha256", "dataset_sha256", "questions_sha256",
+                "private_result_sha256"):
+        assert s[key] in DOC, key
+    assert s["private_plan_sha256"] == s["plan_sha256"]
+    for arm in ("lexical", "semantic"):
+        assert s["rankings_sha256"][arm] in DOC and s["arms"][arm]["engine_version"] == "4.2.0", arm
+    assert s["arms"]["lexical"]["runtime_sha256"] in section("## 6. Results on 4.2.0")
+
+
+def test_the_r1_summary_is_the_pair_its_committed_record_reviewed():
+    tool, s = load_tool(), summary(SUMMARY_R1)
+    record = json.loads(RECORD_R1.read_text(encoding="utf-8"))
+    assert record["run"] == "beam_h2_420_r1_v1" and record["inputs"] == {
+        "result_sha256": s["private_result_sha256"], "plan_sha256": s["private_plan_sha256"]}
+    approvals = tool.load_approvals()
+    assert approvals[(s["private_result_sha256"], s["private_plan_sha256"])]["run"] == "beam_h2_420_r1_v1"
+    assert {v["run"] for v in approvals.values()} == {"beam_h2_410_v3", "beam_h2_420_r1_v1"}
+
+
+def test_the_r1_numbers_of_section_6_are_the_exact_fractions_of_its_summary():
+    s, text = summary(SUMMARY_R1), section("## 6. Results on 4.2.0")
+    lexical = Fraction(s["recall_at_10"]["lexical"]["exact"])
+    semantic = Fraction(s["recall_at_10"]["semantic"]["exact"])
+    delta = Fraction(s["paired_delta"]["exact"])
+    low, high = (Fraction(x) for x in s["paired_delta"]["ci95_exact"])
+    assert delta == lexical - semantic
+    assert f"**{float(lexical):.5f}** ({s['recall_at_10']['lexical']['exact']})" in text
+    assert f"**{float(semantic):.5f}** ({s['recall_at_10']['semantic']['exact']})" in text
+    assert f"−{abs(float(delta)) * 100:.3f} points" in text
+    assert f"[−{abs(float(low)) * 100:.3f}, +{float(high) * 100:.3f}]" in text
+    point = lexical >= semantic - Fraction(s["threshold"]["point_margin"])
+    ci = low >= -Fraction(s["threshold"]["ci_lower_margin"])
+    assert (point, ci, point and ci) == (s["point_criterion_met"], s["ci_criterion_met"], s["threshold_met"]) == (
+        True, False, False)
+    assert "**The joint threshold is\n  not met.**" in text
+    assert (s["executed"], s["expected"], s["failed"], s["scored"], s["clusters"]) == (400, 400, 0, 355, 20)
+    assert s["decision"] == "semantic_stays_recommended_lexical_light_profile_gap_published"
+    for arm, shown in (("lexical", "18.0 s"), ("semantic", "951.9 s")):
+        assert f"{s['arms'][arm]['seconds']:.1f} s" == shown and shown in text, arm
+    assert f"{s['arms']['semantic']['usage']['encoder_calls']:,} encoder calls" in text
+    # the same exact fractions as H2 on 4.1.0, as the page says
+    h2 = summary()
+    assert s["recall_at_10"] == h2["recall_at_10"] and s["paired_delta"]["exact"] == h2["paired_delta"]["exact"]
 
 
 def test_every_relative_link_of_the_page_resolves():
@@ -107,11 +175,12 @@ def test_every_relative_link_of_the_page_resolves():
     assert not missing, missing
 
 
-def test_the_public_summary_holds_no_local_path():
+@pytest.mark.parametrize("path", [SUMMARY, SUMMARY_R1], ids=["h2-410", "r1-420"])
+def test_the_public_summary_holds_no_local_path(path):
     """Codex Lot 3 r6: no heuristic. Every published string is either a reviewed prose text pinned in the tool, or a
     typed token that cannot hold a path (an identifier, a version, a Hub model id "org/name", a hash, a fraction)."""
     tool = load_tool()
-    text = SUMMARY.read_text(encoding="utf-8")
+    text = Path(path).read_text(encoding="utf-8")
     assert "/Users/" not in text and "engine_file" not in text and "sys_path" not in text
     typed = (tool.IDENT, tool.MODEL_ID, tool.PYVERSION, tool.PLACEHOLDER, tool.SHA256, tool.HEX40, tool.FRACTION,
              tool.VERSION)
@@ -124,13 +193,13 @@ def test_the_public_summary_holds_no_local_path():
         elif isinstance(value, list):
             for item in value:
                 walk(item)
-        elif isinstance(value, str) and value not in reviewed_record(tool)["reviewed_text"] \
+        elif isinstance(value, str) and value not in reviewed_record(tool, path)["reviewed_text"] \
                 and value != "spec.model_cache" \
                 and value != tool.FORMAT and not any(pattern.fullmatch(value) for pattern in typed):
             strays.append(value)
-    walk(summary())
+    walk(summary(path))
     assert not strays, strays
-    for value in reviewed_record(tool)["reviewed_text"]:   # the reviewed prose itself holds no local path
+    for value in reviewed_record(tool, path)["reviewed_text"]:   # the reviewed prose itself holds no local path
         assert "/Users" not in value and "\\" not in value and "~/" not in value and not value.startswith("/")
 
 
@@ -227,9 +296,10 @@ def test_a_well_formed_value_that_was_not_reviewed_for_its_field_refuses(where, 
         run(tool, result, plan, "00" * 32, plan_sha)
 
 
-def test_every_published_string_is_an_approved_value_of_its_field():
+@pytest.mark.parametrize("path", [SUMMARY, SUMMARY_R1], ids=["h2-410", "r1-420"])
+def test_every_published_string_is_an_approved_value_of_its_field(path):
     tool = load_tool()
-    s = summary()
+    s = summary(path)
     free = []
 
     def walk(value, where):
@@ -241,7 +311,7 @@ def test_every_published_string_is_an_approved_value_of_its_field():
                 walk(item, f"{where}[]")
         elif isinstance(value, str):
             field = where.replace("$s.plan_public", "$plan").replace("$s", "$result")
-            if value not in reviewed_record(tool)["values"].get(field, ()):
+            if value not in reviewed_record(tool, path)["values"].get(field, ()):
                 free.append((field, value))
     walk({k: s[k] for k in tool.RESULT}, "$s")
     walk(s["plan_public"], "$s.plan_public")

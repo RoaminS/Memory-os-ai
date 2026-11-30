@@ -6,10 +6,11 @@
 
 | | |
 |---|---|
-| Release | 4.2.0 (this page is written before the 4.2.0 candidate is frozen) |
-| Measured on 4.2.0 | **nothing yet** — the replay R1 (§6) needs separate GOs for the download and the run |
-| Latest attested measurement | H2, lexical vs semantic on BEAM 100K, measured on **4.1.0** (commit `60700d2`) |
-| Public summary of that measurement | [`v4/bench/results/beam_h2_410_summary.json`](v4/bench/results/beam_h2_410_summary.json), SHA-256 `43410e41e782a60e20eaca29d7008c1ddb628f87d71df63c6b3749ebf9f7fa15` |
+| Release | 4.3.0 (this page is written before the 4.3.0 candidate is frozen) |
+| Measured on 4.3.0 | **nothing** — no replay is planned for 4.3.0 without a separate GO |
+| Latest attested measurement | R1: H2 replayed, unchanged, on **4.2.0** (commit `ec19331`), lexical vs semantic on BEAM 100K (§6) |
+| Public summary of that measurement | [`v4/bench/results/beam_h2_420_r1_summary.json`](v4/bench/results/beam_h2_420_r1_summary.json), SHA-256 `dfd17c145ea256d6d4e2da522f013af12fbef1d526fcf05b4553da54c6680a5b` |
+| Previous measurement | H2 on **4.1.0** (commit `60700d2`, §5): [`v4/bench/results/beam_h2_410_summary.json`](v4/bench/results/beam_h2_410_summary.json), SHA-256 `43410e41e782a60e20eaca29d7008c1ddb628f87d71df63c6b3749ebf9f7fa15` |
 
 ## 1. What is measured, what is not
 
@@ -79,17 +80,33 @@ Runtime: CPython 3.11.14 on macOS arm64, the same verified runtime for both arms
   with this gap published.
 - These numbers belong to **4.1.0**. Between `60700d2` and 4.2.0 the ranking algorithms are unchanged
   (`rerank.py` changed only in log lines, for D7), but `extract.py`, `temporal.py` and `sqlite_store.py` changed.
-  **H2 is therefore not claimed for 4.2.0.**
+  **H2 was therefore not transferred to 4.2.0**: 4.2.0 was measured by its own replay, R1 (§6).
 
-## 6. Results on 4.2.0
+## 6. Results on 4.2.0 (R1, 29 November 2026)
 
-**Empty.** The planned replay **R1** re-runs H2, unchanged, on the frozen 4.2.0 candidate:
-- BEAM 100K, no LLM judge;
-- about 15 minutes on Apple silicon;
-- about 20 MB of data plus 220 MB for the Granite model.
+R1 re-ran H2, **unchanged** (same protocol, threshold, dataset and configurations as §3–§4), on the frozen 4.2.0
+commit `ec1933147c4ee2e71e084efdedc32727b15561e2`: BEAM 100K, no LLM judge, one attempt, by the frozen launcher.
 
-R1 requires separate GOs for the dataset download and for the run. The bench tooling it needs exists since 4.2.0;
-each piece is checked by construction and refuses otherwise:
+| | Lexical | Semantic | Paired delta (lexical − semantic) |
+|---|---:|---:|---:|
+| Recall@10 (355 scored questions, 20 conversations) | **0.44089** (8677261/19681200) | **0.45764** (4503461/9840600) | **−1.675 points**, 95% CI **[−3.747, +0.404]** |
+
+- 400 of 400 questions were executed in each arm, with 0 failures. Time for 400 questions: 18.0 s (lexical) and
+  951.9 s (semantic, 16,075 encoder calls), in the dedicated runtime verified before the run (SHA-256
+  `d98247cfa80067505dbfa32592910849f679282169b540935c6e1f3ce02bc164`).
+- The point criterion is met (−1.675 ≥ −2). The CI criterion is **not** met (−3.747 < −3). **The joint threshold is
+  not met.**
+- **Decision (unchanged):** the semantic profile stays the recommended one; the lexical profile is offered as the
+  light profile, with this gap published.
+- The exact Recall@10 fractions are those of the 4.1.0 run (§5). This is a retrospective parity check on BEAM 100K
+  only: no claim of superior recall, no statistical independence, nothing about generated answers or agent tasks.
+- Reviewed record: [`v4/bench/results/approvals/beam_h2_420_r1_v1.json`](v4/bench/results/approvals/beam_h2_420_r1_v1.json)
+  (SHA-256 `e6e069f96d8c75ddd8db36f2ec63f08f646e09ebf658791f2a664cd31d9f4bde`); the summary and the record are also
+  assets of the GitHub Release `v4.2.0`, with the same bytes.
+- These numbers belong to **4.2.0**. **Nothing is claimed for 4.3.0** without a new run.
+
+How R1 was run (separate GOs for the dataset download and for the run). The bench tooling exists since 4.2.0; each
+piece is checked by construction and refuses otherwise:
 - `scripts/build_r1_runtime.py`: a dedicated runtime, made by the base interpreter's standard `venv` (without pip)
   and filled offline (`uv pip install --offline --no-index --require-hashes`) from the qualified semantic lock
   (`pylock.semantic-macos-arm64-py311.toml`, SHA-256
@@ -105,8 +122,6 @@ each piece is checked by construction and refuses otherwise:
 - `scripts/acquire_beam_100k.py`: the frozen revision, the parquet chosen by its SHA-256 and the JSONL converted with
   pyarrow 23.0.0, kept only if it is exactly `613b85b9…`;
 - data, cache and runtime are refused under any production path, and the resource thresholds are checked first.
-
-Until R1 has run and been reviewed, this table stays empty and nothing is claimed for 4.2.0.
 
 ## 7. Historical measurements (other versions, kept with their limits)
 
@@ -144,9 +159,10 @@ bash scripts/run_beam_h2.sh retrieve --plan-dir <plan dir> --manifest-sha256 <ma
   - The plan must be the one the result names.
   - Nothing is filtered by guesswork. The tool publishes only from a reviewed pair of private files: their SHA-256
     must be the pair of an approval record in `v4/bench/results/approvals/` (for H2 on 4.1.0:
-    [`beam_h2_410_v3.json`](v4/bench/results/approvals/beam_h2_410_v3.json)), so a
+    [`beam_h2_410_v3.json`](v4/bench/results/approvals/beam_h2_410_v3.json); for R1 on 4.2.0:
+    [`beam_h2_420_r1_v1.json`](v4/bench/results/approvals/beam_h2_420_r1_v1.json)), so a
     single changed byte refuses. Every published string must also be one of the values that record reviewed for its
-    field, and the prose is the record's closed list of reviewed texts. Publishing another run (such as R1) takes a
+    field, and the prose is the record's closed list of reviewed texts. Publishing another run (as R1 was) takes a
     new reviewed record, as data; the code does not change.
   - It records the SHA-256 of both private files, and lists the fields withheld by name (`spec.model_cache`, a local
     model cache path).
@@ -170,6 +186,14 @@ bash scripts/run_beam_h2.sh retrieve --plan-dir <plan dir> --manifest-sha256 <ma
 | H2 rankings, lexical / semantic | `a6021df03f50955371a8348a742469039a1169d405a158d90e200545b06806c6` / `a068eee42ae7644f1fb7be83e12ad3b3b936045a8c7cce05ba4d07b63c85cd26` |
 | H2 private `result.json` (not published: it holds local paths) | `f56292f32b239e4da9f2c8dc58db33632595b789b0325ebc41e5c8f3f9d2235e` |
 | H2 public summary | `43410e41e782a60e20eaca29d7008c1ddb628f87d71df63c6b3749ebf9f7fa15` |
+| R1 source commit (4.2.0) | `ec1933147c4ee2e71e084efdedc32727b15561e2` (git) |
+| R1 manifest | `d672894bd8c7b55eaa188a59f0a666a8def97ffcf052dbb87c0f2044372f6358` |
+| R1 plan (private; its configurations are published in the summary) | `65918273d9ec5e91e54eda97d27f31329e36b5c240af00795211fd3d8ff3421a` |
+| R1 scored questions | `f9b3a54aabb92b4adbb7f45ddb3e1bef8f18399cb15c8e55b9fda2fba6d001e6` (same as H2) |
+| R1 rankings, lexical / semantic | `0907818eeca2026fe8e08d2a0c0f4ae71c1df5d55df9566fbf5864ebd43936f7` / `cda9b4855e90bca681cf6e764f044202330827d801b2a0e0fbbb27be3fef7797` |
+| R1 private `result.json` (not published: it holds local paths) | `66032678679d6d9a56a0737c752ad649e1a2de2c21cd410fb0111919bb8336b9` |
+| R1 public summary | `dfd17c145ea256d6d4e2da522f013af12fbef1d526fcf05b4553da54c6680a5b` |
+| R1 reviewed record | `e6e069f96d8c75ddd8db36f2ec63f08f646e09ebf658791f2a664cd31d9f4bde` |
 
 ## 11. Limits
 
