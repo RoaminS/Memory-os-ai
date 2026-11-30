@@ -407,7 +407,7 @@ class Run:
         venv = self.venv("tz-lexical")
         self.uv_install(venv, "lock", "-r", self.hashed_lock(), hashes=True)
         self.uv_install(venv, "test-pins", "-r", ROOT / "scripts/qualify_410_pytest_pins.txt", "pytest-asyncio==1.3.0",
-                        "ruff==0.17.6", "setuptools==80.9.0", "wheel==0.48.0")
+                        "ruff==0.17.6", "setuptools==84.2.1", "wheel==0.48.0")
         arch = "aarch64" if "arm64" in self.cell else "x86_64"
         pin = self.R / "faiss-hashed.txt"
         pin.write_text(f"{FAISS_PIN} --hash=sha256:{FAISS_WHEEL_SHA256[arch]}\n")
@@ -476,7 +476,7 @@ class Run:
         # setuptools and wheel: the build backend that the distribution tests import (memory_os_build.py). The
         # 4.1.1 harness got them from the seeding of a CPython 3.11 venv; `uv venv` seeds nothing (CI run 1).
         self.uv_install(venv, "test-pins", "-r", ROOT / "scripts/qualify_410_pytest_pins.txt", "pytest-asyncio==1.3.0",
-                        "ruff==0.17.6", "setuptools==80.9.0", "wheel==0.48.0")
+                        "ruff==0.17.6", "setuptools==84.2.1", "wheel==0.48.0")
         path = ROOT / f"tools/qualify413/p1_deselection_{self.cell}.json"
         if not path.is_file():
             raise Refused(f"P1: no selection list {path.name} (the 4.1.1 gate refused without one)")

@@ -229,7 +229,7 @@ def test_the_build_job_is_reproducible_and_uses_the_hashed_build_requirements():
     pins = {line.split("==")[0]: line for line in lines}
     assert set(pins) == {"build", "packaging", "pyproject-hooks", "setuptools"}
     assert all(re.fullmatch(r"[a-z-]+==[0-9.]+ --hash=sha256:[0-9a-f]{64}", line) for line in lines), lines
-    assert pins["setuptools"].startswith("setuptools==80.9.0 ")
+    assert pins["setuptools"].startswith("setuptools==84.2.1 ")
     import tomllib
     assert tomllib.loads((ROOT / "pyproject.toml").read_text())["build-system"]["requires"] == ["setuptools>=77"]
 

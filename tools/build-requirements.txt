@@ -2,7 +2,8 @@
 #   uv pip install --python <venv>/bin/python --no-deps --require-hashes -r tools/build-requirements.txt
 # Hashes are those published on PyPI for each wheel. pyproject.toml keeps the range setuptools>=77 for redistributors;
 # the qualified artifacts are built with exactly this environment (CPython 3.11.18 from uv on both sides, D2).
+# 4.3.0: setuptools 80.9.0 -> 84.2.1 (GHSA-h35f-9h28-mq5c fixed in 83.0.0, GHSA-xmj3-9gf7-h52w fixed in 84.1.0).
 build==1.6.1 --hash=sha256:ecd351a4be9d35a9eaaba244a7687143c9c7d4aea6ac964e7e7ddab20cbcf4e7
 packaging==25.0 --hash=sha256:29572ef2b1f17581046b3a2227d5c611fb25ec70ca1ba8554b24b0e69331a484
 pyproject-hooks==1.2.0 --hash=sha256:9e5c6bfa8dcc30091c74b0cf803c81fdd29d94f01992a7707bc97babb1141913
-setuptools==80.9.0 --hash=sha256:062d34222ad13e0cc312a4c02d73f059e86a4acbfbdea8f8f76b28c99f306922
+setuptools==84.2.1 --hash=sha256:ca140b45d5325a9478f880e351484f62fef15f336462e449ca0c03c873d589c2

@@ -82,6 +82,8 @@ PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src:v4/src:v4 \
 
 Le script ne télécharge aucune dépendance. Il vérifie wheel direct, wheel issu de sdist, SHA-256/descripteurs identiques, installations hors dépôt, cinq entrypoints et preview installé sans modèle. Ces smokes réutilisent les dépendances existantes : **ne pas annoncer une installation core propre ni un gain disque mesuré**. Le runtime brief local n’a pas `wheel`, mais `/opt/homebrew/bin/python3.11` a déjà setuptools 80.9.0, wheel 0.45.1, build 1.4.0 : `--build-python` sépare cet interpréteur des tests/venvs privés. Aucun téléchargement de dépendance implicite ; swap/disk contrôlés avant et pendant les subprocess de build/install.
 
+> 4.3.0 : la mention de setuptools 80.9.0 ci-dessus décrit l’interpréteur Homebrew d’octobre 2026 (smoke D1a), pas le build qualifié. Le build qualifié (job `build` de `linux-cells` et build P2 local) est figé par `tools/build-requirements.txt` : setuptools **84.2.1**, avec son empreinte PyPI (avis GHSA-h35f-9h28-mq5c et GHSA-xmj3-9gf7-h52w corrigés).
+
 Restent avant release : installs propres core / ops+brief / v3+ops+brief, `pip check`, volumes reçus/venv/cache/pic/température/durée ; vérification upstream et acquisition sur cache neuf avec GO, puis semantic/copy/relay/TCP/full v3/v4/T05 après quickstart. Aucune mesure lourde avec le disque actuel. Fixtures téléchargées uniquement sur dossier privé neuf ; aucune manipulation de cache/service de production. Ressources présentes : preview hors réseau puis contrôle SHA local suffit ; absent : consentement requis, pas de téléchargement demandé par ce livrable.
 
 ## 5. Correctif PEP 517 (2026-10-11)
