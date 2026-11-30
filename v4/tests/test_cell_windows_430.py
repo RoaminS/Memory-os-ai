@@ -376,7 +376,9 @@ def _p4(venv):
     probe = ("import importlib.metadata as md, json, os, sys, memory_os_v4\n"
              "from memory_os_v4.ops import qualified_runtime as q\n"
              "cell = 'windows-x86_64-py311'\n"
+             "links = {p.name: os.stat(p).st_nlink for p in q.CELL_LOCKS[('lexical', cell)]}\n"
              "print(json.dumps({'package': memory_os_v4.__file__, 'pythonpath': os.environ.get('PYTHONPATH'),\n"
+             " 'links': links,\n"
              " 'runtime': q.inspect_current(profile='lexical', extras=('ops', 'brief'), cell_id=cell),\n"
              " 'extra': q.inspect_no_extra_packages(profile='lexical', extras=('ops', 'brief'), cell_id=cell)}))\n")
     # The environment of the runner without any PYTHON* variable (``platform.machine()`` of CPython 3.11 on Windows
@@ -394,6 +396,8 @@ def test_windows_e8_the_p4_check_passes_on_the_cell_and_refuses_one_package_more
     exact_venv = _required_env("MEMORY_OS_W3_P4_EXACT")
     extra_venv = _required_env("MEMORY_OS_W3_P4_EXTRA")
     python, exact, located = _p4(exact_venv)
+    # One link per lock file: a hard-linked installation (uv's default on Windows) is refused by the product.
+    assert set(exact["links"].values()) == {1}, exact["links"]
     measure("e8_exact", venv=exact_venv, package=exact["package"], runtime_ok=exact["runtime"].get("ok"),
             mismatches=exact["runtime"].get("mismatches"), extra=exact["extra"], constraints=located.stdout.strip())
     assert Path(exact["package"]).is_relative_to(Path(exact_venv)) and "site-packages" in exact["package"]

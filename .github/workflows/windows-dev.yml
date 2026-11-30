@@ -190,15 +190,16 @@ jobs:
           Native "w3-wheel-sha256" { & $py -I -B -c "import hashlib, pathlib, sys; w = pathlib.Path(sys.argv[1]); sums = dict(reversed(line.split()) for line in (w.parent / 'SHA256SUMS').read_text().splitlines()); digest = hashlib.sha256(w.read_bytes()).hexdigest(); print(w.name, digest); sys.exit(0 if sums.get(w.name) == digest else 1)" $wheel }
           # E8: the embedded lock of the cell with the SHA-256 of every admitted wheel (its frozen manifest), installed
           # alone (--no-deps, binary wheels only) with the wheel in a venv of the CPython of uv; a second venv gets
-          # one package more.
+          # one package more. --link-mode copy, as the bootstrap installs: uv hard-links from its cache by default on
+          # Windows, and the product rightly refuses a lock file with more than one link (run 46520720074).
           $manifest = "v4/src/memory_os_v4/resources/qualified_runtime_manifest_lexical_windows-x86_64-py311_v1.json"
           Native "w3-hashed-lock" { & $py -I -B -c "import json, sys; m = json.load(open(sys.argv[1], encoding='utf-8')); open(sys.argv[2], 'w', encoding='utf-8').write(''.join(a['name'] + '==' + a['version'] + ''.join(' --hash=sha256:' + w['sha256'] for w in a['wheels']) + '\n' for a in m['artifacts']))" $manifest "$out\lock-hashed.txt" }
           foreach ($name in @("e8-exact", "e8-extra")) {
             Native "$name-venv" { & $uv venv --python "$env:CPYTHON" "$t\$name" }
-            Native "$name-lock" { & $uv pip install --python "$t\$name\Scripts\python.exe" --no-deps --require-hashes --only-binary ":all:" -r "$out\lock-hashed.txt" }
-            Native "$name-wheel" { & $uv pip install --python "$t\$name\Scripts\python.exe" --no-deps $wheel }
+            Native "$name-lock" { & $uv pip install --python "$t\$name\Scripts\python.exe" --link-mode copy --no-deps --require-hashes --only-binary ":all:" -r "$out\lock-hashed.txt" }
+            Native "$name-wheel" { & $uv pip install --python "$t\$name\Scripts\python.exe" --link-mode copy --no-deps $wheel }
           }
-          Native "e8-extra-package" { & $uv pip install --python "$t\e8-extra\Scripts\python.exe" --no-deps "iniconfig==2.3.0" }
+          Native "e8-extra-package" { & $uv pip install --python "$t\e8-extra\Scripts\python.exe" --link-mode copy --no-deps "iniconfig==2.3.0" }
           Native "e8-exact-freeze" { & $uv pip freeze --python "$t\e8-exact\Scripts\python.exe" }
           Native "e8-extra-freeze" { & $uv pip freeze --python "$t\e8-extra\Scripts\python.exe" }
           $env:PYTHONPATH = "$PWD\v4\src;$PWD\v4"

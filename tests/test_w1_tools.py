@@ -94,7 +94,8 @@ def test_windows_dev_steps_measure_winfs_then_the_suite_and_keep_the_evidence():
     assert '$env:TEMP = $env:TMP = $env:TMPDIR = "C:\\mos-w1\\cell"' in w3
     assert '$env:MEMORY_OS_W3_PYTHON_ORG = "$env:pythonLocation\\python.exe"' in w3
     assert '"$t\\e8-exact"' in w3 and '"$t\\e8-extra"' in w3 and '"iniconfig==2.3.0"' in w3
-    assert "--no-deps --require-hashes --only-binary \":all:\" -r \"$out\\lock-hashed.txt\"" in w3
+    assert "--link-mode copy --no-deps --require-hashes --only-binary \":all:\" -r \"$out\\lock-hashed.txt\"" in w3
+    assert w3.count("--link-mode copy") == 4             # the comment, lock, wheel, extra package: never hard links
     assert "w3-wheel-sha256" in w3 and "w3-dist" in w3 and "worktree" not in w3
     # The wheel comes from the job w3-build, the build of linux-cells.yml (the sealed build refuses Windows).
     build = WORKFLOW.split("\n  w3-build:\n")[1]
