@@ -164,29 +164,49 @@ def _check_key_directories(path: Path) -> None:
     directory_ok(current, os.lstat(current), last=True)
 
 
-def key_directory_refusal(where, guard: dict, *, last: bool):
+def key_directory_refusal(where, guard: dict, *, last: bool, names=None):
     """The decision of ``_check_key_directories_windows`` on one directory, from ``_winfs.directory_rights`` (pure:
     tested on every system). None when the directory passes, else the refusal message.
 
     ``last`` (the directory that will hold the key): owned by this user and writable by nobody else, no exception.
     An ancestor: owned by this user and writable by nobody else, OR owned by root (SYSTEM, Administrators,
-    TrustedInstaller) with no entry replaceable by anyone else (the create rights are the sticky ``/tmp``)."""
+    TrustedInstaller) with no entry replaceable by anyone else (the create rights are the sticky ``/tmp``).
+
+    4.3.0, W4 r1 (point 6, measured on a Windows 11 whose C:\\ DACL grants Authenticated Users and Users full
+    control): the decision is unchanged; the message names the directory, says why in clear (the owner, and WHICH
+    accounts may modify it or replace its entries: SID and readable name from ``names`` when resolved), how to
+    inspect it (``icacls "<directory>"``, read only) and that nothing was created or changed. The product never
+    changes an ACL and never suggests a command that does."""
     owner, shared = guard["owner"], guard["shared"]
+    names = names or {}
+
+    def who(sids):
+        sids = list(sids or [])
+        return ", ".join(f"{sid} ({names[sid]})" if names.get(sid) else sid for sid in sids) or "(not attributed)"
+
+    def explained(reason, accounts, verb):
+        return (f"{where}: {reason}; accounts that may {verb}: {who(accounts)}. Inspect it (read only) with: "
+                f'icacls "{where}". Nothing was created or changed: Memory OS AI never modifies an ACL; '
+                "choose a backup key path whose directories only you, SYSTEM and Administrators can modify "
+                "(MEMORY_V4_BACKUP_KEY), or have the owner of this directory review its permissions")
+    owner_text = f"{owner} ({names[owner]})" if names.get(owner) else owner
     if last:
         if not guard["mine"] or shared:
-            return (f"{where}: the directory of the backup key is not private to this user "
-                    f"(owner {owner}, writable by others: {shared}); nothing created")
+            return explained(f"the directory of the backup key is not private to this user (owner {owner_text}, "
+                             f"writable by others: {shared})", guard.get("writers"), "write to it")
         return None
     if (guard["mine"] and not shared) or (guard["root"] and not guard["replaceable"]):
         return None
     if guard["root"]:
-        return (f"{where}: a directory of the backup key path may be changed by another user "
-                f"(owner {owner}, entries replaceable by others: True); nothing created")
+        return explained(f"a directory of the backup key path may be changed by another user (owner {owner_text}, "
+                         "entries replaceable by others: True)", guard.get("replacers"),
+                         "modify it or replace its entries")
     if guard["mine"]:
-        return (f"{where}: a directory of the backup key path may be changed by another user "
-                f"(owner {owner}, writable by others: {shared}); nothing created")
-    return (f"{where}: a directory of the backup key path may be changed by another user "
-            f"(owner {owner}: neither this user nor SYSTEM, Administrators or TrustedInstaller); nothing created")
+        return explained(f"a directory of the backup key path may be changed by another user (owner {owner_text}, "
+                         f"writable by others: {shared})", guard.get("writers"), "write to it")
+    return explained(f"a directory of the backup key path may be changed by another user (owner {owner_text}: "
+                     "neither this user nor SYSTEM, Administrators or TrustedInstaller)",
+                     [owner], "control it (owner)")
 
 
 def _check_key_directories_windows(path: Path) -> None:
@@ -226,7 +246,10 @@ def _check_key_directories_windows(path: Path) -> None:
                                   f"({type(exc).__name__}); nothing created") from None
         refusal = key_directory_refusal(where, guard, last=last)
         if refusal is not None:
-            raise SecretFileError(refusal)
+            # The same decision, with readable names for the accounts it names (point 6; no new dependency).
+            sids = {guard["owner"], *(guard.get("writers") or []), *(guard.get("replacers") or [])}
+            names = {sid: _winfs.sid_name(sid) for sid in sids}
+            raise SecretFileError(key_directory_refusal(where, guard, last=last, names=names))
 
     current = Path(path.anchor)
     directory_ok(current, os.stat(current), last=False)

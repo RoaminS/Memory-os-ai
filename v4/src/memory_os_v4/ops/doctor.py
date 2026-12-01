@@ -42,6 +42,18 @@ class Check:
 
 
 def _secret(path: Path, label: str, *, required: bool, key: bool = False) -> Check:
+    if key and _winfs.WINDOWS:
+        # 4.3.0, W4 r1 (point 6): the directories of the backup key path, read only (the very check that refuses to
+        # create the key): a refusal is a FAIL with its text (directory, accounts, icacls, nothing changed).
+        from .backup import _check_key_directories
+        try:
+            _check_key_directories(path)
+        except SecretFileError as exc:
+            return Check(label, "FAIL", str(exc), "inspect the directory named above with icacls (read only); "
+                         "Memory OS AI never changes an ACL")
+        except OSError as exc:
+            return Check(label, "FAIL", f"{path}: the directories of the backup key path cannot be read "
+                         f"({type(exc).__name__}); nothing created or changed")
     try:
         if key:
             from .backup import load_key

@@ -485,6 +485,23 @@ def aces_grant(aces, rights: int, *, trusted) -> bool:
     return False
 
 
+def aces_granting(aces, rights: int, *, trusted) -> list:
+    """WHO ``aces_grant`` finds (4.3.0, W4 r1, point 6: the refusal names them): the SIDs outside ``trusted`` that an
+    allow ACE gives one of ``rights`` on the object itself, plus ``"<NULL DACL: everyone>"`` or ``"<uninterpreted ACE
+    ...>"`` for what cannot be attributed. Empty exactly when ``aces_grant`` is false."""
+    if aces is None:
+        return ["<NULL DACL: everyone>"]
+    found = []
+    for kind, flags, mask, sid in aces:
+        if kind in DENY_ACE_TYPES:
+            continue
+        if kind not in ALLOW_ACE_TYPES or mask is None:
+            found.append(f"<uninterpreted ACE of type {kind}>")
+        elif not flags & INHERIT_ONLY_ACE and mask & rights and sid not in trusted:
+            found.append(sid)
+    return sorted(set(found))
+
+
 def directory_rights(owner, aces, *, mine, next_exists=True) -> dict:
     """The reading of one directory on the path of the backup key (``backup._check_key_directories_windows``), from
     its owner SID and its DACL: ``mine`` (owner is this user: ``owner_sids``), ``root`` (owner is SYSTEM,
@@ -503,7 +520,9 @@ def directory_rights(owner, aces, *, mine, next_exists=True) -> dict:
     rights = REPLACE_RIGHTS | (0 if next_exists else CREATE_RIGHTS)
     return {"owner": owner, "mine": owner in mine, "root": root_owned,
             "shared": aces_grant(aces, WRITE_RIGHTS, trusted=trusted),
-            "replaceable": aces_grant(aces, rights, trusted=rooted)}
+            "replaceable": aces_grant(aces, rights, trusted=rooted),
+            "writers": aces_granting(aces, WRITE_RIGHTS, trusted=trusted),
+            "replacers": aces_granting(aces, rights, trusted=rooted)}
 
 
 def volume_refusal(volume: dict):
@@ -631,6 +650,11 @@ if WINDOWS:
                            ctypes.POINTER(wintypes.FILETIME), ctypes.POINTER(wintypes.FILETIME),
                            ctypes.POINTER(wintypes.FILETIME))
     _GetProcessId = _fn(_k32, "GetProcessId", wintypes.DWORD, wintypes.HANDLE)
+    _ConvertStringSidToSidW = _fn(_adv, "ConvertStringSidToSidW", wintypes.BOOL, wintypes.LPCWSTR,
+                                  ctypes.POINTER(ctypes.c_void_p))
+    _LookupAccountSidW = _fn(_adv, "LookupAccountSidW", wintypes.BOOL, wintypes.LPCWSTR, ctypes.c_void_p,
+                             wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD), wintypes.LPWSTR,
+                             ctypes.POINTER(wintypes.DWORD), ctypes.POINTER(ctypes.c_int))
     _WaitForSingleObject = _fn(_k32, "WaitForSingleObject", wintypes.DWORD, wintypes.HANDLE, wintypes.DWORD)
     _TerminateProcess = _fn(_k32, "TerminateProcess", wintypes.BOOL, wintypes.HANDLE, wintypes.UINT)
     _GetExitCodeProcess = _fn(_k32, "GetExitCodeProcess", wintypes.BOOL, wintypes.HANDLE,
@@ -1017,6 +1041,20 @@ if WINDOWS:
             _CloseHandle(handle)
             raise
 
+    def _sid_name_windows(sid):
+        pointer = ctypes.c_void_p()
+        if not _ConvertStringSidToSidW(sid, ctypes.byref(pointer)):
+            return None
+        try:
+            name, domain = ctypes.create_unicode_buffer(256), ctypes.create_unicode_buffer(256)
+            size, domain_size, use = wintypes.DWORD(256), wintypes.DWORD(256), ctypes.c_int(0)
+            if not _LookupAccountSidW(None, pointer, name, ctypes.byref(size), domain, ctypes.byref(domain_size),
+                                      ctypes.byref(use)):
+                return None
+            return f"{domain.value}\\{name.value}" if domain.value else name.value
+        finally:
+            _LocalFree(pointer)
+
     def _process_wait_windows(handle, timeout):
         result = _WaitForSingleObject(handle, max(0, int(timeout * 1000)))
         if result == 0x0000_0000:          # WAIT_OBJECT_0: the process has exited
@@ -1060,6 +1098,17 @@ if WINDOWS:
         if not function(_GetCurrentProcess(), ctypes.byref(process), ctypes.byref(native)):
             raise _error(ctypes.get_last_error())
         return process.value, native.value
+
+
+def sid_name(sid: str):
+    """Windows only (4.3.0, W4 r1, point 6): the readable ``DOMAIN\\name`` of a SID (``LookupAccountSidW``, local
+    machine), or None when it cannot be resolved (never an error: a refusal names the SID anyway)."""
+    if not WINDOWS or not isinstance(sid, str) or not sid.startswith("S-"):
+        return None
+    try:
+        return _sid_name_windows(sid)
+    except OSError:
+        return None
 
 
 def current_sid() -> str:

@@ -306,6 +306,61 @@ def test_decision_cli_output_never_fails_on_a_windows_code_page(monkeypatch, cap
     assert "\u2192" in out and json.loads(out) == data
 
 
+TRUSTED_INSTALLER = "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464"
+MODIFYING = ("/grant", "/deny", "/remove", "/reset", "/setowner", "/inheritance", "/setintegritylevel", "takeown",
+             "Set-Acl", " cacls", "chmod", "chown")
+
+
+def test_decision_req6_the_acl_refusal_names_the_directory_the_accounts_and_icacls_and_changes_nothing():
+    """W4 r1, point 6 (measured on Romain's Windows 11: C:\ grants Authenticated Users and Users full control,
+    ``(A;OICI;FA;;;AU)(A;OICI;FA;;;BU)``, owner TrustedInstaller): the SAME decision (refused), and a message that
+    names the directory, the owner and the accounts that may modify it or replace its entries (SID and readable
+    name), the read-only inspection ``icacls "<directory>"``, and that nothing was created or changed; never a
+    command that changes an ACL."""
+    from memory_os_v4.ops.backup import key_directory_refusal
+    me, system, admins, users, authenticated = "S-1-5-21-1-2-3-1001", "S-1-5-18", "S-1-5-32-544", "S-1-5-32-545", \
+        "S-1-5-11"
+    aces = [(0, 3, 0x1F01FF, system), (0, 3, 0x1F01FF, admins), (0, 3, 0x1F01FF, authenticated),
+            (0, 3, 0x1F01FF, users)]
+    rights = _winfs.directory_rights(TRUSTED_INSTALLER, aces, mine={me})
+    assert rights["root"] and rights["replaceable"] and rights["replacers"] == [authenticated, users]
+    names = {TRUSTED_INSTALLER: "NT SERVICE\\TrustedInstaller", authenticated: "NT AUTHORITY\\Authenticated Users",
+             users: "BUILTIN\\Users"}
+    refusal = key_directory_refusal("C:\\", rights, last=False, names=names)
+    assert refusal is not None and refusal == key_directory_refusal("C:\\", rights, last=False, names=names)
+    assert refusal.startswith("C:\\: a directory of the backup key path may be changed by another user")
+    assert "entries replaceable by others: True" in refusal                        # the former text is kept
+    assert f"owner {TRUSTED_INSTALLER} (NT SERVICE\\TrustedInstaller)" in refusal
+    assert f"{authenticated} (NT AUTHORITY\\Authenticated Users)" in refusal and f"{users} (BUILTIN\\Users)" in refusal
+    assert 'icacls "C:\\"' in refusal and "Nothing was created or changed" in refusal
+    assert not any(word in refusal for word in MODIFYING), refusal
+    bare = key_directory_refusal("C:\\", rights, last=False)                    # names unresolved: SIDs alone
+    assert f"{authenticated}, {users}" in bare and 'icacls "C:\\"' in bare
+    for mine, shared in ((True, True),):                                       # the other refusals carry the same parts
+        mine_rights = _winfs.directory_rights(me, [(0, 3, 0x1F01FF, me), (0, 3, 0x1F01FF, users)], mine={me})
+        for last in (False, True):
+            text = key_directory_refusal("D:\\keys", mine_rights, last=last, names=names)
+            assert text and users in text and 'icacls "D:\\keys"' in text and "Nothing was created" in text
+            assert not any(word in text for word in MODIFYING)
+
+
+def test_decision_req6_doctor_fails_with_the_refusal_text_on_windows(monkeypatch, tmp_path):
+    """``doctor`` on Windows runs the same read-only check of the backup key path and reports its refusal as a FAIL
+    with the text (directory, accounts, icacls); elsewhere unchanged."""
+    from memory_os_v4.ops import backup, doctor
+    from memory_os_v4.ops.auth import SecretFileError
+    text = 'C:\\: a directory of the backup key path may be changed ... Inspect it (read only) with: icacls "C:\\"'
+
+    def refuse(path):
+        raise SecretFileError(text)
+    monkeypatch.setattr(backup, "_check_key_directories", refuse)
+    monkeypatch.setattr(doctor, "_winfs", _WindowsView())
+    check = doctor._secret(tmp_path / "backup.key", "backup-key", required=False, key=True)
+    assert (check.status, check.detail) == ("FAIL", text) and "never changes an ACL" in check.hint
+    monkeypatch.setattr(doctor, "_winfs", _PosixView())
+    assert doctor._secret(tmp_path / "backup.key", "backup-key", required=False, key=True).status == "WARN"
+
+
 def test_guard_e6_every_wait_of_serve_is_short_and_never_blocking():
     """E6, static: in ``serve.py`` no ``time.sleep``, no ``signal.pause``, no ``communicate``/``join``/``input``, and
     every ``wait`` call has exactly one argument, ``timeout=step``, where ``step`` defaults to ``WAIT_STEP``."""
@@ -1281,6 +1336,8 @@ try:
             r = quickstart_uninstall_case()
         elif name == "qs_foreign_ready":
             r = quickstart_run("qs-foreign", "foreign")
+        elif name == "qs_acl_parent":
+            r = quickstart_run("qs-acl", "apply")
         elif name in ("tree_orphan", "tree_stubborn"):
             r = quickstart_run("qs-" + name, name)
             r["alive_after"] = {key: alive(r[key]) for key in ("tree_child_pid", "tree_grandchild_pid")
@@ -1687,6 +1744,45 @@ def test_windows_e6_the_port_probe_serves_a_signal_during_the_probe_and_a_blocki
     assert product["result"] == "free" and control["result"] == "free"
     assert 0 <= product_delay <= 0.75 and product["handler_at"] < product["ended"] - 0.5
     assert control["handler_at"] >= control["ended"] - 0.1 and control_delay >= 1.0
+
+
+def test_windows_req6_a_widened_parent_dacl_is_refused_with_a_readable_reason(tmp_path):
+    """W4 r1, point 6, real: a directory under C:\\mos-w1 (never C:\\) whose DACL the TEST widens to Authenticated
+    Users (full control, inherited) is refused on the backup key path; the refusal names the directory and
+    ``S-1-5-11 (NT AUTHORITY\\Authenticated Users)``, gives ``icacls "<dir>"`` and says nothing was changed; no key
+    nor directory is created; ``doctor`` reports it as a FAIL with that text; ``quickstart --apply`` returns
+    ``backup_key_failed`` WITH that text."""
+    from memory_os_v4.ops import backup, doctor
+    from memory_os_v4.ops.auth import SecretFileError
+    wide = tmp_path / "wide"
+    wide.mkdir()
+    granted = subprocess.run(["icacls", str(wide), "/grant", "*S-1-5-11:(OI)(CI)F"], capture_output=True, text=True,
+                             timeout=60)                    # the test widens ITS directory; the product never does
+    assert granted.returncode == 0, granted.stdout + granted.stderr
+    key = wide / "keys" / "backup.key"
+    with pytest.raises(SecretFileError) as refused:
+        backup.load_or_create_key(key)
+    text = str(refused.value)
+    check = doctor._secret(key, "backup-key", required=False, key=True)
+    home, port, env, extra = _fresh_home(tmp_path, "acl-home")
+    env["MEMORY_V4_BACKUP_KEY"] = str(home / "wide-in-home" / "keys" / "backup.key")
+    (home / "wide-in-home").mkdir()
+    granted = subprocess.run(["icacls", str(home / "wide-in-home"), "/grant", "*S-1-5-11:(OI)(CI)F"],
+                             capture_output=True, text=True, timeout=60)
+    assert granted.returncode == 0
+    _, result = _host(tmp_path, ["qs_acl_parent"], env=env, extra=extra)
+    case = result["scenarios"]["qs_acl_parent"]
+    apply = case.get("apply") or {}
+    measure("req6_acl_parent", refusal=text, doctor=[check.status, check.detail, check.hint],
+            key_created=key.exists(), keys_dir_created=key.parent.exists(),
+            quickstart={k: apply.get(k) for k in ("ok", "code", "error", "stage")}, preview=case.get("preview"))
+    assert text.startswith(str(wide)) and "S-1-5-11 (NT AUTHORITY\\Authenticated Users)" in text, text
+    assert f'icacls "{wide}"' in text and "Nothing was created or changed" in text
+    assert not any(word in text for word in MODIFYING)
+    assert not key.exists() and not key.parent.exists()
+    assert check.status == "FAIL" and check.detail == text
+    assert apply.get("ok") is False and apply.get("code") == "backup_key_failed", apply
+    assert "S-1-5-11 (NT AUTHORITY\\Authenticated Users)" in apply["error"] and "icacls" in apply["error"]
 
 
 def test_windows_req5_quickstart_apply_refuses_ready_answered_by_another_process(tmp_path):

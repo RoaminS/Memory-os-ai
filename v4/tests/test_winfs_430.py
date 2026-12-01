@@ -343,12 +343,17 @@ def test_decision_aces_grant_counts_object_callback_and_unknown_aces():
     assert not _winfs.aces_grant([(0, 0, 0x1200A9, BU), (1, 0, 0x2, BU)], write, trusted=trusted)
 
 
+def _decision(rights):
+    return {key: rights[key] for key in ("owner", "mine", "root", "shared", "replaceable")}
+
+
 def test_decision_directory_rights_runner_drive_root_and_open_dacls():
     """Codex 4.3.0 W1 r1, point 2: a root-owned ancestor passes only when nobody else may replace or modify an entry
     of it; Authenticated Users' "create folders" on C:\\ is the sticky /tmp and passes while the next entry exists."""
     root = _winfs.parse_acl(RUNNER_C_ROOT)
     rights = _winfs.directory_rights(TI, root, mine={ME, BA})
-    assert rights == {"owner": TI, "mine": False, "root": True, "shared": True, "replaceable": False}
+    assert _decision(rights) == {"owner": TI, "mine": False, "root": True, "shared": True, "replaceable": False}
+    assert rights["replacers"] == [] and rights["writers"]          # W4 r1, point 6: who, for the refusal text
     assert _winfs.directory_rights(TI, root, mine={ME}, next_exists=False)["replaceable"]  # AU could create it
     for added in ((0, 0, 0x1F01FF, WD), (0, 3, 0x1F01FF, WD), (0, 0, 0x40, AU), (0, 0, 0x10000, BU),
                   (0, 0, 0x40000, AU), (0, 0, 0x80000, AU), (0, 0, 0x1000_0000, AU), (0, 0, 0x4000_0000, AU),
@@ -356,12 +361,13 @@ def test_decision_directory_rights_runner_drive_root_and_open_dacls():
                   (4, 0, None, None)):
         assert _winfs.directory_rights(TI, [*root, added], mine={ME})["replaceable"], added
     for owner in (SY, BA, TI):
-        assert _winfs.directory_rights(owner, [(0, 3, 0x1F01FF, SY), (0, 0, 0x4, BU)], mine={ME}) == {
+        assert _decision(_winfs.directory_rights(owner, [(0, 3, 0x1F01FF, SY), (0, 0, 0x4, BU)], mine={ME})) == {
             "owner": owner, "mine": False, "root": True, "shared": True, "replaceable": False}
     other = _winfs.directory_rights("S-1-5-20", [(0, 3, 0x1F01FF, SY)], mine={ME})        # NETWORK SERVICE (D:\)
     assert not other["mine"] and not other["root"]
     mine = _winfs.directory_rights(ME, [(0, 3, 0x1F01FF, ME), (0, 3, 0x1F01FF, "S-1-3-4")], mine={ME})
-    assert mine == {"owner": ME, "mine": True, "root": False, "shared": False, "replaceable": False}
+    assert mine == {"owner": ME, "mine": True, "root": False, "shared": False, "replaceable": False,
+                    "writers": [], "replacers": []}
     assert _winfs.directory_rights(ME, [(0, 0, 0x4, AU)], mine={ME})["shared"]             # mine: no sticky
     assert _winfs.directory_rights(BU, [(0, 0, 0x1F01FF, "S-1-3-4")], mine={ME})["shared"]   # OWNER RIGHTS of BU
 
@@ -394,7 +400,8 @@ def test_decision_key_directory_refusal_lets_a_root_ancestor_pass_whoever_this_p
     # From the DACL: Administrators-owned, Authenticated Users may create, this process's owners include BA.
     rights = _winfs.directory_rights(BA, [(0, 3, 0x1F01FF, SY), (0, 3, 0x1F01FF, BA), (0, 0, 0x4, AU)],
                                      mine={ME, BA})
-    assert rights == {"owner": BA, "mine": True, "root": True, "shared": True, "replaceable": False}
+    assert rights == {"owner": BA, "mine": True, "root": True, "shared": True, "replaceable": False,
+                      "writers": [AU], "replacers": []}
     assert key_directory_refusal("D", rights, last=False) is None
     assert key_directory_refusal("D", rights, last=True) is not None
     rights = _winfs.directory_rights(BA, [(0, 3, 0x1F01FF, SY), (0, 3, 0x1F01FF, WD)], mine={ME, BA})

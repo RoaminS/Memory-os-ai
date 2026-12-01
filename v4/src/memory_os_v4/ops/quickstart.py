@@ -2256,6 +2256,11 @@ FOREGROUND_NOTICE = ('Windows: no service manager (D11; a scheduled task is defe
 FOREGROUND_READY_STEP = 0.25           # E6: short waits only
 
 
+def _secret_file_error():
+    from .auth import SecretFileError
+    return SecretFileError
+
+
 def _foreground_preflight(block, settings, result) -> None:
     """A foreground install is always a new installation: its port free, its store empty (else refused)."""
     if result['port_state'] != 'free':
@@ -2807,6 +2812,10 @@ def apply_install(plan, settings, *, download_approved=False, demo=False, home=N
         ours = isinstance(exc, (QuickstartError, provision.ProvisionError))
         # Our own messages are built without foreign content; anything else is reduced to a listed class name.
         progress['error'] = str(exc) if ours else exception_label(exc)
+        if _winfs.WINDOWS and isinstance(exc, _secret_file_error()):
+            # 4.3.0, W4 r1 (point 6): our own refusal of a secret path (directory, accounts, icacls, nothing changed)
+            # is shown as written, not reduced to its class name; the code stays the step's (backup_key_failed).
+            progress['error'] = str(exc)
         code = getattr(exc, 'code', None) if isinstance(exc, QuickstartError) else None
         progress['code'] = code if code and code != 'quickstart_refused' else failure_code
         attested = progress.get('sqlite_attestation')
