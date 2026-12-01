@@ -178,17 +178,18 @@ def _get_without_token(url: str) -> int:
 def _service(settings: OpsSettings, ready: bool = False) -> Check:
     """State of the service through the service interface (launchd or systemd --user); read-only.
 
-    4.3.0, W4 (contract 4.3.0 D11): Windows has no service manager here (a scheduled task is deferred until it is
-    measured on a standard account); the service is ``memory-os-admin serve`` in the foreground, and its state is the
-    answer of ``/ready`` (``ready``): PASS while it answers ready, WARN otherwise (nothing to repair, never FAIL)."""
+    4.3.0, W4 (contract 4.3.0 D11): Windows has no service manager (``host_manager()`` is None there; a scheduled task
+    is deferred until it is measured on a standard account); the service is ``memory-os-admin serve`` in the
+    foreground, and its state is the answer of ``/ready`` (``ready``): PASS while it answers ready, WARN otherwise
+    (nothing to repair, never FAIL)."""
     from . import service as managers
 
-    if _winfs.WINDOWS:
+    manager = managers.host_manager()
+    if manager is None and _winfs.WINDOWS:
         if ready:
             return Check("service", "PASS", "foreground serve answering /ready (no service manager on Windows, D11)")
         return Check("service", "WARN", "no service manager on Windows (D11) and no server answering /ready",
                      "start it in the foreground: memory-os-admin serve --profile <lexical|semantic>")
-    manager = managers.host_manager()
     name = "systemd" if manager is not None and manager.kind == "systemd-user" else "launchd"
     if not settings.service_label:
         return Check(

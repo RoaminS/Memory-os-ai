@@ -214,12 +214,14 @@ def test_decision_serve_on_windows_runs_the_foreground_child_and_never_execve(mo
 
 
 def test_decision_doctor_service_check_on_windows_is_the_foreground_server(monkeypatch, tmp_path):
-    """``doctor`` on Windows (W4, D11): no service manager is consulted; PASS while /ready answers ready, WARN
-    otherwise (nothing to repair); the hint of an unreachable server names ``serve``."""
+    """``doctor`` on Windows (W4, D11): without a service manager (``host_manager()`` None, as on Windows) nothing is
+    asked of launchd; PASS while /ready answers ready, WARN otherwise (nothing to repair); the hint of an unreachable
+    server names ``serve``."""
     from memory_os_v4.ops import doctor, service as managers
     from memory_os_v4.ops.settings import OpsSettings
     monkeypatch.setattr(doctor._winfs, "WINDOWS", True)
-    monkeypatch.setattr(managers, "host_manager", lambda: pytest.fail("no service manager on Windows"))
+    monkeypatch.setattr(managers, "host_manager", lambda: None)            # what cell.detect gives on Windows
+    monkeypatch.setattr(managers.Launchd, "status_detail", lambda *a, **k: pytest.fail("no launchd on Windows"))
     settings = OpsSettings.from_env()
     up, down = doctor._service(settings, True), doctor._service(settings, False)
     assert (up.status, down.status) == ("PASS", "WARN") and "foreground" in up.detail
@@ -791,8 +793,9 @@ def test_windows_e7_pywin32_under_isolation_only_with_the_injected_paths(tmp_pat
              "'pid': win32api.GetCurrentProcessId()}))")
     argv = isolated.windows_argv(venv, code=probe)
     done = subprocess.run(argv, capture_output=True, text=True, timeout=60)
-    (tmp_path / "w4probe.py").write_text(probe, encoding="utf-8")
-    module = subprocess.run(isolated.windows_argv(venv, module="w4probe"), capture_output=True, text=True,
+    # -m: a module found only through an injected path (win32\lib), run as __main__ (run 46577708225: under -I the
+    # current directory is never on sys.path, so a module of the cwd is rightly not found).
+    module = subprocess.run(isolated.windows_argv(venv, module="win32con"), capture_output=True, text=True,
                             timeout=60, cwd=tmp_path)
     site = str(venv / "Lib" / "site-packages").lower()
     facts = json.loads(done.stdout.strip().splitlines()[-1]) if done.returncode == 0 else None
@@ -803,8 +806,7 @@ def test_windows_e7_pywin32_under_isolation_only_with_the_injected_paths(tmp_pat
     assert done.returncode == 0, done.stderr
     assert facts["flags"] == [1, 1] and facts["win32api"].lower().startswith(site)
     assert facts["pywintypes"].lower().startswith(site)
-    assert module.returncode == 0 and json.loads(module.stdout.strip().splitlines()[-1])["flags"] == [1, 1], \
-        module.stderr                                                        # -m: the module ran as __main__
+    assert module.returncode == 0 and module.stderr == "", module.stderr
     refusals = {}
     for index in range(5):                    # each of site-packages, win32, win32\lib, Pythonwin, pywin32_system32
         fake = tmp_path / f"fake{index}"
