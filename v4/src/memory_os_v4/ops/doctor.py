@@ -398,6 +398,8 @@ def _clients(home: Path) -> list[Check]:
                 if exc.code == "client_unsupported_on_os"
                 else f"{client.name}: {exc}"
             )
+            if _winfs.WINDOWS:   # 4.3.0, W5: the named refusal of Windows (D14), with what to do
+                detail = f"{client.name}: {exc}"
             checks.append(Check(f"client:{client.key}", "WARN", detail))
             continue
         state, entry = read_entry(client, home)

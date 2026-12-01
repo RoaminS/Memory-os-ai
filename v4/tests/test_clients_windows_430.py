@@ -845,6 +845,50 @@ def test_windows_writer_and_claude_processes_seen_non_utf8_names_read(tmp_path):
     assert winproc.claude_app_code() == 1
 
 
+def test_windows_tasklist_in_an_oem_code_page_is_read(tmp_path):
+    """Run a075c92: the runner's tasklist answered in UTF-8, so the code-page path was not reached for real. Here the
+    real list is re-encoded in cp437 and cp1252 and read through the product's ``run`` path: an image name outside
+    ASCII (``clé.exe``) is read from bytes that are NOT UTF-8, and the same bytes without any code page are refused
+    (never "no process"). Also measured: tasklist run after ``chcp 437`` / ``chcp 850`` inside ``cmd.exe``."""
+    accented = subprocess.Popen([str(_launcher_exe(tmp_path / "b" / "cl\u00e9.exe", FAKE_CLAUDE)), "sleep", "60"])
+    try:
+        time.sleep(1.5)
+        exe = os.path.join(_system32(), "tasklist.exe")
+        cmd = os.path.join(_system32(), "cmd.exe")
+        chcp = {}
+        for page in ("437", "850"):
+            line = f'"{cmd}" /d /c "chcp {page} >nul & "{exe}" /FO CSV /NH"'
+            raw = subprocess.run(line, capture_output=True, timeout=60).stdout
+            try:
+                raw.decode("utf-8")
+                utf8 = True
+            except UnicodeDecodeError:
+                utf8 = False
+            rows = winproc.parse_tasklist(raw, own_pid=accented.pid, codepages=(f"cp{page}",))
+            chcp[page] = {"utf8": utf8, "rows": rows and len(rows),
+                          "found": bool(rows) and any(i == "cl\u00e9.exe" for i, _ in rows)}
+        real = subprocess.run([exe, *winproc.TASKLIST_ARGS], capture_output=True, timeout=60).stdout
+        text = winproc.decode_console(real, winproc.console_codepages())[0]
+        encoded = {}
+        for codec in ("cp437", "cp1252"):
+            data = text.encode(codec, "replace")
+
+            def run(argv, data=data, **kwargs):
+                return subprocess.CompletedProcess(argv, 0, data, b"")
+            rows = winproc.tasklist(run=run, codepages=(codec,))
+            refused = winproc.tasklist(run=run, codepages=())
+            encoded[codec] = {"found": bool(rows) and any(i == "cl\u00e9.exe" for i, _ in rows),
+                              "no_codepage": refused, "is_utf8": data.isascii()}
+        measure("tasklist_oem", chcp=chcp, encoded=encoded)
+        for codec, values in encoded.items():
+            assert values == {"found": True, "no_codepage": None, "is_utf8": False}, codec
+        for page, values in chcp.items():
+            assert values["rows"], page             # read (never None); which bytes chcp gives is measured
+    finally:
+        accented.kill()
+        accented.wait(30)
+
+
 def test_windows_uninstall_refused_while_a_claude_exe_runs(tmp_path, monkeypatch):
     """The uninstall site (Claude Desktop entry to remove): a running ``claude.exe`` blocks ``client_app_running``;
     once it is gone, the plan passes."""
