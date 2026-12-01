@@ -1105,7 +1105,7 @@ if WINDOWS:
             raise _error(ctypes.get_last_error())
 
     def _spawn_in_job_windows(argv, env, cwd, stderr_fd, creationflags, stdout_fd=None, may_resume=None,
-                              resume_lock=None):
+                              resume_lock=None, command_line=None):
         """W4 r2 (rule 4, by construction): a new Job Object with KILL_ON_JOB_CLOSE is set up FIRST; the child is
         created SUSPENDED, assigned to the job, and only then its main thread is resumed: nothing of it, nor of any
         process it starts, ever runs outside the job. Any failure: the suspended child is terminated, the job
@@ -1132,7 +1132,8 @@ if WINDOWS:
             startup = subprocess.STARTUPINFO(dwFlags=subprocess.STARTF_USESTDHANDLES, hStdInput=duplicates[0],
                                              hStdOutput=duplicates[1], hStdError=duplicates[2],
                                              lpAttributeList={"handle_list": list(duplicates)})
-            process, thread, pid, _ = _winapi.CreateProcess(None, subprocess.list2cmdline([str(a) for a in argv]),
+            line = subprocess.list2cmdline([str(a) for a in argv]) if command_line is None else command_line
+            process, thread, pid, _ = _winapi.CreateProcess(None, line,
                                                             None, None, True, creationflags | CREATE_SUSPENDED,
                                                             env, cwd, startup)
             try:
@@ -1420,11 +1421,13 @@ class JobChild:
     ``pid``, ``poll``, ``wait(timeout)`` (``subprocess.TimeoutExpired``) and ``returncode`` are those of the child."""
 
     def __init__(self, argv, env, *, stderr_fd, creationflags=0, cwd=None, stdout_fd=None, may_resume=None,
-                 resume_lock=None):
+                 resume_lock=None, command_line=None):
         if not WINDOWS:
             raise OSError(errno.ENOSYS, "Job Objects exist only on Windows")
+        # W5: ``command_line`` (a str) is the exact Windows command line, given instead of ``argv``: a batch file is
+        # run by ``"cmd.exe" /d /s /c "<line>"``, which ``list2cmdline`` cannot express (ops/winproc.py).
         self._job, self._process, self.pid = _spawn_in_job_windows(argv, env, cwd, stderr_fd, creationflags,
-                                                                   stdout_fd, may_resume, resume_lock)
+                                                                   stdout_fd, may_resume, resume_lock, command_line)
         self.returncode = None
 
     def poll(self):

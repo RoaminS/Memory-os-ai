@@ -231,6 +231,35 @@ CLIENT_TABLE = {
     "devin": {"name": "Devin Desktop", "darwin": ".config/devin/mcp_config.json", "linux": ".config/devin/mcp_config.json"},
     "windsurf": {"name": "Windsurf", "darwin": ".codeium/windsurf/mcp_config.json", "linux": None},
 }
+# 4.3.0, W5: the column ``windows_path`` of ``ops/clients.py`` (WINDOWS_PATHS: documented folder, path below it; a test
+# compares them), its Windows formats and relocating variables, and the named refusals of the other clients (D14).
+WINDOWS_CLIENT_TABLE = {
+    "claude-code": ("USERPROFILE", ".claude.json"),
+    "claude-desktop": ("APPDATA", "Claude\\claude_desktop_config.json"),
+    "vscode": ("USERPROFILE", ".copilot\\mcp-config.json"),
+    "gemini-cli": ("USERPROFILE", ".gemini\\settings.json"),
+}
+WINDOWS_CLIENT_OVERRIDE_ENV = {"vscode": ("COPILOT_HOME",)}
+CLAUDE_DESKTOP_PACKAGE_PREFIX = "claude_"
+CLAUDE_DESKTOP_EDIT_HINT = ("open Claude Desktop, Settings > Developer > Edit Config, and paste the memory-os-ai "
+                            "entry of manual_snippet into mcpServers")
+_WINDOWS_UNDOCUMENTED = ("{name} ({key}) is not configured automatically on Windows in 4.3.0: its documentation "
+                         "gives {where}, no Windows location (contract D14: a path that is not documented is never "
+                         "written); no path guessed, nothing written: {action}")
+_WINDOWS_REFUSED = ("{name} ({key}) is not supported on Windows in 4.3.0 (no Windows documentation; contract D14); "
+                    "no path guessed, nothing written: paste the memory-os-ai entry of manual_snippet by hand")
+WINDOWS_UNSUPPORTED_REASONS = {
+    "codex": _WINDOWS_UNDOCUMENTED.format(name="Codex (CLI/app)", key="codex", where="only ~/.codex/config.toml",
+                                          action="run the codex mcp add command of manual_snippet"),
+    "cursor": _WINDOWS_UNDOCUMENTED.format(name="Cursor", key="cursor", where="only ~/.cursor/mcp.json",
+                                           action="paste the memory-os-ai entry of manual_snippet by hand"),
+    "zed": _WINDOWS_UNDOCUMENTED.format(name="Zed", key="zed", where="no settings.json location",
+                                        action="paste the memory-os-ai entry of manual_snippet by hand"),
+    "antigravity": _WINDOWS_REFUSED.format(name="Antigravity", key="antigravity"),
+    "grok": _WINDOWS_REFUSED.format(name="Grok CLI", key="grok"),
+    "devin": _WINDOWS_REFUSED.format(name="Devin Desktop", key="devin"),
+    "windsurf": _WINDOWS_REFUSED.format(name="Windsurf", key="windsurf"),
+}
 # Same text as ``ops/clients.py`` LINUX_UNSUPPORTED_REASONS.
 LINUX_UNSUPPORTED_REASONS = {
     "windsurf": ("Windsurf is not supported on Linux in 4.2.0 (official documentation cites conflicting user-level "
@@ -763,6 +792,9 @@ def normalize_os(value=None) -> str:
 def client_override_env(os_kind=None) -> dict:
     """Relocating variables per client on ``os_kind``: COPILOT_HOME (vscode) is a Linux variable only."""
     table = {key: tuple(variables) for key, variables in CLIENT_OVERRIDE_ENV.items()}
+    if normalize_os(os_kind) == "win32":   # 4.3.0, W5: COPILOT_HOME relocates VS Code on Windows too (D18)
+        for key, variables in WINDOWS_CLIENT_OVERRIDE_ENV.items():
+            table[key] = table.get(key, ()) + tuple(variables)
     if normalize_os(os_kind) == "linux":
         for key, variables in LINUX_CLIENT_OVERRIDE_ENV.items():
             table[key] = table.get(key, ()) + tuple(variables)
@@ -1696,6 +1728,8 @@ def client_path(key: str, home, *, os_kind, environ) -> tuple:
         if relative is None:
             return None, "client_unsupported_on_os", LINUX_UNSUPPORTED_REASONS.get(
                 key, f"{name} ({key}) is not supported on Linux in 4.2.0; no path guessed, nothing written")
+    elif os_kind == "win32":
+        return windows_client_path(key, home, environ=environ)
     else:
         return None, "client_unsupported_on_os", (f"{name} ({key}) has no established user-level config path on "
                                                   f"platform {os_kind!r}; no path guessed, nothing written")
@@ -1731,6 +1765,98 @@ def client_path(key: str, home, *, os_kind, environ) -> tuple:
                                                          "link under HOME; refusing to write")
         return str(norm_xdg / record["xdg"]), None, None
     return str(PurePosixPath(str(home)) / relative), None, None
+
+
+class _WindowsRefusal(Exception):
+    def __init__(self, code, message):
+        super().__init__(message)
+        self.code = code
+
+
+def _is_reparse(path) -> bool:
+    """``_winfs.is_link``: a symbolic link (POSIX), any reparse point, junctions included (Windows)."""
+    try:
+        info = os.lstat(path)
+    except (OSError, ValueError):
+        return False
+    attributes = getattr(info, "st_file_attributes", None)
+    if attributes is not None:
+        return bool(attributes & 0x400)                       # FILE_ATTRIBUTE_REPARSE_POINT
+    return stat.S_ISLNK(info.st_mode)
+
+
+def windows_folder(variable, home, environ, *, who, invalid="client_folder_invalid",
+                   outside="client_folder_outside_home") -> str:
+    """``ops/clients.windows_folder``, rule for rule and text for text (stdlib copy)."""
+    value = environ.get(variable)
+    if not value:
+        raise _WindowsRefusal(invalid, f"{who}: %{variable}% is not set; no path guessed, nothing written")
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in value):
+        raise _WindowsRefusal(invalid, f"{who}: %{variable}% contains control characters; refusing to guess or write")
+    if not os.path.isabs(value):
+        raise _WindowsRefusal(invalid, f"{who}: %{variable}% must be an absolute path under the user profile; "
+                              "refusing to guess or write")
+    if ".." in re.split(r"[\\/]", value):
+        raise _WindowsRefusal(outside, f"{who}: %{variable}% contains parent traversal ('..'); refusing to write "
+                              "outside HOME")
+    folder = os.path.normpath(value)
+    base = os.path.normpath(os.path.abspath(str(home)))
+    folder_key, base_key = Path(os.path.normcase(folder)).parts, Path(os.path.normcase(base)).parts
+    if folder_key[:len(base_key)] != base_key:
+        raise _WindowsRefusal(outside, f"{who}: %{variable}% is outside the selected HOME (the user profile); no "
+                              "path guessed, nothing written")
+    cursor = base
+    for part in Path(folder).parts[len(base_key):]:
+        cursor = os.path.join(cursor, part)
+        if _is_reparse(cursor):
+            raise _WindowsRefusal(outside, f"{who}: %{variable}% traverses a link or a junction under HOME; "
+                                  "refusing to write")
+    return folder
+
+
+def windows_desktop_package(home, environ, *, who) -> None:
+    """``ops/clients.desktop_package`` (Q8): refuse an MSIX Claude Desktop, or one whose Packages cannot be listed."""
+    local = windows_folder("LOCALAPPDATA", home, environ, who=who, invalid="client_desktop_install_unknown",
+                           outside="client_desktop_install_unknown")
+    try:
+        with os.scandir(os.path.join(local, "Packages")) as entries:
+            found = sorted(entry.name for entry in entries
+                           if entry.name.casefold().startswith(CLAUDE_DESKTOP_PACKAGE_PREFIX))
+    except FileNotFoundError:
+        return
+    except (OSError, ValueError):
+        raise _WindowsRefusal("client_desktop_install_unknown", f"{who}: %LOCALAPPDATA%\\Packages cannot be listed, "
+                              "so an MSIX install of Claude Desktop cannot be excluded; automatic configuration "
+                              "refused, nothing written: " + CLAUDE_DESKTOP_EDIT_HINT) from None
+    if found:
+        raise _WindowsRefusal("client_desktop_msix", f"{who} is installed as an MSIX package ({found[0]}): Windows "
+                              "virtualizes its %APPDATA%\\Claude folder, so a file written there may never be the one "
+                              "the app reads; automatic configuration refused, nothing written: "
+                              + CLAUDE_DESKTOP_EDIT_HINT)
+
+
+def windows_client_path(key, home, *, environ) -> tuple:
+    """``ops/clients.Client._windows_config_path``: refused clients, then a relocating variable, then the documented
+    folder, then (Claude Desktop) the MSIX check. ``(path, None, None)`` or ``(None, code, message)``."""
+    name = CLIENT_TABLE[key]["name"]
+    if key not in WINDOWS_CLIENT_TABLE:
+        return None, "client_unsupported_on_os", WINDOWS_UNSUPPORTED_REASONS.get(
+            key, f"{name} ({key}) has no established user-level config path on Windows; no path guessed, nothing "
+            "written")
+    for var in client_override_env("win32").get(key, ()):
+        if var in environ:
+            return None, "client_env_override", (
+                f"{name} ({key}) config location is overridden by {var}; automatic configuration is refused without "
+                f"guessing a path (unset {var} or configure {name} manually)")
+    folder, relative = WINDOWS_CLIENT_TABLE[key]
+    who = f"{name} ({key})"
+    try:
+        base = str(Path(str(home))) if folder == "USERPROFILE" else windows_folder(folder, home, environ, who=who)
+        if key == "claude-desktop":
+            windows_desktop_package(home, environ, who=who)
+    except _WindowsRefusal as exc:
+        return None, exc.code, str(exc)
+    return os.path.join(base, *relative.split("\\")), None, None
 
 
 def config_file_problem(path, home) -> str | None:

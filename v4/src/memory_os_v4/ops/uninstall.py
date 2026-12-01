@@ -460,7 +460,11 @@ def plan(settings, *, home, python, run, clients=None, remove_existing=()):
         items.append(item)
     service = _service(settings, home, python, run=run)
     if any(item["client"] == "claude-desktop" and item["action"] == "remove" for item in items):
-        running, _, _ = qs._job_run(["pgrep", "-x", "Claude"], run=run, timeout=5)
+        if _winfs.WINDOWS:   # 4.3.0, W5: tasklist (ops/winproc.py); a failed reading is never "not running"
+            from . import winproc
+            running = winproc.claude_app_code(run=None if run is subprocess.run else run)
+        else:
+            running, _, _ = qs._job_run(["pgrep", "-x", "Claude"], run=run, timeout=5)
         if running != 1:
             block("client_app_running", "quit Claude Desktop before apply; live config may be rewritten by the app")
     removing = {item["client"] for item in items if item["action"] == "remove"}

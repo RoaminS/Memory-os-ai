@@ -668,7 +668,13 @@ def _writer_processes(*, timeout: float = 10.0) -> list[str] | None:
     3 (fatal error). ``[]`` is ONLY return code 1 with no line printed. Code 0 gives the lines
     (each must start with a process number). Any other code, a line of another shape, a timeout
     or a command that cannot be run is None: indeterminate, never "no writer".
+
+    Windows (4.3.0, W5): ``tasklist`` (``ops/winproc.writer_processes``), with the same reading: ``[]`` only from a
+    complete list without any possible writer, None when the list could not be read.
     """
+    if _winfs.WINDOWS:
+        from . import winproc
+        return winproc.writer_processes(timeout=timeout)
     try:
         result = subprocess.run(["pgrep", "-fl", WRITER_PATTERN], capture_output=True, text=True, check=False,
                                 timeout=timeout)

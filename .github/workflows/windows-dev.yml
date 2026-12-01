@@ -56,6 +56,14 @@ name: Windows development measure (no gate)
 #   CTRL_BREAK_EVENT, code 0), refused when another process answers /ready, and uninstall refused while a serve
 #   holds the writer lease, in the venv e8-exact of the W3 step (cell lock + wheel of this commit). Like the store tests: under C:\mos-w1,
 #   pytest must return 0 and the exact inventory of the module must pass. This step decides too.
+# - 4.3.0, W5 (step "W5 clients"): the client tests (v4/tests/test_clients_windows_430.py): Claude Desktop (classic),
+#   VS Code (Copilot rule) and Gemini CLI written under a test %USERPROFILE%/%APPDATA%, read back, private DACL,
+#   idempotent, removed by uninstall; Claude Code through a fake claude.exe (pip's distlib launcher t64.exe, from the
+#   pip of setup-python: MEMORY_OS_W5_LAUNCHER) and a fake claude.cmd; claude.ps1 alone and absent refused; a .cmd line
+#   that cmd.exe would interpret refused (with the executing control); Claude Desktop as a simulated MSIX package
+#   refused; the refused clients named with what to paste; tasklist (complete, absent, failing, unreadable, non-UTF-8)
+#   never "no process"; W5-MEASURE lines in clients-pytest.log. Under C:\mos-w1, pytest must return 0 and the exact
+#   inventory of the module must pass. This step decides too.
 #
 # Trigger: a push of feature/4.3.0 only. Actions pinned by SHA (the pins of linux-cells.yml), tools by exact version.
 # Writes: tools, caches, the uv Python, TEMP/TMP of suite A and the outputs under RUNNER_TEMP. Declared exceptions:
@@ -253,6 +261,23 @@ jobs:
           & $py -I -B tools/w1/winfs_report.py --junit "$env:W1OUT\service.xml" --output "$env:W1OUT\service-report.json" --platform windows --pytest-rc "$pytestRc" --tests v4/tests/test_service_windows_430.py
           if ($LASTEXITCODE -ne 0) { throw "W4 service verdict refused" }
           if ($pytestRc -ne 0) { throw "W4 service tests: pytest returned $pytestRc" }
+      - name: W5 clients (every Windows case passes; exact inventory)
+        timeout-minutes: 20
+        run: |
+          $py = "$env:RUNNER_TEMP\w1env\Scripts\python.exe"
+          $env:PYTHONPATH = "$PWD\v4\src;$PWD\v4"
+          New-Item -ItemType Directory -Force "C:\mos-w1\clients" | Out-Null
+          $env:TEMP = $env:TMP = $env:TMPDIR = "C:\mos-w1\clients"
+          # The fake claude.exe is built from distlib's console launcher, as pip builds console scripts.
+          $env:MEMORY_OS_W5_LAUNCHER = (& "$env:pythonLocation\python.exe" -I -c "import os, pip._vendor.distlib as d; print(os.path.join(os.path.dirname(d.__file__), 't64.exe'))").Trim()
+          if (-not (Test-Path $env:MEMORY_OS_W5_LAUNCHER)) { throw "distlib launcher not found: $env:MEMORY_OS_W5_LAUNCHER" }
+          & $py -B -m pytest -c pyproject.toml -q -p no:cacheprovider -rs -s "--junitxml=$env:W1OUT\clients.xml" v4/tests/test_clients_windows_430.py 2>&1 |
+            Tee-Object -FilePath "$env:W1OUT\clients-pytest.log"
+          $pytestRc = $LASTEXITCODE
+          "clients-pytest rc=$pytestRc" | Out-File -Append -Encoding utf8 "$env:W1OUT\native-rc.txt"
+          & $py -I -B tools/w1/winfs_report.py --junit "$env:W1OUT\clients.xml" --output "$env:W1OUT\clients-report.json" --platform windows --pytest-rc "$pytestRc" --tests v4/tests/test_clients_windows_430.py
+          if ($LASTEXITCODE -ne 0) { throw "W5 clients verdict refused" }
+          if ($pytestRc -ne 0) { throw "W5 clients tests: pytest returned $pytestRc" }
       - name: Portable suite on Windows, file by file (measure only, never blocking)
         if: ${{ !cancelled() }}
         continue-on-error: true

@@ -118,6 +118,18 @@ def test_windows_dev_steps_measure_winfs_then_the_suite_and_keep_the_evidence():
     assert sum(name.startswith("test_windows_") for name in service) == 18
     # Decision on requirement 5: the quickstart apply runs in the venv of the cell lock with the wheel of this commit.
     assert '$env:MEMORY_OS_W3_P4_EXACT = "$env:RUNNER_TEMP\\e8-exact"' in w4
+    # 4.3.0, W5: the client tests, the same verdict on THEIR module, never continue-on-error, after the W4 step and
+    # before the suites; the fake claude.exe is built from the distlib launcher of setup-python's pip.
+    w5 = next(s for s in steps if s.startswith("name: W5 clients"))
+    assert "continue-on-error" not in w5 and "--tests v4/tests/test_clients_windows_430.py" in w5
+    assert "$pytestRc = $LASTEXITCODE" in w5 and '--pytest-rc "$pytestRc"' in w5 and "--platform windows" in w5
+    assert 'if ($pytestRc -ne 0) { throw' in w5 and "--junitxml" in w5 and "clients-pytest.log" in w5
+    assert '$env:TEMP = $env:TMP = $env:TMPDIR = "C:\\mos-w1\\clients"' in w5
+    assert "$env:MEMORY_OS_W5_LAUNCHER" in w5 and "t64.exe" in w5
+    assert steps.index(w4) < steps.index(w5) < steps.index(suite)
+    clients = load("winfs_report").inventory(ROOT / "v4/tests/test_clients_windows_430.py", "windows")
+    assert all(name.startswith(("test_windows_", "test_decision_", "test_guard_")) for name in clients)
+    assert sum(name.startswith("test_windows_") for name in clients) == 16
     cells = load("winfs_report").inventory(ROOT / "v4/tests/test_cell_windows_430.py", "windows")
     assert any(name.startswith("test_windows_e8_") for name in cells) and any(n.startswith("test_windows_e1_") for n in cells)
     inventory = load("winfs_report").inventory(ROOT / "v4/tests/test_store_windows_430.py", "windows")

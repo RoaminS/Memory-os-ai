@@ -393,6 +393,10 @@ def cmd_setup(args, s: OpsSettings) -> int:
     print("# 1. Connect each AI client through the relay (the relay reads the token file; no secret in configs):")
     os_kind = normalize_platform()
     for client in platform_clients(os_kind):
+        if os_kind == "win32":   # 4.3.0, W5 (clients.WINDOWS_OS): the documented windows_path, or the named refusal
+            from .clients import windows_setup_text
+            print("\n" + windows_setup_text(client, py, relay_env))
+            continue
         note = f" — {client.note}" if client.note else ""
         if not client.supported_on(os_kind):
             print(f"\n## {client.name} — not supported on {os_kind} (no path guessed; configure manually)")

@@ -418,6 +418,9 @@ def preview(*, home: Path, python: str, env: dict[str, str], clients: tuple[str,
                                  "ownership": "unproven",
                                  "action": "refuse-" + exc.code.replace("_", "-"),
                                  "refusal_code": exc.code, "refusal": str(exc), "note": c.note})
+            if _winfs.WINDOWS:
+                from .clients import windows_snippet
+                plan_clients[-1]["manual_snippet"] = windows_snippet(c, python, env)   # W5: what to paste
             continue
         _safe_path(path, home)
         state, current = read_entry(c, home)
@@ -670,11 +673,37 @@ def _atomic_write(path: Path, text: str, *, expected) -> None:
 
 def _claude(argv: list[str], home: Path, *, run) -> int | None:
     """Run the ``claude`` CLI against the selected HOME; only its return code is kept (None: timeout)."""
+    if _winfs.WINDOWS and run is subprocess.run:
+        return _claude_windows(argv, home)
     try:
         return run(["claude", *argv], capture_output=True, text=True, timeout=30,
                    env={**os.environ, "HOME": str(home)}).returncode
     except subprocess.SubprocessError:
         return None
+
+
+def claude_add_args(entry: dict) -> list[str]:
+    """The arguments of ``claude mcp add`` for ``entry`` (those ``_claude_add`` passes), for the Windows preflight."""
+    flags = [x for k, v in entry.get("env", {}).items() for x in ("--env", f"{k}={v}")]
+    return ["mcp", "add", "--scope", "user", "--transport", "stdio", *flags, SERVER, "--",
+            entry["command"], *entry["args"]]
+
+
+def _claude_windows(argv: list[str], home: Path) -> int | None:
+    """Windows (4.3.0, W5): ``claude`` resolved by PATH and PATHEXT (absolute directories only), an ``.exe`` run
+    directly, a ``.cmd`` through ``cmd.exe /d /s /c`` after its arguments are checked, never a ``.ps1``; in a Job
+    Object, waited by steps of 0.5 s (``ops/winproc.py``). Node reads the profile from ``USERPROFILE``: it is set to
+    the selected HOME, as ``HOME`` is on POSIX. A command that cannot be run safely: ``QuickstartError`` with its
+    code, nothing run."""
+    from . import winproc
+    from .clients import windows_quote
+    resolution = winproc.resolve_cli("claude", environ=os.environ)
+    paste = "claude " + " ".join(windows_quote(a) for a in argv)
+    try:
+        return winproc.run_cli(resolution, argv, env={**os.environ, "HOME": str(home), "USERPROFILE": str(home)},
+                               paste=paste)
+    except winproc.CliRefused as exc:
+        raise QuickstartError(str(exc), code=exc.code) from None
 
 
 def _claude_add(client: Client, home: Path, entry: dict, *, run, file_sha256=_UNSET) -> int | None:
@@ -1870,6 +1899,32 @@ def _install_journals(root):
     return found
 
 
+# 4.3.0, W5: refusals of a client path on Windows (ops/clients.py), blocking like the other path refusals.
+WINDOWS_PATH_REFUSAL_CODES = ('client_folder_invalid', 'client_folder_outside_home', 'client_desktop_msix',
+                              'client_desktop_install_unknown')
+
+
+def _windows_claude_preflight(block, client_cli, result, python, client_env) -> None:
+    """Windows (W5): the ``claude`` command the apply would run, resolved now (``winproc.resolve_cli``) and refused
+    now when it cannot be run safely: absent (``client_cli_missing``), a PowerShell script alone
+    (``client_cli_powershell_only``), another kind of file (``client_cli_unsupported``), or a ``.cmd`` whose command
+    line would hold a character ``cmd.exe`` interprets (``client_cli_unsafe_arguments``); each refusal carries the
+    command to run by hand."""
+    if not any(c['client'] == 'claude-code' and c['action'] in {'create', 'replace'} for c in result['clients']):
+        return
+    from . import winproc
+    from .clients import windows_quote
+    client = next(c for c in platform_clients() if c.key == 'claude-code')
+    arguments = claude_add_args(desired_entry(client, python, client_env))
+    resolution = winproc.resolve_cli('claude', environ=os.environ)
+    client_cli['claude'] = resolution['path']
+    client_cli['claude_kind'] = resolution['kind']
+    refusal = winproc.cli_refusal(resolution, arguments,
+                                  paste='claude ' + ' '.join(windows_quote(a) for a in arguments))
+    if refusal is not None:
+        block(refusal.code, str(refusal))
+
+
 def prepare(settings, *, clients=DEFAULT_CLIENTS, home=None, python=None, backend=None, run=subprocess.run,
             profile=None, replace_existing=(), which=shutil.which):
     """Pure read-only preflight. Does not invoke setup/create_token or use client auth.
@@ -1986,6 +2041,8 @@ def prepare(settings, *, clients=DEFAULT_CLIENTS, home=None, python=None, backen
         block('client_unknown', 'unknown clients')
     path_refusal_codes = ('client_unsupported_on_os', 'client_env_override',
                           'client_xdg_outside_home', 'client_xdg_invalid')
+    if _winfs.WINDOWS:
+        path_refusal_codes += WINDOWS_PATH_REFUSAL_CODES
     for code in path_refusal_codes:
         refused = [c for c in result['clients'] if c.get('refusal_code') == code]
         if refused:
@@ -1999,14 +2056,20 @@ def prepare(settings, *, clients=DEFAULT_CLIENTS, home=None, python=None, backen
            and c.get('refusal_code') not in path_refusal_codes for c in result['clients']):
         block('client_config_manual', 'manual client setup required; select only eligible clients')
     client_cli = {}
-    if any(c['client'] == 'claude-code' and c['action'] in {'create', 'replace'} for c in result['clients']):
+    if _winfs.WINDOWS:
+        _windows_claude_preflight(block, client_cli, result, python, client_env)
+    elif any(c['client'] == 'claude-code' and c['action'] in {'create', 'replace'} for c in result['clients']):
         client_cli['claude'] = which('claude')
         if not client_cli['claude']:
             block('client_cli_missing', 'client_cli_missing: the claude CLI is not on PATH; Claude Code is configured '
                   'only through claude mcp add --scope user')
     if any(c['client'] == 'claude-desktop' and c.get('refusal_code') != 'client_unsupported_on_os'
            for c in result['clients']):
-        desktop, _, _ = _job_run(['pgrep', '-x', 'Claude'], run=run, timeout=5)
+        if _winfs.WINDOWS:
+            from . import winproc
+            desktop = winproc.claude_app_code(run=None if run is subprocess.run else run)
+        else:
+            desktop, _, _ = _job_run(['pgrep', '-x', 'Claude'], run=run, timeout=5)
         if desktop != 1:
             block('client_app_running', 'quit Claude Desktop before apply; live config may be rewritten by the app')
     # The preview validates an existing token (owner, mode 0600, one link, size, format; 4.0 behaviour): a corrupt
