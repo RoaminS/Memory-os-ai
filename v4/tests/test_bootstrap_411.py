@@ -1064,19 +1064,76 @@ def test_route_i_on_the_windows_cell_the_only_admission_is_the_product_check(mi,
 
 
 def test_the_product_e1_script_runs_the_product_check_and_answers_one_json_line(tmp_path):
-    """The script the bootstrap hands to the venv interpreter: the product's own check, one JSON line, with the very
-    verdict of the product's check run here (on POSIX: refused, never admitted; in the Windows suite, whose
-    interpreter is the CPython of uv: admitted, route (i))."""
+    """The script the bootstrap hands to the venv interpreter: the product's own check, ONE JSON line (exactly one
+    line on stdout), with the very verdict of the check that the product's ``attestation`` runs here (on POSIX:
+    refused, never admitted; in the Windows suite, whose interpreter is the CPython of uv: admitted, route (i)). The
+    installed wheel under ``-I -B``, admission required, is ``test_windows_e1_the_bootstrap_product_script_admits_the
+    _installed_wheel`` of ``test_cell_windows_430.py`` (the W3 step of windows-dev.yml, exact inventory)."""
     env = {**os.environ, "PYTHONPATH": str(Path(sqlite_runtime.__file__).resolve().parents[2])}
     done = subprocess.run([sys.executable, "-B", "-c", bs.PRODUCT_E1_SCRIPT, WINDOWS_CELL], capture_output=True,
                           text=True, timeout=120, env=env, cwd=str(tmp_path))
     assert done.returncode == 0, done.stderr
-    verdict = json.loads(done.stdout.strip().splitlines()[-1])
-    direct = sqlite_runtime.standalone_check(sqlite_runtime.probe_target(sys.executable), WINDOWS_CELL)
-    assert (verdict["ok"], verdict["code"]) == (direct["ok"], direct["code"])
+    lines = done.stdout.splitlines()
+    assert len(lines) == 1, done.stdout
+    verdict = json.loads(lines[0])
+    direct = sqlite_runtime.attestation(sqlite_runtime.probe_target(sys.executable), python=sys.executable,
+                                        cell_id=WINDOWS_CELL)
+    assert (verdict["ok"], verdict["route"]) == (direct["ok"] and direct["standalone"]["ok"], direct["route"])
+    assert verdict["code"] == (None if verdict["ok"] else direct["standalone"]["code"] or direct["code"])
     assert verdict["route"] == ("i" if verdict["ok"] else "none")
     if os.name != "nt":
         assert verdict["ok"] is False and verdict["code"]
+
+
+def _run_product_e1(monkeypatch, capsys, *, report, check=None, executable="/opt/durable/bin/python"):
+    """``PRODUCT_E1_SCRIPT`` executed in this process with the product's probe replaced by ``report`` and, when
+    ``check`` is given, its ``standalone_check`` by that answer; every call of ``standalone_check`` is counted."""
+    calls = []
+    real = sqlite_runtime.standalone_check
+
+    def counted(*args, **kwargs):
+        calls.append(args)
+        return dict(check) if check is not None else real(*args, **kwargs)
+    monkeypatch.setattr(sqlite_runtime, "probe_target", lambda python, **kwargs: report)
+    monkeypatch.setattr(sqlite_runtime, "standalone_check", counted)
+    monkeypatch.setattr(sys, "argv", ["-c", WINDOWS_CELL])
+    monkeypatch.setattr(sys, "executable", executable)
+    capsys.readouterr()
+    exec(compile(bs.PRODUCT_E1_SCRIPT, "<product_e1>", "exec"), {"__name__": "__product_e1__"})
+    lines = capsys.readouterr().out.splitlines()
+    assert len(lines) == 1, lines
+    return json.loads(lines[0]), len(calls)
+
+
+def test_the_product_e1_script_runs_one_check_and_reports_its_effective_cause(monkeypatch, capsys):
+    """D9B-0 (Codex W3 r3, ``memory_os_bootstrap.py:319``): the script runs the product's E1 check ONCE (the one
+    contained in ``attestation``) and its ``code`` is the effective cause of the refusal, never the generic
+    ``standalone_unattested``: the check's own code, or the attestation's when only the attestation refuses."""
+    def probed(sqlite):
+        ok = tuple(sqlite) >= tuple(MIN_SQLITE)
+        return {"ok": ok, "code": None if ok else "sqlite_runtime_too_old", "version": ".".join(map(str, sqlite)),
+                "minimum": ".".join(map(str, MIN_SQLITE)), "fts5": True, "writes": "none",
+                "checks": {"loaded": True, "version": ok, "json1": True, "wal_compiled": True},
+                "probed": "/opt/durable/bin/python",
+                "target": {"executable": "/opt/durable/bin/python", "base_prefix": "/nowhere/d9b0", "python": "3.11.18",
+                           "implementation": "cpython", "standalone": False, "build": None, "sys_version": "3.11.18"}}
+    admitted = {"ok": True, "code": None, "python": "3.11.18", "build": "20261110",
+                "installation": {"root": "C:\\uv\\cpython", "mismatches": [], "unreadable": []}}
+    # The check itself refuses (the real one: no pyvenv.cfg next to the executable): its own cause.
+    verdict, calls = _run_product_e1(monkeypatch, capsys, report=probed((3, 53, 1)))
+    assert (verdict["ok"], verdict["code"], verdict["route"], calls) == (False, "standalone_home_unattested", "none", 1)
+    assert verdict["attestation_code"] == "standalone_required"
+    # Only the attestation refuses (the check, stubbed, admits; the SQLite read back is too old): its cause.
+    verdict, calls = _run_product_e1(monkeypatch, capsys, report=probed((3, 40, 0)), check=admitted)
+    assert (verdict["ok"], verdict["code"], verdict["route"], calls) == (False, "sqlite_runtime_too_old", "none", 1)
+    # An ephemeral interpreter: admitted by the check, refused by the attestation as unqualified.
+    verdict, calls = _run_product_e1(monkeypatch, capsys, report=probed((3, 53, 1)), check=admitted,
+                                     executable="/home/u/.cache/uv/builds/python")
+    assert (verdict["ok"], verdict["code"], calls) == (False, "runtime_unqualified", 1)
+    # Both admit: route (i), no code.
+    verdict, calls = _run_product_e1(monkeypatch, capsys, report=probed((3, 53, 1)), check=admitted)
+    assert (verdict["ok"], verdict["code"], verdict["route"], calls) == (True, None, "i", 1)
+    assert verdict["root"] == "C:\\uv\\cpython" and verdict["mismatches"] == []
 
 
 def test_route_i_on_the_windows_cell_needs_the_reported_base_prefix_as_home(mi, monkeypatch):

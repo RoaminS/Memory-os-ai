@@ -715,30 +715,45 @@ def test_windows_e1_a_build_file_planted_on_the_python_org_cpython_is_refused(tm
 
 def test_windows_e1_the_root_stays_held_while_the_installation_is_hashed(tmp_path, monkeypatch):
     """Codex W3 r2 B1 on the runner: once the root is identified and held (``checkpoint``), renaming the root, then
-    its parent, to put an authentic installation in its place is attempted. Expected: the rename is refused while the
-    root is held, or the check refuses; never an admission on redirected content."""
+    (separately) its parent, to put an authentic installation in its place is attempted. Expected: the rename is
+    refused while the root is held, or the check refuses; never an admission on redirected content.
+
+    D9B-0 (Codex W3 r3, discriminant): the venv launcher of the identified installation IS authentic (the named
+    launcher's bytes), so only the files under the held root can refuse. A redirection that the check followed would
+    therefore admit (the authentic copy holds every named byte); the refusal must name exactly the pinned files under
+    the identified root, never the launcher."""
     named = _named_contents()
     _as_named(monkeypatch, named)
-    authentic, _ = _installation(tmp_path / "authentic", contents=named)         # the named bytes, elsewhere
-    base, python = _installation(tmp_path / "identified")                       # identified: other bytes
-    attempts = {}
+    attempts, checks = {}, {}
+    for name in ("root", "parent"):
+        authentic, _ = _installation(tmp_path / (name + "-authentic"), contents=named)   # the named bytes, elsewhere
+        base, python = _installation(tmp_path / (name + "-identified"),                  # identified: other bytes...
+                                     launcher=named[PINNED["launcher"]])                # ...but an authentic launcher
+        target = base if name == "root" else base.parent
 
-    def attack(result):
-        for name, target in (("root", base), ("parent", base.parent)):
+        def attack(result, name=name, target=target, base=base, authentic=authentic):
             moved = target.with_name(target.name + "-moved")
             try:
                 os.rename(target, moved)
             except OSError as exc:
                 attempts[name] = {"renamed": False, "winerror": getattr(exc, "winerror", None), "errno": exc.errno}
-                continue
-            attempts[name] = {"renamed": True}
+                return
             base.parent.mkdir(exist_ok=True)
             os.rename(authentic, base)                                          # the authentic copy put in place
-            return
-    check = sqlite_runtime.standalone_installation(python, base, CELL, checkpoint=attack)
-    measure("e1_held_root_rename", attempts=attempts, code=check["code"], root=check["root"],
-            mismatches=check["mismatches"], unreadable=check["unreadable"])
-    assert check["ok"] is False and check["code"] in ("standalone_binaries_mismatch", "standalone_binaries_unattested")
+            attempts[name] = {"renamed": True, "redirected": (base / "python311.dll").read_bytes() == named[
+                "python311.dll"]}
+        check = sqlite_runtime.standalone_installation(python, base, CELL, checkpoint=attack)
+        checks[name] = check
+        measure("e1_held_root_rename_" + name, attempt=attempts.get(name), code=check["code"], root=check["root"],
+                mismatches=check["mismatches"], unreadable=check["unreadable"])
+        identified_root = sqlite_runtime.plain_final_path(os.path.realpath(base))
+        assert check["ok"] is False and check["code"] == "standalone_binaries_mismatch", (name, check)
+        assert os.path.normcase(check["root"]) == os.path.normcase(identified_root)       # the root identified
+        assert sorted(check["mismatches"]) == sorted(PINNED["files"]), (name, check["mismatches"])
+        assert not check["unreadable"]
+        launcher = check["files"]["<venv launcher> " + str(python)]
+        assert launcher["found"] == launcher["expected"]                         # the launcher never refuses here
+    measure("e1_held_root_rename", attempts=attempts)
     assert attempts["root"]["renamed"] is False                     # held without FILE_SHARE_DELETE
 
 
@@ -891,6 +906,32 @@ def test_windows_e8_the_p4_check_passes_on_the_cell_and_refuses_one_package_more
     assert extra["runtime"]["ok"] is True
     assert extra["extra"]["ok"] is False and extra["extra"]["unexpected"] == {"iniconfig": "2.3.0"}
     assert extra["extra"]["installed_count"] == 40
+
+
+def test_windows_e1_the_bootstrap_product_script_admits_the_installed_wheel():
+    """D9B-0 (Codex W3 r3, ``test_bootstrap_411.py:1071``): the bootstrap's ``PRODUCT_E1_SCRIPT`` run as the
+    bootstrap runs it (``-I -B``, no PYTHON* variable, cwd the venv) by the interpreter of a venv of the CPython of uv
+    in which the wheel of this commit is INSTALLED (``MEMORY_OS_W3_P4_EXACT``, never the source tree): exactly one
+    line on stdout, one JSON object, and the admission required (ok, route (i), no code), on the root that this
+    process identifies for the same CPython of uv."""
+    venv = Path(_required_env("MEMORY_OS_W3_P4_EXACT"))
+    python = venv / "Scripts" / "python.exe"
+    env = {key: value for key, value in os.environ.items() if not key.upper().startswith("PYTHON")}
+    done = subprocess.run([str(python), "-I", "-B", "-c", _bootstrap().PRODUCT_E1_SCRIPT, CELL], capture_output=True,
+                          text=True, timeout=300, env=env, cwd=str(venv))
+    lines = done.stdout.splitlines()
+    here = (sqlite_runtime.standalone_check(sqlite_runtime.probe_target(sys.executable), CELL).get("installation")
+            or {}).get("root")
+    measure("e1_product_script_installed_wheel", venv=str(venv), returncode=done.returncode, lines=len(lines),
+            stdout=done.stdout[-4000:], stderr=done.stderr[-2000:], root_here=here)
+    assert done.returncode == 0, done.stderr
+    assert len(lines) == 1, done.stdout
+    verdict = json.loads(lines[0])
+    assert isinstance(verdict, dict)
+    assert (verdict["ok"], verdict["code"], verdict["route"], verdict["attestation_code"]) == (True, None, "i", None)
+    assert verdict["python"] == UV_CPYTHON and verdict["build"] == "20261110"
+    assert verdict["mismatches"] == [] and verdict["unreadable"] == []
+    assert here and os.path.normcase(verdict["root"]) == os.path.normcase(here)
 
 
 # The branch of the other system is not collected (a skip would block P1/TZ on the cells): see the module docstring.

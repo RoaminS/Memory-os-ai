@@ -311,15 +311,19 @@ print(json.dumps(out))
 # 4.3.0 W3 r2: run BY the venv interpreter once the pinned wheel is installed and attested, on a standalone-only cell:
 # the PRODUCT's E1 check (ops/sqlite_runtime: the interpreter executed, its installation hashed under a root held by
 # handle). Its verdict is the only admission of the bootstrap there; one JSON line.
+# D9B-0 (Codex W3 r3): ONE check, the one ``attestation()`` runs and returns in ``standalone`` (no second
+# ``standalone_check``); ``code`` is its effective cause: the check's own code when it refuses, else the attestation's
+# (e.g. the SQLite of the interpreter), never a generic one.
 PRODUCT_E1_SCRIPT = r"""
 import json, sys
 from memory_os_v4.ops import sqlite_runtime
 cell_id = sys.argv[1]
 report = sqlite_runtime.probe_target(sys.executable)
-check = sqlite_runtime.standalone_check(report, cell_id)
 attested = sqlite_runtime.attestation(report, python=sys.executable, cell_id=cell_id)
+check = attested.get("standalone") or {}
 installation = check.get("installation") or {}
-print(json.dumps({"ok": check.get("ok") is True and attested.get("route") == "i", "code": check.get("code"),
+ok = check.get("ok") is True and attested.get("ok") is True and attested.get("route") == "i"
+print(json.dumps({"ok": ok, "code": None if ok else check.get("code") or attested.get("code") or "standalone_unattested",
                   "route": attested.get("route"), "attestation_code": attested.get("code"),
                   "python": check.get("python"), "build": check.get("build"), "root": installation.get("root"),
                   "mismatches": installation.get("mismatches"), "unreadable": installation.get("unreadable")}))
