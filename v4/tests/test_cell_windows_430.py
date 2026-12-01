@@ -412,18 +412,19 @@ def _route(report):
 
 def test_decision_e1_the_pinned_binaries_and_their_provenance():
     """B1: MIN_SQLITE unchanged; the named build is identified by the SHA-256 of its binaries (the four that read
-    SQLite, the C runtime, the venv launcher), from the official install_only asset of release 20261110; same
+    SQLite, the C runtime, the venv launcher), from the official install_only_stripped asset of release 20261110 (the
+    one uv installs); same
     constant in the bootstrap."""
     assert tuple(MIN_SQLITE) == (3, 51, 3) and sqlite_runtime.MIN_VERSION == MIN_SQLITE
     bootstrap = _bootstrap()
     assert sqlite_runtime.STANDALONE_ONLY_CELLS == (CELL,) == tuple(bootstrap.STANDALONE_ONLY_CELLS)
     assert sqlite_runtime.STANDALONE_CPYTHON[CELL] == bootstrap.STANDALONE[CELL] == {
-        "python": UV_CPYTHON, "megabytes": 49.1, "request": "cpython-3.11.18-windows-x86_64-none"}
+        "python": UV_CPYTHON, "megabytes": 25.5, "request": "cpython-3.11.18-windows-x86_64-none"}
     assert sqlite_runtime.STANDALONE_BINARIES == bootstrap.STANDALONE_BINARIES
     assert set(sqlite_runtime.STANDALONE_BINARIES) == {CELL}
     assert PINNED["distribution"] == "cpython-3.11.18+20261110-x86_64-pc-windows-msvc"
-    assert PINNED["archive"] == PINNED["distribution"] + "-install_only.tar.gz"
-    assert PINNED["archive_sha256"] == "5ca7e23bbcc8933a75f4ae9c3a5e5d1ffae5fd143aec9a9d77cf5124cc6e0eef"
+    assert PINNED["archive"] == PINNED["distribution"] + "-install_only_stripped.tar.gz"
+    assert PINNED["archive_sha256"] == "f31751f4a8483f5ac7cd77ad83f8dfb80d9f2a7245bff1585e27516c777fb46f"
     assert {"python.exe", "python311.dll", "DLLs/sqlite3.dll", "DLLs/_sqlite3.pyd"} <= set(PINNED["files"])
     assert PINNED["launcher"] == "Lib/venv/scripts/nt/python.exe" and PINNED["launcher"] in PINNED["files"]
     assert all(len(digest) == 64 and int(digest, 16) >= 0 for digest in PINNED["files"].values())
@@ -558,7 +559,7 @@ def test_decision_the_route_i_plan_of_the_windows_cell_names_its_venv_layout_in_
     plan = sqlite_runtime.standalone_plan(CELL, venv="C:\\Users\\o'k u\\.memory-os\\venv", uv="uv.exe")
     assert plan["request"] == "cpython-3.11.18-windows-x86_64-none" and plan["build"] == "20261110"
     assert plan["python"] == "C:\\Users\\o'k u\\.memory-os\\venv\\Scripts\\python.exe" and plan["shell"] == "powershell"
-    assert plan["acquisitions"][0]["megabytes"] == 49.1
+    assert plan["acquisitions"][0]["megabytes"] == 25.5
     assert plan["command_lines"] == [
         "& 'uv.exe' python install cpython-3.11.18-windows-x86_64-none",
         "& 'uv.exe' venv --python cpython-3.11.18-windows-x86_64-none --managed-python --no-python-downloads "

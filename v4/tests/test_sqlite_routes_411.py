@@ -199,8 +199,9 @@ def test_each_standalone_request_names_the_architecture_and_libc_of_its_cell():
         "ubuntu2404-arm64-py311": "cpython-3.11.18-linux-aarch64-gnu",
         "ubuntu2404-x86_64-py311": "cpython-3.11.18-linux-x86_64-gnu",
         "windows-x86_64-py311": "cpython-3.11.18-windows-x86_64-none"}
-    # megabytes: the install_only.tar.gz asset of release 20261110 (49,244,720 bytes for linux x86_64).
-    assert round(49_079_288 / 1e6, 1) == sqlite_runtime.STANDALONE_CPYTHON["windows-x86_64-py311"]["megabytes"]
+    # megabytes: the install_only.tar.gz asset of release 20261110 (49,244,720 bytes for linux x86_64); Windows x86_64:
+    # the install_only_stripped asset that uv downloads there (4.3.0 W3 r1).
+    assert round(25_470_122 / 1e6, 1) == sqlite_runtime.STANDALONE_CPYTHON["windows-x86_64-py311"]["megabytes"]
     assert round(49_244_720 / 1e6, 1) == sqlite_runtime.STANDALONE_CPYTHON["ubuntu2404-x86_64-py311"]["megabytes"]
     assert round(49_469_868 / 1e6, 1) == sqlite_runtime.STANDALONE_CPYTHON["ubuntu2404-arm64-py311"]["megabytes"]
 

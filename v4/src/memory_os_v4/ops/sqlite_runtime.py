@@ -41,8 +41,9 @@ STANDALONE_SQLITE_DECLARED = "3.53.1"  # declared by the build, to be read back 
 # syntax for the build itself (uv 0.13.9 help): the build is pinned by naming it here and by
 # CHECKING it after installation (``standalone_check``), never by trusting what uv picked.
 # ``megabytes`` is the size of the ``install_only.tar.gz`` asset of that build and architecture on the
-# GitHub release ``20261110``, in decimal MB rounded to 0.1 (x86_64: 49,244,720 bytes; Windows x86_64,
-# ``x86_64-pc-windows-msvc``: 49,079,288 bytes).
+# GitHub release ``20261110``, in decimal MB rounded to 0.1 (x86_64: 49,244,720 bytes). Windows x86_64 (4.3.0 W3 r1):
+# the asset uv really downloads there, ``cpython-3.11.18+20261110-x86_64-pc-windows-msvc-install_only_stripped.tar.gz``,
+# 25,470,122 bytes (``uv python install`` log of windows-dev: 24.3 MiB; its install_only twin is 49,079,288 bytes).
 STANDALONE_CPYTHON = {
     "macos-arm64-py312": {"python": "3.12.16", "megabytes": 25.4, "request": "cpython-3.12.16-macos-aarch64-none"},
     "macos-arm64-py313": {"python": "3.13.18", "megabytes": 25.6, "request": "cpython-3.13.18-macos-aarch64-none"},
@@ -50,7 +51,7 @@ STANDALONE_CPYTHON = {
                                "request": "cpython-3.11.18-linux-aarch64-gnu"},
     "ubuntu2404-x86_64-py311": {"python": "3.11.18", "megabytes": 49.2,
                                 "request": "cpython-3.11.18-linux-x86_64-gnu"},
-    "windows-x86_64-py311": {"python": "3.11.18", "megabytes": 49.1,
+    "windows-x86_64-py311": {"python": "3.11.18", "megabytes": 25.5,
                              "request": "cpython-3.11.18-windows-x86_64-none"},
 }
 # E1 (4.3.0, W3): the cells where route (i) is the ONLY route. Route (a) (any durable interpreter whose SQLite
@@ -64,23 +65,27 @@ STANDALONE_ONLY_CELLS = ("windows-x86_64-py311",)
 # of the named build that the interpreter executes or loads to read its SQLite (the venv launcher that uv copies as
 # ``Scripts\python.exe``, ``python.exe``, ``python311.dll`` and its C runtime, ``_sqlite3.pyd``, ``sqlite3.dll``),
 # relative to the root of the installation. Provenance (2026-12-01, ``dev430/pbs-w3-v1/``): the official asset
-# ``archive`` of the GitHub release 20261110 of astral-sh/python-build-standalone, its SHA-256 equal to the line of the
-# release's published ``SHA256SUMS`` and to the digest GitHub reports for the asset, extracted, the files hashed; then
-# compared on windows-2025 with the installation that ``uv python install`` makes (windows-dev, job w3-lock: byte for
-# byte identical). They are hashed by THIS process (``standalone_installation``), never by the probed child, under
+# ``archive`` of the GitHub release 20261110 of astral-sh/python-build-standalone,
+# ``cpython-3.11.18+20261110-x86_64-pc-windows-msvc-install_only_stripped.tar.gz`` (25,470,122 bytes), its SHA-256
+# ``archive_sha256`` equal to the line of the release's published ``SHA256SUMS`` and to the digest GitHub reports for
+# the asset, extracted, the files hashed. The STRIPPED asset, because it is the one uv downloads and installs on
+# Windows: the binaries of the ``install_only`` asset differ (same sizes, other bytes; windows-dev run 46539012241,
+# ``pbs-w3-v1/compare-uv-77b4ca2-v1.json``). Compared on windows-2025 with the installation that ``uv python install``
+# makes (same run, job w3-lock, ``uv-install-files.json``): the 7 pinned files byte for byte identical
+# (``pbs-w3-v1/compare-uv-stripped-v1.json``). They are hashed by THIS process (``standalone_installation``), never by the probed child, under
 # the ``home`` of the venv's ``pyvenv.cfg``, which must be the ``base_prefix`` the interpreter reports.
 STANDALONE_BINARIES = {
     "windows-x86_64-py311": {
         "distribution": "cpython-3.11.18+20261110-x86_64-pc-windows-msvc",
-        "archive": "cpython-3.11.18+20261110-x86_64-pc-windows-msvc-install_only.tar.gz",
-        "archive_sha256": "5ca7e23bbcc8933a75f4ae9c3a5e5d1ffae5fd143aec9a9d77cf5124cc6e0eef",
+        "archive": "cpython-3.11.18+20261110-x86_64-pc-windows-msvc-install_only_stripped.tar.gz",
+        "archive_sha256": "f31751f4a8483f5ac7cd77ad83f8dfb80d9f2a7245bff1585e27516c777fb46f",
         "launcher": "Lib/venv/scripts/nt/python.exe",
         "files": {
-            "DLLs/_sqlite3.pyd": "6b20a0f9016b78f1b220f7efa1b2c432029ccc304e71c5bf0db96c7b333d39d2",
-            "DLLs/sqlite3.dll": "700d365057a4ae7dd11e9279a3a4914d4cfd140dc1769ce37f9f6c6e8ed90e51",
-            "Lib/venv/scripts/nt/python.exe": "7c5623ff53bd97534664df11d440c4c240d1cc5926759e4a541fcb49f1025bd3",
-            "python.exe": "fc99d5ecccdca75d8337105e211d4c125580464c6867c08836285e6b02940e91",
-            "python311.dll": "87288e26526b4b51e7c917dd13939369a2fd2c7e41e2239decbae16671969116",
+            "DLLs/_sqlite3.pyd": "e89edfb4aa7f35af43233a75709528594552323ff3302205e97312d18009ad76",
+            "DLLs/sqlite3.dll": "58784ea24420e100a6a7079f096d598979cd97053dd88c38f3ffb10db82ec25c",
+            "Lib/venv/scripts/nt/python.exe": "5f30bb77bd52857b933c7140f5ecc853491626a8710e7ce52ced8575073e5697",
+            "python.exe": "b9320a58fbdfcd88365dee9648aeee290fa5654919c7f7717578be3e479af809",
+            "python311.dll": "e96245f1ad6b7d33b297844280165c617f4399215b7d30ac7af78c5833df8196",
             "vcruntime140.dll": "d5e4d9a3e835fa679450145d6a7d94e36573a509317111904d9b3712c30d9066",
             "vcruntime140_1.dll": "1f2d41c4aa5db0bc33ebf7b66d72943a817d7ce6cbe880502a9403823633093f",
         },

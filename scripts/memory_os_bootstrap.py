@@ -134,7 +134,8 @@ STANDALONE_SOURCE = ("python-build-standalone " + STANDALONE_BUILD
 STANDALONE_SQLITE_DECLARED = "3.53.1"
 # Route (i): the complete uv key per cell. uv has no request syntax for a BUILD: the build is
 # named here and checked after installation (BUILD file of the managed installation, sys.version).
-# megabytes: the install_only.tar.gz asset of the build on its GitHub release, decimal MB (ops/sqlite_runtime.py).
+# megabytes: the install_only.tar.gz asset of the build on its GitHub release, decimal MB (ops/sqlite_runtime.py);
+# Windows x86_64: the install_only_stripped asset uv downloads there (25,470,122 bytes).
 STANDALONE = {
     "macos-arm64-py312": {"python": "3.12.16", "megabytes": 25.4, "request": "cpython-3.12.16-macos-aarch64-none"},
     "macos-arm64-py313": {"python": "3.13.18", "megabytes": 25.6, "request": "cpython-3.13.18-macos-aarch64-none"},
@@ -142,7 +143,7 @@ STANDALONE = {
                                "request": "cpython-3.11.18-linux-aarch64-gnu"},
     "ubuntu2404-x86_64-py311": {"python": "3.11.18", "megabytes": 49.2,
                                 "request": "cpython-3.11.18-linux-x86_64-gnu"},
-    "windows-x86_64-py311": {"python": "3.11.18", "megabytes": 49.1,
+    "windows-x86_64-py311": {"python": "3.11.18", "megabytes": 25.5,
                              "request": "cpython-3.11.18-windows-x86_64-none"},
 }
 # E1 (4.3.0, W3): cells where route (i) is the only route (same list as ops/sqlite_runtime.py): --python is
@@ -154,15 +155,15 @@ STANDALONE_ONLY_CELLS = ("windows-x86_64-py311",)
 STANDALONE_BINARIES = {
     "windows-x86_64-py311": {
         "distribution": "cpython-3.11.18+20261110-x86_64-pc-windows-msvc",
-        "archive": "cpython-3.11.18+20261110-x86_64-pc-windows-msvc-install_only.tar.gz",
-        "archive_sha256": "5ca7e23bbcc8933a75f4ae9c3a5e5d1ffae5fd143aec9a9d77cf5124cc6e0eef",
+        "archive": "cpython-3.11.18+20261110-x86_64-pc-windows-msvc-install_only_stripped.tar.gz",
+        "archive_sha256": "f31751f4a8483f5ac7cd77ad83f8dfb80d9f2a7245bff1585e27516c777fb46f",
         "launcher": "Lib/venv/scripts/nt/python.exe",
         "files": {
-            "DLLs/_sqlite3.pyd": "6b20a0f9016b78f1b220f7efa1b2c432029ccc304e71c5bf0db96c7b333d39d2",
-            "DLLs/sqlite3.dll": "700d365057a4ae7dd11e9279a3a4914d4cfd140dc1769ce37f9f6c6e8ed90e51",
-            "Lib/venv/scripts/nt/python.exe": "7c5623ff53bd97534664df11d440c4c240d1cc5926759e4a541fcb49f1025bd3",
-            "python.exe": "fc99d5ecccdca75d8337105e211d4c125580464c6867c08836285e6b02940e91",
-            "python311.dll": "87288e26526b4b51e7c917dd13939369a2fd2c7e41e2239decbae16671969116",
+            "DLLs/_sqlite3.pyd": "e89edfb4aa7f35af43233a75709528594552323ff3302205e97312d18009ad76",
+            "DLLs/sqlite3.dll": "58784ea24420e100a6a7079f096d598979cd97053dd88c38f3ffb10db82ec25c",
+            "Lib/venv/scripts/nt/python.exe": "5f30bb77bd52857b933c7140f5ecc853491626a8710e7ce52ced8575073e5697",
+            "python.exe": "b9320a58fbdfcd88365dee9648aeee290fa5654919c7f7717578be3e479af809",
+            "python311.dll": "e96245f1ad6b7d33b297844280165c617f4399215b7d30ac7af78c5833df8196",
             "vcruntime140.dll": "d5e4d9a3e835fa679450145d6a7d94e36573a509317111904d9b3712c30d9066",
             "vcruntime140_1.dll": "1f2d41c4aa5db0bc33ebf7b66d72943a817d7ce6cbe880502a9403823633093f",
         },
