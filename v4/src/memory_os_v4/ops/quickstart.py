@@ -1768,8 +1768,10 @@ def _service_plan(settings, home, python, resource_env, *, backend=None, profile
     argv = [python, "-m", "memory_os_v4.server", "--transport", "http", "--host", "127.0.0.1",
             "--port", str(settings.port), "--warm"]
     if manager is None:
-        return {"label": label, "path": None, "argv": argv, "env": env, "state": "unsupported", "sha256": None,
-                "manager": None}
+        # 4.3.0, W4 (decision on requirement 5): on Windows, no service manager by design (D11): the service is the
+        # foreground ``serve``, and apply proves the installation with a temporary foreground child.
+        return {"label": label, "path": None, "argv": argv, "env": env,
+                "state": "foreground" if _winfs.WINDOWS else "unsupported", "sha256": None, "manager": None}
     try:
         xml = manager.render(label, argv, env, log=settings.ops_dir / "logs/server.err")
     except ValueError as exc:
@@ -2018,7 +2020,10 @@ def prepare(settings, *, clients=DEFAULT_CLIENTS, home=None, python=None, backen
               f'(effective minimum {minimum} bytes; provisioning peak + 1000000000 bytes margin)')
     loaded = _job_state(service, run=run) if manager is not None else 'unsupported'
     service['loaded_state'] = loaded
-    if manager is None:
+    if _winfs.WINDOWS and service['state'] == 'foreground':
+        service['loaded_state'] = 'foreground'
+        _foreground_preflight(block, settings, result)
+    elif manager is None:
         # No launchd and no usable systemd --user: said as such, never as an occupied port or label.
         block('service_manager_unavailable', managers.unavailable(host) + '; nothing written')
     elif service['state'] not in {'absent', 'owned'} or loaded in {'unknown', 'foreign-or-unattested'}:
@@ -2051,6 +2056,8 @@ def prepare(settings, *, clients=DEFAULT_CLIENTS, home=None, python=None, backen
                  settings.ops_dir / 'logs/server.err'):
         _safe_path(path, home)
     key_plan = backup_key_plan(settings, backend, new_install=service['state'] == 'absent')
+    if _winfs.WINDOWS and service['state'] == 'foreground':
+        key_plan = backup_key_plan(settings, backend, new_install=True)   # a foreground install is always new
     if key_plan['action'] == 'refuse':
         block('backup_key_unsafe', f"backup_key_unsafe: {settings.backup_key} is not a valid 0600 key file of this "
               f"user ({key_plan['state']}); it is never overwritten: fix or move it, then re-preview")
@@ -2065,6 +2072,8 @@ def prepare(settings, *, clients=DEFAULT_CLIENTS, home=None, python=None, backen
     notices += client_notices(clients, home)
     if manager is not None:
         notices += manager.notices(service['label'])
+    if _winfs.WINDOWS and service['state'] == 'foreground':
+        notices.append(FOREGROUND_NOTICE.format(profile=effective))
     return {**result, 'ok': not blockers, 'profile': effective, 'identity': identity, 'service': service,
             'backup_key': key_plan, 'write_targets': write_targets(settings, home),
             'blockers': blockers, 'blocker_codes': blocker_codes, 'sqlite_runtime': sqlite_report, 'notices': notices,
@@ -2238,6 +2247,200 @@ def _confirmed_stop(service, port, *, run, stop_timeout=10.0, sleep=None, clock=
             'observation': 'indeterminate' if state == 'unknown' else state, 'port': port_state}
 
 
+# ---------- 4.3.0, W4: Windows, no service manager (D11; decision on requirement 5, contract 4.3.0 §8) ----------
+FOREGROUND_NOTICE = ('Windows: no service manager (D11; a scheduled task is deferred). The apply proves this '
+                     'installation with a TEMPORARY foreground server (a process group of its own): /ready answered '
+                     'by that very process, doctor and a relay connection, then a stop by CTRL_BREAK_EVENT with exit '
+                     'code 0. Afterwards start the service yourself, in the foreground: memory-os-admin serve '
+                     '--profile {profile} (Ctrl+C stops it).')
+FOREGROUND_READY_STEP = 0.25           # E6: short waits only
+
+
+def _foreground_preflight(block, settings, result) -> None:
+    """A foreground install is always a new installation: its port free, its store empty (else refused)."""
+    if result['port_state'] != 'free':
+        block('port_or_label_occupied', f'port_or_label_occupied: port {settings.port} is not free '
+              f'({result["port_state"]}; an unprobed port is never free): the temporary foreground server could '
+              'not prove this installation; nothing written')
+    if settings.store_dir.exists() and any(settings.store_dir.iterdir()):
+        block('store_not_empty', 'store_not_empty: non-empty store: on Windows quickstart proves a new installation '
+              'only (no service manager); use the qualified upgrade runbook, never reset/migrate here')
+
+
+def _foreground_env(service_env: dict) -> dict:
+    """The environment of the temporary child: the inherited one minus ``MEMORY_V4_*``, plus the plan's (as serve)."""
+    env = {key: value for key, value in os.environ.items() if not key.startswith('MEMORY_V4_')}
+    env.update(service_env)
+    return env
+
+
+def _foreground_popen(argv, env, stderr):
+    """The temporary child of a Windows apply: the plan's server command, in a process group of its own."""
+    from .serve import CREATE_NEW_PROCESS_GROUP
+    return subprocess.Popen(argv, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=stderr,
+                            creationflags=CREATE_NEW_PROCESS_GROUP)
+
+
+def _foreground_attested(child, answered, *, facts=None) -> bool:
+    """The ``/ready`` responder is the temporary child itself, or the interpreter its venv launcher started: its
+    recorded parent is the child AND it was created after the child, while the child still runs (this process holds
+    the child's handle, so its PID cannot be reused meanwhile). Anything else (another process on the port, a deeper
+    descendant, a stale parent PID) is not attested."""
+    facts = facts or _winfs.process_facts
+    if isinstance(answered, bool) or not isinstance(answered, int) or child.poll() is not None:
+        return False
+    if answered == child.pid:
+        return True
+    mine, theirs = facts(child.pid), facts(answered)
+    return bool(mine and theirs and theirs[0] == child.pid and theirs[1] >= mine[1])
+
+
+def _foreground_terminate(child, *, facts=None, children=None, kill=None) -> list:
+    """Last resort of a failed stop: the attested children of the temporary child (the interpreter behind a venv
+    launcher), then the child, are terminated; never left serving. Their PIDs."""
+    facts, children, kill = facts or _winfs.process_facts, children or _winfs.process_children, kill or os.kill
+    import signal
+    done = []
+    mine = facts(child.pid) if child.poll() is None else None
+    for pid in (children(child.pid) if mine else []):
+        theirs = facts(pid)
+        if theirs and theirs[0] == child.pid and theirs[1] >= mine[1]:
+            try:
+                kill(pid, signal.SIGTERM)          # Windows: TerminateProcess
+                done.append(pid)
+            except OSError:
+                pass
+    if child.poll() is None:
+        child.kill()
+        done.append(child.pid)
+    for _ in range(40):
+        try:
+            child.wait(timeout=0.5)
+            break
+        except subprocess.TimeoutExpired:
+            continue
+    return done
+
+
+def _foreground_stop(foreground, *, kill=None, clock=time.monotonic) -> dict:
+    """``CTRL_BREAK_EVENT`` to the child's group, waits of ``serve.WAIT_STEP`` (E6) within ``WAL_WAIT_SECONDS +
+    STOP_MARGIN_SECONDS``; the documented code (D11). Not stopped in time, or the event not sent: terminated."""
+    import signal
+    from . import serve
+    child = foreground['child']
+    kill = kill or os.kill
+    bound = serve.WAL_WAIT_SECONDS + serve.STOP_MARGIN_SECONDS
+    out = {'pid': child.pid, 'bound_seconds': bound}
+    began = clock()
+    code = child.poll()
+    if code is not None:
+        out['already_exited'] = True
+    else:
+        try:
+            kill(child.pid, getattr(signal, 'CTRL_BREAK_EVENT', 1))
+            out['event'] = 'CTRL_BREAK_EVENT'
+            while clock() - began < bound:
+                try:
+                    code = child.wait(timeout=serve.WAIT_STEP)
+                    break
+                except subprocess.TimeoutExpired:
+                    continue
+        except OSError as exc:
+            out['event_error'] = f'{type(exc).__name__} (winerror {getattr(exc, "winerror", None)})'
+    out['seconds'] = round(clock() - began, 3)
+    if code is None:
+        try:
+            out['terminated'] = _foreground_terminate(child)
+        except OSError as exc:
+            out['terminate_error'] = f'{type(exc).__name__} (winerror {getattr(exc, "winerror", None)})'
+        out.update(outcome='terminated', child_code=child.returncode, exit_code=None)
+    else:
+        exit_code = serve.exit_code_windows(code, stop_requested=not out.get('already_exited'))
+        out.update(outcome='exited-before-stop' if out.get('already_exited') else 'stopped', child_code=code,
+                   exit_code=exit_code)
+    foreground['stopped'] = True
+    return out
+
+
+def _apply_foreground(foreground, plan, settings, service, *, home, timeout, clock, progress, record, leave, enter,
+                      started, sleep=time.sleep):
+    """Windows apply, stages ``service`` and ``service_ready``: the temporary foreground child, attested by /ready."""
+    import signal
+    import threading
+    from . import provision
+    from .auth import responder_pid
+    if _port_state(settings.port) != 'free':
+        raise QuickstartError('Port changed since the preview; token retained, nothing started', code='preflight_changed')
+    if settings.store_dir.exists() and any(settings.store_dir.iterdir()):
+        raise QuickstartError('Store changed; nothing activated', code='preflight_changed')
+    settings.store_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+    (settings.ops_dir / 'logs').mkdir(parents=True, exist_ok=True, mode=0o700)
+    progress['service'].update(mode='foreground', manager=None)
+    if threading.current_thread() is threading.main_thread():
+        def interrupted(signum, frame):         # a Ctrl+Break here still runs the cleanup (the child is stopped)
+            raise KeyboardInterrupt
+        foreground['previous_break'] = signal.signal(signal.SIGBREAK, interrupted)
+    log = settings.ops_dir / 'logs' / 'server.err'
+    fd = _winfs.open(log, os.O_WRONLY | os.O_CREAT | os.O_APPEND | _winfs.O_NOFOLLOW, 0o600)
+    try:
+        foreground['child'] = child = _foreground_popen(service['argv'], _foreground_env(service['env']), fd)
+    finally:
+        os.close(fd)
+    progress['steps']['service'] = {'created': False, 'mode': 'foreground', 'pid': child.pid}
+    record()
+    leave('service', started)
+    start = enter('service')  # the stage stays "service" until the temporary server answers ready
+    while clock() - start < timeout:
+        provision.guard(home)
+        code = child.poll()
+        if code is not None:
+            progress['startup_failure'] = {'foreground_exit_code': code, 'log_path': str(log)}
+            raise QuickstartError(f'Server startup failed: the temporary foreground server exited with code {code}; '
+                                  f'private server log kept, content not copied: {log}', code='service_startup_failed')
+        ready = _ready(settings, plan['identity'], backend=plan['backend'], profile=plan.get('profile') or 'semantic')
+        if ready:
+            answered = responder_pid(ready)
+            attested = _foreground_attested(child, answered)
+            progress['responder'] = {'identified': answered is not None, 'same_process': attested,
+                                     'foreground_child': child.pid, 'responder': answered}
+            if not attested:
+                raise QuickstartError('Readiness was answered, but not by the temporary foreground server this apply '
+                                      'started (another process holds the port); no client config written',
+                                      code='service_startup_failed')
+            if plan['backend'] == 'sqlite' and 'sqlite_attestation' in plan:
+                store = ((ready.get('capabilities') or {}).get('store') or {})
+                progress['sqlite_attestation'] = {**plan['sqlite_attestation'], 'server':
+                                                  sqlite_runtime.server_attestation(store.get('sqlite_version'))}
+            leave('service_ready', start)
+            return ready
+        sleep(FOREGROUND_READY_STEP)
+    raise QuickstartError('Readiness timeout of the temporary foreground server; private server log kept; no client '
+                          'config written', code='service_startup_failed')
+
+
+def _stop_foreground(foreground, settings, *, progress, enter, leave) -> None:
+    """Last stage of a Windows apply: the temporary server stops on CTRL_BREAK_EVENT, code 0, within the bound, its
+    port free and its writer lease released; then the user is told to start ``serve`` himself."""
+    from .serve import writer_lease_state
+    started = enter('foreground_stop')
+    stopped = _foreground_stop(foreground)
+    stopped['port'] = _port_state(settings.port)
+    stopped['writer_lease'] = writer_lease_state(settings.store_dir)
+    progress['foreground_stop'] = stopped
+    leave('foreground_stop', started)
+    if (stopped['outcome'] != 'stopped' or stopped['exit_code'] != 0 or stopped['seconds'] > stopped['bound_seconds']
+            or stopped['port'] != 'free' or stopped['writer_lease'] not in ('free', 'absent')):
+        raise QuickstartError('The temporary foreground server did not stop cleanly (CTRL_BREAK_EVENT, exit code 0 within '
+                              f"{stopped['bound_seconds']} s, port free, writer lease released): {stopped['outcome']}, "
+                              f"code {stopped['exit_code']}; journal retained, installation not qualified",
+                              code='foreground_stop_failed')
+    profile = progress.get('profile') or 'semantic'
+    progress['next_step'] = {'action': 'start the service yourself, in the foreground',
+                             'command': f'memory-os-admin serve --profile {profile}',
+                             'stop': 'Ctrl+C (or Ctrl+Break) in its window',
+                             'reason': 'no service manager on Windows (D11): nothing runs after this apply'}
+
+
 def apply_install(plan, settings, *, download_approved=False, demo=False, home=None, run=subprocess.run,
                   probe=None, doctor_run=None, timeout=180, clock=time.monotonic, stop_timeout=10.0,
                   expected_plan=None):
@@ -2317,6 +2520,8 @@ def apply_install(plan, settings, *, download_approved=False, demo=False, home=N
     def leave(step, started, **facts):
         progress['steps'].setdefault(step, {}).update(elapsed_ms=1000 * (clock() - started), **facts)
     record()
+    if _winfs.WINDOWS:
+        foreground = {}     # 4.3.0, W4: the temporary foreground child of a Windows install, stopped before return
     failure_code = 'sqlite_wal_unavailable'  # stable code of the step in progress, used for a foreign exception
     try:
         started = clock()
@@ -2352,102 +2557,107 @@ def apply_install(plan, settings, *, download_approved=False, demo=False, home=N
         failure_code = 'service_bootstrap_failed'
         started = enter('service')
         manager = managers.manager_of(service)
-        if manager is None:  # a plan without a manager never passes the preflight; kept as a last guard
-            raise QuickstartError('No service manager; nothing activated', code='service_manager_unavailable')
-        plist = Path(service['path'])
-        if service['state'] == 'absent':
-            if _sha(plist) != service['sha256'] or _port_state(settings.port) != 'free' or _job_state(service, run=run) != 'absent':
-                raise QuickstartError('Port/job/plist changed; token retained, nothing overwritten', code='preflight_changed')
-            if settings.store_dir.exists() and any(settings.store_dir.iterdir()):
-                raise QuickstartError('Store changed; nothing activated', code='preflight_changed')
-            settings.store_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
-            (settings.ops_dir / 'logs').mkdir(parents=True, exist_ok=True, mode=0o700)
-            # No previous plist exists: create exclusively, never replace a race winner.
-            from .auth import write_secret_file
-            write_secret_file(plist, service[manager.text_key].encode())
-            progress['steps']['service'] = {'created': True, manager.step_key: _sha(plist)}
-            record()
-            if _sha(plist) != hashlib.sha256(service[manager.text_key].encode()).hexdigest():
-                # Read again right before the start: only the definition this run produced is started.
-                raise QuickstartError('Service definition changed before its start; nothing activated',
-                                      code='preflight_changed')
-            # Declared TOCTOU limit (contract rev. 5, D6 bis): a substitution between this reading and the
-            # start (systemd: also during ``daemon-reload``, which precedes ``enable --now``) is not excluded.
-            if manager.start(service, run=run) != 0:
-                raise QuickstartError(manager.start_failed(journal.name), code='service_bootstrap_failed')
-        leave('service', started)
-        failure_code = 'service_startup_failed'
-        start = enter('service')  # the stage stays "service" until the service answers ready
-        ready = None
-        for _ in range(int(timeout / .25) + 2):
-            if clock() - start >= timeout:
-                break
-            try:
-                provision.guard(home)
-            except provision.ProvisionError:
-                if (service['state'] == 'absent' and _job_state(service, run=run) == 'loaded'
-                        and _sha(plist) == _definition_sha(progress['steps']['service'])):
-                    # Only our newly created, still attested job is stopped on a resource breach. The
-                    # digest is read AFTER the attestation, right before the stop; what remains between
-                    # it and the command is the declared TOCTOU limit (contract rev. 5, D6 bis).
-                    # ``stopped`` is a CONFIRMED stop (job attested absent and port free, bounded wait).
-                    progress['guard_stop'] = {'attempted': True, **_confirmed_stop(
-                        service, settings.port, run=run, stop_timeout=stop_timeout)}
-                raise
-            ready = _ready(settings, plan['identity'], backend=plan['backend'], profile=profile)
-            if ready:
-                # A ready answer proves an application, not that OUR job provides it (D6 bis): the
-                # responder must be the process the manager attests for the installed job (launchd
-                # pid / systemd MainPID), say ``ok`` and name itself ``memory-os-v4``.
-                serving = _job_observation(service, run=run)
-                answered = responder_pid(ready)
-                if (serving['state'] != 'loaded' or serving.get('running') is not True
-                        or not isinstance(serving.get('pid'), int) or answered != serving['pid']):
-                    progress['responder'] = {'job_state': serving['state'], 'job_running': serving.get('running') is True,
-                                             'identified': answered is not None,
-                                             'same_process': False}
-                    raise QuickstartError('Readiness was answered, but not by the attested process of the installed '
-                                          'service (no running job, or another process holds the port); no client '
-                                          'config written', code='service_startup_failed')
-                break
-            observed = _job_observation(service, run=run)
-            if (observed['state'] == 'loaded' and (observed.get('runs') or 0) >= 1
-                    and observed.get('last_exit_code') not in (None, 0)
-                    and ((observed.get('runs') or 0) >= 2 or
-                         (not observed.get('pid') and observed.get('process_state') != 'running'))):
-                progress['startup_failure'] = _startup_failure(observed, settings, home)
-                # Only our new, unchanged plist and re-attested job can be stopped.
-                # Digest read AFTER the attestation, right before the stop (declared TOCTOU limit beyond
-                # that: contract rev. 5, D6 bis).
-                if (service['state'] == 'absent' and _job_state(service, run=run) == 'loaded'
-                        and _sha(plist) == _definition_sha(progress['steps']['service'])):
-                    progress['startup_failure']['stop_attempted'] = True
-                    confirmed = _confirmed_stop(service, settings.port, run=run, stop_timeout=stop_timeout)
-                    progress['startup_failure']['stopped'] = confirmed['stopped']
-                    progress['startup_failure']['stop_outcome'] = confirmed['outcome']
-                    if 'observation' in confirmed:
-                        progress['startup_failure']['stop_observation'] = confirmed['observation']
-                    if 'port' in confirmed:
-                        progress['startup_failure']['stop_port'] = confirmed['port']
-                unconfirmed = progress['startup_failure'].get('stop_attempted') and not progress['startup_failure']['stopped']
-                raise QuickstartError('Server startup failed: ' + str(observed.get('runs')) +
-                                      ' runs, last exit code ' + str(observed.get('last_exit_code')) +
-                                      '; private server log kept, content not copied: ' +
-                                      progress['startup_failure']['log_path'] +
-                                      ('; stop not confirmed (' + progress['startup_failure']['stop_outcome'] +
-                                       '): the service may still run, roll back with quickstart --undo ' +
-                                       journal.name + ' --with-service' if unconfirmed else ''),
+        if _winfs.WINDOWS and service['state'] == 'foreground':
+            # 4.3.0, W4: no service manager on Windows; a temporary foreground child proves the installation.
+            ready = _apply_foreground(foreground, plan, settings, service, home=home, timeout=timeout, clock=clock,
+                                      progress=progress, record=record, leave=leave, enter=enter, started=started)
+        else:
+            if manager is None:  # a plan without a manager never passes the preflight; kept as a last guard
+                raise QuickstartError('No service manager; nothing activated', code='service_manager_unavailable')
+            plist = Path(service['path'])
+            if service['state'] == 'absent':
+                if _sha(plist) != service['sha256'] or _port_state(settings.port) != 'free' or _job_state(service, run=run) != 'absent':
+                    raise QuickstartError('Port/job/plist changed; token retained, nothing overwritten', code='preflight_changed')
+                if settings.store_dir.exists() and any(settings.store_dir.iterdir()):
+                    raise QuickstartError('Store changed; nothing activated', code='preflight_changed')
+                settings.store_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+                (settings.ops_dir / 'logs').mkdir(parents=True, exist_ok=True, mode=0o700)
+                # No previous plist exists: create exclusively, never replace a race winner.
+                from .auth import write_secret_file
+                write_secret_file(plist, service[manager.text_key].encode())
+                progress['steps']['service'] = {'created': True, manager.step_key: _sha(plist)}
+                record()
+                if _sha(plist) != hashlib.sha256(service[manager.text_key].encode()).hexdigest():
+                    # Read again right before the start: only the definition this run produced is started.
+                    raise QuickstartError('Service definition changed before its start; nothing activated',
+                                          code='preflight_changed')
+                # Declared TOCTOU limit (contract rev. 5, D6 bis): a substitution between this reading and the
+                # start (systemd: also during ``daemon-reload``, which precedes ``enable --now``) is not excluded.
+                if manager.start(service, run=run) != 0:
+                    raise QuickstartError(manager.start_failed(journal.name), code='service_bootstrap_failed')
+            leave('service', started)
+            failure_code = 'service_startup_failed'
+            start = enter('service')  # the stage stays "service" until the service answers ready
+            ready = None
+            for _ in range(int(timeout / .25) + 2):
+                if clock() - start >= timeout:
+                    break
+                try:
+                    provision.guard(home)
+                except provision.ProvisionError:
+                    if (service['state'] == 'absent' and _job_state(service, run=run) == 'loaded'
+                            and _sha(plist) == _definition_sha(progress['steps']['service'])):
+                        # Only our newly created, still attested job is stopped on a resource breach. The
+                        # digest is read AFTER the attestation, right before the stop; what remains between
+                        # it and the command is the declared TOCTOU limit (contract rev. 5, D6 bis).
+                        # ``stopped`` is a CONFIRMED stop (job attested absent and port free, bounded wait).
+                        progress['guard_stop'] = {'attempted': True, **_confirmed_stop(
+                            service, settings.port, run=run, stop_timeout=stop_timeout)}
+                    raise
+                ready = _ready(settings, plan['identity'], backend=plan['backend'], profile=profile)
+                if ready:
+                    # A ready answer proves an application, not that OUR job provides it (D6 bis): the
+                    # responder must be the process the manager attests for the installed job (launchd
+                    # pid / systemd MainPID), say ``ok`` and name itself ``memory-os-v4``.
+                    serving = _job_observation(service, run=run)
+                    answered = responder_pid(ready)
+                    if (serving['state'] != 'loaded' or serving.get('running') is not True
+                            or not isinstance(serving.get('pid'), int) or answered != serving['pid']):
+                        progress['responder'] = {'job_state': serving['state'], 'job_running': serving.get('running') is True,
+                                                 'identified': answered is not None,
+                                                 'same_process': False}
+                        raise QuickstartError('Readiness was answered, but not by the attested process of the installed '
+                                              'service (no running job, or another process holds the port); no client '
+                                              'config written', code='service_startup_failed')
+                    break
+                observed = _job_observation(service, run=run)
+                if (observed['state'] == 'loaded' and (observed.get('runs') or 0) >= 1
+                        and observed.get('last_exit_code') not in (None, 0)
+                        and ((observed.get('runs') or 0) >= 2 or
+                             (not observed.get('pid') and observed.get('process_state') != 'running'))):
+                    progress['startup_failure'] = _startup_failure(observed, settings, home)
+                    # Only our new, unchanged plist and re-attested job can be stopped.
+                    # Digest read AFTER the attestation, right before the stop (declared TOCTOU limit beyond
+                    # that: contract rev. 5, D6 bis).
+                    if (service['state'] == 'absent' and _job_state(service, run=run) == 'loaded'
+                            and _sha(plist) == _definition_sha(progress['steps']['service'])):
+                        progress['startup_failure']['stop_attempted'] = True
+                        confirmed = _confirmed_stop(service, settings.port, run=run, stop_timeout=stop_timeout)
+                        progress['startup_failure']['stopped'] = confirmed['stopped']
+                        progress['startup_failure']['stop_outcome'] = confirmed['outcome']
+                        if 'observation' in confirmed:
+                            progress['startup_failure']['stop_observation'] = confirmed['observation']
+                        if 'port' in confirmed:
+                            progress['startup_failure']['stop_port'] = confirmed['port']
+                    unconfirmed = progress['startup_failure'].get('stop_attempted') and not progress['startup_failure']['stopped']
+                    raise QuickstartError('Server startup failed: ' + str(observed.get('runs')) +
+                                          ' runs, last exit code ' + str(observed.get('last_exit_code')) +
+                                          '; private server log kept, content not copied: ' +
+                                          progress['startup_failure']['log_path'] +
+                                          ('; stop not confirmed (' + progress['startup_failure']['stop_outcome'] +
+                                           '): the service may still run, roll back with quickstart --undo ' +
+                                           journal.name + ' --with-service' if unconfirmed else ''),
+                                          code='service_startup_failed')
+                time.sleep(.25)
+            if not ready:
+                raise QuickstartError('Readiness timeout; preserve logs/plist; no client config written',
                                       code='service_startup_failed')
-            time.sleep(.25)
-        if not ready:
-            raise QuickstartError('Readiness timeout; preserve logs/plist; no client config written',
-                                  code='service_startup_failed')
-        if plan['backend'] == 'sqlite' and 'sqlite_attestation' in plan:
-            # Second read-back (§3): the value published by the server process itself, next to the first.
-            store = ((ready.get('capabilities') or {}).get('store') or {}) if isinstance(ready, dict) else {}
-            progress['sqlite_attestation'] = {**plan['sqlite_attestation'], 'server':
-                                              sqlite_runtime.server_attestation(store.get('sqlite_version'))}
-        leave('service_ready', start)
+            if plan['backend'] == 'sqlite' and 'sqlite_attestation' in plan:
+                # Second read-back (§3): the value published by the server process itself, next to the first.
+                store = ((ready.get('capabilities') or {}).get('store') or {}) if isinstance(ready, dict) else {}
+                progress['sqlite_attestation'] = {**plan['sqlite_attestation'], 'server':
+                                                  sqlite_runtime.server_attestation(store.get('sqlite_version'))}
+            leave('service_ready', start)
         failure_code = 'client_write_failed'
         started = enter('clients')
         clients = apply_clients(plan, home=home, python=plan['python'], env=plan['client_env'],
@@ -2485,6 +2695,9 @@ def apply_install(plan, settings, *, download_approved=False, demo=False, home=N
                 return await (probe or _relay_probe)(plan['python'], plan['client_env'], demo=True, expected=ready)
             progress['demo'] = anyio.run(demonstrate)
             leave('demo', started)
+        if _winfs.WINDOWS and foreground.get('child') is not None:
+            failure_code = 'foreground_stop_failed'
+            _stop_foreground(foreground, settings, progress=progress, enter=enter, leave=leave)
         progress.update(ok=True, stage='complete', clients_restart_required=True, real_client_usage='unmeasured')
         progress['client_next_steps'] = [{'client': item['client'], 'state': 'configured',
                                         'action': 'restart client, check MCP tools, then perform an explicit save/search',
@@ -2504,6 +2717,12 @@ def apply_install(plan, settings, *, download_approved=False, demo=False, home=N
             progress['sqlite_attestation'] = {**attested, 'server': dict(served) if isinstance(served, dict) else {
                 'version': None, 'ok': False, 'state': 'unattested', 'code': progress['code']}}
     finally:
+        if _winfs.WINDOWS and foreground.get('child') is not None and not foreground.get('stopped'):
+            # Any failure while the temporary child runs: it is stopped (never left serving), then the refusal stands.
+            progress['foreground_stop'] = _foreground_stop(foreground)
+        if _winfs.WINDOWS and 'previous_break' in foreground:
+            import signal
+            signal.signal(signal.SIGBREAK, foreground.pop('previous_break'))
         steps = progress['steps']
         progress['timing'] = {'profile': profile, 'download_bytes': plan['provision']['download_bytes'],
                               'steps_ms': {name: steps[name]['elapsed_ms'] for name in steps if 'elapsed_ms' in steps[name]},

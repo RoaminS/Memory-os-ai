@@ -266,3 +266,32 @@ def run_foreground_windows(argv, env, *, popen=None, signals=None, kill=None, st
         print(json.dumps({"ok": False, "code": "serve_stop_not_forwarded", "errors": state["errors"]}),
               file=sys.stderr)
     return exit_code_windows(code, stop_requested=bool(state["requested"]))
+
+
+def writer_lease_state(store_dir) -> str:
+    """4.3.0, W4 (decision on requirement 5): whether a server holds the writer lease of ``store_dir``, read only.
+
+    ``absent`` (no ``writer.lock``: no server ever opened this store), ``held`` (another process holds the lease: a
+    running server, e.g. a foreground ``serve``), ``free``, or ``unknown`` (a link, not a regular file, unreadable:
+    callers refuse). ``writer.lock`` is opened for reading without following a link and a SHARED non-blocking lock is
+    tried, then released at once: a reader's shared lock never looks like a server, and nothing is written."""
+    path = Path(store_dir) / "writer.lock"
+    try:
+        if not path.exists() and not _winfs.is_link(path):
+            return "absent"
+        if _winfs.is_link(path) or not path.is_file():
+            return "unknown"
+        fd = _winfs.open(path, os.O_RDONLY | _winfs.O_NOFOLLOW)
+    except OSError:
+        return "unknown"
+    try:
+        try:
+            _winfs.lock(fd, shared=True)
+        except BlockingIOError:
+            return "held"
+        except OSError:
+            return "unknown"
+        _winfs.unlock(fd)
+        return "free"
+    finally:
+        os.close(fd)

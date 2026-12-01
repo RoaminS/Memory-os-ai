@@ -615,6 +615,22 @@ if WINDOWS:
     _GetSecurityDescriptorControl = _fn(_adv, "GetSecurityDescriptorControl", wintypes.BOOL, ctypes.c_void_p,
                                         ctypes.POINTER(wintypes.WORD), ctypes.POINTER(wintypes.DWORD))
 
+    class PROCESSENTRY32W(ctypes.Structure):
+        _fields_ = [("dwSize", wintypes.DWORD), ("cntUsage", wintypes.DWORD), ("th32ProcessID", wintypes.DWORD),
+                    ("th32DefaultHeapID", ctypes.c_size_t), ("th32ModuleID", wintypes.DWORD),
+                    ("cntThreads", wintypes.DWORD), ("th32ParentProcessID", wintypes.DWORD),
+                    ("pcPriClassBase", ctypes.c_long), ("dwFlags", wintypes.DWORD),
+                    ("szExeFile", wintypes.WCHAR * 260)]
+
+    _CreateToolhelp32Snapshot = _fn(_k32, "CreateToolhelp32Snapshot", wintypes.HANDLE, wintypes.DWORD,
+                                    wintypes.DWORD)
+    _Process32FirstW = _fn(_k32, "Process32FirstW", wintypes.BOOL, wintypes.HANDLE, ctypes.POINTER(PROCESSENTRY32W))
+    _Process32NextW = _fn(_k32, "Process32NextW", wintypes.BOOL, wintypes.HANDLE, ctypes.POINTER(PROCESSENTRY32W))
+    _OpenProcess = _fn(_k32, "OpenProcess", wintypes.HANDLE, wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+    _GetProcessTimes = _fn(_k32, "GetProcessTimes", wintypes.BOOL, wintypes.HANDLE, ctypes.POINTER(wintypes.FILETIME),
+                           ctypes.POINTER(wintypes.FILETIME), ctypes.POINTER(wintypes.FILETIME),
+                           ctypes.POINTER(wintypes.FILETIME))
+
     def _error(code, path=None):
         return OSError(0, ctypes.FormatError(code).strip(), None if path is None else str(path), code)
 
@@ -968,6 +984,51 @@ if WINDOWS:
         _check(_GetDiskFreeSpaceExW(os.fspath(path), ctypes.byref(available), None, None), path)
         return available.value
 
+    def _process_facts_windows(pid):
+        snapshot = _CreateToolhelp32Snapshot(0x0000_0002, 0)              # TH32CS_SNAPPROCESS
+        if snapshot is None or snapshot == INVALID_HANDLE_VALUE:
+            raise _error(ctypes.get_last_error())
+        parent = None
+        try:
+            entry = PROCESSENTRY32W()
+            entry.dwSize = ctypes.sizeof(PROCESSENTRY32W)
+            found = _Process32FirstW(snapshot, ctypes.byref(entry))
+            while found:
+                if entry.th32ProcessID == pid:
+                    parent = entry.th32ParentProcessID
+                    break
+                found = _Process32NextW(snapshot, ctypes.byref(entry))
+        finally:
+            _CloseHandle(snapshot)
+        if parent is None:
+            return None
+        handle = _OpenProcess(0x0000_1000, False, pid)                     # PROCESS_QUERY_LIMITED_INFORMATION
+        if not handle:
+            return None
+        try:
+            times = [wintypes.FILETIME() for _ in range(4)]
+            _check(_GetProcessTimes(handle, *(ctypes.byref(t) for t in times)))
+        finally:
+            _CloseHandle(handle)
+        return parent, (times[0].dwHighDateTime << 32) | times[0].dwLowDateTime
+
+    def _process_children_windows(pid):
+        snapshot = _CreateToolhelp32Snapshot(0x0000_0002, 0)
+        if snapshot is None or snapshot == INVALID_HANDLE_VALUE:
+            raise _error(ctypes.get_last_error())
+        found_children = []
+        try:
+            entry = PROCESSENTRY32W()
+            entry.dwSize = ctypes.sizeof(PROCESSENTRY32W)
+            found = _Process32FirstW(snapshot, ctypes.byref(entry))
+            while found:
+                if entry.th32ParentProcessID == pid and entry.th32ProcessID != pid:
+                    found_children.append(entry.th32ProcessID)
+                found = _Process32NextW(snapshot, ctypes.byref(entry))
+        finally:
+            _CloseHandle(snapshot)
+        return found_children
+
     def _process_machines_windows():
         try:        # looked up at call time: absent before Windows 10 1709 / Server 2016, never assumed
             function = _fn(_k32, "IsWow64Process2", wintypes.BOOL, wintypes.HANDLE, ctypes.POINTER(wintypes.USHORT),
@@ -1110,6 +1171,23 @@ def security_of(*, fd=None, path=None) -> dict:
 # ``PROCESSOR_ARCHITECTURE``: absent, it answers nothing; forged, it answers the forgery).
 IMAGE_FILE_MACHINE_UNKNOWN, IMAGE_FILE_MACHINE_I386 = 0x0000, 0x014C
 IMAGE_FILE_MACHINE_AMD64, IMAGE_FILE_MACHINE_ARM64 = 0x8664, 0xAA64
+
+
+def process_facts(pid: int):
+    """Windows only (4.3.0, W4): ``(parent_pid, creation_time)`` of process ``pid`` (Toolhelp snapshot and
+    ``GetProcessTimes``, creation time in 100 ns FILETIME units), or None when no such process is running or it cannot
+    be queried. A parent PID alone can be stale (PIDs are reused): callers compare the creation times too."""
+    if not WINDOWS:
+        raise OSError(errno.ENOSYS, "process facts are read on Windows only")
+    return _process_facts_windows(int(pid))
+
+
+def process_children(pid: int) -> list:
+    """Windows only (4.3.0, W4): the PIDs whose recorded parent is ``pid`` (Toolhelp snapshot). A recorded parent can
+    be stale: a caller keeps only those created after ``pid`` itself (``process_facts``)."""
+    if not WINDOWS:
+        raise OSError(errno.ENOSYS, "process facts are read on Windows only")
+    return _process_children_windows(int(pid))
 
 
 def process_machines() -> tuple:

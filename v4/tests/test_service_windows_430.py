@@ -335,6 +335,267 @@ def test_guard_e7_every_isolated_launcher_of_the_product_is_declared():
     assert imported == {"json", "os", "stat", "sys", "runpy"}
 
 
+# ------------------------------------- requirement 5 (decision, contract §8): quickstart and uninstall (portable)
+class _WindowsView:
+    """``_winfs`` as a module sees it on Windows (``WINDOWS`` true), every function the real one of this system: given
+    to ONE module under test, the others (journals, locks) keep the real layer."""
+    WINDOWS = True
+
+    def __getattr__(self, name):
+        return getattr(_winfs, name)
+
+
+class _FakeChild:
+    """A temporary foreground child: ``exit_after`` waits before it ends with ``code`` (None: never by itself)."""
+
+    def __init__(self, pid=4242, code=0, exit_after=0, alive=True):
+        self.pid, self.code, self.exit_after, self.returncode = pid, code, exit_after, None if alive else code
+        self.waits, self.killed = [], False
+
+    def poll(self):
+        return self.returncode
+
+    def wait(self, timeout=None):
+        self.waits.append(timeout)
+        if self.returncode is not None:
+            return self.returncode
+        if self.killed or (self.code is not None and len(self.waits) > self.exit_after):
+            self.returncode = 1 if self.killed else self.code
+            return self.returncode
+        raise subprocess.TimeoutExpired("server", timeout)
+
+    def kill(self):
+        self.killed = True
+
+
+def test_decision_req5_the_windows_plan_without_a_manager_is_foreground_and_in_the_digest(monkeypatch, tmp_path):
+    """Without a service manager the plan is ``state: foreground``, ``manager: None`` on Windows (``unsupported``
+    elsewhere, unchanged); the digest covers it through ``PLAN_DIGEST_SERVICE_KEYS`` (state, manager, loaded_state)."""
+    from memory_os_v4.ops import quickstart
+    from memory_os_v4.ops.settings import OpsSettings
+    monkeypatch.setenv("MEMORY_V4_URL", "http://127.0.0.1:41999/mcp/")
+    settings = OpsSettings.from_env()
+    monkeypatch.setattr(quickstart, "_selected_backend", lambda *a, **k: "sqlite")
+    posix_plan = quickstart._service_plan(settings, tmp_path, "py", {}, profile="lexical", manager=None)
+    monkeypatch.setattr(quickstart, "_winfs", _WindowsView())
+    plan = quickstart._service_plan(settings, tmp_path, "py", {}, profile="lexical", manager=None)
+    assert (posix_plan["state"], plan["state"]) == ("unsupported", "foreground")
+    assert plan["manager"] is None and plan["path"] is None and plan["sha256"] is None
+    assert plan["argv"][1:4] == ["-m", "memory_os_v4.server", "--transport"]
+    assert {"state", "manager", "loaded_state", "argv", "env"} <= set(quickstart.PLAN_DIGEST_SERVICE_KEYS)
+    base = {"service": {**plan, "loaded_state": "foreground"}}
+    assert quickstart.plan_digest(base) != quickstart.plan_digest({"service": {**posix_plan, "loaded_state": "unsupported"}})
+    assert quickstart.plan_digest(base) == quickstart.plan_digest({"service": dict(base["service"])})
+
+
+def test_decision_req5_the_foreground_preflight_needs_a_free_port_and_an_empty_store(tmp_path):
+    from memory_os_v4.ops import quickstart
+    blocked = []
+    settings = SimpleNamespace(port=41999, store_dir=tmp_path / "store")
+    quickstart._foreground_preflight(lambda code, message: blocked.append(code), settings, {"port_state": "free"})
+    assert blocked == []
+    (tmp_path / "store").mkdir()
+    (tmp_path / "store" / "x").write_text("x")
+    for state in ("listening", "unknown"):
+        blocked.clear()
+        quickstart._foreground_preflight(lambda code, message: blocked.append(code), settings, {"port_state": state})
+        assert blocked == ["port_or_label_occupied", "store_not_empty"]
+
+
+def test_decision_req5_ready_is_attested_only_from_the_child_or_the_interpreter_its_launcher_started():
+    from memory_os_v4.ops import quickstart
+    child = _FakeChild(pid=100)
+    facts = {100: (1, 5000), 101: (100, 5001), 102: (100, 4999), 103: (101, 6000), 104: (7, 6000)}.get
+    assert quickstart._foreground_attested(child, 100, facts=facts)                 # the child itself
+    assert quickstart._foreground_attested(child, 101, facts=facts)                 # its launcher's interpreter
+    assert not quickstart._foreground_attested(child, 102, facts=facts)             # stale parent PID (older)
+    assert not quickstart._foreground_attested(child, 103, facts=facts)             # a deeper descendant
+    assert not quickstart._foreground_attested(child, 104, facts=facts)             # another process
+    assert not quickstart._foreground_attested(child, 105, facts=facts)             # unknown
+    assert not quickstart._foreground_attested(child, None, facts=facts)
+    assert not quickstart._foreground_attested(child, True, facts=facts)
+    assert not quickstart._foreground_attested(_FakeChild(pid=100, alive=False), 100, facts=facts)
+
+
+def test_decision_req5_the_temporary_child_stops_on_ctrl_break_with_the_documented_code(monkeypatch):
+    """CTRL_BREAK_EVENT to the child's group, waits of WAIT_STEP within the bound; 0 and uvicorn's 3 are code 0; never
+    stopped in time, or the event not sent: terminated (never left serving), outcome ``terminated``."""
+    from memory_os_v4.ops import quickstart
+    sent = []
+    for code, expected in ((0, 0), (3, 0), (1, 1)):
+        child = _FakeChild(code=code, exit_after=2)
+        out = quickstart._foreground_stop({"child": child}, kill=lambda pid, event: sent.append((pid, event)))
+        assert (out["outcome"], out["exit_code"], out["child_code"]) == ("stopped", expected, code)
+        assert set(child.waits) == {serve.WAIT_STEP} and out["bound_seconds"] == 8.0
+    assert sent and all(pid == 4242 for pid, _ in sent)
+    terminated = []
+    monkeypatch.setattr(quickstart, "_foreground_terminate", lambda child: terminated.append(child.pid) or [child.pid])
+    ticks = iter(range(0, 1000, 3))
+    out = quickstart._foreground_stop({"child": _FakeChild(code=None)}, kill=lambda pid, event: None,
+                                      clock=lambda: next(ticks))
+    assert out["outcome"] == "terminated" and out["exit_code"] is None and terminated == [4242]
+
+    def refused(pid, event):
+        raise OSError(6, "The handle is invalid")
+    out = quickstart._foreground_stop({"child": _FakeChild(code=0)}, kill=refused)
+    assert out["outcome"] == "terminated" and "event_error" in out and terminated == [4242, 4242]
+    out = quickstart._foreground_stop({"child": _FakeChild(code=7, alive=False)}, kill=refused)
+    assert out["outcome"] == "exited-before-stop" and out["exit_code"] == 7
+
+
+def _apply_foreground(monkeypatch, tmp_path, *, responder, child=None, ready_after=0):
+    """``_apply_foreground`` with a fake child and a fake /ready, from a worker thread (no handler installed)."""
+    import threading
+    from memory_os_v4.ops import auth, provision, quickstart
+    child = child or _FakeChild(pid=100)
+    calls = {"ready": 0}
+
+    def ready(*a, **k):
+        calls["ready"] += 1
+        if calls["ready"] <= ready_after:
+            return None
+        return {"ok": True, "server": auth.SERVER_NAME, "pid": responder, "capabilities": {}}
+    monkeypatch.setattr(quickstart, "_port_state", lambda port: "free")
+    monkeypatch.setattr(quickstart, "_foreground_popen", lambda argv, env, stderr: child)
+    monkeypatch.setattr(quickstart, "_ready", ready)
+    monkeypatch.setattr(provision, "guard", lambda home: None)
+    monkeypatch.setattr(quickstart._winfs, "process_facts", {100: (1, 5000), 101: (100, 5001), 300: (2, 9000)}.get)
+    settings = SimpleNamespace(port=41999, store_dir=tmp_path / "store", ops_dir=tmp_path / "ops")
+    progress = {"service": {}, "steps": {}}
+    stages = []
+    foreground = {}
+    box = {}
+
+    def run():
+        try:
+            box["ready"] = quickstart._apply_foreground(
+                foreground, {"identity": {}, "backend": "jsonl", "profile": "lexical"}, settings,
+                {"argv": ["py"], "env": {"MEMORY_V4_DIR": "x"}}, home=tmp_path, timeout=5, clock=time_clock(),
+                progress=progress, record=lambda: stages.append("record"),
+                leave=lambda step, started: stages.append("leave " + step),
+                enter=lambda step: stages.append("enter " + step) or 0, started=0, sleep=lambda s: None)
+        except Exception as exc:      # noqa: BLE001 - the refusal is examined by the test
+            box["error"] = exc
+    worker = threading.Thread(target=run)
+    worker.start()
+    worker.join(30)
+    return box, progress, foreground, stages
+
+
+def time_clock():
+    ticks = iter(range(0, 10_000))
+    return lambda: next(ticks) * 0.01
+
+
+def test_decision_req5_apply_foreground_starts_one_child_and_requires_its_own_ready(monkeypatch, tmp_path):
+    box, progress, foreground, stages = _apply_foreground(monkeypatch, tmp_path, responder=101, ready_after=2)
+    assert "error" not in box and box["ready"]["pid"] == 101
+    assert progress["steps"]["service"] == {"created": False, "mode": "foreground", "pid": 100}
+    assert progress["responder"]["same_process"] is True and progress["service"]["mode"] == "foreground"
+    assert foreground["child"].pid == 100 and "leave service_ready" in stages
+    assert (tmp_path / "ops" / "logs" / "server.err").is_file()
+
+
+def test_decision_req5_apply_foreground_refuses_ready_from_another_process(monkeypatch, tmp_path):
+    from memory_os_v4.ops import quickstart
+    box, progress, foreground, _ = _apply_foreground(monkeypatch, tmp_path, responder=300)
+    assert isinstance(box["error"], quickstart.QuickstartError) and box["error"].code == "service_startup_failed"
+    assert progress["responder"] == {"identified": True, "same_process": False, "foreground_child": 100,
+                                     "responder": 300}
+    assert foreground["child"].pid == 100            # still running: apply_install's finally stops it
+
+
+def test_decision_req5_apply_foreground_refuses_a_child_that_exits_before_ready(monkeypatch, tmp_path):
+    box, progress, _, _ = _apply_foreground(monkeypatch, tmp_path, responder=101, ready_after=10,
+                                            child=_FakeChild(pid=100, code=2, alive=False))
+    assert box["error"].code == "service_startup_failed" and progress["startup_failure"]["foreground_exit_code"] == 2
+
+
+def test_decision_req5_stop_stage_requires_code_0_in_the_bound_and_tells_the_user_to_serve(monkeypatch, tmp_path):
+    from memory_os_v4.ops import quickstart
+    monkeypatch.setattr(quickstart, "_port_state", lambda port: "free")
+    settings = SimpleNamespace(port=41999, store_dir=tmp_path / "store")
+    noop = {"enter": lambda step: 0, "leave": lambda step, started: None}
+    for stopped, ok in (({"outcome": "stopped", "exit_code": 0, "seconds": 0.4, "bound_seconds": 8.0}, True),
+                        ({"outcome": "stopped", "exit_code": 1, "seconds": 0.4, "bound_seconds": 8.0}, False),
+                        ({"outcome": "stopped", "exit_code": 0, "seconds": 8.5, "bound_seconds": 8.0}, False),
+                        ({"outcome": "terminated", "exit_code": None, "seconds": 8.5, "bound_seconds": 8.0}, False)):
+        monkeypatch.setattr(quickstart, "_foreground_stop", lambda foreground, s=stopped: dict(s))
+        progress = {"profile": "lexical"}
+        if ok:
+            quickstart._stop_foreground({}, settings, progress=progress, **noop)
+            assert progress["next_step"]["command"] == "memory-os-admin serve --profile lexical"
+            assert progress["foreground_stop"]["writer_lease"] == "absent"
+        else:
+            with pytest.raises(quickstart.QuickstartError) as refused:
+                quickstart._stop_foreground({}, settings, progress=progress, **noop)
+            assert refused.value.code == "foreground_stop_failed" and "next_step" not in progress
+
+
+def test_decision_req5_writer_lease_state_sees_a_running_server_by_construction(tmp_path):
+    """``serve.writer_lease_state``: absent without writer.lock; held while a writer lease is held (another open file,
+    as another process); free once released; a reader's shared lock is not a server; a link is unknown."""
+    from memory_os_v4.writer_lock import WriterLock
+    store = tmp_path / "store"
+    store.mkdir()
+    assert serve.writer_lease_state(store) == "absent"
+    lease = WriterLock(store)
+    try:
+        assert serve.writer_lease_state(store) == "held"
+    finally:
+        lease.close()
+    assert serve.writer_lease_state(store) == "free"
+    fd = _winfs.open(store / "writer.lock", os.O_RDONLY | _winfs.O_NOFOLLOW)
+    try:
+        _winfs.lock(fd, shared=True)
+        assert serve.writer_lease_state(store) == "free"           # a reader is no server
+    finally:
+        os.close(fd)
+    if not WINDOWS:
+        other = tmp_path / "other"
+        other.mkdir()
+        (other / "writer.lock").symlink_to(store / "writer.lock")
+        assert serve.writer_lease_state(other) == "unknown"
+
+
+def test_decision_req5_uninstall_refuses_while_a_server_holds_the_lease_then_plans_without_manager(monkeypatch,
+                                                                                                    tmp_path):
+    """Windows without a manager: the service is ``foreground``; a held lease refuses the plan (fail-closed, nothing
+    changed); released, the plan has nothing to stop and its revalidation confirms the absence."""
+    from memory_os_v4.ops import quickstart, service as managers, uninstall
+    from memory_os_v4.ops.settings import OpsSettings
+    from memory_os_v4.writer_lock import WriterLock
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("MEMORY_V4_URL", "http://127.0.0.1:41998/mcp/")
+    monkeypatch.setenv("MEMORY_V4_DIR", str(home / "store"))
+    monkeypatch.setattr(managers, "host_manager", lambda: None)
+    monkeypatch.setattr(uninstall, "_winfs", _WindowsView())
+    monkeypatch.setattr(quickstart, "_port_state", lambda port: "free")
+    monkeypatch.setattr(uninstall, "clients_for_platform", lambda: ())
+    settings = OpsSettings.from_env()
+    (home / "store").mkdir()
+    lease = WriterLock(home / "store")
+    try:
+        held = uninstall.plan(settings, home=home, python=sys.executable, run=None)
+        assert held["ok"] is False and held["blocker_codes"] == ["uninstall_serve_running"]
+        assert held["service"]["state"] == "foreground" and held["service"]["loaded_state"] == "lease-held"
+        with pytest.raises(uninstall.UninstallError):
+            uninstall.apply(held, settings, home=home, run=None)
+        assert not (home / uninstall.JOURNAL_SUBDIR).exists()              # nothing written
+    finally:
+        lease.close()
+    free = uninstall.plan(settings, home=home, python=sys.executable, run=None)
+    assert free["ok"] is True and free["service"]["action"] == "none-foreground"
+    assert free["service"]["loaded_state"] == "lease-free" and free["service"]["port_state"] == "free"
+    done = uninstall.apply(free, settings, home=home, run=None)
+    assert done["ok"] is True and done["service"]["outcome"] == "foreground-not-running"
+    assert (home / "store").is_dir()                                         # data never touched
+    monkeypatch.setattr(quickstart, "_port_state", lambda port: "listening")
+    assert uninstall.plan(settings, home=home, python=sys.executable, run=None)["blocker_codes"] == [
+        "service_stop_unconfirmed"]
+
+
 # --------------------------------------------------------------------------------------------------- POSIX branch
 def test_posix_serve_replaces_the_process_with_execve(monkeypatch):
     calls = []
@@ -442,6 +703,63 @@ while not os.path.exists(os.path.join(marks, "release-reader")) and time.monoton
 c.execute("COMMIT")
 c.close()
 """
+SLEEPER = """
+import signal, sys, time
+got = []
+signal.signal(signal.SIGBREAK, lambda signum, frame: got.append(signum))
+deadline = time.monotonic() + 300
+while not got and time.monotonic() < deadline:
+    time.sleep(0.05)
+sys.exit(0 if got else 9)
+"""
+QS_SCRIPT = r"""
+import json, os, signal, subprocess, sys, time
+spec = json.load(open(sys.argv[1], encoding="utf-8"))
+mode = sys.argv[2]
+from memory_os_v4.ops import quickstart
+from memory_os_v4.ops.settings import OpsSettings
+out = {}
+settings, backend = quickstart.settings_for_install(OpsSettings.from_env())
+plan = quickstart.prepare(settings, clients=(), backend=backend, profile="lexical")
+service = plan.get("service") or {}
+out["preview"] = {"ok": plan["ok"], "blockers": plan.get("blockers"), "blocker_codes": plan.get("blocker_codes"),
+                  "state": service.get("state"), "manager": service.get("manager"),
+                  "loaded_state": service.get("loaded_state"), "path": service.get("path"),
+                  "digest": quickstart.plan_digest(plan), "store": str(settings.store_dir),
+                  "token_file": str(settings.token_file), "port": settings.port,
+                  "notices": [n for n in plan.get("notices") or [] if "foreground" in n],
+                  "cell": (plan.get("cell") or {}).get("cell_id"), "store_exists_after_preview":
+                  settings.store_dir.exists(), "token_exists_after_preview": settings.token_file.exists()}
+holder = {}
+if mode == "foreign":
+    def popen(argv, env, stderr):
+        holder["foreign"] = subprocess.Popen(argv, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                             creationflags=subprocess.CREATE_NEW_PROCESS_GROUP)
+        holder["sleeper"] = subprocess.Popen([sys.executable, "-I", "-B", "-c", spec["sleeper"]],
+                                             creationflags=subprocess.CREATE_NEW_PROCESS_GROUP)
+        return holder["sleeper"]
+    quickstart._foreground_popen = popen
+if plan["ok"]:
+    started = time.monotonic()
+    result = quickstart.apply_install(plan, settings)
+    out["apply_seconds"] = round(time.monotonic() - started, 3)
+    out["apply"] = {k: result.get(k) for k in ("ok", "code", "error", "stage", "responder", "foreground_stop",
+                                                 "next_step", "relay", "doctor", "service", "stamp")}
+    out["apply"]["steps"] = {k: {kk: vv for kk, vv in v.items() if kk != "elapsed_ms"}
+                             for k, v in (result.get("steps") or {}).items()}
+if "foreign" in holder:
+    foreign = holder["foreign"]
+    out["foreign_pid"] = foreign.pid
+    out["sleeper_exit"] = holder["sleeper"].poll()
+    os.kill(foreign.pid, signal.CTRL_BREAK_EVENT)
+    try:
+        out["foreign_exit"] = foreign.wait(timeout=60)
+    except subprocess.TimeoutExpired:
+        foreign.kill()
+        out["foreign_exit"] = None
+with open(spec["out"], "w", encoding="utf-8") as handle:
+    json.dump(out, handle)
+"""
 HOST = r"""
 import ctypes, json, os, signal, socket, subprocess, sys, time, urllib.request
 spec = json.load(open(sys.argv[1], encoding="utf-8"))
@@ -478,9 +796,12 @@ def start(argv, label, group):
     log.close()
     children.append(process)
     return process
-def ready_payload():
-    token = open(spec["token_file"], encoding="ascii").read().strip()
-    request = urllib.request.Request(f"http://127.0.0.1:{spec['port']}/ready",
+def ready_payload(port=None, token_file=None):
+    try:
+        token = open(token_file or spec["token_file"], encoding="ascii").read().strip()
+    except OSError:
+        return None
+    request = urllib.request.Request(f"http://127.0.0.1:{port or spec['port']}/ready",
                                      headers={"Authorization": "Bearer " + token})
     try:
         with urllib.request.urlopen(request, timeout=1) as response:
@@ -591,6 +912,55 @@ def foreground_case(label, argv, *, send=True, wait_for=None):
     result["log"] = tail(label)
     return result
 
+def quickstart_run(label, mode):
+    qspec = path(label + "-qs.json")
+    json.dump({"out": path(label + "-qs-out.json"), "sleeper": spec["sleeper"]}, open(qspec, "w", encoding="utf-8"))
+    with open(path(label + ".log"), "wb") as log:
+        done = subprocess.run([spec["exact_python"], "-I", "-B", "-c", spec["qs_script"], qspec, mode], env=env, cwd=d,
+                              stdout=log, stderr=subprocess.STDOUT, timeout=900)
+    result = json.load(open(path(label + "-qs-out.json"), encoding="utf-8")) if exists(label + "-qs-out.json") else {}
+    result.update(rc=done.returncode, log=tail(label))
+    return result
+
+def cli(*args):
+    done = subprocess.run([spec["exact_python"], "-I", "-B", "-m", "memory_os_v4.ops.cli", *args], env=env, cwd=d,
+                          capture_output=True, text=True, timeout=300)
+    try:
+        payload = json.loads(done.stdout)
+    except ValueError:
+        payload = {"unparsed": done.stdout[-2000:]}
+    return {"rc": done.returncode, "out": payload, "stderr": done.stderr[-2000:]}
+
+def journals(home):
+    root = os.path.join(home, ".local", "state", "memory-os", "uninstall")
+    return sorted(os.listdir(root)) if os.path.isdir(root) else []
+
+def quickstart_uninstall_case():
+    r = {"quickstart": quickstart_run("qs-apply", "apply")}
+    preview = r["quickstart"].get("preview") or {}
+    if not (r["quickstart"].get("apply") or {}).get("ok"):
+        return r
+    port, token = preview["port"], preview["token_file"]
+    r["port_after_apply_free"] = not listening(port)
+    responder = ((r["quickstart"]["apply"].get("responder") or {}).get("responder"))
+    r["responder_alive_after_apply"] = alive(responder) if isinstance(responder, int) else None
+    serve = start([spec["exact_python"], "-I", "-B", "-m", "memory_os_v4.ops.cli", "serve", "--profile", "lexical"],
+                  "real-serve", True)
+    payload = wait(lambda: ready_payload(port, token), 120)
+    r["serve_ready"] = bool(payload)
+    if not payload:
+        serve.kill(); serve.wait(timeout=20)
+        r["serve_log"] = tail("real-serve")
+        return r
+    home = spec["home"]
+    r["while_serving"] = {"preview": cli("uninstall"), "journals_before": journals(home)}
+    r["while_serving"]["apply"] = cli("uninstall", "--apply")
+    r["while_serving"]["journals_after"] = journals(home)
+    r["serve_stop"] = stop(serve, serve.pid, signal.CTRL_BREAK_EVENT)
+    r["after_stop"] = {"preview": cli("uninstall"), "apply": cli("uninstall", "--apply"), "journals": journals(home),
+                       "store_kept": os.path.isdir(preview["store"]), "token_kept": os.path.isfile(token)}
+    return r
+
 try:
     for name in spec["scenarios"]:
         if name == "targeted_break_alone":
@@ -604,6 +974,10 @@ try:
         elif name == "doctor_health":
             r = serve_case(name, group=True, target="serve", event=signal.CTRL_BREAK_EVENT,
                            tools=(["doctor", "--json"], ["health"]))
+        elif name == "qs_apply_uninstall":
+            r = quickstart_uninstall_case()
+        elif name == "qs_foreign_ready":
+            r = quickstart_run("qs-foreign", "foreign")
         elif name == "q3_server_ctrl_c":
             r = direct_server(name, event="ctrl_c")
         elif name == "q3_server_ctrl_break":
@@ -668,16 +1042,17 @@ def _installation(tmp_path):
     return SimpleNamespace(home=home, port=port, env=env, store=home / "store", token=home / "token")
 
 
-def _host(tmp_path, scenarios, *, timeout=900):
+def _host(tmp_path, scenarios, *, timeout=900, extra=None, env=None):
     """Run ``scenarios`` in a host process with a console of its own; its JSON result."""
     inst = _installation(tmp_path)
     work = tmp_path / "work"
     work.mkdir()
     (work / "w4app.py").write_text(UVICORN_APP, encoding="utf-8")
-    spec = {"dir": str(work), "python": sys.executable, "env": inst.env, "port": inst.port,
+    spec = {"dir": str(work), "python": sys.executable, "env": env or inst.env, "port": inst.port,
             "token_file": str(inst.token), "store": str(inst.store), "scenarios": scenarios,
             "result": str(work / "host-result.json"), "serve_launcher": SERVE_LAUNCHER, "foreground": FOREGROUND,
-            "naive": NAIVE, "witness": WITNESS, "self_break": SELF_BREAK, "reader": READER}
+            "naive": NAIVE, "witness": WITNESS, "self_break": SELF_BREAK, "reader": READER,
+            "sleeper": SLEEPER, "qs_script": QS_SCRIPT, "home": str(inst.home), **(extra or {})}
     (work / "spec.json").write_text(json.dumps(spec), encoding="utf-8")
     host = subprocess.Popen([sys.executable, "-I", "-B", "-c", HOST, str(work / "spec.json")], cwd=work,
                             creationflags=subprocess.CREATE_NEW_CONSOLE)
@@ -848,6 +1223,100 @@ def test_windows_doctor_and_health_run_against_the_foreground_server(tmp_path):
     assert by_area["token"]["status"] == "PASS", by_area["token"]
     assert health.get("rc") in (0, 1) and health.get("stdout"), health
     assert _lease_released(inst.store)
+
+
+def _fresh_home(tmp_path, name):
+    """A fresh user for quickstart: an empty HOME/USERPROFILE, a free loopback port (never 8765), nothing else of
+    ours in the environment; the interpreter is the venv of the cell lock with the wheel of this commit (W3, E8)."""
+    exact = os.environ.get("MEMORY_OS_W3_P4_EXACT")
+    assert exact, "MEMORY_OS_W3_P4_EXACT (the venv of the cell lock and the wheel of this commit) is required"
+    home = tmp_path / name
+    home.mkdir()
+    port = _free_port()
+    env = {key: value for key, value in os.environ.items() if not key.startswith("MEMORY_V4_")}
+    env.update(HOME=str(home), USERPROFILE=str(home), MEMORY_V4_URL=f"http://127.0.0.1:{port}/mcp/",
+               PYTHONUNBUFFERED="1")
+    return home, port, env, {"exact_python": str(Path(exact) / "Scripts" / "python.exe"), "home": str(home)}
+
+
+def test_windows_req5_quickstart_apply_proves_with_a_temporary_child_and_uninstall_refuses_a_running_serve(
+        tmp_path):
+    """Decision on requirement 5 (contract §8), real run with the wheel of this commit in the venv of the cell lock:
+    the preview writes nothing and plans ``state: foreground``, ``manager: None``; the apply starts ONE temporary
+    foreground server, requires /ready from that very process (or the interpreter its venv launcher started), runs
+    doctor and the relay connection, then stops it by CTRL_BREAK_EVENT with code 0 within the bound, leaves the port
+    free and tells the user to start ``serve``. Then a real ``serve`` holds the writer lease: ``uninstall`` refuses
+    (preview and apply, no journal written); after the stop (code 0), ``uninstall --apply`` succeeds, data kept."""
+    home, port, env, extra = _fresh_home(tmp_path, "qs-home")
+    _, result = _host(tmp_path, ["qs_apply_uninstall"], env=env, extra=extra)
+    case = result["scenarios"]["qs_apply_uninstall"]
+    qs = case["quickstart"]
+    preview, apply = qs.get("preview") or {}, qs.get("apply") or {}
+    measure("req5_quickstart_preview", **{k: preview.get(k) for k in (
+        "ok", "blocker_codes", "blockers", "state", "manager", "loaded_state", "path", "digest", "cell", "notices",
+        "store_exists_after_preview", "token_exists_after_preview")})
+    measure("req5_quickstart_apply", rc=qs.get("rc"), apply_seconds=qs.get("apply_seconds"), log=qs.get("log"),
+            **{k: apply.get(k) for k in ("ok", "code", "error", "stage", "responder", "foreground_stop", "next_step",
+                                         "relay", "doctor", "steps")},
+            port_after_apply_free=case.get("port_after_apply_free"),
+            responder_alive_after_apply=case.get("responder_alive_after_apply"))
+    assert preview["ok"] is True, preview
+    assert (preview["state"], preview["manager"], preview["loaded_state"], preview["path"]) == (
+        "foreground", None, "foreground", None)
+    assert preview["store_exists_after_preview"] is False and preview["token_exists_after_preview"] is False
+    assert preview["notices"] and preview["port"] == port
+    assert apply.get("ok") is True, (apply, qs.get("log"))
+    assert apply["steps"]["service"]["created"] is False and apply["steps"]["service"]["mode"] == "foreground"
+    assert apply["responder"]["same_process"] is True
+    assert apply["relay"]["connected"] is True
+    stopped = apply["foreground_stop"]
+    assert stopped["outcome"] == "stopped" and stopped["exit_code"] == 0 and stopped["port"] == "free"
+    assert stopped["seconds"] <= serve.WAL_WAIT_SECONDS + serve.STOP_MARGIN_SECONDS
+    assert stopped["writer_lease"] in ("free", "absent")
+    assert apply["next_step"]["command"] == "memory-os-admin serve --profile lexical"
+    assert not [c for c in apply["doctor"] if c["status"] == "FAIL"], apply["doctor"]
+    assert case["port_after_apply_free"] is True and case["responder_alive_after_apply"] is False
+    serving = case["while_serving"]
+    after = case["after_stop"]
+    measure("req5_uninstall", serve_ready=case.get("serve_ready"),
+            while_serving={"preview_rc": serving["preview"]["rc"],
+                           "preview_codes": serving["preview"]["out"].get("blocker_codes"),
+                           "service": serving["preview"]["out"].get("service"),
+                           "apply_rc": serving["apply"]["rc"], "apply_out": serving["apply"]["out"],
+                           "journals_before": serving["journals_before"], "journals_after": serving["journals_after"]},
+            serve_stop=case.get("serve_stop"),
+            after_stop={"preview_codes": after["preview"]["out"].get("blocker_codes"),
+                        "apply_rc": after["apply"]["rc"], "apply_ok": after["apply"]["out"].get("ok"),
+                        "service": after["apply"]["out"].get("service"), "journals": after["journals"],
+                        "store_kept": after["store_kept"], "token_kept": after["token_kept"]})
+    assert case["serve_ready"] is True
+    assert serving["preview"]["rc"] == 1 and serving["preview"]["out"]["blocker_codes"] == ["uninstall_serve_running"]
+    assert serving["preview"]["out"]["service"]["loaded_state"] == "lease-held"
+    assert serving["apply"]["rc"] == 1 and serving["apply"]["out"]["code"] == "preflight_refused"
+    assert serving["journals_before"] == serving["journals_after"] == []
+    assert case["serve_stop"]["exit_code"] == 0
+    assert after["preview"]["out"]["blocker_codes"] == [] and after["apply"]["rc"] == 0
+    assert after["apply"]["out"]["service"]["outcome"] == "foreground-not-running"
+    assert after["store_kept"] and after["token_kept"] and len(after["journals"]) == 1
+
+
+def test_windows_req5_quickstart_apply_refuses_ready_answered_by_another_process(tmp_path):
+    """The temporary child is a sleeper and ANOTHER process (a real server started beside it, not by it) answers
+    /ready on the port: the apply refuses (``service_startup_failed``, responder not attested), writes no client
+    configuration, and its cleanup stops the child it started (CTRL_BREAK_EVENT, code 0)."""
+    home, port, env, extra = _fresh_home(tmp_path, "foreign-home")
+    _, result = _host(tmp_path, ["qs_foreign_ready"], env=env, extra=extra)
+    case = result["scenarios"]["qs_foreign_ready"]
+    apply = case.get("apply") or {}
+    measure("req5_foreign_ready", rc=case.get("rc"), foreign_pid=case.get("foreign_pid"),
+            foreign_exit=case.get("foreign_exit"), sleeper_exit=case.get("sleeper_exit"), log=case.get("log"),
+            **{k: apply.get(k) for k in ("ok", "code", "error", "stage", "responder", "foreground_stop")})
+    assert case["preview"]["ok"] is True, case["preview"]
+    assert apply["ok"] is False and apply["code"] == "service_startup_failed", apply
+    assert apply["responder"]["same_process"] is False and apply["responder"]["responder"] != apply["responder"][
+        "foreground_child"]
+    assert apply["foreground_stop"]["outcome"] == "stopped" and apply["foreground_stop"]["exit_code"] == 0
+    assert case["sleeper_exit"] == 0 and "clients" not in (apply.get("steps") or {})
 
 
 # The branch of the other system is not collected (a skip would block P1/TZ on the cells): see the module docstring.

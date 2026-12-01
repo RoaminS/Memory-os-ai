@@ -325,6 +325,12 @@ def _service(settings, home: Path, python: str, *, run, observation: dict | None
     label = settings.service_label or "local.memory-os-v4"
     manager = managers.host_manager()
     if manager is None:
+        if _winfs.WINDOWS:
+            # 4.3.0, W4 (decision on requirement 5): no service manager on Windows (D11); the service is a foreground
+            # ``serve``, seen BY CONSTRUCTION through the writer lease of the installation's store (``writer.lock``).
+            from .serve import writer_lease_state
+            return {"label": label, "path": None, "state": "foreground", "sha256": None, "manager": None,
+                    "loaded_state": "lease-" + writer_lease_state(settings.store_dir)}
         # No usable service manager: nothing can be observed, so nothing is known about a job. The
         # plan refuses (``plan`` below); it never reports an absent service.
         return {"label": label, "path": None, "state": "absent", "sha256": None, "loaded_state": "unknown",
@@ -459,7 +465,10 @@ def plan(settings, *, home, python, run, clients=None, remove_existing=()):
             block("client_app_running", "quit Claude Desktop before apply; live config may be rewritten by the app")
     removing = {item["client"] for item in items if item["action"] == "remove"}
     remaining = remaining_dependencies(home, port, removed=removing)
-    if service["state"] == "absent":
+    if _winfs.WINDOWS and service["state"] == "foreground":
+        service["port_state"] = qs._port_state(port)
+        service["action"] = "none-foreground"
+    elif service["state"] == "absent":
         # "absent" needs BOTH manager attestation AND a free port; otherwise the plan is refused below.
         if service["loaded_state"] == "absent":
             service["port_state"] = qs._port_state(port)
@@ -474,7 +483,20 @@ def plan(settings, *, home, python, run, clients=None, remove_existing=()):
     # A definition that is not ours refuses everything. A loaded job that cannot be attested refuses
     # the plan only when the plan would stop it; a kept service is not touched (and a later stop
     # re-attests the job anyway, §6).
-    if service.get("manager_available") is False:
+    if _winfs.WINDOWS and service["state"] == "foreground":
+        if service["loaded_state"] == "lease-held":
+            block("uninstall_serve_running", "uninstall_serve_running: a server holds the writer lease of this "
+                  f"installation's store ({settings.store_dir / 'writer.lock'}): a `memory-os-admin serve` is running. "
+                  "Stop it (Ctrl+C in its window), then run uninstall again; nothing changed")
+        elif service["loaded_state"] not in ("lease-free", "lease-absent"):
+            block("uninstall_serve_state_unknown", "uninstall_serve_state_unknown: the writer lease of this "
+                  f"installation's store cannot be read ({settings.store_dir / 'writer.lock'}): whether a server runs "
+                  "is unknown, never assumed stopped; nothing changed")
+        elif service["port_state"] != "free":
+            block("service_stop_unconfirmed", f"service_stop_unconfirmed: port {port} is not attested free "
+                  f"({service['port_state']}) although no server holds the writer lease; nothing changed (find what "
+                  "holds the port, then preview again)")
+    elif service.get("manager_available") is False:
         from . import cell, service as managers
         block("service_manager_unavailable", managers.unavailable(cell.detect()) + "; the state of a service "
               "cannot be observed here, so it is unknown, never absent; nothing changed. What to do: (1) run "
@@ -691,6 +713,14 @@ def apply(plan, settings, *, home, run, stop_timeout=10.0, sleep=time.sleep):
         """
         recheck = _service(settings, home, preview["python"], run=run)
         port_state = qs._port_state(port)
+        if _winfs.WINDOWS and recheck["state"] == "foreground":
+            if recheck["loaded_state"] in ("lease-free", "lease-absent") and port_state == "free":
+                outcome.update(outcome="foreground-not-running", port="free", writer_lease=recheck["loaded_state"])
+                return None
+            outcome.update(outcome="refused-serve-running", writer_lease=recheck["loaded_state"], port=port_state)
+            result["next_steps"].append("a server started while removing clients (writer lease held, or port not "
+                                        "free): stop `memory-os-admin serve` (Ctrl+C), then preview uninstall again")
+            return "uninstall_serve_running"
         if (recheck["state"] == "absent" and recheck.get("path")
                 and qs._definition_kind(Path(recheck["path"])) != "missing"):
             # The path is read again AFTER the probes: a definition that appeared meanwhile is not "absent".
@@ -784,6 +814,9 @@ def settings_from_service(settings, home: Path):
     label = settings.service_label or "local.memory-os-v4"
     manager = managers.host_manager()
     if manager is None:
+        if _winfs.WINDOWS:
+            # 4.3.0, W4: no definition to read on Windows; the store is the one quickstart and serve choose.
+            return qs.settings_for_install(settings, home=home)[0]
         return settings
     path = manager.definition_path(label, home)
     try:

@@ -243,6 +243,13 @@ def _store(settings: OpsSettings) -> Check:
         except Exception as exc:
             from ..sqlite_store import ReadOnlyStoreError
 
+            if (_winfs.WINDOWS and isinstance(exc, ReadOnlyStoreError)
+                    and exc.code == "readonly_open_unqualified_platform"):
+                # 4.3.0, W4: D10 keeps the read-only open closed on Windows until P6-W, a declared limit with nothing
+                # for the operator to repair: WARN (a FAIL here would refuse every Windows quickstart apply).
+                return Check("store", "WARN", "SQLite read-only check not run on Windows: "
+                             "readonly_open_unqualified_platform (D10, declared limit until P6-W)",
+                             "the server's /ready attests its own store (server-sqlite-runtime, capabilities)")
             if isinstance(exc, ReadOnlyStoreError):
                 # 4.1.3: a controlled refusal of the read-only open, named by its code; a writer starting or
                 # closing during the read is transient (WARN), the other refusals need the operator (FAIL).

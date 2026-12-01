@@ -51,7 +51,10 @@ name: Windows development measure (no gate)
 #   reader holding the WAL pair (E5), the server's own code on Ctrl+C and Ctrl+Break (Q3), uvicorn's code 3 read as a
 #   stop on a signal, the E6 witness (forwarding within one wait step; a blocking wait as discriminant control), E7
 #   (pywin32 under -I -S with the paths injected from this venv, refusal when one is missing), doctor and health
-#   against the foreground server; W4-MEASURE lines in service-pytest.log. Like the store tests: under C:\mos-w1,
+#   against the foreground server; W4-MEASURE lines in service-pytest.log. Decision on requirement 5 (contract §8):
+#   quickstart --apply without a service manager proven by a temporary foreground child (its own /ready, doctor, relay,
+#   CTRL_BREAK_EVENT, code 0), refused when another process answers /ready, and uninstall refused while a serve
+#   holds the writer lease, in the venv e8-exact of the W3 step (cell lock + wheel of this commit). Like the store tests: under C:\mos-w1,
 #   pytest must return 0 and the exact inventory of the module must pass. This step decides too.
 #
 # Trigger: a push of feature/4.3.0 only. Actions pinned by SHA (the pins of linux-cells.yml), tools by exact version.
@@ -240,6 +243,9 @@ jobs:
           $env:PYTHONPATH = "$PWD\v4\src;$PWD\v4"
           New-Item -ItemType Directory -Force "C:\mos-w1\service" | Out-Null
           $env:TEMP = $env:TMP = $env:TMPDIR = "C:\mos-w1\service"
+          # Decision on requirement 5: quickstart --apply and uninstall run in the venv of the cell lock with the wheel
+          # of this commit (built by the W3 step).
+          $env:MEMORY_OS_W3_P4_EXACT = "$env:RUNNER_TEMP\e8-exact"
           & $py -B -m pytest -c pyproject.toml -q -p no:cacheprovider -rs -s "--junitxml=$env:W1OUT\service.xml" v4/tests/test_service_windows_430.py 2>&1 |
             Tee-Object -FilePath "$env:W1OUT\service-pytest.log"
           $pytestRc = $LASTEXITCODE
