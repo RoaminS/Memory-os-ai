@@ -221,8 +221,12 @@ def run_foreground_windows(argv, env, *, popen=None, signals=None, kill=None, st
     """Windows: run the server as one child of a new process group, forward Ctrl+C/Ctrl+Break, return its code.
 
     The handlers are installed BEFORE the child exists (a stop requested while it starts is forwarded as soon as it
-    exists) and restored after it exits. ``popen``, ``signals``, ``kill`` and ``on_forward`` (called with the signal
-    number after each forwarding) are injected by the tests; ``step`` is at most ``WAIT_STEP`` (E6)."""
+    exists). They are restored only when the child could not be started; once it ran they STAY installed until this
+    process exits (it returns to exit): a console Ctrl+Break reaches every process of the console, and its delivery to
+    ``serve`` may come after the child already stopped on it; with the default action restored, that late delivery
+    ended ``serve`` with STATUS_CONTROL_C_EXIT instead of the documented code (run 46610754512). ``popen``,
+    ``signals``, ``kill`` and ``on_forward`` (called with the signal number after each forwarding) are injected by
+    the tests; ``step`` is at most ``WAIT_STEP`` (E6)."""
     import signal as signal_module
     import subprocess
 
@@ -250,18 +254,19 @@ def run_foreground_windows(argv, env, *, popen=None, signals=None, kill=None, st
     previous = {signum: signals.signal(signum, handler) for signum in (signals.SIGINT, signals.SIGBREAK)}
     try:
         child = popen(argv, env=env, creationflags=CREATE_NEW_PROCESS_GROUP)
-        state["child"] = child
-        if state["requested"] and not state["forwarded"] and child.poll() is None:
-            forward()                  # requested while the child was being created
-        while True:
-            try:
-                code = child.wait(timeout=step)
-                break
-            except subprocess.TimeoutExpired:
-                continue
-    finally:
+    except BaseException:
         for signum, before in previous.items():
             signals.signal(signum, before)
+        raise
+    state["child"] = child
+    if state["requested"] and not state["forwarded"] and child.poll() is None:
+        forward()                      # requested while the child was being created
+    while True:
+        try:
+            code = child.wait(timeout=step)
+            break
+        except subprocess.TimeoutExpired:
+            continue
     if state["errors"]:
         print(json.dumps({"ok": False, "code": "serve_stop_not_forwarded", "errors": state["errors"]}),
               file=sys.stderr)

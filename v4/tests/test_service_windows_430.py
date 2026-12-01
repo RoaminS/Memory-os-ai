@@ -143,6 +143,20 @@ def test_decision_e6_foreground_forwards_each_stop_as_ctrl_break_and_waits_in_sh
     assert sent == [(4242, _Signals.CTRL_BREAK_EVENT), (4242, _Signals.CTRL_BREAK_EVENT)]
     assert child.waits and set(child.waits) == {serve.WAIT_STEP}
     assert signals_seen and all(callable(h) for h in signals_seen[0].values())    # installed BEFORE the child
+    # Kept after the child's exit (run 46610754512): a late console delivery is a no-op, never the default action.
+    assert all(callable(h) for h in signals.handlers.values())
+    sent.clear()
+    signals.handlers[_Signals.SIGBREAK](_Signals.SIGBREAK, None)
+    assert sent == []                                                  # the child has exited: nothing forwarded
+
+
+def test_decision_e6_the_handlers_are_restored_when_the_child_cannot_start():
+    signals = _Signals()
+
+    def popen(argv, **kwargs):
+        raise OSError(2, "not found")
+    with pytest.raises(OSError):
+        serve.run_foreground_windows(["missing"], {}, popen=popen, signals=signals, kill=lambda *a: None)
     assert signals.handlers == {_Signals.SIGINT: "default-int", _Signals.SIGBREAK: "default-break"}
 
 
