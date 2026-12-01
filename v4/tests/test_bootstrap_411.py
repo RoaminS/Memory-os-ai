@@ -1064,14 +1064,19 @@ def test_route_i_on_the_windows_cell_the_only_admission_is_the_product_check(mi,
 
 
 def test_the_product_e1_script_runs_the_product_check_and_answers_one_json_line(tmp_path):
-    """The script the bootstrap hands to the venv interpreter: the product's own check, one JSON line (here on a
-    POSIX interpreter, which is not the named build: refused, never admitted)."""
+    """The script the bootstrap hands to the venv interpreter: the product's own check, one JSON line, with the very
+    verdict of the product's check run here (on POSIX: refused, never admitted; in the Windows suite, whose
+    interpreter is the CPython of uv: admitted, route (i))."""
     env = {**os.environ, "PYTHONPATH": str(Path(sqlite_runtime.__file__).resolve().parents[2])}
     done = subprocess.run([sys.executable, "-B", "-c", bs.PRODUCT_E1_SCRIPT, WINDOWS_CELL], capture_output=True,
                           text=True, timeout=120, env=env, cwd=str(tmp_path))
     assert done.returncode == 0, done.stderr
     verdict = json.loads(done.stdout.strip().splitlines()[-1])
-    assert verdict["ok"] is False and verdict["code"] and verdict["route"] == "none"
+    direct = sqlite_runtime.standalone_check(sqlite_runtime.probe_target(sys.executable), WINDOWS_CELL)
+    assert (verdict["ok"], verdict["code"]) == (direct["ok"], direct["code"])
+    assert verdict["route"] == ("i" if verdict["ok"] else "none")
+    if os.name != "nt":
+        assert verdict["ok"] is False and verdict["code"]
 
 
 def test_route_i_on_the_windows_cell_needs_the_reported_base_prefix_as_home(mi, monkeypatch):
