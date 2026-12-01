@@ -564,9 +564,13 @@ class _Install:
         return plan, uninstall.apply(plan, self.settings, home=self.home, run=subprocess.run)
 
     def files(self):
-        journal = self.home / ".local"
-        return sorted(str(p.relative_to(self.home)) for p in self.home.rglob("*")
-                      if p.is_file() and journal not in p.parents)
+        """Every file under HOME outside ``.local`` (the journals); ``os.walk`` never fails on a dangling junction."""
+        found = []
+        for root, directories, names in os.walk(self.home):
+            directories[:] = [d for d in directories if not (root == str(self.home) and d == ".local")]
+            found += [str((Path(root) / name).relative_to(self.home)) for name in names
+                      if os.path.isfile(os.path.join(root, name))]   # a dangling junction is not a file
+        return sorted(found)
 
 
 def _acl(path: Path) -> dict:
@@ -794,7 +798,7 @@ def test_windows_refused_clients_named_with_what_to_paste_nothing_written(tmp_pa
             clients.WINDOWS_UNSUPPORTED_REASONS[item["client"]]
         assert "memory-os-ai" in item["manual_snippet"]
     codex = next(item for item in plan["clients"] if item["client"] == "codex")
-    assert codex["manual_snippet"].startswith("codex mcp add memory-os-ai ")
+    assert codex["manual_snippet"].startswith("# PowerShell\n& 'codex' 'mcp' 'add' 'memory-os-ai' ")
     result = install.apply(plan)
     assert {r["client"]: r["status"] for r in result["records"]} == actions
     assert install.files() == []
@@ -943,6 +947,8 @@ def test_windows_paste_command_is_safe_by_construction_in_powershell(tmp_path, m
     command is shown (values only), and running that text creates no canary and calls nothing. Control
     (discriminant): the same arguments put naively into a single-quoted PowerShell command DO run the canary command
     through cmd.exe."""
+    shells = _powershells()                     # before _Install narrows PATH
+    assert set(shells) == {"5.1", "7"}, shells
     bin_dir = tmp_path / "bin-cmd"
     bin_dir.mkdir()
     script = tmp_path / "fake_claude.py"
@@ -961,7 +967,7 @@ def test_windows_paste_command_is_safe_by_construction_in_powershell(tmp_path, m
     bad_args = qs.claude_add_args(qs.desired_entry(client, install.python, bad_env))
     naive = "& 'claude' " + " ".join(clients.windows_quote(a) for a in bad_args)
     results = {}
-    for name, shell in _powershells().items():
+    for name, shell in shells.items():
         for path in (install.log, canary):
             path.unlink(missing_ok=True)
         rc_safe = _run_ps1(shell, tmp_path / f"safe-{name}.ps1", safe)
