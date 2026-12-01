@@ -1103,7 +1103,7 @@ def _raw_lock(fd, offset, *, exclusive=True):
     low, high = _winfs.lock_overlapped_offsets(offset)
     overlapped = _winfs.OVERLAPPED(0, 0, low, high, None)
     flags = _winfs.LOCKFILE_FAIL_IMMEDIATELY | (_winfs.LOCKFILE_EXCLUSIVE_LOCK if exclusive else 0)
-    if _winfs._LockFileEx(msvcrt.get_osfhandle(fd), flags, 1, 0, ctypes.byref(overlapped)):
+    if _winfs._LockFileEx(msvcrt.get_osfhandle(fd), flags, 0, 1, 0, ctypes.byref(overlapped)):
         return 0
     return ctypes.get_last_error()
 
@@ -1114,7 +1114,7 @@ def _raw_unlock(fd, offset):
 
     low, high = _winfs.lock_overlapped_offsets(offset)
     overlapped = _winfs.OVERLAPPED(0, 0, low, high, None)
-    return 0 if _winfs._UnlockFileEx(msvcrt.get_osfhandle(fd), 1, 0, ctypes.byref(overlapped)) else \
+    return 0 if _winfs._UnlockFileEx(msvcrt.get_osfhandle(fd), 0, 1, 0, ctypes.byref(overlapped)) else \
         ctypes.get_last_error()
 
 
