@@ -2298,12 +2298,13 @@ def _foreground_defer_interrupts(foreground, signals=None) -> None:
     signals = signals or signal
     if threading.current_thread() is not threading.main_thread():
         return
-    lock = foreground.setdefault('resume_lock', threading.Lock())
+    lock = foreground.setdefault('resume_lock', threading.RLock())
 
     def record(signum, frame):
         # W4 r5: under the lock of the resumption section (_winfs.resume_guarded): recorded either before the
         # predicate of an auxiliary (never resumed) or after its resumption (ended by its job); waits at most for a
-        # predicate and one non-blocking native call.
+        # predicate and one non-blocking native call. W4 r6: an RLock, so a second signal handled INSIDE this
+        # handler (same main thread) re-enters instead of waiting for itself.
         with lock:
             foreground.setdefault('interrupted', []).append(signum)
     foreground['previous_handlers'] = {signum: signals.signal(signum, record)
@@ -2529,7 +2530,7 @@ def _foreground_aux(foreground, phase, argv, *, workdir, step=FOREGROUND_STEP, d
             try:
                 job = _foreground_aux_spawn(argv, stdout_fd=out_fd, stderr_fd=err_fd,
                                             may_resume=lambda: not foreground.get('interrupted'),
-                                            resume_lock=foreground.setdefault('resume_lock', threading.Lock()))
+                                            resume_lock=foreground.setdefault('resume_lock', threading.RLock()))
             except _winfs.ResumeRefused:
                 record.update(outcome='interrupted', resumed=False, seconds=round(clock() - began, 3))
                 raise KeyboardInterrupt from None

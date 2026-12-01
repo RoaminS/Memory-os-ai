@@ -1091,7 +1091,7 @@ class _ProbeLock:
 
     def __init__(self):
         import threading
-        self._lock, self.log = threading.Lock(), []
+        self._lock, self.log = threading.RLock(), []        # the product's kind of lock (W4 r6)
 
     def __enter__(self):
         import threading
@@ -1176,8 +1176,90 @@ def test_decision_req5_r5_the_recording_of_ctrl_c_and_the_resumption_are_indivis
         assert waited < seen["resumed_at"] <= held
     # The section's own error is re-raised (the caller terminates the suspended child).
     monkeypatch.setattr(_winfs, "_resume_section_hook", None)
-    with pytest.raises(OSError):
-        _winfs.resume_guarded(lambda: (_ for _ in ()).throw(OSError(5, "denied")), lambda: True)
+    error, where = OSError(5, "denied"), []
+
+    def failing():                          # W4 r6: the error is made (and its code read) in the worker...
+        import threading
+        where.append(threading.current_thread() is threading.main_thread())
+        raise error
+    with pytest.raises(OSError) as raised:
+        _winfs.resume_guarded(failing, lambda: True)
+    assert raised.value is error and where == [False]     # ...and re-raised as is in the caller
+
+
+REENTRANT_CHILD = r"""
+import json, signal, sys, threading, time
+from types import SimpleNamespace
+from memory_os_v4 import _winfs
+from memory_os_v4.ops import quickstart
+mode = sys.argv[1]
+if hasattr(signal, "SIGUSR1"):            # POSIX: a spare pair stands for SIGINT/SIGBREAK
+    first, second = signal.SIGUSR1, signal.SIGUSR2
+else:                                     # Windows: the real pair
+    first, second = signal.SIGINT, signal.SIGBREAK
+signals = SimpleNamespace(SIGINT=first, SIGBREAK=second, signal=signal.signal)
+
+
+class Witness(list):
+    # Injection point: the FIRST handler raises the second signal while it holds the lock (inside its append).
+    depth = 0
+
+    def append(self, signum):
+        Witness.depth += 1
+        try:
+            if signum == first:
+                signal.raise_signal(second)       # handled at the next bytecode, in this same (main) thread
+                for _ in range(10_000):
+                    pass
+            list.append(self, [signum, Witness.depth])
+        finally:
+            Witness.depth -= 1
+
+
+foreground = {"interrupted": Witness()}
+if mode == "plain-lock":                  # the r5 construction: a non-reentrant lock (control)
+    foreground["resume_lock"] = threading.Lock()
+quickstart._foreground_defer_interrupts(foreground, signals)
+signal.raise_signal(first)
+for _ in range(10_000):
+    pass
+out = {"lock": type(foreground["resume_lock"]).__name__, "recorded": list(foreground["interrupted"])}
+try:
+    _winfs.resume_guarded(lambda: 0, lambda: not foreground.get("interrupted"), foreground["resume_lock"])
+    out["resume"] = "resumed"
+except _winfs.ResumeRefused:
+    out["resume"] = "refused"
+quickstart._foreground_restore_interrupts(foreground)
+print(json.dumps(out), flush=True)
+"""
+
+
+def test_decision_req5_r6_a_second_signal_inside_the_first_handler_never_deadlocks():
+    """Codex W4 r6, the blocking point, in a SUBPROCESS with a maximum delay (a deadlock fails, never hangs): the
+    product's handler holds its lock (injection point: inside its append) when a second REAL signal is raised and
+    handled in the same main thread; with the product's RLock both are recorded (the second nested inside the
+    first) and the process ends at once, the next resumption refused. Control: the r5 construction (a plain Lock)
+    deadlocks (killed at the delay). POSIX: SIGUSR1/SIGUSR2; Windows (W4 step): SIGINT/SIGBREAK."""
+    env = {**os.environ, "PYTHONPATH": str(SRC)}
+    results = {}
+    for mode, limit in (("product", 30), ("plain-lock", 5)):
+        began = time.monotonic()
+        try:
+            done = subprocess.run([sys.executable, "-B", "-c", REENTRANT_CHILD, mode], env=env, capture_output=True,
+                                  text=True, timeout=limit)
+            results[mode] = {"rc": done.returncode, "out": done.stdout.strip(), "err": done.stderr[-1000:]}
+        except subprocess.TimeoutExpired:
+            results[mode] = {"rc": None, "timed_out": True}
+        results[mode]["seconds"] = round(time.monotonic() - began, 3)
+    measure("req6_reentrant_handler", platform=sys.platform, results=results)
+    product = results["product"]
+    assert product["rc"] == 0, product
+    out = json.loads(product["out"])
+    first, second = (signal.SIGUSR1, signal.SIGUSR2) if hasattr(signal, "SIGUSR1") else (signal.SIGINT,
+                                                                                        signal.SIGBREAK)
+    assert out["lock"] == "RLock" and out["resume"] == "refused", out
+    assert out["recorded"] == [[int(second), 2], [int(first), 1]], out      # nested: depth 2 inside depth 1
+    assert results["plain-lock"].get("timed_out") is True, results["plain-lock"]   # the control does deadlock
 
 
 def test_decision_req5_r5_an_interruption_ordered_after_the_resumption_ends_the_auxiliary_job(monkeypatch, tmp_path):
@@ -2506,6 +2588,20 @@ def test_windows_req5_the_job_is_set_up_before_anything_runs_and_a_failure_refus
             monkeypatch.undo()
             monkeypatch.setattr(_winapi, "CreateProcess", recording)
             refusals[name] = type(refused.value).__name__
+        # W4 r6 (non-blocking): with may_resume, ResumeThread fails IN THE WORKER (a real call on a null handle:
+        # ERROR_INVALID_HANDLE there); the main thread's last error is set to something else; the raised OSError
+        # carries the worker's code.
+        import ctypes as ctypes_module
+        real_resume = _winfs._ResumeThread
+        monkeypatch.setattr(_winfs, "_ResumeThread", lambda thread: real_resume(None))
+        ctypes_module.set_last_error(1234)
+        with pytest.raises(OSError) as refused:
+            _winfs.JobChild([base, "-I", "-S", "-B", "-c", f"open({str(marker)!r}, 'w').close()"],
+                            dict(os.environ), stderr_fd=fd, creationflags=CREATE_NEW_PROCESS_GROUP,
+                            may_resume=lambda: True)
+        monkeypatch.undo()
+        monkeypatch.setattr(_winapi, "CreateProcess", recording)
+        refusals["guarded_resume_error"] = refused.value.winerror
         time.sleep(1.0)
     finally:
         os.close(fd)
@@ -2528,9 +2624,10 @@ def test_windows_req5_the_job_is_set_up_before_anything_runs_and_a_failure_refus
             created_gone=[gone(pid) for pid in created])
     assert active_running >= 2 and inside is True
     assert initial_gone_after_close == [True, True]          # Codex W4 r3: close() really ends both
-    assert set(refusals) == {"may_resume", "_AssignProcessToJobObject", "_ResumeThread"} and not marker.exists()
-    assert refusals["may_resume"] == "ResumeRefused"
-    assert len(created) == 3 and all(gone(pid) for pid in created)
+    assert set(refusals) == {"may_resume", "_AssignProcessToJobObject", "_ResumeThread", "guarded_resume_error"}
+    assert refusals["may_resume"] == "ResumeRefused" and not marker.exists()
+    assert refusals["guarded_resume_error"] == 6              # ERROR_INVALID_HANDLE, read in the worker (not 1234)
+    assert len(created) == 4 and all(gone(pid) for pid in created)
 
 
 def test_windows_req5_r4_an_auxiliary_interrupted_before_its_first_instruction_never_runs(monkeypatch, tmp_path):
@@ -2707,6 +2804,8 @@ def test_windows_req5_r5_ctrl_c_between_the_predicate_and_the_resumption_is_neve
     assert window["interrupted"] == [signal_module.SIGINT], window
     assert window["main_waited"] and window["main_held"], window
     assert window["main_waited"][0] < window["resumed_after"] <= window["main_held"][0], window
+    # In the window the child IS resumed (then ended by its job): whether it wrote its marker before that is an
+    # OBSERVATION (measured above), never asserted nor claimed as a guarantee (Codex W4 r6).
     record = window["record"]
     assert record["outcome"] == "interrupted" and record["resumed"] is True and record["confirmed"] is True, record
     assert record["end"]["outcome"] == "ended" and record["end"]["active_processes"] == 0, record

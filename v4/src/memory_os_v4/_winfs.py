@@ -1098,6 +1098,12 @@ if WINDOWS:
     JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x0000_2000
     CREATE_SUSPENDED = 0x0000_0004
 
+    def _resume_or_raise(thread):
+        """``ResumeThread``; on failure the error is read IN THE THREAD THAT MADE THE CALL (the last error is per
+        thread; W4 r6: under ``resume_guarded`` that is the worker) and raised from there."""
+        if _ResumeThread(thread) == 0xFFFF_FFFF:
+            raise _error(ctypes.get_last_error())
+
     def _spawn_in_job_windows(argv, env, cwd, stderr_fd, creationflags, stdout_fd=None, may_resume=None,
                               resume_lock=None):
         """W4 r2 (rule 4, by construction): a new Job Object with KILL_ON_JOB_CLOSE is set up FIRST; the child is
@@ -1134,11 +1140,9 @@ if WINDOWS:
                 # W4 r4/r5 (Codex): the LAST decision before anything of the child runs, INDIVISIBLE from the
                 # resumption (``resume_guarded``); refused, the suspended child is terminated without ever running.
                 if may_resume is None:
-                    resumed = _ResumeThread(thread)
+                    _resume_or_raise(thread)
                 else:
-                    resumed = resume_guarded(lambda: _ResumeThread(thread), may_resume, resume_lock)
-                if resumed == 0xFFFF_FFFF:
-                    raise _error(ctypes.get_last_error())
+                    resume_guarded(lambda: _resume_or_raise(thread), may_resume, resume_lock)
             finally:
                 _CloseHandle(thread)
         except BaseException:
@@ -1369,9 +1373,15 @@ def resume_guarded(resume, may_resume, lock=None, *, step=RESUME_WAIT_STEP):
     records BEFORE the section (predicate false: never resumed, ``ResumeRefused``), or it is ordered AFTER the
     resumption (the caller's normal path: job terminated, end confirmed). Bound: the section holds nothing but a
     predicate (a dictionary read) and ONE non-blocking native call; no I/O and no wait, so a handler waiting for the
-    lock waits only for that. Returns ``resume()``'s value; re-raises its exception."""
+    lock waits only for that. Returns ``resume()``'s value; re-raises its exception (raised in the worker, with the
+    error read there).
+
+    W4 r6: the lock is an ``RLock``. A second signal handled while the first handler holds it runs in the SAME main
+    thread and re-enters (a plain ``Lock`` would wait for its own suspended holder: a permanent deadlock). That is
+    enough: besides the main thread's nested handlers, the only other holder is this worker, whose section is
+    bounded as above."""
     import threading
-    lock = lock if lock is not None else threading.Lock()
+    lock = lock if lock is not None else threading.RLock()
     box = {}
 
     def section():
