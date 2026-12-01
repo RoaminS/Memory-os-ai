@@ -1029,10 +1029,21 @@ def read_confined(path, root, *, max_bytes=None) -> bytes:
     directory, whose final path is strictly below ``root`` (a ``ConfinedRoot``, or its frozen final path); the bytes are then read from that very handle, never
     by reopening the path. An intermediate directory replaced by a junction, or the file by a link, after an
     inventory makes the final path leave ``root`` (or the handle a reparse point): ``OSError``, nothing read,
-    whatever the race. ``max_bytes``: at most ``max_bytes + 1`` bytes are read (the caller sees the excess)."""
+    whatever the race. With a ``ConfinedRoot``, the root's final path is read again on its held handle (4.3.0 W3 r2)
+    and must be the one frozen at opening. ``max_bytes``: at most ``max_bytes + 1`` bytes are read (the caller sees the
+    excess)."""
     if not WINDOWS:
         raise OSError(errno.ENOSYS, "confined reads exist only on Windows")
-    fd = _open_confined_windows(path, root.final if isinstance(root, ConfinedRoot) else root)
+    if isinstance(root, ConfinedRoot):
+        # 4.3.0 W3 r2: the root's final path is read again on ITS held handle, never taken from the path; a root
+        # that is closed, or whose final path changed since it was opened, refuses (nothing read).
+        if root._handle is None:
+            raise OSError(errno.EBADF, "the confined root is closed", str(path))
+        current = _final_path(root._handle)
+        if current != root.final:
+            raise OSError(errno.EXDEV, f"the confined root moved ({root.final} -> {current})", str(path))
+        root = current
+    fd = _open_confined_windows(path, root)
     try:
         blocks, size = [], 0
         while max_bytes is None or size <= max_bytes:

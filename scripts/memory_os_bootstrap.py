@@ -308,6 +308,23 @@ except Exception:
 print(json.dumps(out))
 """
 
+# 4.3.0 W3 r2: run BY the venv interpreter once the pinned wheel is installed and attested, on a standalone-only cell:
+# the PRODUCT's E1 check (ops/sqlite_runtime: the interpreter executed, its installation hashed under a root held by
+# handle). Its verdict is the only admission of the bootstrap there; one JSON line.
+PRODUCT_E1_SCRIPT = r"""
+import json, sys
+from memory_os_v4.ops import sqlite_runtime
+cell_id = sys.argv[1]
+report = sqlite_runtime.probe_target(sys.executable)
+check = sqlite_runtime.standalone_check(report, cell_id)
+attested = sqlite_runtime.attestation(report, python=sys.executable, cell_id=cell_id)
+installation = check.get("installation") or {}
+print(json.dumps({"ok": check.get("ok") is True and attested.get("route") == "i", "code": check.get("code"),
+                  "route": attested.get("route"), "attestation_code": attested.get("code"),
+                  "python": check.get("python"), "build": check.get("build"), "root": installation.get("root"),
+                  "mismatches": installation.get("mismatches"), "unreadable": installation.get("unreadable")}))
+"""
+
 # Run BY the venv interpreter after installation: the installed distribution, hashed file by file.
 INSTALLED_SCRIPT = r"""
 import hashlib, importlib.metadata, importlib.util, json, sys
@@ -911,10 +928,21 @@ def _read_unfollowed(path, *, max_bytes=STANDALONE_BINARY_MAX_BYTES):
     return data if len(data) <= max_bytes else None
 
 
+def plain_final_path(path):
+    """One spelling per final path (ops/sqlite_runtime.plain_final_path, 4.3.0 W3 r2): ``\\\\?\\UNC\\…`` becomes
+    ``\\\\…`` and ``\\\\?\\C:\\…`` becomes ``C:\\…`` (``realpath`` keeps the prefix it was given); else unchanged."""
+    text = str(path)
+    if text.startswith("\\\\?\\UNC\\"):
+        return "\\\\" + text[8:]
+    if text.startswith("\\\\?\\"):
+        return text[4:]
+    return text
+
+
 def _final_directory(path):
-    """Final path of the directory ``path`` (``realpath``: ``GetFinalPathNameByHandleW`` on Windows)."""
+    """Final path of the directory ``path`` (``realpath``: ``GetFinalPathNameByHandleW`` on Windows), plain spelling."""
     try:
-        final = os.path.realpath(path)
+        final = plain_final_path(os.path.realpath(path))
     except (OSError, ValueError):
         return None
     return final if os.path.isdir(final) else None
@@ -961,7 +989,12 @@ def standalone_installation(python, base_prefix, cell_id) -> dict:
     pinned binary, and the venv's own executable as the build's venv launcher, are hashed by THIS script; ``BUILD``
     is read there too. Codes: ``standalone_home_unattested``, ``standalone_home_mismatch``,
     ``standalone_binaries_unattested``, ``standalone_binaries_mismatch``. Declared limit: an interpreter
-    deliberately modified to lie about its ``base_prefix`` is outside the threat model."""
+    deliberately modified to lie about its ``base_prefix`` is outside the threat model.
+
+    4.3.0 W3 r2 (Codex W3 r2): this check only REFUSES EARLY, before anything is installed; it never admits. Its
+    reads are path-based (no handle held on the root: a race can make it pass), so on a standalone-only cell the
+    admission belongs to the PRODUCT's check (``PRODUCT_E1_SCRIPT``, run by the venv interpreter once the pinned wheel
+    is installed and attested, before anything is activated), which holds the root by handle."""
     pinned = STANDALONE_BINARIES.get(cell_id)
     result = {"ok": False, "code": None, "cell_id": cell_id, "distribution": (pinned or {}).get("distribution"),
               "python": str(python), "config": None, "home": None, "base_prefix": base_prefix, "root": None,
@@ -1506,6 +1539,8 @@ def apply_plan(plan: dict, options, *, pin=None, run=subprocess.run, environ=Non
             # E1 (4.3.0 W3 r1, B1), same rule as ops/sqlite_runtime.standalone_check: on a cell whose binaries are
             # pinned, BUILD is read by THIS script under the venv's home (= the reported base_prefix) and the
             # installation must be the named build byte for byte; a pinned sys.version never settles it there.
+            # W3 r2: on a standalone-only cell this check only REFUSES EARLY; the admission is the product's check
+            # (PRODUCT_E1_SCRIPT) once the pinned wheel is installed, below, before anything is activated.
             installation = None
             if cell_id in STANDALONE_BINARIES:
                 installation = standalone_installation(python, probe["base_prefix"], cell_id)
@@ -1567,6 +1602,25 @@ def apply_plan(plan: dict, options, *, pin=None, run=subprocess.run, environ=Non
         if not report["installed"]["ok"]:
             raise Refused("artifact_mismatch", "the installed memory-os-ai is not the pinned artifact (version, "
                           "location or content digest differ); quickstart is not run")
+        if route == "i" and cell_id in STANDALONE_ONLY_CELLS:
+            # E1 (4.3.0 W3 r2): the ONE admission on this cell is the product's own check, run by the venv
+            # interpreter now that the pinned wheel is installed and attested, before anything is activated (no
+            # quickstart, no token, service or client). A refusal leaves only what is listed in the message.
+            code, out = _run(run, [python, "-I", "-B", "-c", PRODUCT_E1_SCRIPT, cell_id], env=child_env,
+                             timeout=PROBE_TIMEOUT * 4)
+            try:
+                verdict = json.loads(out.strip().splitlines()[-1]) if code == 0 else None
+            except (ValueError, IndexError, AttributeError):
+                verdict = None
+            report["standalone"]["product_check"] = verdict
+            if not isinstance(verdict, dict) or verdict.get("ok") is not True:
+                product_code = (verdict if isinstance(verdict, dict) else {}).get("code") or "standalone_unattested"
+                detail = verdict if isinstance(verdict, dict) else {}
+                raise Refused(product_code, f"the product's E1 check, run by the venv interpreter, does not admit it "
+                              f"({product_code}; mismatches {detail.get('mismatches')}, unreadable "
+                              f"{detail.get('unreadable')}); nothing activated: no quickstart, token, service or client "
+                              f"entry; on disk remain the venv {venv} with the pinned packages installed, the private "
+                              f"work directory {work_dir} and the uv-managed CPython of {python_dir}")
         # Allow-listed environment: no MEMORY_V4_* (nor any other product variable) reaches the child.
         code, out = step("quickstart_preview", argv["quickstart_preview"], env=quickstart_environment(environ),
                          timeout=QUICKSTART_TIMEOUT)

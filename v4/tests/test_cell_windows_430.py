@@ -525,6 +525,24 @@ def test_decision_e1_a_pinned_binary_reached_through_a_link_is_never_read(tmp_pa
     assert sorted(check["installation"]["unreadable"]) == ["DLLs/_sqlite3.pyd", "DLLs/sqlite3.dll"]
 
 
+def test_decision_e1_the_root_is_identified_once_then_hashed_under_it(tmp_path, monkeypatch):
+    """Codex W3 r2 B1: ``standalone_installation`` identifies the root (home of ``pyvenv.cfg`` = reported
+    ``base_prefix``) once, holds it, and only then hashes; ``checkpoint`` (the injection point of the Windows tests)
+    runs exactly once, after the identification and before any file is read."""
+    contents = _named_contents()
+    _as_named(monkeypatch, contents)
+    base, python = _installation(tmp_path, contents=contents)
+    seen = []
+    checked = sqlite_runtime.standalone_installation(python, base, CELL, checkpoint=lambda result: seen.append(
+        (result["root"], dict(result["files"]), result["build"])))
+    assert checked["ok"] is True and len(seen) == 1
+    root, files, build = seen[0]
+    assert files == {} and build is None and os.path.normcase(root) == os.path.normcase(
+        sqlite_runtime.plain_final_path(os.path.realpath(base)))
+    assert sqlite_runtime.standalone_installation(python, tmp_path, CELL, checkpoint=pytest.fail)["code"] == \
+        "standalone_home_mismatch"                                  # refused before the checkpoint: nothing hashed
+
+
 def test_decision_e1_every_other_fact_is_still_required(tmp_path, monkeypatch):
     """BUILD stays an additional check (read by the product under the home); the exact Python, a fit SQLite read
     back, a report obtained by EXECUTING the interpreter; python.org refused; every other cell keeps route (a)."""
@@ -693,6 +711,69 @@ def test_windows_e1_a_build_file_planted_on_the_python_org_cpython_is_refused(tm
     assert installation["code"] == "standalone_binaries_mismatch" and check["checks"]["binaries"] is False
     assert {"python.exe", "python311.dll", "DLLs/sqlite3.dll", "DLLs/_sqlite3.pyd"} <= set(installation["mismatches"])
     assert check["ok"] is False and sqlite_runtime.attestation(report, python=str(python), cell_id=CELL)["ok"] is False
+
+
+def test_windows_e1_the_root_stays_held_while_the_installation_is_hashed(tmp_path, monkeypatch):
+    """Codex W3 r2 B1 on the runner: once the root is identified and held (``checkpoint``), renaming the root, then
+    its parent, to put an authentic installation in its place is attempted. Expected: the rename is refused while the
+    root is held, or the check refuses; never an admission on redirected content."""
+    named = _named_contents()
+    _as_named(monkeypatch, named)
+    authentic, _ = _installation(tmp_path / "authentic", contents=named)         # the named bytes, elsewhere
+    base, python = _installation(tmp_path / "identified")                       # identified: other bytes
+    attempts = {}
+
+    def attack(result):
+        for name, target in (("root", base), ("parent", base.parent)):
+            moved = target.with_name(target.name + "-moved")
+            try:
+                os.rename(target, moved)
+            except OSError as exc:
+                attempts[name] = {"renamed": False, "winerror": getattr(exc, "winerror", None), "errno": exc.errno}
+                continue
+            attempts[name] = {"renamed": True}
+            base.parent.mkdir(exist_ok=True)
+            os.rename(authentic, base)                                          # the authentic copy put in place
+            return
+    check = sqlite_runtime.standalone_installation(python, base, CELL, checkpoint=attack)
+    measure("e1_held_root_rename", attempts=attempts, code=check["code"], root=check["root"],
+            mismatches=check["mismatches"], unreadable=check["unreadable"])
+    assert check["ok"] is False and check["code"] in ("standalone_binaries_mismatch", "standalone_binaries_unattested")
+    assert attempts["root"]["renamed"] is False                     # held without FILE_SHARE_DELETE
+
+
+def test_windows_e1_a_junction_on_dlls_during_the_check_is_never_admitted(tmp_path, monkeypatch):
+    """Codex W3 r2 B1 on the runner: once the root is identified and held, ``DLLs`` (whose two files are not the
+    build's) is replaced by a junction to an authentic ``DLLs`` elsewhere. Every other file is authentic, so an
+    admission could only come from the redirected content: the check must refuse."""
+    import _winapi
+
+    named = _named_contents()
+    _as_named(monkeypatch, named)
+    authentic, _ = _installation(tmp_path / "authentic", contents=named)
+    contents = {**named, "DLLs/sqlite3.dll": b"not the build: sqlite3.dll\n", "DLLs/_sqlite3.pyd": b"not: pyd\n"}
+    base, python = _installation(tmp_path / "identified", contents=contents)
+    attempt = {}
+
+    def attack(result):
+        try:
+            os.rename(base / "DLLs", base / "DLLs-old")
+        except OSError as exc:
+            attempt.update(renamed=False, winerror=getattr(exc, "winerror", None))
+            return
+        _winapi.CreateJunction(str(authentic / "DLLs"), str(base / "DLLs"))
+        attempt.update(renamed=True, junction=True,
+                       redirected=(base / "DLLs" / "sqlite3.dll").read_bytes() == named["DLLs/sqlite3.dll"])
+    check = sqlite_runtime.standalone_installation(python, base, CELL, checkpoint=attack)
+    measure("e1_held_root_junction", attempt=attempt, code=check["code"], mismatches=check["mismatches"],
+            unreadable=check["unreadable"])
+    assert check["ok"] is False
+    if attempt.get("junction"):
+        assert attempt["redirected"] is True                                   # the path did lead to the genuine bytes
+        assert check["code"] == "standalone_binaries_unattested"
+        assert sorted(check["unreadable"]) == ["DLLs/_sqlite3.pyd", "DLLs/sqlite3.dll"]
+    else:
+        assert check["code"] == "standalone_binaries_mismatch"
 
 
 _B2_PROBE = r"""

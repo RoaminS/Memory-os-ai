@@ -374,42 +374,83 @@ def _read_unfollowed(path, *, max_bytes=STANDALONE_BINARY_MAX_BYTES) -> bytes | 
     return data if len(data) <= max_bytes else None
 
 
+def plain_final_path(path):
+    """One spelling per final path (4.3.0 W3 r2): ``\\\\?\\UNC\\server\\share\\…`` becomes ``\\\\server\\share\\…`` and
+    ``\\\\?\\C:\\…`` becomes ``C:\\…`` (the forms ``GetFinalPathNameByHandleW`` and ``realpath`` may give for the same
+    directory); anything else is unchanged. Comparisons then go through ``os.path.normcase``."""
+    text = str(path)
+    if text.startswith("\\\\?\\UNC\\"):
+        return "\\\\" + text[8:]
+    if text.startswith("\\\\?\\"):
+        return text[4:]
+    return text
+
+
 def _final_directory(path) -> str | None:
     """The final path of the directory ``path`` (links resolved: Windows ``GetFinalPathNameByHandleW``
-    through ``_winfs``, POSIX ``realpath``), or ``None`` when it is not a readable directory."""
+    through ``_winfs``, POSIX ``realpath``), in its plain spelling, or ``None`` when it is not a readable directory."""
     try:
         if _winfs.WINDOWS:
-            return _winfs.directory_final_path(path)
+            return plain_final_path(_winfs.directory_final_path(path))
         final = os.path.realpath(path)
         return final if os.path.isdir(final) else None
     except (OSError, ValueError):
         return None
 
 
-def _read_installed(root: str, relative: str, *, max_bytes=STANDALONE_BINARY_MAX_BYTES) -> bytes | None:
-    """``relative`` (``/``-separated) below the final directory ``root``, read without following any link. Windows:
-    ``_winfs.read_confined`` (the file's own handle, no reparse point, final path strictly below the root, held open
-    by ``_winfs.confined_root``). POSIX: no link from the root down to the file, then ``_read_unfollowed``."""
-    parts = relative.split("/")
-    if not all(parts) or ".." in parts or "." in parts:
-        return None
-    path = os.path.join(root, *parts)
-    if _winfs.WINDOWS:
-        try:
-            with _winfs.confined_root(root) as confined:
-                data = _winfs.read_confined(path, confined, max_bytes=max_bytes)
-        except OSError:
+class _HeldRoot:
+    """The root of the installation, identified ONCE and held for the whole check (4.3.0 W3 r2, Codex W3 r2 B1).
+
+    Windows: ONE ``_winfs.confined_root`` handle on ``home`` (no reparse point; shared for reading and writing but not
+    for deletion, so the root cannot be renamed, replaced or deleted while it is held, nor, NTFS refusing it, any of its
+    ancestors); ``final`` is the final path read on THAT handle, and every file is read by ``_winfs.read_confined``
+    against that held root (the file's own handle, no reparse point, its final path strictly below the root's final
+    path re-read on the held handle). Nothing is reopened by path to identify the root again. POSIX (only simulated:
+    the rule applies to the Windows cell): ``realpath`` of ``home``, then no link from the root down to the file and
+    ``_read_unfollowed``; declared limit there: the root is not held."""
+
+    def __init__(self, home):
+        self._confined = None
+        if _winfs.WINDOWS:
+            self._confined = _winfs.confined_root(home)
+            self.final = plain_final_path(self._confined.final)
+        else:
+            final = os.path.realpath(home)
+            if not os.path.isdir(final):
+                raise NotADirectoryError(f"{home} is not a directory")
+            self.final = final
+
+    def read(self, relative: str, *, max_bytes=STANDALONE_BINARY_MAX_BYTES) -> bytes | None:
+        """``relative`` (``/``-separated) below the held root, read without following any link; else ``None``."""
+        parts = relative.split("/")
+        if not all(parts) or ".." in parts or "." in parts:
             return None
-        return data if len(data) <= max_bytes else None
-    current = root
-    for part in parts:
-        current = os.path.join(current, part)
-        try:
-            if _winfs.is_link(current):
+        if self._confined is not None:
+            try:
+                data = _winfs.read_confined(os.path.join(self._confined.final, *parts), self._confined,
+                                            max_bytes=max_bytes)
+            except OSError:
                 return None
-        except OSError:
-            return None
-    return _read_unfollowed(path, max_bytes=max_bytes)
+            return data if len(data) <= max_bytes else None
+        current = self.final
+        for part in parts:
+            current = os.path.join(current, part)
+            try:
+                if _winfs.is_link(current):
+                    return None
+            except OSError:
+                return None
+        return _read_unfollowed(current, max_bytes=max_bytes)
+
+    def close(self) -> None:
+        if self._confined is not None:
+            self._confined.close()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
 
 
 def venv_home(python) -> dict:
@@ -435,7 +476,7 @@ def venv_home(python) -> dict:
     return {"config": None, "home": None, "problem": f"no {VENV_CONFIG} next to {executable} or one directory up"}
 
 
-def standalone_installation(python, base_prefix, cell_id) -> dict:
+def standalone_installation(python, base_prefix, cell_id, *, checkpoint=None) -> dict:
     """E1 (4.3.0 W3 r1, B1): is the installation that ``python`` runs the named build, byte for byte?
 
     Everything is read by THIS process, never by the probed child: the ``home`` of the venv's ``pyvenv.cfg``
@@ -445,6 +486,11 @@ def standalone_installation(python, base_prefix, cell_id) -> dict:
     executable ``python`` must be the build's venv launcher (else ``standalone_binaries_unattested`` when a file cannot
     be read, ``standalone_binaries_mismatch`` when its bytes differ). ``build`` is the ``BUILD`` file that uv writes at
     that root, read here too (an additional check, never a proof on its own).
+
+    By construction (4.3.0 W3 r2): the root is opened ONCE (``_HeldRoot``) and held for the whole check; its final
+    path is read on that handle and compared with the reported ``base_prefix``; ``BUILD`` and every pinned file are
+    read against that held root, never by reopening a path to identify it again. ``checkpoint`` (tests only) is
+    called once the root is identified and held, before anything is hashed.
 
     Declared limit: ``base_prefix`` is what the executed interpreter says of itself. An interpreter deliberately
     modified to lie about it is outside the threat model: executing it is already executing arbitrary code.
@@ -461,21 +507,30 @@ def standalone_installation(python, base_prefix, cell_id) -> dict:
     if home["home"] is None or not base_prefix:
         result.update(code="standalone_home_unattested", problem=home["problem"] or "no base_prefix reported")
         return result
-    root, reported = _final_directory(home["home"]), _final_directory(base_prefix)
-    if root is None or reported is None:
-        result.update(code="standalone_home_unattested", problem="home or base_prefix is not a readable directory")
-        return result
-    if os.path.normcase(root) != os.path.normcase(reported):
-        result.update(code="standalone_home_mismatch", root=root, base_prefix_final=reported,
-                      problem=f"home {home['home']} is not the base_prefix {base_prefix} of the executed interpreter")
-        return result
-    result["root"] = root
-    build = _read_installed(root, "BUILD", max_bytes=64)
     try:
-        result["build"] = build.decode("utf-8").strip() or None if build is not None else None
-    except UnicodeDecodeError:
-        result["build"] = None
-    entries = [(relative, _read_installed(root, relative), expected) for relative, expected in pinned["files"].items()]
+        held = _HeldRoot(home["home"])
+    except (OSError, ValueError):
+        result.update(code="standalone_home_unattested", problem="home is not a directory that can be held (a link, "
+                      "a reparse point, absent or unreadable)")
+        return result
+    with held:
+        reported = _final_directory(base_prefix)
+        if reported is None:
+            result.update(code="standalone_home_unattested", problem="base_prefix is not a readable directory")
+            return result
+        if os.path.normcase(held.final) != os.path.normcase(reported):
+            result.update(code="standalone_home_mismatch", root=held.final, base_prefix_final=reported,
+                          problem=f"home {home['home']} is not the base_prefix {base_prefix} of the executed interpreter")
+            return result
+        result["root"] = held.final
+        if checkpoint is not None:
+            checkpoint(result)
+        build = held.read("BUILD", max_bytes=64)
+        try:
+            result["build"] = build.decode("utf-8").strip() or None if build is not None else None
+        except UnicodeDecodeError:
+            result["build"] = None
+        entries = [(relative, held.read(relative), expected) for relative, expected in pinned["files"].items()]
     entries.append(("<venv launcher> " + str(python), _read_unfollowed(python), pinned["files"][pinned["launcher"]]))
     for name, data, expected in entries:
         found = None if data is None else hashlib.sha256(data).hexdigest()

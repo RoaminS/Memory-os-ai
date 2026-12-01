@@ -963,15 +963,37 @@ def pins_of(contents):
     return {**WINDOWS_PINNED, "files": {relative: hashlib.sha256(data).hexdigest() for relative, data in contents.items()}}
 
 
-def windows_route_i(m, base, contents, *, home=None, launcher=None, build="20261110", sys_version=None):
+def windows_route_i(m, base, contents, *, home=None, launcher=None, build="20261110", sys_version=None, product=None):
     """``--cpython 3.11 --apply --acquire-cpython`` on the Windows cell: the fake uv makes the venv, then the venv is
     shaped as uv makes it on Windows (a regular launcher file, ``pyvenv.cfg`` home = the managed installation); the
-    venv interpreter answers as the CPython of uv would, with ``base_prefix`` = ``base`` (never executed here)."""
+    venv interpreter answers as the CPython of uv would, with ``base_prefix`` = ``base`` (never executed here). After
+    the install (W3 r2) it answers the installed-artifact check as the pinned wheel, the product's E1 check with
+    ``product`` (a JSON-able verdict, or a callable raising nothing and returning ``(returncode, stdout)``), and the
+    quickstart preview as ok. Every call made to the venv interpreter is recorded in ``m.venv_calls``."""
     m.host = dict(WINDOWS_HOST)
     venv = m.home / ".memory-os" / "venv"
     inner = m.run
+    m.venv_calls = []
 
     def run(argv, **kwargs):
+        if argv[:1] == [str(venv / "bin" / "python")]:
+            m.venv_calls.append("probe" if bs.PROBE_SCRIPT in argv else "installed" if bs.INSTALLED_SCRIPT in argv
+                                else "product_e1" if bs.PRODUCT_E1_SCRIPT in argv else
+                                "quickstart_apply" if "--apply" in argv else "quickstart" if "quickstart" in argv
+                                else "other")
+        if argv[:1] == [str(venv / "bin" / "python")] and bs.INSTALLED_SCRIPT in argv:
+            origin = venv / "lib" / "site-packages" / "memory_os_v4" / "__init__.py"
+            return SimpleNamespace(returncode=0, stderr="", stdout=json.dumps({
+                "version": m.pin["version"], "content_sha256": m.pin["wheel"]["content_sha256"], "files": 1,
+                "origin": str(origin), "prefix": str(venv), "error": None}))
+        if argv[:1] == [str(venv / "bin" / "python")] and bs.PRODUCT_E1_SCRIPT in argv:
+            answer = product if product is not None else {"ok": True, "code": None, "route": "i"}
+            code, stdout = answer() if callable(answer) else (0, json.dumps(answer))
+            return SimpleNamespace(returncode=code, stderr="", stdout=stdout)
+        if argv[:1] == [str(venv / "bin" / "python")] and "quickstart" in argv and "--apply" not in argv:
+            return SimpleNamespace(returncode=0, stderr="", stdout=json.dumps({
+                "ok": True, "stage": "preview", "writes": "none (preview)", "blockers": [], "blocker_codes": [],
+                "cell": {"cell_id": WINDOWS_CELL}, "plan_digest": "0" * 64}))
         if argv[:1] == [str(venv / "bin" / "python")] and bs.PROBE_SCRIPT in argv:
             return SimpleNamespace(returncode=0, stderr="", stdout=json.dumps({
                 "executable": argv[0], "prefix": str(venv), "base_prefix": str(base), "python": [3, 11, 18],
@@ -1006,7 +1028,9 @@ def test_route_i_on_the_windows_cell_admits_the_named_build_and_refuses_one_alte
     monkeypatch.setitem(bs.STANDALONE_BINARIES, WINDOWS_CELL, pins_of(contents))
     rc, report = windows_route_i(mi, base, contents)
     assert report["standalone"]["installation"]["ok"] is True and report["standalone"]["build_state"] == "attested"
-    assert not str(report["code"]).startswith("standalone") and "pip install" in mi.verbs()   # past the E1 gate
+    assert (rc, report["code"], report["stage"]) == (0, None, "complete"), report.get("error")
+    assert report["standalone"]["product_check"]["ok"] is True                  # the product's check admitted it
+    assert mi.venv_calls == ["probe", "installed", "product_e1", "quickstart"] and "pip install" in mi.verbs()
     other = Machine(mi.root / "altered")
     other.pin = make_pin(other.wheel, cells=tuple(bs.CELLS))
     base, contents = windows_installation(other.root, named=True)
@@ -1015,6 +1039,39 @@ def test_route_i_on_the_windows_cell_admits_the_named_build_and_refuses_one_alte
     assert rc == 1 and report["code"] == "standalone_binaries_mismatch"
     assert report["standalone"]["installation"]["mismatches"] == ["DLLs/sqlite3.dll"]
     assert "pip install" not in other.verbs()
+
+
+def test_route_i_on_the_windows_cell_the_only_admission_is_the_product_check(mi, monkeypatch):
+    """Codex W3 r2 (b): the bootstrap's own check passing is NOT an admission on the Windows cell; the product's E1
+    check, run by the venv interpreter after the pinned wheel is installed and attested, decides, before anything is
+    activated (no quickstart, token, service or client). Its refusal code is reported as is."""
+    for name, product, code in (
+            ("refused", {"ok": False, "code": "standalone_binaries_mismatch", "mismatches": ["DLLs/sqlite3.dll"],
+                         "unreadable": []}, "standalone_binaries_mismatch"),
+            ("unreadable", lambda: (0, "not json"), "standalone_unattested"),
+            ("crashed", lambda: (1, ""), "standalone_unattested")):
+        m = Machine(mi.root / name)
+        m.pin = make_pin(m.wheel, cells=tuple(bs.CELLS))
+        base, contents = windows_installation(m.root, named=True)
+        monkeypatch.setitem(bs.STANDALONE_BINARIES, WINDOWS_CELL, pins_of(contents))
+        rc, report = windows_route_i(m, base, contents, product=product)
+        assert report["standalone"]["installation"]["ok"] is True                # the bootstrap's own check passed
+        assert (rc, report["code"]) == (1, code), (name, report.get("error"))
+        assert report["installed"]["ok"] is True and report["quickstart"] is None
+        assert m.venv_calls == ["probe", "installed", "product_e1"]              # nothing after the refusal
+        assert "nothing activated" in report["error"] and str(m.home / ".memory-os" / "venv") in report["error"]
+        assert report.get("next") is None and report["venv_kept"] is True
+
+
+def test_the_product_e1_script_runs_the_product_check_and_answers_one_json_line(tmp_path):
+    """The script the bootstrap hands to the venv interpreter: the product's own check, one JSON line (here on a
+    POSIX interpreter, which is not the named build: refused, never admitted)."""
+    env = {**os.environ, "PYTHONPATH": str(Path(sqlite_runtime.__file__).resolve().parents[2])}
+    done = subprocess.run([sys.executable, "-B", "-c", bs.PRODUCT_E1_SCRIPT, WINDOWS_CELL], capture_output=True,
+                          text=True, timeout=120, env=env, cwd=str(tmp_path))
+    assert done.returncode == 0, done.stderr
+    verdict = json.loads(done.stdout.strip().splitlines()[-1])
+    assert verdict["ok"] is False and verdict["code"] and verdict["route"] == "none"
 
 
 def test_route_i_on_the_windows_cell_needs_the_reported_base_prefix_as_home(mi, monkeypatch):
@@ -1056,6 +1113,14 @@ def test_the_bootstrap_hashes_like_the_product(tmp_path, monkeypatch):
             mine = bs.standalone_installation(python, base_prefix, WINDOWS_CELL)
             theirs = sqlite_runtime.standalone_installation(python, base_prefix, WINDOWS_CELL)
             assert mine == theirs
+
+
+def test_final_paths_have_one_spelling_in_the_product_and_the_bootstrap():
+    """Codex W3 r2 (non-blocking): ``\\\\?\\`` and ``\\\\?\\UNC\\`` spellings of the same directory compare equal."""
+    for given, plain in (("\\\\?\\D:\\a\\_temp\\uv", "D:\\a\\_temp\\uv"),
+                         ("\\\\?\\UNC\\server\\share\\uv", "\\\\server\\share\\uv"),
+                         ("D:\\a\\_temp\\uv", "D:\\a\\_temp\\uv"), ("/home/u/uv", "/home/u/uv")):
+        assert sqlite_runtime.plain_final_path(given) == bs.plain_final_path(given) == plain
 
 
 def test_quickstart_prepare_refuses_a_build_file_planted_on_another_cpython(c, monkeypatch):
