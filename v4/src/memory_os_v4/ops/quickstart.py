@@ -2298,9 +2298,14 @@ def _foreground_defer_interrupts(foreground, signals=None) -> None:
     signals = signals or signal
     if threading.current_thread() is not threading.main_thread():
         return
+    lock = foreground.setdefault('resume_lock', threading.Lock())
 
     def record(signum, frame):
-        foreground.setdefault('interrupted', []).append(signum)
+        # W4 r5: under the lock of the resumption section (_winfs.resume_guarded): recorded either before the
+        # predicate of an auxiliary (never resumed) or after its resumption (ended by its job); waits at most for a
+        # predicate and one non-blocking native call.
+        with lock:
+            foreground.setdefault('interrupted', []).append(signum)
     foreground['previous_handlers'] = {signum: signals.signal(signum, record)
                                        for signum in (signals.SIGINT, signals.SIGBREAK)}
     foreground['signals'] = signals
@@ -2352,7 +2357,7 @@ def _foreground_call(foreground, function, *args, step=FOREGROUND_STEP, **kwargs
 # the relay keeps only its private ledger (``request_journal``), built for a relay that dies (orphan entries).
 RELAY_AUX_DEADLINE = 75.0       # the probe's own fail_after(60) plus the start of an interpreter and of the relay
 AUX_OUTPUT_MAX = 16 * 1024      # W4 r4: at most this many bytes of the auxiliary's answer are ever read
-WINDOWS_COMMAND_LINE_MAX = 32_767   # CreateProcessW's limit, checked on the encoded command line before creation
+WINDOWS_COMMAND_LINE_MAX = 32_767   # CreateProcessW's limit in UTF-16 units, NUL included, checked before creation
 RELAY_AUX_SCRIPT = r"""
 import json, sys
 spec = json.loads(sys.argv[1])
@@ -2392,13 +2397,13 @@ def _relay_aux_argv(python, env, *, demo, expected):
     return [sys.executable, "-I", "-B", "-c", RELAY_AUX_SCRIPT, json.dumps(spec, default=str)]
 
 
-def _foreground_aux_spawn(argv, *, stdout_fd, stderr_fd, may_resume=None):
+def _foreground_aux_spawn(argv, *, stdout_fd, stderr_fd, may_resume=None, resume_lock=None):
     """The auxiliary process in a Job Object of its own and a process group of its own (a console Ctrl+C reaches the
     apply, which ends the job; never the auxiliary directly). ``may_resume`` is asked just before its first
-    instruction (``_winfs.JobChild``)."""
+    instruction, indivisibly from it under ``resume_lock`` (``_winfs.resume_guarded``)."""
     from .serve import CREATE_NEW_PROCESS_GROUP
     return _winfs.JobChild(argv, dict(os.environ), stdout_fd=stdout_fd, stderr_fd=stderr_fd,
-                           creationflags=CREATE_NEW_PROCESS_GROUP, may_resume=may_resume)
+                           creationflags=CREATE_NEW_PROCESS_GROUP, may_resume=may_resume, resume_lock=resume_lock)
 
 
 def _foreground_end_job(job, *, clock=time.monotonic, sleep=time.sleep, budget=5.0) -> dict:
@@ -2459,6 +2464,8 @@ def _aux_answer(phase, raw: bytes):
         answer = json.loads(text[:-1])
     except ValueError:
         return None, 'not JSON'
+    except RecursionError:                      # W4 r5: deeply nested JSON well under AUX_OUTPUT_MAX
+        return None, 'JSON nested too deeply'
     if not isinstance(answer, dict):
         return None, 'not a JSON object'
     if answer.get('ok') is True:
@@ -2469,6 +2476,13 @@ def _aux_answer(phase, raw: bytes):
             and (answer['code'] is None or isinstance(answer['code'], str))):
         return answer, None
     return None, 'unexpected answer schema'
+
+
+def _command_line_units(argv) -> int:
+    """W4 r5: the size CreateProcessW checks: UTF-16 code units of the encoded command line (``list2cmdline``, as
+    ``_winfs.JobChild`` builds it), terminating NUL included (a character outside the BMP counts 2)."""
+    line = subprocess.list2cmdline([str(item) for item in argv])
+    return len(line.encode('utf-16-le', errors='surrogatepass')) // 2 + 1
 
 
 def _read_bounded(path, limit):
@@ -2492,15 +2506,16 @@ def _foreground_aux(foreground, phase, argv, *, workdir, step=FOREGROUND_STEP, d
       AND its job SEEN EMPTY afterwards (``ActiveProcesses == 0``, after ``TerminateJobObject`` if needed); otherwise
       ``relay_probe_failed`` (``aux_unconfirmed``). The job handle is always closed (KILL_ON_JOB_CLOSE: a last resort,
       never the proof)."""
+    import threading
     deadline = RELAY_AUX_DEADLINE if deadline is None else deadline
     began, outcome = clock(), None
     _foreground_checkpoint(foreground)
     record = foreground.setdefault('aux', {})[phase] = {}
-    length = len(subprocess.list2cmdline([str(item) for item in argv]))   # the line CreateProcessW receives
+    length = _command_line_units(argv)
     if length > WINDOWS_COMMAND_LINE_MAX:
         record.update(outcome='refused', command_line=length)
-        raise QuickstartError(f'The {phase} check cannot start: its command line is {length} characters '
-                              f'(Windows limit {WINDOWS_COMMAND_LINE_MAX}); nothing started',
+        raise QuickstartError(f'The {phase} check cannot start: its command line is {length} UTF-16 units with its '
+                              f'terminator (Windows limit {WINDOWS_COMMAND_LINE_MAX}); nothing started',
                               code='relay_probe_failed')
     out_path, err_path = workdir / f'{phase}-aux.out', workdir / f'{phase}-aux.err'
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | _winfs.O_NOFOLLOW
@@ -2513,7 +2528,8 @@ def _foreground_aux(foreground, phase, argv, *, workdir, step=FOREGROUND_STEP, d
                 raise KeyboardInterrupt
             try:
                 job = _foreground_aux_spawn(argv, stdout_fd=out_fd, stderr_fd=err_fd,
-                                            may_resume=lambda: not foreground.get('interrupted'))
+                                            may_resume=lambda: not foreground.get('interrupted'),
+                                            resume_lock=foreground.setdefault('resume_lock', threading.Lock()))
             except _winfs.ResumeRefused:
                 record.update(outcome='interrupted', resumed=False, seconds=round(clock() - began, 3))
                 raise KeyboardInterrupt from None

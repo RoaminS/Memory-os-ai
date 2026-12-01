@@ -1098,7 +1098,8 @@ if WINDOWS:
     JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x0000_2000
     CREATE_SUSPENDED = 0x0000_0004
 
-    def _spawn_in_job_windows(argv, env, cwd, stderr_fd, creationflags, stdout_fd=None, may_resume=None):
+    def _spawn_in_job_windows(argv, env, cwd, stderr_fd, creationflags, stdout_fd=None, may_resume=None,
+                              resume_lock=None):
         """W4 r2 (rule 4, by construction): a new Job Object with KILL_ON_JOB_CLOSE is set up FIRST; the child is
         created SUSPENDED, assigned to the job, and only then its main thread is resumed: nothing of it, nor of any
         process it starts, ever runs outside the job. Any failure: the suspended child is terminated, the job
@@ -1130,11 +1131,13 @@ if WINDOWS:
                                                             env, cwd, startup)
             try:
                 _check(_AssignProcessToJobObject(job, process))
-                # W4 r4 (Codex, point 2): the LAST decision before anything of the child runs; refused, the suspended
-                # child is terminated without ever being resumed.
-                if may_resume is not None and not may_resume():
-                    raise ResumeRefused("the child was not resumed: refused just before its first instruction")
-                if _ResumeThread(thread) == 0xFFFF_FFFF:
+                # W4 r4/r5 (Codex): the LAST decision before anything of the child runs, INDIVISIBLE from the
+                # resumption (``resume_guarded``); refused, the suspended child is terminated without ever running.
+                if may_resume is None:
+                    resumed = _ResumeThread(thread)
+                else:
+                    resumed = resume_guarded(lambda: _ResumeThread(thread), may_resume, resume_lock)
+                if resumed == 0xFFFF_FFFF:
                     raise _error(ctypes.get_last_error())
             finally:
                 _CloseHandle(thread)
@@ -1350,6 +1353,54 @@ class ResumeRefused(Exception):
     ever running, its job closed (W4 r4)."""
 
 
+RESUME_WAIT_STEP = 0.5          # E6: the caller's wait for the resumption section, signals served at this pace
+_resume_section_hook = None     # TEST SEAM ONLY (None in the product): called inside the section, after a positive
+                                # predicate and before the native resumption
+
+
+def resume_guarded(resume, may_resume, lock=None, *, step=RESUME_WAIT_STEP):
+    """W4 r5 (Codex): ``may_resume()`` and ``resume()`` (the native ``ResumeThread``) as ONE indivisible section with
+    respect to an interruption recorded under the same ``lock``.
+
+    Python runs signal handlers in the MAIN thread only, between bytecodes: run in the main thread, a handler could
+    record Ctrl+C between a positive predicate and the native call. So the section runs in a short auxiliary thread,
+    holding ``lock``; the main thread waits for it by ``join(step)`` (at most 0.5 s), where its handler can run. The
+    handler records the interruption holding the same ``lock`` (``quickstart._foreground_defer_interrupts``): either it
+    records BEFORE the section (predicate false: never resumed, ``ResumeRefused``), or it is ordered AFTER the
+    resumption (the caller's normal path: job terminated, end confirmed). Bound: the section holds nothing but a
+    predicate (a dictionary read) and ONE non-blocking native call; no I/O and no wait, so a handler waiting for the
+    lock waits only for that. Returns ``resume()``'s value; re-raises its exception."""
+    import threading
+    lock = lock if lock is not None else threading.Lock()
+    box = {}
+
+    def section():
+        try:
+            with lock:
+                if not may_resume():
+                    box['refused'] = True
+                    return
+                hook = _resume_section_hook
+                if hook is not None:
+                    hook()
+                box['value'] = resume()
+        except BaseException as exc:          # noqa: BLE001 - handed to the caller
+            box['error'] = exc
+    worker = threading.Thread(target=section, name='memory-os-resume', daemon=True)
+    worker.start()
+    try:
+        while worker.is_alive():
+            worker.join(step)
+    finally:
+        while worker.is_alive():              # an exception of the wait never closes the handles under the section
+            worker.join(step)
+    if 'error' in box:
+        raise box['error']
+    if box.get('refused'):
+        raise ResumeRefused("the child was not resumed: refused just before its first instruction")
+    return box['value']
+
+
 class JobChild:
     """Windows only (4.3.0, W4 r2; rule 4, decision of Claude): ONE child started inside a Job Object of its own, by
     construction (``_spawn_in_job_windows``: job with KILL_ON_JOB_CLOSE, child created suspended, assigned, then
@@ -1358,11 +1409,12 @@ class JobChild:
     can be terminated as a whole (``terminate_job``); ``close`` closes the job handle, which kills whatever is left.
     ``pid``, ``poll``, ``wait(timeout)`` (``subprocess.TimeoutExpired``) and ``returncode`` are those of the child."""
 
-    def __init__(self, argv, env, *, stderr_fd, creationflags=0, cwd=None, stdout_fd=None, may_resume=None):
+    def __init__(self, argv, env, *, stderr_fd, creationflags=0, cwd=None, stdout_fd=None, may_resume=None,
+                 resume_lock=None):
         if not WINDOWS:
             raise OSError(errno.ENOSYS, "Job Objects exist only on Windows")
         self._job, self._process, self.pid = _spawn_in_job_windows(argv, env, cwd, stderr_fd, creationflags,
-                                                                   stdout_fd, may_resume)
+                                                                   stdout_fd, may_resume, resume_lock)
         self.returncode = None
 
     def poll(self):

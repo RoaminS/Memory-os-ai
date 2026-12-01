@@ -755,13 +755,16 @@ def _aux(monkeypatch, tmp_path, job, *, during_spawn=None, deadline=None, clock=
     from memory_os_v4.ops import quickstart
     spawned = []
 
-    def spawn(argv, *, stdout_fd, stderr_fd, may_resume=None):
+    def spawn(argv, *, stdout_fd, stderr_fd, may_resume=None, resume_lock=None):
         spawned.append(argv)
         if during_spawn is not None:
             during_spawn()
-        if may_resume is not None and not may_resume():
-            job.never_resumed = True
-            raise _winfs.ResumeRefused("refused")
+        if may_resume is not None:
+            try:                                    # the product's indivisible section, with a fake resumption
+                _winfs.resume_guarded(lambda: 0, may_resume, resume_lock)
+            except _winfs.ResumeRefused:
+                job.never_resumed = True
+                raise
         if job.raw is not None:
             os.write(stdout_fd, job.raw)
         for line in job.lines:
@@ -848,7 +851,7 @@ def test_decision_req5_ctrl_c_during_the_creation_or_the_run_of_the_auxiliary_en
     job = _Aux(code=None)
     spawned = []
 
-    def spawn(argv, *, stdout_fd, stderr_fd, may_resume=None):
+    def spawn(argv, *, stdout_fd, stderr_fd, may_resume=None, resume_lock=None):
         spawned.append(argv)
         return job
     monkeypatch.setattr(quickstart, "_foreground_aux_spawn", spawn)
@@ -890,6 +893,7 @@ def test_decision_req5_r4_the_answer_is_bounded_strict_one_line_and_of_the_expec
         "unknown_field": json.dumps({"ok": True, "result": {**RELAY_OK, "extra": 1}}).encode() + b"\n",
         "demo_in_relay": json.dumps({"ok": True, "result": demo_ok}).encode() + b"\n",
         "failure_schema": json.dumps({"ok": False, "error": 3}).encode() + b"\n",
+        "deeply_nested": b"[" * 6000 + b"]" * 6000 + b"\n",          # W4 r5: RecursionError, well under the bound
     }
     reasons = {}
     for name, raw in bad.items():
@@ -902,6 +906,7 @@ def test_decision_req5_r4_the_answer_is_bounded_strict_one_line_and_of_the_expec
     assert reasons["large"] == "output too large" and reasons["invalid_utf8"] == "output not UTF-8"
     assert reasons["no_newline"] == reasons["two_lines"] == reasons["carriage_return"] == "not exactly one complete line"
     assert reasons["unknown_field"] == "unexpected result schema" and reasons["failure_schema"] == "unexpected answer schema"
+    assert len(bad["deeply_nested"]) < quickstart.AUX_OUTPUT_MAX and reasons["deeply_nested"] == "JSON nested too deeply"
     # The read itself is bounded: never more than AUX_OUTPUT_MAX + 1 bytes asked for.
     asked = []
     real_read = os.read
@@ -970,7 +975,7 @@ def test_decision_req5_r4_an_interruption_before_the_first_instruction_never_sta
     now = [0.0]
     job = _Aux(code=None)
 
-    def slow(argv, *, stdout_fd, stderr_fd, may_resume=None):
+    def slow(argv, *, stdout_fd, stderr_fd, may_resume=None, resume_lock=None):
         now[0] += 100.0
         return job
     monkeypatch.setattr(quickstart, "_foreground_aux_spawn", slow)
@@ -1044,6 +1049,166 @@ def test_decision_req5_r4_the_command_carries_only_the_needed_fields_and_a_too_l
         quickstart._foreground_aux(foreground, "relay", argv, workdir=tmp_path)
     assert refused.value.code == "relay_probe_failed" and "32767" in str(refused.value) and spawned == []
     assert foreground["aux"]["relay"]["outcome"] == "refused" and not (tmp_path / "relay-aux.out").exists()
+
+
+def test_decision_req5_r5_the_command_line_is_measured_in_utf16_units_with_its_terminator(monkeypatch, tmp_path):
+    """Codex W4 r5 (non-blocking): the limit of CreateProcessW is 32 767 UTF-16 code units, the terminating NUL
+    included: 32 766 and 32 767 units start, 32 768 is refused before the creation; a character outside the BMP in
+    the interpreter's path counts 2 units (a count in Python characters would let it through)."""
+    from memory_os_v4.ops import quickstart
+    spawned = []
+
+    def spawn(argv, *, stdout_fd, stderr_fd, may_resume=None, resume_lock=None):
+        spawned.append(argv)
+        os.write(stdout_fd, (json.dumps({"ok": True, "result": RELAY_OK}) + "\n").encode())
+        return _Aux(code=0)
+    monkeypatch.setattr(quickstart, "_foreground_aux_spawn", spawn)
+
+    def run(argv, name):
+        (tmp_path / name).mkdir()
+        try:
+            return quickstart._foreground_aux({}, "relay", argv, workdir=tmp_path / name)
+        except quickstart.QuickstartError as exc:
+            return exc
+    outcomes = {}
+    for units in (32_766, 32_767, 32_768):
+        argv = ["py", "x" * (units - 4)]                 # "py " + k characters + NUL
+        assert quickstart._command_line_units(argv) == units
+        outcomes[units] = run(argv, f"u{units}")
+    assert outcomes[32_766] == RELAY_OK and outcomes[32_767] == RELAY_OK and len(spawned) == 2
+    assert isinstance(outcomes[32_768], quickstart.QuickstartError) and outcomes[32_768].code == "relay_probe_failed"
+    assert "32768 UTF-16 units" in str(outcomes[32_768])
+    python = "C:\\Py\U0001F600\\python.exe"                 # one character, two UTF-16 units
+    argv = [python, "x" * (32_767 - 1 - len(python) - 1)]   # 32 767 Python characters with the NUL...
+    assert len(subprocess.list2cmdline(argv)) + 1 == 32_767
+    assert quickstart._command_line_units(argv) == 32_768    # ...but 32 768 units
+    refused = run(argv, "astral")
+    assert isinstance(refused, quickstart.QuickstartError) and len(spawned) == 2
+
+
+class _ProbeLock:
+    """``threading.Lock`` that logs who waits for it, holds it, releases it (thread name, monotonic time)."""
+
+    def __init__(self):
+        import threading
+        self._lock, self.log = threading.Lock(), []
+
+    def __enter__(self):
+        import threading
+        name = threading.current_thread().name
+        self.log.append(("wait", name, time.monotonic()))
+        self._lock.acquire()
+        self.log.append(("held", name, time.monotonic()))
+
+    def __exit__(self, *exc):
+        import threading
+        self.log.append(("release", threading.current_thread().name, time.monotonic()))
+        self._lock.release()
+
+
+def test_decision_req5_r5_the_recording_of_ctrl_c_and_the_resumption_are_indivisible(monkeypatch):
+    """Codex W4 r5, the blocking point: ``_winfs.resume_guarded`` runs the predicate and the native resumption in a
+    short thread holding the lock with which the product's handler records Ctrl+C. Recorded before: never resumed
+    (``ResumeRefused``, the witness resumption never called). Arriving AFTER the positive predicate and before the
+    native call (the test seam ``_resume_section_hook``): the handler waits for the lock, the resumption runs with
+    nothing recorded, the interruption is recorded right after it (the caller's normal path ends the job). With a
+    REAL signal where the platform has a spare one: the handler runs in the main thread during the wait by steps."""
+    import signal as signal_module
+    import threading
+    from memory_os_v4.ops import quickstart
+    assert 0 < _winfs.RESUME_WAIT_STEP <= 0.5 and _winfs._resume_section_hook is None
+    # Before: the predicate is false, the resumption never runs.
+    foreground = {"resume_lock": _ProbeLock()}
+    signals = _Signals()
+    quickstart._foreground_defer_interrupts(foreground, signals)
+    handler = signals.handlers[_Signals.SIGINT]
+    handler(_Signals.SIGINT, None)
+    resumed = []
+    with pytest.raises(_winfs.ResumeRefused):
+        _winfs.resume_guarded(lambda: resumed.append(1), lambda: not foreground.get("interrupted"),
+                              foreground["resume_lock"])
+    assert resumed == []
+    quickstart._foreground_restore_interrupts(foreground)
+    # In the window, from another thread (the handler waits for the lock): ordered after the resumption.
+    foreground = {"resume_lock": _ProbeLock()}
+    signals = _Signals()
+    quickstart._foreground_defer_interrupts(foreground, signals)
+    handler, seen, late = signals.handlers[_Signals.SIGINT], {}, []
+
+    def hook():
+        late.append(threading.Thread(target=handler, args=(_Signals.SIGINT, None), name="late-handler"))
+        late[0].start()
+        time.sleep(0.3)                     # the test seam only: the handler is now waiting for the lock
+
+    def resume():
+        seen["interrupted_at_resume"], seen["resumed_at"] = list(foreground.get("interrupted", [])), time.monotonic()
+        return 0
+    monkeypatch.setattr(_winfs, "_resume_section_hook", hook)
+    assert _winfs.resume_guarded(resume, lambda: not foreground.get("interrupted"), foreground["resume_lock"]) == 0
+    late[0].join(5)
+    log = foreground["resume_lock"].log
+    waited = next(at for event, name, at in log if event == "wait" and name == "late-handler")
+    held = next(at for event, name, at in log if event == "held" and name == "late-handler")
+    assert seen["interrupted_at_resume"] == [] and foreground["interrupted"] == [2]
+    assert waited < seen["resumed_at"] <= held
+    quickstart._foreground_restore_interrupts(foreground)
+    # A REAL signal, handled in the main thread while it waits by steps (POSIX: SIGUSR1/SIGUSR2 stand for the pair).
+    if hasattr(signal_module, "SIGUSR1"):
+        real = SimpleNamespace(SIGINT=signal_module.SIGUSR1, SIGBREAK=signal_module.SIGUSR2,
+                               signal=signal_module.signal)
+        foreground, seen = {"resume_lock": _ProbeLock()}, {}
+        quickstart._foreground_defer_interrupts(foreground, real)
+        try:
+            def hook():
+                os.kill(os.getpid(), signal_module.SIGUSR1)
+                time.sleep(0.6)             # longer than one step: the main thread's handler is waiting
+
+            monkeypatch.setattr(_winfs, "_resume_section_hook", hook)
+            assert _winfs.resume_guarded(resume, lambda: not foreground.get("interrupted"),
+                                         foreground["resume_lock"]) == 0
+        finally:
+            quickstart._foreground_restore_interrupts(foreground)
+        log = foreground["resume_lock"].log
+        main = threading.main_thread().name
+        waited = next(at for event, name, at in log if event == "wait" and name == main)
+        held = next(at for event, name, at in log if event == "held" and name == main)
+        assert seen["interrupted_at_resume"] == [] and foreground["interrupted"] == [signal_module.SIGUSR1]
+        assert waited < seen["resumed_at"] <= held
+    # The section's own error is re-raised (the caller terminates the suspended child).
+    monkeypatch.setattr(_winfs, "_resume_section_hook", None)
+    with pytest.raises(OSError):
+        _winfs.resume_guarded(lambda: (_ for _ in ()).throw(OSError(5, "denied")), lambda: True)
+
+
+def test_decision_req5_r5_an_interruption_ordered_after_the_resumption_ends_the_auxiliary_job(monkeypatch, tmp_path):
+    """The second branch, through ``_foreground_aux``: Ctrl+C arriving in the window is recorded just after the
+    resumption; the normal path follows (job terminated, seen empty, closed, ``KeyboardInterrupt``)."""
+    import threading
+    from memory_os_v4.ops import quickstart
+    foreground = {"resume_lock": _ProbeLock()}
+    signals = _Signals()
+    quickstart._foreground_defer_interrupts(foreground, signals)
+    handler, late = signals.handlers[_Signals.SIGINT], []
+    job = _Aux(code=None)
+
+    def spawn(argv, *, stdout_fd, stderr_fd, may_resume=None, resume_lock=None):
+        assert resume_lock is foreground["resume_lock"]
+        _winfs.resume_guarded(lambda: 0, may_resume, resume_lock)
+        return job
+
+    def hook():
+        late.append(threading.Thread(target=handler, args=(_Signals.SIGINT, None)))
+        late[0].start()
+        time.sleep(0.2)
+    monkeypatch.setattr(quickstart, "_foreground_aux_spawn", spawn)
+    monkeypatch.setattr(_winfs, "_resume_section_hook", hook)
+    with pytest.raises(KeyboardInterrupt):
+        quickstart._foreground_aux(foreground, "relay", ["aux"], workdir=tmp_path, sleep=lambda s: None)
+    late[0].join(5)
+    record = foreground["aux"]["relay"]
+    assert record["outcome"] == "interrupted" and record["resumed"] is True and record["confirmed"] is True
+    assert job.terminated == 1 and job.closed and record["end"]["outcome"] == "ended"
+    quickstart._foreground_restore_interrupts(foreground)
 
 
 def test_decision_req5_a_read_only_call_is_abandoned_within_one_step_of_ctrl_c():
@@ -2446,6 +2611,106 @@ def test_windows_req5_r4_an_auxiliary_interrupted_before_its_first_instruction_n
     assert control["raised"] is None and control["value"] == RELAY_OK and control["marker_written"] is True, control
     assert control["record"]["confirmed"] is True and control["record"]["active_processes"] == 0, control
     assert all(gone(pid) for _, pid in created)
+
+
+def test_windows_req5_r5_ctrl_c_between_the_predicate_and_the_resumption_is_never_lost(monkeypatch, tmp_path):
+    """Codex W4 r5, the blocking point, real: the product's handlers installed (real ``signal``), ``_foreground_aux``
+    with the product's ``JobChild``. A real SIGINT (``raise_signal``) during the assignment is recorded BEFORE the
+    predicate: never resumed, the auxiliary's marker never written. A real SIGINT raised AFTER the positive predicate
+    and before the native ``ResumeThread`` (test seam inside the section): the main thread's handler waits for the
+    lock, ``ResumeThread`` runs with nothing recorded, the interruption is recorded right after it, and the normal
+    path ends the auxiliary's job (seen empty, the auxiliary dead), ``KeyboardInterrupt``."""
+    import _winapi
+    import ctypes
+    import signal as signal_module
+    import threading
+    from memory_os_v4.ops import quickstart
+    answer = json.dumps({"ok": True, "result": RELAY_OK})
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.OpenProcess.restype = ctypes.c_void_p
+
+    def gone(pid):
+        handle = k32.OpenProcess(0x1000, False, pid)
+        if not handle:
+            return True
+        code = ctypes.c_ulong()
+        k32.GetExitCodeProcess(ctypes.c_void_p(handle), ctypes.byref(code))
+        k32.CloseHandle(ctypes.c_void_p(handle))
+        return code.value != 259
+    created, results = [], {}
+    real_create, real_assign, real_resume = _winapi.CreateProcess, _winfs._AssignProcessToJobObject, _winfs._ResumeThread
+    main = threading.main_thread().name
+    for case in ("before", "window"):
+        work = tmp_path / case
+        work.mkdir()
+        marker = work / "ran"
+        argv = [sys.executable, "-I", "-S", "-B", "-c",
+                f"import sys, time; open({str(marker)!r}, 'w').close(); time.sleep(30); "
+                f"sys.stdout.buffer.write({(answer + chr(10)).encode()!r})"]
+        foreground, seen = {"resume_lock": _ProbeLock()}, {}
+
+        def creating(*args, case=case):
+            result = real_create(*args)
+            created.append((case, result[2]))
+            return result
+
+        def assigning(job, process, case=case):
+            if case == "before":
+                signal_module.raise_signal(signal_module.SIGINT)     # handled in the main thread, before the section
+            return real_assign(job, process)
+
+        def resuming(thread, foreground=foreground, seen=seen):
+            seen["interrupted_at_resume"] = list(foreground.get("interrupted", []))
+            seen["resumed_at"] = time.monotonic()
+            return real_resume(thread)
+
+        def hook(seen=seen):
+            seen["hook_at"] = time.monotonic()
+            signal_module.raise_signal(signal_module.SIGINT)         # after the positive predicate, before the call
+            time.sleep(1.2)                                          # test seam only: longer than two wait steps
+        monkeypatch.setattr(_winapi, "CreateProcess", creating)
+        monkeypatch.setattr(_winfs, "_AssignProcessToJobObject", assigning)
+        monkeypatch.setattr(_winfs, "_ResumeThread", resuming)
+        if case == "window":
+            monkeypatch.setattr(_winfs, "_resume_section_hook", hook)
+        quickstart._foreground_defer_interrupts(foreground)           # the product's handlers, real signal module
+        began = time.monotonic()
+        try:
+            try:
+                quickstart._foreground_aux(foreground, "relay", argv, workdir=work)
+                results[case] = {"raised": None}
+            except BaseException as exc:      # noqa: BLE001 - examined below
+                results[case] = {"raised": type(exc).__name__}
+        finally:
+            quickstart._foreground_restore_interrupts(foreground)
+            monkeypatch.undo()
+        log = foreground["resume_lock"].log
+        results[case].update(seconds=round(time.monotonic() - began, 3), record=foreground["aux"]["relay"],
+                             interrupted=foreground.get("interrupted"), **{k: v for k, v in seen.items()},
+                             main_waited=[round(at - began, 3) for event, name, at in log
+                                          if event == "wait" and name == main],
+                             main_held=[round(at - began, 3) for event, name, at in log
+                                        if event == "held" and name == main])
+        if "resumed_at" in seen:
+            results[case]["resumed_after"] = round(seen["resumed_at"] - began, 3)
+        time.sleep(1.0)
+        results[case]["marker_written"] = marker.exists()
+    pids = dict(created)
+    measure("req5_r5_resume_window", results={case: {k: v for k, v in r.items() if k not in ("hook_at", "resumed_at")}
+                                              for case, r in results.items()},
+            created=[case for case, _ in created], created_gone={case: gone(pid) for case, pid in created})
+    before, window = results["before"], results["window"]
+    assert before["raised"] == "KeyboardInterrupt" and before["marker_written"] is False, before
+    assert before["record"]["resumed"] is False and "interrupted_at_resume" not in before, before
+    assert before["interrupted"] == [signal_module.SIGINT], before
+    assert window["raised"] == "KeyboardInterrupt" and window["interrupted_at_resume"] == [], window
+    assert window["interrupted"] == [signal_module.SIGINT], window
+    assert window["main_waited"] and window["main_held"], window
+    assert window["main_waited"][0] < window["resumed_after"] <= window["main_held"][0], window
+    record = window["record"]
+    assert record["outcome"] == "interrupted" and record["resumed"] is True and record["confirmed"] is True, record
+    assert record["end"]["outcome"] == "ended" and record["end"]["active_processes"] == 0, record
+    assert set(pids) == {"before", "window"} and all(gone(pid) for pid in pids.values())
 
 
 def test_windows_e6_the_port_probe_serves_a_signal_during_the_probe_and_a_blocking_probe_would_not(tmp_path):
