@@ -126,10 +126,11 @@ def test_windows_dev_steps_measure_winfs_then_the_suite_and_keep_the_evidence():
     assert 'if ($pytestRc -ne 0) { throw' in w5 and "--junitxml" in w5 and "clients-pytest.log" in w5
     assert '$env:TEMP = $env:TMP = $env:TMPDIR = "C:\\mos-w1\\clients"' in w5
     assert "$env:MEMORY_OS_W5_LAUNCHER" in w5 and "t64.exe" in w5
+    assert "--tests v4/tests/test_clients_windows_430.py --no-skip" in w5              # W5 r2: zero skip
     assert steps.index(w4) < steps.index(w5) < steps.index(suite)
     clients = load("winfs_report").inventory(ROOT / "v4/tests/test_clients_windows_430.py", "windows")
     assert all(name.startswith(("test_windows_", "test_decision_", "test_guard_")) for name in clients)
-    assert sum(name.startswith("test_windows_") for name in clients) == 17
+    assert sum(name.startswith("test_windows_") for name in clients) == 19
     cells = load("winfs_report").inventory(ROOT / "v4/tests/test_cell_windows_430.py", "windows")
     assert any(name.startswith("test_windows_e8_") for name in cells) and any(n.startswith("test_windows_e1_") for n in cells)
     inventory = load("winfs_report").inventory(ROOT / "v4/tests/test_store_windows_430.py", "windows")
@@ -235,6 +236,12 @@ def test_winfs_verdict_requires_every_windows_case_and_declared_skips_only(tmp_p
         ("test_windows_link", '<skipped message="declared: no symbolic link on this runner (1314)"/>')])),
         "windows", expected, 0)
     assert ok["verdict"] == "ok" and [d["name"] for d in ok["declared_skips"]] == ["test_windows_link"]
+    # 4.3.0, W5 r2 (Codex W5 r1): --no-skip refuses even a declared skip (the W5 step).
+    strict = report.verdict(report.cases(_junit(tmp_path, [
+        ("test_guard_x", ""), ("test_windows_a", ""),
+        ("test_windows_link", '<skipped message="declared: no symbolic link on this runner (1314)"/>')])),
+        "windows", expected, 0, no_skip=True)
+    assert strict["verdict"] == "refused" and strict["skips"] == "none accepted" and not strict["declared_skips"]
     for bad in ([("test_guard_x", ""), ("test_windows_a", '<skipped message="Windows branch"/>'),
                  ("test_windows_link", "")],
                 [("test_guard_x", ""), ("test_windows_a", '<failure message="boom"/>'), ("test_windows_link", "")],

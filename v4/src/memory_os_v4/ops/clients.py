@@ -54,7 +54,7 @@ import sys
 
 from .. import _winfs
 from pathlib import PureWindowsPath  # 4.3.0, W5
-import subprocess  # 4.3.0, W5 (list2cmdline)
+import stat  # 4.3.0, W5 r2
 
 SERVER = "memory-os-ai"
 RELAY_MARKERS = ("memory_os_v4.ops.relay", "memory-os-relay", "stdio_relay.py")
@@ -157,23 +157,36 @@ def desktop_package(home: Path, environ: Mapping[str, str], *, who: str = "Claud
     """Q8 (decision of Claude, contract §8): refuse when Claude Desktop is an MSIX package; return when it is not.
 
     The package is seen by the EXISTENCE of a ``Claude_*`` directory entry in ``%LOCALAPPDATA%\\Packages`` (nothing
-    is opened nor read in it). A Packages folder that does not exist: no MSIX package for this user (classic
-    install). Any other failure to list it, or an unusable ``%LOCALAPPDATA%``: ``client_desktop_install_unknown``,
-    never "not MSIX".
+    is opened nor read in it). W5 r2 (Codex r1, blocking 2): ``Packages`` itself is looked at with ``lstat`` first;
+    ONLY ``lstat`` saying "no such name" is the absence of any MSIX package for this user (classic install). A link, a
+    junction or any other reparse point (dangling or not), something that is not a directory, an ``lstat`` or a
+    listing that fails in any other way (a ``FileNotFoundError`` of the listing included, once ``lstat`` saw the
+    name), or an unusable ``%LOCALAPPDATA%``: ``client_desktop_install_unknown``, never "not MSIX".
     """
     local = windows_folder("LOCALAPPDATA", home, environ, who=who, invalid="client_desktop_install_unknown",
                            outside="client_desktop_install_unknown")
     packages = local / "Packages"
+
+    def unknown(why):
+        return ClientPathError(f"{who}: %LOCALAPPDATA%\\Packages {why}, so an MSIX install of Claude Desktop "
+                               "cannot be excluded; automatic configuration refused, nothing written: "
+                               + CLAUDE_DESKTOP_EDIT_HINT, code="client_desktop_install_unknown")
+    try:
+        info = os.lstat(packages)
+    except FileNotFoundError:
+        return
+    except (OSError, ValueError):
+        raise unknown("cannot be observed") from None
+    if _winfs.is_reparse(info):
+        raise unknown("is a link or a junction")
+    if not stat.S_ISDIR(info.st_mode):
+        raise unknown("is not a directory")
     try:
         with os.scandir(packages) as entries:
             found = sorted(entry.name for entry in entries
                            if entry.name.casefold().startswith(CLAUDE_DESKTOP_PACKAGE_PREFIX))
-    except FileNotFoundError:
-        return
     except (OSError, ValueError):
-        raise ClientPathError(f"{who}: %LOCALAPPDATA%\\Packages cannot be listed, so an MSIX install of Claude "
-                              "Desktop cannot be excluded; automatic configuration refused, nothing written: "
-                              + CLAUDE_DESKTOP_EDIT_HINT, code="client_desktop_install_unknown") from None
+        raise unknown("cannot be listed") from None
     if found:
         raise ClientPathError(f"{who} is installed as an MSIX package ({found[0]}): Windows virtualizes its "
                               "%APPDATA%\\Claude folder, so a file written there may never be the one the app reads; "
@@ -615,23 +628,62 @@ def snippet(client: Client, python: str, env: dict[str, str]) -> str:
     return json.dumps({"mcpServers": {SERVER: {"command": command, "args": args, "env": env}}}, indent=1)
 
 
+# W5 r2 (Codex r1, blocking 1): the ONLY characters an argument may hold to be put into a command shown to be pasted
+# (PowerShell) or given to cmd.exe through a batch file: ASCII letters and digits and `` _-.:\\/=~``. None of them is
+# special to cmd.exe (``% ! ^ & | < > ( ) "``), nor to PowerShell inside a single-quoted string (where only ``'`` is),
+# nor in the arguments PowerShell builds for a native program or a batch file (no ``"``: a space is protected by the
+# double quotes PowerShell adds). ``$ @ # { } , ; ' `` and every non-ASCII character are outside it.
+SAFE_ARGUMENT_CHARS = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 _-.:\\/=~")
+PASTE_SHELL = "PowerShell"
+
+
+def argument_problem(arguments) -> str | None:
+    """Why these arguments cannot be put in a shell command (``SAFE_ARGUMENT_CHARS``), or None."""
+    for argument in arguments:
+        text = str(argument)
+        if not text:
+            return "an empty argument"
+        for ch in text:
+            if ch not in SAFE_ARGUMENT_CHARS:
+                return f"the character {ch!r} (U+{ord(ch):04X})"
+        if text.endswith("\\"):
+            return "a final backslash (Windows PowerShell 5.1 would quote it into an escaped quote)"
+    return None
+
+
 def windows_quote(argument: str) -> str:
-    """One argument for a Windows command line (``subprocess.list2cmdline``: the MSVC rules ``claude.exe``,
-    ``codex.exe`` and Node parse; quoted only when needed). For a command shown to be pasted, never run."""
-    return subprocess.list2cmdline([argument])
+    """One argument as a PowerShell single-quoted string (literal: no expansion; ``'`` doubled)."""
+    return "'" + str(argument).replace("'", "''") + "'"
+
+
+def windows_paste(program: str, arguments) -> str:
+    """W5 r2: what a person runs by hand on Windows, for a NAMED shell (PowerShell), safe by construction.
+
+    When every argument is within ``SAFE_ARGUMENT_CHARS``: the first line names the shell (``# PowerShell``), the
+    second is ``& 'program' 'arg' …`` (call operator, single-quoted literal strings). The arguments then hold nothing
+    that PowerShell expands, nor anything ``cmd.exe`` interprets when ``program`` is a batch file (``claude.cmd``:
+    PowerShell runs it through ``cmd.exe``). Otherwise NO command is shown, only the values (JSON, which no shell
+    runs as a command), with the reason: the person types them into the program themselves."""
+    arguments = [str(a) for a in arguments]
+    problem = argument_problem([program, *arguments])
+    if problem is None:
+        return f"# {PASTE_SHELL}\n& " + " ".join(windows_quote(a) for a in [program, *arguments])
+    return (f"# not a command: an argument holds {problem}, which a shell may interpret; no command is shown. Run "
+            f"{program} yourself with exactly these arguments:\n"
+            + json.dumps({"program": program, "arguments": arguments}, indent=1, ensure_ascii=True))
 
 
 def windows_snippet(client: Client, python: str, env: dict[str, str]) -> str:
-    """W5: what to paste on Windows. The commands of Claude Code and Codex quoted for Windows (``windows_quote``); the
-    JSON or TOML fragments are those of ``snippet`` (they hold no command line)."""
+    """W5: what to paste on Windows. Claude Code and Codex: their own command (``windows_paste``: PowerShell, safe by
+    construction, or the values only); the JSON or TOML fragments are those of ``snippet`` (no command line)."""
     command, args = relay_command(python)
     env = {"MEMORY_V4_CLIENT_ID": client.key, **env}
-    flags = " ".join(f"--env {windows_quote(f'{k}={v}')}" for k, v in env.items())
-    tail = " ".join(windows_quote(a) for a in [command, *args])
+    flags = [x for k, v in env.items() for x in ("--env", f"{k}={v}")]
     if client.fmt == "claude-user":
-        return f"claude mcp add --scope user --transport stdio {flags} {SERVER} -- {tail}"
+        return windows_paste("claude", ["mcp", "add", "--scope", "user", "--transport", "stdio", *flags, SERVER, "--",
+                                        command, *args])
     if client.fmt == "codex-toml":
-        return f"codex mcp add {SERVER} {flags} -- {tail}"
+        return windows_paste("codex", ["mcp", "add", SERVER, *flags, "--", command, *args])
     return snippet(client, python, env)
 
 

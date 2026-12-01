@@ -711,9 +711,9 @@ def _claude_windows(argv: list[str], home: Path) -> int | None:
     the selected HOME, as ``HOME`` is on POSIX. A command that cannot be run safely: ``QuickstartError`` with its
     code, nothing run."""
     from . import winproc
-    from .clients import windows_quote
+    from .clients import windows_paste
     resolution = winproc.resolve_cli("claude", environ=os.environ)
-    paste = "claude " + " ".join(windows_quote(a) for a in argv)
+    paste = windows_paste("claude", argv)
     try:
         return winproc.run_cli(resolution, argv, env={**os.environ, "HOME": str(home), "USERPROFILE": str(home)},
                                paste=paste)
@@ -1928,14 +1928,14 @@ def _windows_claude_preflight(block, client_cli, result, python, client_env) -> 
     if not any(c['client'] == 'claude-code' and c['action'] in {'create', 'replace'} for c in result['clients']):
         return
     from . import winproc
-    from .clients import windows_quote
+    from .clients import windows_paste
     client = next(c for c in platform_clients() if c.key == 'claude-code')
     arguments = claude_add_args(desired_entry(client, python, client_env))
     resolution = winproc.resolve_cli('claude', environ=os.environ)
     client_cli['claude'] = resolution['path']
     client_cli['claude_kind'] = resolution['kind']
     refusal = winproc.cli_refusal(resolution, arguments,
-                                  paste='claude ' + ' '.join(windows_quote(a) for a in arguments))
+                                  paste=windows_paste('claude', arguments))
     if refusal is not None:
         block(refusal.code, str(refusal))
 

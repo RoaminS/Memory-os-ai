@@ -11,6 +11,8 @@ The verdict is ``ok`` only when ALL of these hold (Codex 4.3.0 W1 r1, non-blocki
 - no failure, no error; a skip only for a case of this system (``test_windows_*`` on Windows) whose reason starts
   with ``declared:`` (listed in the report); every other case passed.
 
+``--no-skip`` (4.3.0, W5 r2, Codex W5 r1): no skip at all is accepted, not even a declared one (the W5 step).
+
 ``--case`` (4.3.0, W2, Codex r1): the expected inventory is instead EXACTLY the JUnit names given (repeated option;
 parametrized names included, ``test_x[param]``), for a selection of a portable module run by node ids; then no skip
 at all is accepted, and every named case must have passed.
@@ -51,7 +53,8 @@ def inventory(tests: Path, platform: str) -> list[str]:
                   and node.name.startswith("test_") and not node.name.startswith(other))
 
 
-def verdict(found: list[dict], platform: str, expected: list[str], pytest_rc, *, named: bool = False) -> dict:
+def verdict(found: list[dict], platform: str, expected: list[str], pytest_rc, *, named: bool = False,
+            no_skip: bool = False) -> dict:
     own = "test_windows_" if platform == "windows" else "test_posix_"
     problems = []
     if pytest_rc != 0:
@@ -69,7 +72,7 @@ def verdict(found: list[dict], platform: str, expected: list[str], pytest_rc, *,
             problems.append(f"{case['name']}: {case['outcome']}")
         elif case["outcome"] == "skipped":
             reason = case["reason"].split("Skipped: ", 1)[-1]
-            if not named and case["name"].startswith(own) and reason.startswith("declared:"):
+            if not named and not no_skip and case["name"].startswith(own) and reason.startswith("declared:"):
                 declared.append({"name": case["name"], "reason": reason})
             else:
                 problems.append(f"{case['name']}: skipped without a declared reason ({reason})")
@@ -82,7 +85,7 @@ def verdict(found: list[dict], platform: str, expected: list[str], pytest_rc, *,
     return {"format": "memory-os-w1-winfs-v2", "platform": platform, "pytest_rc": pytest_rc,
             "expected": len(expected), "cases": len(found), "passed": len(passed), "declared_skips": declared,
             "missing": missing, "unexpected": unexpected, "problems": problems,
-            "inventory": "named cases" if named else "module",
+            "inventory": "named cases" if named else "module", "skips": "none accepted" if (named or no_skip) else "declared",
             "verdict": "ok" if not problems else "refused"}
 
 
@@ -99,12 +102,14 @@ def main(argv=None) -> int:
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--pytest-rc", required=True)
     parser.add_argument("--platform", choices=("windows", "posix"), default="windows")
+    parser.add_argument("--no-skip", action="store_true", help="refuse every skip, even a declared one")
     selection = parser.add_mutually_exclusive_group()
     selection.add_argument("--tests", type=Path, default=TESTS)
     selection.add_argument("--case", action="append", dest="cases", help="an exact expected JUnit case name (repeat)")
     args = parser.parse_args(argv)
     expected = sorted(args.cases) if args.cases else inventory(args.tests, args.platform)
-    report = verdict(cases(args.junit), args.platform, expected, _rc(args.pytest_rc), named=bool(args.cases))
+    report = verdict(cases(args.junit), args.platform, expected, _rc(args.pytest_rc), named=bool(args.cases),
+                     no_skip=args.no_skip)
     args.output.write_text(json.dumps(report, indent=1, sort_keys=True), encoding="utf-8")
     print(json.dumps(report, indent=1, sort_keys=True))
     return 0 if report["verdict"] == "ok" else 1

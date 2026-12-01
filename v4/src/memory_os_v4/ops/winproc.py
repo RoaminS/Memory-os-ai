@@ -6,8 +6,11 @@ Two things that POSIX does with ``pgrep`` and ``PATH``, done the Windows way, wi
   ``/FO CSV /NH``, the WHOLE list. ``tasklist`` has no documented exit codes beyond 0 for success; only 0 is a
   reading. It is deliberately run without ``/FI``: a filter that matches nothing prints a localized ``INFO:`` line on
   standard output with return code 0, which cannot be told apart from an unreadable answer. The whole list is read
-  instead, and it must contain THIS process (``own_pid``): that is the proof that the answer is complete and was
-  parsed. Every non-empty line must be exactly 5 CSV fields with a decimal process number; the bytes are decoded as
+  instead. W5 r2 (Codex r1): what is checked, and nothing more, is that the reading is the WHOLE standard output of a
+  ``tasklist`` that exited with 0 (read to its end by ``communicate``), ending with a line terminator, every line of
+  it valid, and THIS process (``own_pid``) in it; that is a readable answer of ``tasklist`` for one moment, not a
+  proof against a process that starts after it. Every non-empty line must be exactly 5 CSV fields with a decimal
+  process number; the bytes are decoded as
   UTF-8, else in the console OEM code page (cp850, cp437…), else the ANSI one (cp1252…), strictly; a NUL byte
   (UTF-16) is refused. Any other outcome (no ``tasklist.exe``, a failure to start it, a return code other than 0, a
   timeout, an undecodable or malformed answer, our own process missing) is None: indeterminate, NEVER "no process".
@@ -16,9 +19,10 @@ Two things that POSIX does with ``pgrep`` and ``PATH``, done the Windows way, wi
   ``PATH`` in order, each extension of ``PATHEXT`` in order), except that only ABSOLUTE directories are searched:
   Python 3.11's ``shutil.which`` puts the current directory first on Windows, and a command of the current directory
   is never run (same rule as the bootstrap). ``.exe``/``.com``: run directly. ``.cmd``/``.bat`` (npm's
-  ``claude.cmd``): run by ``cmd.exe /d /s /c`` (``/d``: no AutoRun), and only when every argument holds letters,
-  digits and the punctuation ``BATCH_SAFE`` (no ``" % ! ^ & | < > ( )``, no control character): ``cmd.exe`` would
-  otherwise interpret them (BatBadBut); else ``client_cli_unsafe_arguments`` and nothing is run. A ``claude.ps1``
+  ``claude.cmd``): run by ``cmd.exe /d /s /c`` (``/d``: no AutoRun), and only when every argument (and the path of
+  the batch file) holds only ``clients.SAFE_ARGUMENT_CHARS`` (ASCII letters and digits, `` _-.:\\/=~``; W5 r2: the
+  same strict set as the command shown to be pasted): ``cmd.exe`` would otherwise interpret some of them (BatBadBut);
+  else ``client_cli_unsafe_arguments`` and nothing is run. A ``claude.ps1``
   alone (no ``.exe``/``.cmd`` before it): ``client_cli_powershell_only``, nothing run (PowerShell's execution policy
   and quoting are not ours to drive). Never ``shell=True``. The command runs inside a Job Object of its own
   (``_winfs.JobChild``, KILL_ON_JOB_CLOSE): at the deadline or on Ctrl+C the whole tree (``cmd.exe``, ``node``) is
@@ -41,16 +45,16 @@ TASKLIST_ARGS = ("/FO", "CSV", "/NH")
 TASKLIST_FIELDS = 5             # "Image Name","PID","Session Name","Session#","Mem Usage"
 # Images that may be a writer of the store: the server is run by a Python interpreter (``python -m
 # memory_os_v4.server``, ``serve``'s child) or by the console scripts of the server. ``tasklist`` shows no command
-# line: every such image counts, except this process and its venv launcher (its parent, when that is a Python image).
+# line: every such image counts, except this very process. W5 r2 (Codex r1, blocking 3): its parent is NOT excluded,
+# even when it is a ``python.exe`` (a venv launcher is one, but so is a writer; the role is not attested): under a venv
+# launcher the reading is therefore never "no writer" (the backup path that reads it is not reached on Windows).
 WRITER_IMAGES = frozenset({"python.exe", "pythonw.exe", "memory-os-ai.exe", "memory-os-v4.exe"})
-LAUNCHER_IMAGES = frozenset({"python.exe", "pythonw.exe"})
 # Claude Desktop's process (classic and MSIX installs). The native Claude Code command line has the same image name:
 # a running one is counted too (conservative: "quit Claude Desktop" is asked, never assumed).
 CLAUDE_IMAGE = "claude.exe"
 DEFAULT_PATHEXT = ".COM;.EXE;.BAT;.CMD;.VBS;.VBE;.JS;.JSE;.WSF;.WSH;.MSC"
 EXE_EXTENSIONS = frozenset({".exe", ".com"})
 BATCH_EXTENSIONS = frozenset({".cmd", ".bat"})
-BATCH_SAFE = frozenset(" _-.:\\/=+@~,#$'[]{}")
 CLI_TIMEOUT = 30.0
 _DIGITS = re.compile(r"[0-9]+")
 _EXTENSION = re.compile(r"\.[A-Za-z0-9]+")
@@ -99,12 +103,13 @@ def decode_console(data: bytes, codepages) -> tuple[str, str] | None:
 
 
 def parse_tasklist(data: bytes, *, own_pid: int, codepages=()) -> list[tuple[str, int]] | None:
-    """[(image, pid)] of a ``tasklist /FO CSV /NH`` answer, or None when it is not a complete, readable list.
+    """[(image, pid)] of a ``tasklist /FO CSV /NH`` answer, or None when it is not a readable answer.
 
-    Every non-empty line must be exactly ``TASKLIST_FIELDS`` CSV fields, a non-empty image name and a decimal
-    process number; ``own_pid`` must be listed (an answer without the process that reads it is not the list)."""
+    The text must end with a line terminator (no cut last line); every non-empty line must be exactly
+    ``TASKLIST_FIELDS`` CSV fields, a non-empty image name and a decimal process number; ``own_pid`` must be listed
+    (an answer without the process that reads it is not the list)."""
     decoded = decode_console(data, codepages)
-    if decoded is None:
+    if decoded is None or not decoded[0].endswith(("\n", "\r")):
         return None
     rows = []
     for line in decoded[0].splitlines():
@@ -125,7 +130,9 @@ def parse_tasklist(data: bytes, *, own_pid: int, codepages=()) -> list[tuple[str
 # ---------------------------------------------------------------------------------------------- stepped commands
 def run_stepped(argv, *, timeout: float, step: float = WAIT_STEP, popen=subprocess.Popen) -> tuple[int, bytes] | None:
     """(return code, standard output bytes) of a short command, waited in steps of at most ``step`` seconds (E6);
-    None at the deadline (the process is killed). Standard input is the null device, standard error is discarded."""
+    None at the deadline: that ONE process is killed (W5 r2: not a tree; ``tasklist`` starts no process of its own,
+    a command that does must go through ``run_cli``'s Job Object). Standard input is the null device, standard
+    error is discarded; the output is read to its end (``communicate``)."""
     process = popen(list(argv), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     deadline = time.monotonic() + max(0.0, float(timeout))
     try:
@@ -176,14 +183,10 @@ def tasklist(*, run=None, timeout: float = TASKLIST_TIMEOUT, system_dir=_HOST, o
                           codepages=console_codepages() if codepages is None else tuple(codepages))
 
 
-def writers_in(rows, *, own_pid: int, parent_pid: int | None) -> list[str]:
+def writers_in(rows, *, own_pid: int) -> list[str]:
     """The lines (``"<pid> <image>"``) of the possible writers in a ``tasklist`` reading: every ``WRITER_IMAGES``
-    process except this one and its parent when the parent is a Python image (the venv launcher)."""
-    images = {pid: image.casefold() for image, pid in rows}
-    excluded = {own_pid}
-    if parent_pid is not None and images.get(parent_pid) in LAUNCHER_IMAGES:
-        excluded.add(parent_pid)
-    return [f"{pid} {image}" for image, pid in rows if image.casefold() in WRITER_IMAGES and pid not in excluded]
+    process except this one (its parent included, whatever it is: W5 r2)."""
+    return [f"{pid} {image}" for image, pid in rows if image.casefold() in WRITER_IMAGES and pid != own_pid]
 
 
 def writer_processes(*, timeout: float = TASKLIST_TIMEOUT, run=None, system_dir=_HOST) -> list[str] | None:
@@ -193,7 +196,7 @@ def writer_processes(*, timeout: float = TASKLIST_TIMEOUT, run=None, system_dir=
     rows = tasklist(run=run, timeout=timeout, system_dir=system_dir, own_pid=own)
     if rows is None:
         return None
-    return writers_in(rows, own_pid=own, parent_pid=os.getppid())
+    return writers_in(rows, own_pid=own)
 
 
 def image_running(image: str, *, run=None, timeout: float = 5.0, system_dir=_HOST) -> bool | None:
@@ -212,11 +215,18 @@ def claude_app_code(*, run=None, system_dir=_HOST) -> int:
 
 
 # ---------------------------------------------------------------------------------------------- claude command line
+def fully_qualified(path: str) -> bool:
+    """A fully qualified Windows path: a drive or UNC share AND a root (W5 r2: ``\\npm``, relative to the current
+    drive, and ``C:npm``, relative to the current directory of C:, are refused)."""
+    drive, rest = ntpath.splitdrive(path)
+    return bool(drive) and rest[:1] in ("\\", "/") and (drive.startswith(("\\\\", "//")) or drive[1:] == ":")
+
+
 def _path_dirs(environ) -> list[str]:
     out = []
     for entry in (environ.get("PATH") or "").split(";"):
         entry = entry.strip().strip('"')
-        if entry and ntpath.isabs(entry) and entry not in out:
+        if entry and fully_qualified(entry) and entry not in out:
             out.append(entry)
     return out
 
@@ -242,15 +252,10 @@ def resolve_cli(name: str, *, environ=None, isfile=os.path.isfile) -> dict:
 
 
 def batch_problem(arguments) -> str | None:
-    """Why these arguments cannot be given to a ``.cmd`` through ``cmd.exe`` safely, or None."""
-    for argument in arguments:
-        text = str(argument)
-        if not text:
-            return "an empty argument"
-        for ch in text:
-            if ord(ch) < 32 or ord(ch) == 127 or not (ch.isalnum() or ch in BATCH_SAFE):
-                return f"the character {ch!r} (U+{ord(ch):04X})"
-    return None
+    """Why these arguments cannot be given to a ``.cmd`` through ``cmd.exe`` safely, or None (W5 r2: the strict
+    ``clients.SAFE_ARGUMENT_CHARS``, ASCII only)."""
+    from .clients import argument_problem
+    return argument_problem(arguments)
 
 
 def cli_refusal(resolution: dict, arguments, *, paste: str) -> CliRefused | None:
@@ -258,20 +263,21 @@ def cli_refusal(resolution: dict, arguments, *, paste: str) -> CliRefused | None
     kind = resolution.get("kind")
     if kind == "absent":
         return CliRefused("client_cli_missing: the claude CLI is not on PATH; Claude Code is configured only through "
-                          "claude mcp add --scope user", "client_cli_missing")
+                          f"claude mcp add --scope user; nothing written. Once it is installed:\n{paste}",
+                          "client_cli_missing")
     if kind == "powershell-only":
         return CliRefused(f"client_cli_powershell_only: only {resolution['path']} was found (no claude.exe nor "
-                          "claude.cmd before it); a PowerShell script is not run by Memory OS, nothing written: run "
-                          f"this in PowerShell: {paste}", "client_cli_powershell_only")
+                          "claude.cmd before it); a PowerShell script is not run by Memory OS, nothing written. Run it "
+                          f"yourself:\n{paste}", "client_cli_powershell_only")
     if kind == "other":
         return CliRefused(f"client_cli_unsupported: {resolution['path']} is not an .exe nor a .cmd; nothing run, "
-                          f"nothing written: run this yourself: {paste}", "client_cli_unsupported")
+                          f"nothing written. Run it yourself:\n{paste}", "client_cli_unsupported")
     if kind == "batch":
         problem = batch_problem([resolution["path"], *arguments])
         if problem:
             return CliRefused(f"client_cli_unsafe_arguments: {resolution['path']} is a batch file run by cmd.exe and "
-                              f"its command line would hold {problem}, which cmd.exe interprets; nothing run, nothing "
-                              f"written: run this yourself: {paste}", "client_cli_unsafe_arguments")
+                              f"its command line would hold {problem}, outside the characters allowed through cmd.exe; "
+                              f"nothing run, nothing written. Run it yourself:\n{paste}", "client_cli_unsafe_arguments")
     return None
 
 

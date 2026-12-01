@@ -157,6 +157,16 @@ def test_decision_q8_msix_desktop_refused_classic_written(tmp_path):
     with pytest.raises(ClientPathError) as caught:
         desktop.config_path(other, platform=WINDOWS_OS, environ={"APPDATA": _env(other)["APPDATA"]})
     assert caught.value.code == "client_desktop_install_unknown"
+    # W5 r2 (Codex r1, blocking 2): Packages itself a link (dangling or not) is never "no MSIX package".
+    for name, target in (("dangling", tmp_path / "gone"), ("live", tmp_path / "real-packages")):
+        where = tmp_path / f"link-{name}"
+        (where / "AppData" / "Local").mkdir(parents=True)
+        if name == "live":
+            target.mkdir()
+        (where / "AppData" / "Local" / "Packages").symlink_to(target, target_is_directory=True)
+        with pytest.raises(ClientPathError) as caught:
+            desktop.config_path(where, platform=WINDOWS_OS, environ=_env(where))
+        assert caught.value.code == "client_desktop_install_unknown" and "link or a junction" in str(caught.value), name
 
 
 def test_decision_the_bootstrap_table_and_paths_are_the_product_ones(tmp_path):
@@ -174,12 +184,18 @@ def test_decision_the_bootstrap_table_and_paths_are_the_product_ones(tmp_path):
     (home / "lnk").symlink_to(tmp_path / "out", target_is_directory=True)
     msix = tmp_path / "msix"
     (msix / "AppData" / "Local" / "Packages" / "Claude_x").mkdir(parents=True)
+    dangling = tmp_path / "dangling"
+    (dangling / "AppData" / "Local").mkdir(parents=True)
+    (dangling / "AppData" / "Local" / "Packages").symlink_to(tmp_path / "nowhere", target_is_directory=True)
+    plain = tmp_path / "plain"
+    (plain / "AppData" / "Local").mkdir(parents=True)
+    (plain / "AppData" / "Local" / "Packages").write_text("x")
     cases = [(home, {}), (home, _env(home)), (home, {**_env(home), "APPDATA": "rel"}),
              (home, {**_env(home), "APPDATA": str(tmp_path / "out")}),
              (home, {**_env(home), "APPDATA": str(home / "lnk")}),
              (home, {**_env(home), "APPDATA": str(home / "a" / ".." / "b")}),
              (home, {**_env(home), "LOCALAPPDATA": ""}), (home, {**_env(home), "COPILOT_HOME": ""}),
-             (msix, _env(msix))]
+             (msix, _env(msix)), (dangling, _env(dangling)), (plain, _env(plain))]
     for where, environ in cases:
         for key in bs.CLIENT_TABLE:
             client = _client(key)
@@ -194,10 +210,20 @@ def test_decision_what_to_paste_on_windows():
     py = "C:\\Users\\Jo Doe\\venv\\Scripts\\python.exe"
     env = {"MEMORY_V4_URL": "http://127.0.0.1:9/mcp/", "MEMORY_V4_TOKEN_FILE": "C:\\Users\\Jo Doe\\t.token"}
     code = clients.windows_snippet(_client("claude-code"), py, env)
-    assert code.startswith("claude mcp add --scope user --transport stdio --env MEMORY_V4_CLIENT_ID=claude-code ")
-    assert code.endswith(' memory-os-ai -- "C:\\Users\\Jo Doe\\venv\\Scripts\\python.exe" -m memory_os_v4.ops.relay')
-    assert '"MEMORY_V4_TOKEN_FILE=C:\\Users\\Jo Doe\\t.token"' in code
-    assert clients.windows_snippet(_client("codex"), py, env).startswith("codex mcp add memory-os-ai --env ")
+    assert code.startswith("# PowerShell\n& 'claude' 'mcp' 'add' '--scope' 'user' '--transport' 'stdio' '--env' "
+                           "'MEMORY_V4_CLIENT_ID=claude-code' ")
+    assert code.endswith(" 'memory-os-ai' '--' 'C:\\Users\\Jo Doe\\venv\\Scripts\\python.exe' '-m' 'memory_os_v4.ops.relay'")
+    assert "'MEMORY_V4_TOKEN_FILE=C:\\Users\\Jo Doe\\t.token'" in code and code.count("\n") == 1
+    assert clients.windows_snippet(_client("codex"), py, env).startswith("# PowerShell\n& 'codex' 'mcp' 'add' 'memory-os-ai' '--env' ")
+    # W5 r2 (Codex r1, blocking 1): a value outside the strict set gives NO command, only the values (JSON).
+    for value in ("C:\\x&echo.CANARY", "C:\\$env:USERNAME", "C:\\a'b", "C:\\@(1)", "C:\\J\u00e9r\u00f4me", "C:\\x;y",
+                  "C:\\a`b", "C:\\{a}", "C:\\x%PATH%", "C:\\dir\\"):
+        shown = clients.windows_snippet(_client("claude-code"), py, {**env, "MEMORY_V4_OPS_DIR": value})
+        head, body = shown.split("\n", 1)
+        assert head.startswith("# not a command: ") and "& '" not in shown, value
+        assert f"MEMORY_V4_OPS_DIR={value}" in json.loads(body)["arguments"], value
+    assert clients.windows_paste("x", ["it's"]).startswith("# not a command")
+    assert clients.windows_quote("it's") == "'it''s'"
     for key in ("claude-desktop", "cursor", "gemini-cli", "zed", "antigravity", "devin", "windsurf"):
         fragment = json.loads(clients.windows_snippet(_client(key), py, env))
         servers = fragment.get("mcpServers") or fragment.get("context_servers")
@@ -226,6 +252,7 @@ def test_decision_tasklist_answers_read_strictly():
     good = b'"System Idle Process","0","Services","0","8 K"\r\n"python.exe","4242","Console","1","12,345 K"\r\n'
     assert winproc.parse_tasklist(good, own_pid=4242) == [("System Idle Process", 0), ("python.exe", 4242)]
     assert winproc.parse_tasklist(good, own_pid=7) is None                     # our own process missing
+    assert winproc.parse_tasklist(good[:-2], own_pid=4242) is None              # W5 r2: a cut last line
     assert winproc.parse_tasklist(b"", own_pid=4242) is None
     assert winproc.parse_tasklist(good + b'"x.exe","12"\r\n', own_pid=4242) is None          # 2 fields
     assert winproc.parse_tasklist(good + b'"x.exe","1a","C","1","1 K"\r\n', own_pid=4242) is None
@@ -275,13 +302,11 @@ def test_decision_tasklist_failures_are_never_no_process(tmp_path):
 def test_decision_writers_read_from_a_listing():
     rows = [("System", 4), ("python.exe", 10), ("python.exe", 11), ("PYTHONW.EXE", 12), ("memory-os-v4.exe", 13),
             ("memory-os-admin.exe", 14), ("Code.exe", 15)]
-    assert winproc.writers_in(rows, own_pid=11, parent_pid=10) == ["12 PYTHONW.EXE", "13 memory-os-v4.exe"]
-    # A parent that is not a Python image (a console script launcher, a server) is never excluded.
-    assert winproc.writers_in(rows, own_pid=11, parent_pid=14) == ["10 python.exe", "12 PYTHONW.EXE",
-                                                                   "13 memory-os-v4.exe"]
-    assert winproc.writers_in(rows, own_pid=11, parent_pid=13) == ["10 python.exe", "12 PYTHONW.EXE",
-                                                                   "13 memory-os-v4.exe"]
-    assert winproc.writers_in([("python.exe", 11)], own_pid=11, parent_pid=None) == []
+    # W5 r2 (Codex r1, blocking 3): only this very process is left out; a python.exe parent (venv launcher or a real
+    # writer: not attested) stays a possible writer.
+    assert winproc.writers_in(rows, own_pid=11) == ["10 python.exe", "12 PYTHONW.EXE", "13 memory-os-v4.exe"]
+    assert winproc.writers_in([("python.exe", 11)], own_pid=11) == []
+    assert winproc.writers_in([("python.exe", 10), ("python.exe", 11)], own_pid=11) == ["10 python.exe"]
 
 
 def test_decision_stepped_wait_is_bounded_and_kills():
@@ -321,7 +346,7 @@ def test_decision_claude_cli_resolution_follows_pathext_in_absolute_directories(
 
     def isfile(path):
         return path.lower() in files
-    env = {"PATH": "relative\\bin;;\"C:\\A B\";C:\\npm;C:\\bin", "PATHEXT": ".COM;.EXE;.BAT;.CMD;.JS"}
+    env = {"PATH": "relative\\bin;\\drive;C:rel;;\"C:\\A B\";C:\\npm;C:\\bin", "PATHEXT": ".COM;.EXE;.BAT;.CMD;.JS"}
     assert winproc.resolve_cli("claude", environ=env, isfile=isfile) == {"kind": "absent", "path": None}
     files.add("c:\\bin\\claude.ps1")
     assert winproc.resolve_cli("claude", environ=env, isfile=isfile) == {"kind": "powershell-only",
@@ -335,17 +360,24 @@ def test_decision_claude_cli_resolution_follows_pathext_in_absolute_directories(
     files.add("c:\\a b\\claude.cmd")      # quoted PATH entry
     assert winproc.resolve_cli("claude", environ=env, isfile=isfile)["path"] == "C:\\A B\\claude.CMD"
     files.add("relative\\bin\\claude.exe")  # a relative directory (the current one included) is never searched
+    files.add("\\drive\\claude.exe")         # W5 r2: relative to the current drive
+    files.add("c:rel\\claude.exe")             # W5 r2: relative to the current directory of C:
     assert winproc.resolve_cli("claude", environ=env, isfile=isfile)["path"] == "C:\\A B\\claude.CMD"
+    for path, qualified in (("C:\\npm", True), ("\\\\srv\\share\\bin", True), ("C:/x", True), ("\\npm", False),
+                            ("C:npm", False), ("npm", False), ("", False)):
+        assert winproc.fully_qualified(path) is qualified, path
 
 
 def test_decision_batch_arguments_cmd_would_interpret_are_refused():
     safe = ["mcp", "add", "--env", "MEMORY_V4_URL=http://127.0.0.1:9/mcp/", "C:\\Users\\Jo Doe\\py.exe",
-            "J\u00e9r\u00f4me", "a,b", "x=y", "@home", "~", "$x", "[1]", "{a}", "it's"]
+            "x=y", "~", "JOHNDO~1", "a-b_c.d:e/f"]
     assert winproc.batch_problem(safe) is None
+    # W5 r2: the strict ASCII set of clients.SAFE_ARGUMENT_CHARS (also what PowerShell would interpret).
     for bad in ('"', "%", "!", "^", "&", "|", "<", ">", "(", ")", "\n", "\r", "\t", ";", "\x00", "`", "\uff02", "*",
-                "?"):
+                "?", "$", "@", "#", "{", "}", ",", "'", "[", "]", "+", "\u00e9", "\u0661", "\uff21"):
         assert winproc.batch_problem(["mcp", f"a{bad}b"]) is not None, bad
     assert winproc.batch_problem([""]) == "an empty argument"
+    assert "final backslash" in winproc.batch_problem(["C:\\dir\\"])
     batch = {"kind": "batch", "path": "C:\\npm\\claude.cmd"}
     assert winproc.cli_refusal(batch, safe, paste="p") is None
     refusal = winproc.cli_refusal(batch, ["x&calc"], paste="claude x&calc")
@@ -887,6 +919,102 @@ def test_windows_tasklist_in_an_oem_code_page_is_read(tmp_path):
     finally:
         accented.kill()
         accented.wait(30)
+
+
+def _powershells() -> dict:
+    """The PowerShells of the runner: Windows PowerShell 5.1 (always there) and PowerShell 7 (``pwsh``) when present."""
+    found = {"5.1": os.path.join(os.environ["SystemRoot"], "System32", "WindowsPowerShell", "v1.0", "powershell.exe")}
+    seven = shutil.which("pwsh")
+    if seven and os.path.isabs(seven):
+        found["7"] = seven
+    return found
+
+
+def _run_ps1(shell: str, script: Path, text: str) -> int:
+    script.write_text(text, encoding="utf-8-sig")
+    return subprocess.run([shell, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", str(script)],
+                          capture_output=True, timeout=120).returncode
+
+
+def test_windows_paste_command_is_safe_by_construction_in_powershell(tmp_path, monkeypatch):
+    """W5 r2 (Codex r1, blocking 1): the command shown to be pasted names its shell (PowerShell), and is run here as a
+    person would, in Windows PowerShell 5.1 and in PowerShell 7, against a fake ``claude.cmd`` (PowerShell -> .cmd ->
+    cmd.exe): with safe values the fake receives exactly the arguments; with a value holding ``&echo.>canary`` no
+    command is shown (values only), and running that text creates no canary and calls nothing. Control
+    (discriminant): the same arguments put naively into a single-quoted PowerShell command DO run the canary command
+    through cmd.exe."""
+    bin_dir = tmp_path / "bin-cmd"
+    bin_dir.mkdir()
+    script = tmp_path / "fake_claude.py"
+    script.write_text(FAKE_CLAUDE, encoding="utf-8")
+    (bin_dir / "claude.cmd").write_text(f'@"{sys.executable}" "{script}" %*\r\n', encoding="ascii")
+    install = _Install(tmp_path, monkeypatch, bin_dir=bin_dir)
+    client = _client("claude-code")
+    canary = tmp_path / "canary.txt"
+    assert " " not in str(canary)
+    entry = qs.desired_entry(client, install.python, install.env)
+    safe = clients.windows_snippet(client, install.python, install.env)
+    assert safe.startswith("# PowerShell\n& 'claude' ")
+    bad_env = {**install.env, "MEMORY_V4_OPS_DIR": f"C:\\x&echo.>{canary}"}
+    bad = clients.windows_snippet(client, install.python, bad_env)
+    assert bad.startswith("# not a command: ") and "& '" not in bad
+    bad_args = qs.claude_add_args(qs.desired_entry(client, install.python, bad_env))
+    naive = "& 'claude' " + " ".join(clients.windows_quote(a) for a in bad_args)
+    results = {}
+    for name, shell in _powershells().items():
+        for path in (install.log, canary):
+            path.unlink(missing_ok=True)
+        rc_safe = _run_ps1(shell, tmp_path / f"safe-{name}.ps1", safe)
+        calls = [json.loads(line)["args"] for line in install.log.read_text(encoding="utf-8").splitlines()] \
+            if install.log.exists() else []
+        install.log.unlink(missing_ok=True)
+        rc_bad = _run_ps1(shell, tmp_path / f"bad-{name}.ps1", bad)
+        bad_canary, bad_called = canary.exists(), install.log.exists()
+        rc_naive = _run_ps1(shell, tmp_path / f"naive-{name}.ps1", naive)
+        results[name] = {"safe_rc": rc_safe, "safe_args_exact": calls == [qs.claude_add_args(entry)],
+                         "bad_rc": rc_bad, "bad_canary": bad_canary, "bad_called": bad_called,
+                         "naive_rc": rc_naive, "naive_canary": canary.exists()}
+        (install.home / ".claude.json").unlink(missing_ok=True)
+    measure("paste_powershell", shells=sorted(results), **results)
+    for name, values in results.items():
+        assert values["safe_rc"] == 0 and values["safe_args_exact"], (name, values)
+        assert values["bad_canary"] is False and values["bad_called"] is False, (name, values)
+    assert results["5.1"]["naive_canary"] is True          # the danger is real: the strict set is what prevents it
+
+
+def test_windows_msix_dangling_junction_refused_product_and_bootstrap(tmp_path, monkeypatch):
+    """W5 r2 (Codex r1, blocking 2): ``%LOCALAPPDATA%\\Packages`` replaced by a real junction whose target is gone:
+    ``lstat`` sees a reparse point; the product and the bootstrap refuse (``client_desktop_install_unknown``), the
+    quickstart preview refuses Claude Desktop and nothing is written. Control: the listing alone (``os.scandir``) of
+    that dangling junction fails (measured; r1 took ``FileNotFoundError`` for "no package")."""
+    import _winapi
+    install = _Install(tmp_path, monkeypatch)
+    local = install.home / "AppData" / "Local"
+    target = tmp_path / "packages-target"
+    target.mkdir()
+    _winapi.CreateJunction(str(target), str(local / "Packages"))
+    target.rmdir()
+    info = os.lstat(local / "Packages")
+    try:
+        os.scandir(local / "Packages").close()
+        listing = "listed"
+    except FileNotFoundError:
+        listing = "FileNotFoundError"
+    except OSError as exc:
+        listing = type(exc).__name__
+    with pytest.raises(ClientPathError) as caught:
+        _client("claude-desktop").config_path(install.home)
+    mine = _bootstrap().client_path("claude-desktop", str(install.home), os_kind=WINDOWS_OS, environ=dict(os.environ))
+    plan = install.preview(["claude-desktop"])
+    result = install.apply(plan)
+    measure("msix_dangling_junction", reparse=_winfs.is_reparse(info), listing=listing, product=caught.value.code,
+            bootstrap=mine[1], preview=plan["clients"][0]["action"], apply=result["records"][0]["status"],
+            files=install.files())
+    assert _winfs.is_reparse(info) and caught.value.code == "client_desktop_install_unknown"
+    assert "link or a junction" in str(caught.value) and mine == (None, caught.value.code, str(caught.value))
+    assert plan["clients"][0]["action"] == "refuse-client-desktop-install-unknown" and "manual_snippet" in plan["clients"][0]
+    assert install.files() == [] and not (install.home / "AppData" / "Roaming" / "Claude").exists()
+    assert listing != "listed"              # r1 absorbed FileNotFoundError here as "no MSIX package"
 
 
 def test_windows_uninstall_refused_while_a_claude_exe_runs(tmp_path, monkeypatch):

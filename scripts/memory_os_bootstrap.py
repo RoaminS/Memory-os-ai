@@ -1818,16 +1818,28 @@ def windows_desktop_package(home, environ, *, who) -> None:
     """``ops/clients.desktop_package`` (Q8): refuse an MSIX Claude Desktop, or one whose Packages cannot be listed."""
     local = windows_folder("LOCALAPPDATA", home, environ, who=who, invalid="client_desktop_install_unknown",
                            outside="client_desktop_install_unknown")
+    packages = os.path.join(local, "Packages")
+
+    def unknown(why):
+        return _WindowsRefusal("client_desktop_install_unknown", f"{who}: %LOCALAPPDATA%\\Packages {why}, so an MSIX "
+                               "install of Claude Desktop cannot be excluded; automatic configuration refused, nothing "
+                               "written: " + CLAUDE_DESKTOP_EDIT_HINT)
     try:
-        with os.scandir(os.path.join(local, "Packages")) as entries:
-            found = sorted(entry.name for entry in entries
-                           if entry.name.casefold().startswith(CLAUDE_DESKTOP_PACKAGE_PREFIX))
+        info = os.lstat(packages)
     except FileNotFoundError:
         return
     except (OSError, ValueError):
-        raise _WindowsRefusal("client_desktop_install_unknown", f"{who}: %LOCALAPPDATA%\\Packages cannot be listed, "
-                              "so an MSIX install of Claude Desktop cannot be excluded; automatic configuration "
-                              "refused, nothing written: " + CLAUDE_DESKTOP_EDIT_HINT) from None
+        raise unknown("cannot be observed") from None
+    if _is_reparse(packages):
+        raise unknown("is a link or a junction")
+    if not stat.S_ISDIR(info.st_mode):
+        raise unknown("is not a directory")
+    try:
+        with os.scandir(packages) as entries:
+            found = sorted(entry.name for entry in entries
+                           if entry.name.casefold().startswith(CLAUDE_DESKTOP_PACKAGE_PREFIX))
+    except (OSError, ValueError):
+        raise unknown("cannot be listed") from None
     if found:
         raise _WindowsRefusal("client_desktop_msix", f"{who} is installed as an MSIX package ({found[0]}): Windows "
                               "virtualizes its %APPDATA%\\Claude folder, so a file written there may never be the one "
