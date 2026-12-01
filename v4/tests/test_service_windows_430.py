@@ -231,6 +231,21 @@ def test_decision_doctor_service_check_on_windows_is_the_foreground_server(monke
     assert doctor._server(settings)[0].hint == "start it in the foreground (memory-os-admin serve)"
 
 
+def test_decision_cli_output_never_fails_on_a_windows_code_page(monkeypatch, capsys):
+    """Run 46602778941: ``uninstall`` printed its plan (holding "\u2192") to a cp1252 pipe and failed. On Windows the
+    JSON is ASCII-escaped (the same data once parsed); elsewhere unchanged."""
+    from memory_os_v4.ops import cli
+    data = {"hint": "Settings \u2192 Extensions", "path": "C:\\x"}
+    monkeypatch.setattr(cli, "_winfs", _WindowsView())
+    cli._print_json(data)
+    out = capsys.readouterr().out
+    assert out.isascii() and "\\u2192" in out and json.loads(out) == data
+    monkeypatch.setattr(cli, "_winfs", _PosixView())
+    cli._print_json(data)
+    out = capsys.readouterr().out
+    assert "\u2192" in out and json.loads(out) == data
+
+
 def test_guard_e6_every_wait_of_serve_is_short_and_never_blocking():
     """E6, static: in ``serve.py`` no ``time.sleep``, no ``signal.pause``, no ``communicate``/``join``/``input``, and
     every ``wait`` call has exactly one argument, ``timeout=step``, where ``step`` defaults to ``WAIT_STEP``."""
@@ -1309,6 +1324,8 @@ def test_windows_req5_quickstart_apply_proves_with_a_temporary_child_and_uninsta
     assert case["port_after_apply_free"] is True and case["responder_alive_after_apply"] is False
     serving = case["while_serving"]
     after = case["after_stop"]
+    measure("req5_uninstall_raw", while_serving_preview=serving["preview"], while_serving_apply=serving["apply"],
+            after_preview=after["preview"], after_apply=after["apply"])
     measure("req5_uninstall", serve_ready=case.get("serve_ready"),
             while_serving={"preview_rc": serving["preview"]["rc"],
                            "preview_codes": serving["preview"]["out"].get("blocker_codes"),

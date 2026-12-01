@@ -25,10 +25,13 @@ from urllib.parse import urlsplit
 from pathlib import Path
 
 from .settings import OpsSettings
+from .. import _winfs
 
 
 def _print_json(obj) -> None:
-    print(json.dumps(obj, indent=1, ensure_ascii=False))
+    # 4.3.0, W4 (run 46602778941): on Windows a redirected stdout outside UTF-8 mode is the ANSI code page (cp1252),
+    # which cannot encode e.g. "\u2192" in the uninstall plan: the JSON is printed ASCII-escaped there (same data).
+    print(json.dumps(obj, indent=1, ensure_ascii=True if _winfs.WINDOWS else False))
 
 
 def cmd_serve(args, s: OpsSettings) -> int:
@@ -541,6 +544,12 @@ def cmd_journal_prune(args, s: OpsSettings) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
+    if _winfs.WINDOWS:
+        # 4.3.0, W4: a text report (doctor, health) never fails on a character the code page of a redirected stream
+        # cannot encode: it is written escaped (backslashreplace) instead of raising UnicodeEncodeError.
+        for stream in (sys.stdout, sys.stderr):
+            if hasattr(stream, "reconfigure"):
+                stream.reconfigure(errors="backslashreplace")
     p = argparse.ArgumentParser(
         prog="memory-os-admin", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
