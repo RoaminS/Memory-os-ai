@@ -537,6 +537,29 @@ def test_decision_req5_stop_stage_requires_code_0_in_the_bound_and_tells_the_use
             assert refused.value.code == "foreground_stop_failed" and "next_step" not in progress
 
 
+def test_decision_req5_the_provision_guard_reads_the_windows_cell_disk_and_page_files(monkeypatch, tmp_path):
+    """``provision.guard`` on Windows (run 46596178206: it refused every Windows apply): the retained cell with its
+    lock, the disk, and the swap in use read from the page files (W2); unread or above 8.5 GB: refused."""
+    from memory_os_v4.ops import provision, storage
+    gates = []
+    monkeypatch.setattr(provision, "_winfs", _WindowsView())
+    monkeypatch.setattr(provision, "sys_platform", lambda: "win32")
+    monkeypatch.setattr(provision, "resource_gate", lambda resources: gates.append(resources))
+    monkeypatch.setattr(provision, "min_free_bytes", lambda: 1)
+    monkeypatch.setattr(storage, "windows_pagefile_used_bytes", lambda: 1 << 30)
+    provision.guard(tmp_path)
+    assert gates == [("cl100k",)]
+    monkeypatch.setattr(storage, "windows_pagefile_used_bytes", lambda: storage.SWAP_LIMIT_BYTES + 1)
+    with pytest.raises(provision.ProvisionError, match="Swap guard"):
+        provision.guard(tmp_path)
+
+    def unread():
+        raise RuntimeError("Swap cannot be attested; operation refused")
+    monkeypatch.setattr(storage, "windows_pagefile_used_bytes", unread)
+    with pytest.raises(provision.ProvisionError, match="Swap measurement unavailable"):
+        provision.guard(tmp_path)
+
+
 def test_decision_req5_writer_lease_state_sees_a_running_server_by_construction(tmp_path):
     """``serve.writer_lease_state``: absent without writer.lock; held while a writer lease is held (another open file,
     as another process); free once released; a reader's shared lock is not a server; a link is unknown."""
@@ -746,7 +769,10 @@ if mode == "foreign":
     quickstart._foreground_popen = popen
 if plan["ok"]:
     started = time.monotonic()
-    result = quickstart.apply_install(plan, settings)
+    try:
+        result = quickstart.apply_install(plan, settings)
+    except Exception as exc:
+        result = {"ok": False, "code": getattr(exc, "code", None), "error": f"{type(exc).__name__}: {exc}"}
     out["apply_seconds"] = round(time.monotonic() - started, 3)
     out["apply"] = {k: result.get(k) for k in ("ok", "code", "error", "stage", "responder", "foreground_stop",
                                                  "next_step", "relay", "doctor", "service", "stamp")}

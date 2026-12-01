@@ -172,6 +172,16 @@ def guard(path: Path) -> None:
             raise ProvisionError("Swap measurement unavailable") from exc
         if used > storage.SWAP_LIMIT_BYTES:
             raise ProvisionError("Swap guard: more than 8.5 GB")
+    elif _winfs.WINDOWS:
+        # 4.3.0, W4 (run 46596178206): the Windows cell, as the Linux one: the retained cell with its lock, the disk
+        # (shutil.disk_usage) and the swap in use, the page files read by NtQuerySystemInformation (W2, S4 guard).
+        resource_gate(("cl100k",))
+        try:
+            used = storage.windows_pagefile_used_bytes()
+        except (OSError, RuntimeError) as exc:
+            raise ProvisionError("Swap measurement unavailable") from exc
+        if used > storage.SWAP_LIMIT_BYTES:
+            raise ProvisionError("Swap guard: more than 8.5 GB")
     else:
         raise ProvisionError("Resource acquisition qualified only for macOS and the retained Linux cell")
 
