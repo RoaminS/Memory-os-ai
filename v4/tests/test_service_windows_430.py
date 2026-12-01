@@ -313,7 +313,7 @@ MODIFYING = ("/grant", "/deny", "/remove", "/reset", "/setowner", "/inheritance"
 
 
 def test_decision_req6_the_acl_refusal_names_the_directory_the_accounts_and_icacls_and_changes_nothing():
-    """W4 r1, point 6 (measured on Romain's Windows 11: C:\ grants Authenticated Users and Users full control,
+    r"""W4 r1, point 6 (measured on Romain's Windows 11: C:\ grants Authenticated Users and Users full control,
     ``(A;OICI;FA;;;AU)(A;OICI;FA;;;BU)``, owner TrustedInstaller): the SAME decision (refused), and a message that
     names the directory, the owner and the accounts that may modify it or replace its entries (SID and readable
     name), the read-only inspection ``icacls "<directory>"``, and that nothing was created or changed; never a

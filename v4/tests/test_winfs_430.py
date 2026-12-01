@@ -251,7 +251,7 @@ def test_guard_winfs_is_standard_library_only_and_imports_nothing_of_the_package
     # 4.3.0, W4 r2: subprocess and _winapi (the process created suspended in its Job Object, as subprocess creates
     # it) and threading (the bounded SID lookup): standard library still.
     assert imported <= {"__future__", "errno", "os", "stat", "struct", "time", "pathlib", "tempfile", "fcntl",
-                        "ctypes", "msvcrt", "subprocess", "_winapi", "threading"}, imported
+                        "ctypes", "msvcrt", "subprocess", "_winapi", "threading", "builtins"}, imported
 
 
 def test_guard_the_constraints_locator_loads_winfs_by_path_without_the_package():

@@ -1115,7 +1115,8 @@ if WINDOWS:
             limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
             _check(_SetInformationJobObject(job, 9, ctypes.byref(limits), ctypes.sizeof(limits)))
             current = _winapi.GetCurrentProcess()
-            with open(os.devnull, "r+b") as null:
+            import builtins
+            with builtins.open(os.devnull, "r+b") as null:     # this module's own ``open`` is os.open's
                 for source in (msvcrt.get_osfhandle(null.fileno()), msvcrt.get_osfhandle(null.fileno()),
                                msvcrt.get_osfhandle(stderr_fd)):
                     duplicates.append(_winapi.DuplicateHandle(current, source, current, 0, True,
