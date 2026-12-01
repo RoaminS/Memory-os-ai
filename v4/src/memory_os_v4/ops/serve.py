@@ -21,16 +21,21 @@ only mode allowed on an unqualified platform (decision D7).
     repeated SIGINT, never forwarded). ``serve`` never kills the child: it waits for its own exit.
   - Exit code (D11, documented product code): the child's code is the command's, except after a forwarded stop, where
     ``UVICORN_SIGNAL_EXIT`` (3: the C runtime's ``_exit(3)`` when uvicorn re-raises the captured ``SIGBREAK`` with
-    the default action) is read as a stop on a signal and becomes ``SIGNAL_STOP_EXIT`` (0: a requested stop is a
+    the default action) is read as a stop on a signal and becomes ``SIGNAL_STOP_EXIT`` (only when a stop was
+    actually FORWARDED to the running child: a failed forwarding, or an event that came after the child's exit, keeps
+    the child's 3; Codex W4 r1, point 4) (0: a requested stop is a
     clean stop, as SIGINT/SIGTERM on POSIX). The server itself turns that re-raised ``SIGBREAK`` into a clean exit 0
     (``server._exit_cleanly_on_stop_signals``), so 3 only comes from a server without that handler.
   - E6: every wait of ``serve`` on Windows is a ``wait(timeout=WAIT_STEP)`` of at most 0.5 s, never a blocking
     ``wait()``: a signal does not interrupt a blocking call on Windows (W0: a ``SIGBREAK`` handler ran only at the end
     of a 20 s ``time.sleep``), so the forwarding handler runs within ``WAIT_STEP`` of the event.
-  - E5: a reader holding the WAL pair delays the stop by the busy timeout of the store's SQLite connection
-    (``WAL_WAIT_SECONDS`` = 5 s, ``sqlite_store``: ``busy_timeout=5000``), then the server exits anyway, leaving the
-    WAL and SHM files to the reader; the stop is expected within ``WAL_WAIT_SECONDS + STOP_MARGIN_SECONDS``. A reader
-    never prevents the stop. Measured on windows-2025 (``test_service_windows_430.py``).
+  - E5: a reader holding the WAL pair can delay the stop AT MOST by the busy timeout of the store's SQLite
+    connection (``WAL_WAIT_SECONDS`` = 5 s, ``sqlite_store``: ``busy_timeout=5000``): a BOUND, not a delay the stop
+    goes through. Measured on windows-2025 (``test_service_windows_430.py``): with a reader holding a read transaction
+    the stop took about 0.4 s (the product's close runs no explicit checkpoint; the 5.4 s of W0 came from the
+    ``wal_checkpoint(TRUNCATE)`` of its witness application); the server exits anyway and leaves the WAL and SHM files
+    to the reader, which removes them when it ends. The test bound is ``WAL_WAIT_SECONDS + STOP_MARGIN_SECONDS``. A
+    reader never prevents the stop.
 * Inherited ``MEMORY_V4_*`` variables are dropped: only the installation's own environment reaches the server.
   Declared exception, as for ``quickstart``: an explicit ``MEMORY_V4_CL100K_PATH`` is honoured by the provisioning
   plan (``provision.plan``) and written into the server environment, so the server uses the table the operator named.
@@ -208,7 +213,8 @@ def main(args, settings) -> int:
 
 
 def exit_code_windows(code: int, *, stop_requested: bool) -> int:
-    """The command's exit code for the child's ``code`` (D11): after a forwarded stop, 0 and
+    """The command's exit code for the child's ``code`` (D11): after a stop forwarded to the running child
+    (``stop_requested``: a forwarding that SUCCEEDED, never a mere request), 0 and
     ``UVICORN_SIGNAL_EXIT`` are a stop on a signal (``SIGNAL_STOP_EXIT``); any other code is the child's, as a signed
     32-bit value (an NTSTATUS such as 0xC000013A is returned as the same 32 bits)."""
     if stop_requested and code in (0, UVICORN_SIGNAL_EXIT):
@@ -270,7 +276,7 @@ def run_foreground_windows(argv, env, *, popen=None, signals=None, kill=None, st
     if state["errors"]:
         print(json.dumps({"ok": False, "code": "serve_stop_not_forwarded", "errors": state["errors"]}),
               file=sys.stderr)
-    return exit_code_windows(code, stop_requested=bool(state["requested"]))
+    return exit_code_windows(code, stop_requested=state["forwarded"] > 0)
 
 
 def writer_lease_state(store_dir) -> str:

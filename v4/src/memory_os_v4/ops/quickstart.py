@@ -2281,50 +2281,123 @@ def _foreground_popen(argv, env, stderr):
                             creationflags=CREATE_NEW_PROCESS_GROUP)
 
 
-def _foreground_attested(child, answered, *, facts=None) -> bool:
-    """The ``/ready`` responder is the temporary child itself, or the interpreter its venv launcher started: its
-    recorded parent is the child AND it was created after the child, while the child still runs (this process holds
-    the child's handle, so its PID cannot be reused meanwhile). Anything else (another process on the port, a deeper
-    descendant, a stale parent PID) is not attested."""
-    facts = facts or _winfs.process_facts
-    if isinstance(answered, bool) or not isinstance(answered, int) or child.poll() is not None:
-        return False
-    if answered == child.pid:
-        return True
-    mine, theirs = facts(child.pid), facts(answered)
-    return bool(mine and theirs and theirs[0] == child.pid and theirs[1] >= mine[1])
-
-
-def _foreground_terminate(child, *, facts=None, children=None, kill=None) -> list:
-    """Last resort of a failed stop: the attested children of the temporary child (the interpreter behind a venv
-    launcher), then the child, are terminated; never left serving. Their PIDs."""
-    facts, children, kill = facts or _winfs.process_facts, children or _winfs.process_children, kill or os.kill
+def _foreground_defer_interrupts(foreground, signals=None) -> None:
+    """Codex W4 r1, point 1: from BEFORE the temporary child exists until its cleanup has ended, Ctrl+C and Ctrl+Break
+    are only RECORDED (``foreground['interrupted']``), never raised by the handler: no interruption can fall between
+    the creation of the child and its registration, nor inside the cleanup. They are honoured at the checkpoints
+    (``_foreground_checkpoint``: after the registration, in the readiness loop, between the stages), where the child
+    is registered and the ``finally`` of the apply stops it. Main thread only (elsewhere no handler can be set)."""
     import signal
-    done = []
-    mine = facts(child.pid) if child.poll() is None else None
-    for pid in (children(child.pid) if mine else []):
-        theirs = facts(pid)
-        if theirs and theirs[0] == child.pid and theirs[1] >= mine[1]:
-            try:
-                kill(pid, signal.SIGTERM)          # Windows: TerminateProcess
-                done.append(pid)
-            except OSError:
-                pass
-    if child.poll() is None:
-        child.kill()
-        done.append(child.pid)
-    for _ in range(40):
-        try:
-            child.wait(timeout=0.5)
-            break
-        except subprocess.TimeoutExpired:
+    import threading
+    signals = signals or signal
+    if threading.current_thread() is not threading.main_thread():
+        return
+
+    def record(signum, frame):
+        foreground.setdefault('interrupted', []).append(signum)
+    foreground['previous_handlers'] = {signum: signals.signal(signum, record)
+                                       for signum in (signals.SIGINT, signals.SIGBREAK)}
+    foreground['signals'] = signals
+
+
+def _foreground_restore_interrupts(foreground) -> None:
+    previous, signals = foreground.pop('previous_handlers', None), foreground.pop('signals', None)
+    for signum, before in (previous or {}).items():
+        signals.signal(signum, before)
+
+
+def _foreground_checkpoint(foreground) -> None:
+    """A recorded interruption is raised here, where the temporary child is registered (point 1)."""
+    if foreground.get('interrupted'):
+        raise KeyboardInterrupt
+
+
+def _foreground_track(foreground) -> None:
+    """The children of the temporary child (the interpreter behind its venv launcher), each held BY HANDLE: a
+    snapshot candidate is kept only when the facts read on ITS handle say parent = the child and creation after the
+    child, which is itself held by handle (its PID cannot be reused meanwhile). Kept even once the launcher has
+    exited. A failure to read the candidates is recorded, never fatal (point 2)."""
+    held = foreground.get('handle')
+    tree = foreground.setdefault('tree', {})
+    if held is None:
+        return
+    try:
+        candidates = _winfs.process_children(held.pid)
+    except OSError as exc:
+        foreground.setdefault('errors', []).append(f'process_children: {type(exc).__name__}')
+        return
+    for pid in candidates:
+        if pid in tree:
             continue
-    return done
+        try:
+            handle = _winfs.ProcessHandle(pid)
+        except OSError:
+            continue
+        if handle.parent == held.pid and handle.created >= held.created and handle.pid == pid:
+            tree[pid] = handle
+        else:
+            handle.close()
+
+
+def _foreground_attested(foreground, answered) -> bool:
+    """The ``/ready`` responder is the temporary child itself or a process of its tree held by handle (the interpreter
+    behind its venv launcher), alive while the child still runs. Anything else (another process on the port, a
+    deeper descendant, a reused PID) is not attested (point 3: identity by handle)."""
+    child, held = foreground['child'], foreground.get('handle')
+    if held is None or isinstance(answered, bool) or not isinstance(answered, int) or child.poll() is not None:
+        return False
+    if answered == held.pid:
+        return True
+    _foreground_track(foreground)
+    process = foreground['tree'].get(answered)
+    return process is not None and process.exit_code() is None
+
+
+def _foreground_terminate(foreground, *, clock=time.monotonic, budget=5.0) -> dict:
+    """Last resort of a stop that is not confirmed: ``TerminateProcess`` on every HELD handle of the tree (the child
+    and the processes tracked behind it, after one more tracking whose failure never skips the terminations), then
+    the exit of each is CONFIRMED by a wait on its handle (steps of at most 0.5 s, ``budget`` in all)."""
+    errors = []
+    try:
+        _foreground_track(foreground)
+    except Exception as exc:            # noqa: BLE001 - recorded; the held handles are terminated anyway
+        errors.append(f'track: {type(exc).__name__}')
+    handles = [h for h in (foreground.get('handle'), *foreground.get('tree', {}).values()) if h is not None]
+    if foreground.get('handle') is None and foreground['child'].poll() is None:
+        try:
+            foreground['child'].kill()      # no handle of ours: TerminateProcess on the Popen's own handle
+        except OSError as exc:
+            errors.append(f'kill: {type(exc).__name__}')
+    for handle in handles:
+        try:
+            if not handle.wait(0):
+                handle.terminate(1)
+        except OSError as exc:
+            errors.append(f'terminate {handle.pid}: {type(exc).__name__}')
+    began, alive = clock(), []
+    for handle in handles:
+        try:
+            while not handle.wait(min(0.5, max(0.0, budget - (clock() - began)))):
+                if clock() - began >= budget:
+                    alive.append(handle.pid)
+                    break
+        except OSError as exc:
+            errors.append(f'wait {handle.pid}: {type(exc).__name__}')
+            alive.append(handle.pid)
+    if foreground.get('handle') is None:
+        try:
+            foreground['child'].wait(timeout=budget)
+        except subprocess.TimeoutExpired:
+            alive.append(foreground['child'].pid)
+    return {'pids': [handle.pid for handle in handles], 'alive': alive, 'errors': errors}
 
 
 def _foreground_stop(foreground, *, kill=None, clock=time.monotonic) -> dict:
     """``CTRL_BREAK_EVENT`` to the child's group, waits of ``serve.WAIT_STEP`` (E6) within ``WAL_WAIT_SECONDS +
-    STOP_MARGIN_SECONDS``; the documented code (D11). Not stopped in time, or the event not sent: terminated."""
+    STOP_MARGIN_SECONDS``: the child AND its tracked tree must have exited (each confirmed on its handle). Otherwise,
+    or when the event cannot be sent: terminated by handle, and confirmed. ``outcome``: ``stopped`` (exited on the
+    event), ``exited-before-stop``, ``terminated`` (confirmed) or ``unconfirmed``; ``foreground['stopped']`` is set
+    ONLY on a confirmed end of the whole tree (point 2), and the handles are closed only then."""
     import signal
     from . import serve
     child = foreground['child']
@@ -2332,12 +2405,16 @@ def _foreground_stop(foreground, *, kill=None, clock=time.monotonic) -> dict:
     bound = serve.WAL_WAIT_SECONDS + serve.STOP_MARGIN_SECONDS
     out = {'pid': child.pid, 'bound_seconds': bound}
     began = clock()
+    try:
+        _foreground_track(foreground)
+    except Exception as exc:            # noqa: BLE001 - recorded; the stop goes on
+        out['track_error'] = type(exc).__name__
     code = child.poll()
     if code is not None:
         out['already_exited'] = True
     else:
         try:
-            kill(child.pid, getattr(signal, 'CTRL_BREAK_EVENT', 1))
+            kill(child.pid, getattr(signal, 'CTRL_BREAK_EVENT', 1))   # the child is unreaped: its PID is still its own
             out['event'] = 'CTRL_BREAK_EVENT'
             while clock() - began < bound:
                 try:
@@ -2347,26 +2424,36 @@ def _foreground_stop(foreground, *, kill=None, clock=time.monotonic) -> dict:
                     continue
         except OSError as exc:
             out['event_error'] = f'{type(exc).__name__} (winerror {getattr(exc, "winerror", None)})'
-    out['seconds'] = round(clock() - began, 3)
-    if code is None:
+    pending = []
+    for handle in [h for h in (foreground.get('handle'), *foreground.get('tree', {}).values()) if h is not None]:
         try:
-            out['terminated'] = _foreground_terminate(child)
-        except OSError as exc:
-            out['terminate_error'] = f'{type(exc).__name__} (winerror {getattr(exc, "winerror", None)})'
-        out.update(outcome='terminated', child_code=child.returncode, exit_code=None)
-    else:
-        exit_code = serve.exit_code_windows(code, stop_requested=not out.get('already_exited'))
+            while not handle.wait(min(serve.WAIT_STEP, max(0.0, bound - (clock() - began)))):
+                if clock() - began >= bound:
+                    pending.append(handle.pid)
+                    break
+        except OSError:
+            pending.append(handle.pid)
+    out['seconds'] = round(clock() - began, 3)
+    out['tree'] = sorted(foreground.get('tree', {}))
+    if code is not None and not pending:
+        exit_code = serve.exit_code_windows(code, stop_requested='event' in out)
         out.update(outcome='exited-before-stop' if out.get('already_exited') else 'stopped', child_code=code,
                    exit_code=exit_code)
-    foreground['stopped'] = True
+        confirmed = True
+    else:
+        out['terminated'] = _foreground_terminate(foreground, clock=clock)
+        confirmed = not out['terminated']['alive']
+        out.update(outcome='terminated' if confirmed else 'unconfirmed', child_code=child.poll(), exit_code=None)
+    if confirmed:
+        foreground['stopped'] = True
+        for handle in [h for h in (foreground.get('handle'), *foreground.get('tree', {}).values()) if h is not None]:
+            handle.close()
     return out
 
 
 def _apply_foreground(foreground, plan, settings, service, *, home, timeout, clock, progress, record, leave, enter,
-                      started, sleep=time.sleep):
+                      started, sleep=time.sleep, signals=None):
     """Windows apply, stages ``service`` and ``service_ready``: the temporary foreground child, attested by /ready."""
-    import signal
-    import threading
     from . import provision
     from .auth import responder_pid
     if _port_state(settings.port) != 'free':
@@ -2376,31 +2463,38 @@ def _apply_foreground(foreground, plan, settings, service, *, home, timeout, clo
     settings.store_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
     (settings.ops_dir / 'logs').mkdir(parents=True, exist_ok=True, mode=0o700)
     progress['service'].update(mode='foreground', manager=None)
-    if threading.current_thread() is threading.main_thread():
-        def interrupted(signum, frame):         # a Ctrl+Break here still runs the cleanup (the child is stopped)
-            raise KeyboardInterrupt
-        foreground['previous_break'] = signal.signal(signal.SIGBREAK, interrupted)
     log = settings.ops_dir / 'logs' / 'server.err'
     fd = _winfs.open(log, os.O_WRONLY | os.O_CREAT | os.O_APPEND | _winfs.O_NOFOLLOW, 0o600)
+    _foreground_defer_interrupts(foreground, signals)     # point 1: nothing interrupts creation and registration
     try:
-        foreground['child'] = child = _foreground_popen(service['argv'], _foreground_env(service['env']), fd)
+        child = _foreground_popen(service['argv'], _foreground_env(service['env']), fd)
+        foreground['child'] = child
+        foreground['handle'] = _winfs.ProcessHandle(child.pid)    # the unreaped child: its PID is its own
     finally:
         os.close(fd)
     progress['steps']['service'] = {'created': False, 'mode': 'foreground', 'pid': child.pid}
     record()
+    _foreground_checkpoint(foreground)
     leave('service', started)
     start = enter('service')  # the stage stays "service" until the temporary server answers ready
     while clock() - start < timeout:
+        _foreground_checkpoint(foreground)
         provision.guard(home)
         code = child.poll()
         if code is not None:
             progress['startup_failure'] = {'foreground_exit_code': code, 'log_path': str(log)}
             raise QuickstartError(f'Server startup failed: the temporary foreground server exited with code {code}; '
                                   f'private server log kept, content not copied: {log}', code='service_startup_failed')
+        _foreground_track(foreground)
         ready = _ready(settings, plan['identity'], backend=plan['backend'], profile=plan.get('profile') or 'semantic')
         if ready:
             answered = responder_pid(ready)
-            attested = _foreground_attested(child, answered)
+            attested = _foreground_attested(foreground, answered)
+            if attested:
+                # Read again once the responder is held by handle: its PID now names that very process.
+                again = _ready(settings, plan['identity'], backend=plan['backend'],
+                               profile=plan.get('profile') or 'semantic')
+                attested = responder_pid(again) == answered and _foreground_attested(foreground, answered)
             progress['responder'] = {'identified': answered is not None, 'same_process': attested,
                                      'foreground_child': child.pid, 'responder': answered}
             if not attested:
@@ -2658,6 +2752,8 @@ def apply_install(plan, settings, *, download_approved=False, demo=False, home=N
                 progress['sqlite_attestation'] = {**plan['sqlite_attestation'], 'server':
                                                   sqlite_runtime.server_attestation(store.get('sqlite_version'))}
             leave('service_ready', start)
+        if _winfs.WINDOWS and foreground:
+            _foreground_checkpoint(foreground)
         failure_code = 'client_write_failed'
         started = enter('clients')
         clients = apply_clients(plan, home=home, python=plan['python'], env=plan['client_env'],
@@ -2667,6 +2763,8 @@ def apply_install(plan, settings, *, download_approved=False, demo=False, home=N
         if any(r['status'] not in ('applied', 'unchanged') for r in clients['records']):
             raise QuickstartError('Client configuration refused; review retained journal, no forced write',
                                   code='client_write_failed')
+        if _winfs.WINDOWS and foreground:
+            _foreground_checkpoint(foreground)
         failure_code = 'doctor_failed'
         started = enter('checks')
         effective = replace(settings, service_label=service['label'])
@@ -2681,6 +2779,8 @@ def apply_install(plan, settings, *, download_approved=False, demo=False, home=N
                                   'qualified (run memory-os-admin doctor for the details)', code='doctor_failed')
         if read_token(settings.token_file) is None:
             raise QuickstartError('Token vanished; no handshake attempted', code='doctor_failed')
+        if _winfs.WINDOWS and foreground:
+            _foreground_checkpoint(foreground)
         failure_code = 'relay_probe_failed'
         ready = {**ready, '_data_dir': str(settings.store_dir)}
         async def connect():
@@ -2696,6 +2796,7 @@ def apply_install(plan, settings, *, download_approved=False, demo=False, home=N
             progress['demo'] = anyio.run(demonstrate)
             leave('demo', started)
         if _winfs.WINDOWS and foreground.get('child') is not None:
+            _foreground_checkpoint(foreground)
             failure_code = 'foreground_stop_failed'
             _stop_foreground(foreground, settings, progress=progress, enter=enter, leave=leave)
         progress.update(ok=True, stage='complete', clients_restart_required=True, real_client_usage='unmeasured')
@@ -2719,10 +2820,14 @@ def apply_install(plan, settings, *, download_approved=False, demo=False, home=N
     finally:
         if _winfs.WINDOWS and foreground.get('child') is not None and not foreground.get('stopped'):
             # Any failure while the temporary child runs: it is stopped (never left serving), then the refusal stands.
+            # Interruptions are still only recorded here (point 1): this cleanup is not interruptible.
             progress['foreground_stop'] = _foreground_stop(foreground)
-        if _winfs.WINDOWS and 'previous_break' in foreground:
-            import signal
-            signal.signal(signal.SIGBREAK, foreground.pop('previous_break'))
+            if not foreground.get('stopped'):    # one more confirmed attempt, by handle (point 2)
+                progress['foreground_stop_retry'] = _foreground_stop(foreground)
+        if _winfs.WINDOWS and foreground.get('interrupted'):
+            progress['interrupted'] = len(foreground['interrupted'])
+        if _winfs.WINDOWS:
+            _foreground_restore_interrupts(foreground)
         steps = progress['steps']
         progress['timing'] = {'profile': profile, 'download_bytes': plan['provision']['download_bytes'],
                               'steps_ms': {name: steps[name]['elapsed_ms'] for name in steps if 'elapsed_ms' in steps[name]},

@@ -630,6 +630,20 @@ if WINDOWS:
     _GetProcessTimes = _fn(_k32, "GetProcessTimes", wintypes.BOOL, wintypes.HANDLE, ctypes.POINTER(wintypes.FILETIME),
                            ctypes.POINTER(wintypes.FILETIME), ctypes.POINTER(wintypes.FILETIME),
                            ctypes.POINTER(wintypes.FILETIME))
+    _GetProcessId = _fn(_k32, "GetProcessId", wintypes.DWORD, wintypes.HANDLE)
+    _WaitForSingleObject = _fn(_k32, "WaitForSingleObject", wintypes.DWORD, wintypes.HANDLE, wintypes.DWORD)
+    _TerminateProcess = _fn(_k32, "TerminateProcess", wintypes.BOOL, wintypes.HANDLE, wintypes.UINT)
+    _GetExitCodeProcess = _fn(_k32, "GetExitCodeProcess", wintypes.BOOL, wintypes.HANDLE,
+                              ctypes.POINTER(wintypes.DWORD))
+
+    class PROCESS_BASIC_INFORMATION(ctypes.Structure):
+        _fields_ = [("ExitStatus", ctypes.c_long), ("PebBaseAddress", ctypes.c_void_p),
+                    ("AffinityMask", ctypes.c_size_t), ("BasePriority", ctypes.c_long),
+                    ("UniqueProcessId", ctypes.c_size_t), ("InheritedFromUniqueProcessId", ctypes.c_size_t)]
+
+    _ntdll = ctypes.WinDLL("ntdll")
+    _NtQueryInformationProcess = _fn(_ntdll, "NtQueryInformationProcess", ctypes.c_long, wintypes.HANDLE, ctypes.c_int,
+                                     ctypes.c_void_p, wintypes.ULONG, ctypes.POINTER(wintypes.ULONG))
 
     def _error(code, path=None):
         return OSError(0, ctypes.FormatError(code).strip(), None if path is None else str(path), code)
@@ -984,33 +998,40 @@ if WINDOWS:
         _check(_GetDiskFreeSpaceExW(os.fspath(path), ctypes.byref(available), None, None), path)
         return available.value
 
-    def _process_facts_windows(pid):
-        snapshot = _CreateToolhelp32Snapshot(0x0000_0002, 0)              # TH32CS_SNAPPROCESS
-        if snapshot is None or snapshot == INVALID_HANDLE_VALUE:
-            raise _error(ctypes.get_last_error())
-        parent = None
-        try:
-            entry = PROCESSENTRY32W()
-            entry.dwSize = ctypes.sizeof(PROCESSENTRY32W)
-            found = _Process32FirstW(snapshot, ctypes.byref(entry))
-            while found:
-                if entry.th32ProcessID == pid:
-                    parent = entry.th32ParentProcessID
-                    break
-                found = _Process32NextW(snapshot, ctypes.byref(entry))
-        finally:
-            _CloseHandle(snapshot)
-        if parent is None:
-            return None
-        handle = _OpenProcess(0x0000_1000, False, pid)                     # PROCESS_QUERY_LIMITED_INFORMATION
+    def _process_open_windows(pid):
+        # PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE | SYNCHRONIZE
+        handle = _OpenProcess(0x0000_1000 | 0x0000_0001 | 0x0010_0000, False, pid)
         if not handle:
-            return None
+            raise _error(ctypes.get_last_error())
         try:
+            basic, returned = PROCESS_BASIC_INFORMATION(), wintypes.ULONG(0)
+            status = _NtQueryInformationProcess(handle, 0, ctypes.byref(basic), ctypes.sizeof(basic),
+                                                ctypes.byref(returned))
+            if status != 0:
+                raise OSError(errno.EIO, f"NtQueryInformationProcess failed (NTSTATUS {status & 0xFFFF_FFFF:#x})")
             times = [wintypes.FILETIME() for _ in range(4)]
-            _check(_GetProcessTimes(handle, *(ctypes.byref(t) for t in times)))
-        finally:
+            _check(_GetProcessTimes(handle, *(ctypes.byref(item) for item in times)))
+            return (handle, _GetProcessId(handle), int(basic.InheritedFromUniqueProcessId),
+                    (times[0].dwHighDateTime << 32) | times[0].dwLowDateTime)
+        except BaseException:
             _CloseHandle(handle)
-        return parent, (times[0].dwHighDateTime << 32) | times[0].dwLowDateTime
+            raise
+
+    def _process_wait_windows(handle, timeout):
+        result = _WaitForSingleObject(handle, max(0, int(timeout * 1000)))
+        if result == 0x0000_0000:          # WAIT_OBJECT_0: the process has exited
+            return True
+        if result == 0x0000_0102:          # WAIT_TIMEOUT
+            return False
+        raise _error(ctypes.get_last_error())
+
+    def _process_exit_code_windows(handle):
+        code = wintypes.DWORD(0)
+        _check(_GetExitCodeProcess(handle, ctypes.byref(code)))
+        return code.value
+
+    def _process_terminate_windows(handle, code):
+        _check(_TerminateProcess(handle, code))
 
     def _process_children_windows(pid):
         snapshot = _CreateToolhelp32Snapshot(0x0000_0002, 0)
@@ -1173,18 +1194,40 @@ IMAGE_FILE_MACHINE_UNKNOWN, IMAGE_FILE_MACHINE_I386 = 0x0000, 0x014C
 IMAGE_FILE_MACHINE_AMD64, IMAGE_FILE_MACHINE_ARM64 = 0x8664, 0xAA64
 
 
-def process_facts(pid: int):
-    """Windows only (4.3.0, W4): ``(parent_pid, creation_time)`` of process ``pid`` (Toolhelp snapshot and
-    ``GetProcessTimes``, creation time in 100 ns FILETIME units), or None when no such process is running or it cannot
-    be queried. A parent PID alone can be stale (PIDs are reused): callers compare the creation times too."""
-    if not WINDOWS:
-        raise OSError(errno.ENOSYS, "process facts are read on Windows only")
-    return _process_facts_windows(int(pid))
+class ProcessHandle:
+    """Windows only (4.3.0, W4; Codex W4 r1, point 3): ONE process held by its handle (``OpenProcess``), for the life
+    of this object. Everything is read ON the handle when it is opened: ``pid`` (``GetProcessId``), ``parent``
+    (``NtQueryInformationProcess``, ``InheritedFromUniqueProcessId``) and ``created`` (``GetProcessTimes``, 100 ns
+    FILETIME units). While the handle is open the PID cannot be given to another process, so the facts never mix two
+    processes, and ``terminate`` (``TerminateProcess``) and ``wait`` act on that very process, never on a PID that may
+    have been reused. ``OSError`` when the process cannot be opened or queried."""
+
+    def __init__(self, pid: int):
+        if not WINDOWS:
+            raise OSError(errno.ENOSYS, "processes are held by handle on Windows only")
+        self._handle, self.pid, self.parent, self.created = _process_open_windows(int(pid))
+
+    def wait(self, timeout: float = 0.0) -> bool:
+        """True once the process has exited (``WaitForSingleObject`` on the handle, at most ``timeout`` seconds)."""
+        return _process_wait_windows(self._handle, timeout)
+
+    def exit_code(self):
+        """The exit code once the process has exited, else None (the wait decides, never STILL_ACTIVE)."""
+        return _process_exit_code_windows(self._handle) if self.wait(0) else None
+
+    def terminate(self, code: int = 1) -> None:
+        _process_terminate_windows(self._handle, code)
+
+    def close(self) -> None:
+        if self._handle is not None:
+            _CloseHandle(self._handle)
+            self._handle = None
 
 
 def process_children(pid: int) -> list:
-    """Windows only (4.3.0, W4): the PIDs whose recorded parent is ``pid`` (Toolhelp snapshot). A recorded parent can
-    be stale: a caller keeps only those created after ``pid`` itself (``process_facts``)."""
+    """Windows only (4.3.0, W4): CANDIDATE PIDs whose recorded parent is ``pid`` (Toolhelp snapshot). A candidate is
+    only a number: a caller opens it (``ProcessHandle``) and keeps it only when the facts read ON that handle say
+    parent = ``pid`` and creation after ``pid``'s own (held by handle meanwhile)."""
     if not WINDOWS:
         raise OSError(errno.ENOSYS, "process facts are read on Windows only")
     return _process_children_windows(int(pid))

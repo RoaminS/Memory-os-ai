@@ -33,9 +33,12 @@ from .. import _winfs
 
 DEFAULT_LABEL = "local.memory-os-v4"
 # 4.3.0, W4 (measured, run 46590221285): on Windows a connection to a loopback port nobody listens on is refused only
-# after the SYN retransmissions (about 2 s), so a 0.5 s probe never reads "free" there. The probe waits at least this
-# long on Windows; "free" is still ONLY the refusal (WSAECONNREFUSED, errno.ECONNREFUSED on Windows).
+# after the SYN retransmissions (about 2 s), so a 0.5 s probe never reads "free" there. The probe has this budget on
+# Windows; "free" is still ONLY the refusal (WSAECONNREFUSED, errno.ECONNREFUSED on Windows). Codex W4 r1, point 5
+# (E6): the connection is non-blocking and waited for by steps of at most PORT_PROBE_STEP, so a signal is served
+# during the probe.
 WINDOWS_PORT_PROBE_SECONDS = 4.0
+PORT_PROBE_STEP = 0.5
 ATTESTED_ENV = ("MEMORY_V4_TOKEN_FILE", "MEMORY_V4_DIR")
 
 
@@ -64,7 +67,7 @@ def port_state(port, *, timeout: float = 0.5) -> str:
     if not isinstance(port, int) or isinstance(port, bool) or not 0 < port < 65536:
         return "unknown"
     if _winfs.WINDOWS:
-        timeout = max(timeout, WINDOWS_PORT_PROBE_SECONDS)
+        return port_state_stepped(port, timeout=max(timeout, WINDOWS_PORT_PROBE_SECONDS))
     try:
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
             probe.settimeout(timeout)
@@ -74,6 +77,38 @@ def port_state(port, *, timeout: float = 0.5) -> str:
     if code == 0:
         return "listening"
     return "free" if code == errno.ECONNREFUSED else "unknown"
+
+
+def port_state_stepped(port, *, timeout: float, step: float = PORT_PROBE_STEP, clock=None) -> str:
+    """``port_state`` by a NON-BLOCKING connection waited for in steps of at most ``step`` (E6: no blocking call longer
+    than a step), within ``timeout`` in all: ``listening`` when it connects, ``free`` ONLY on the refusal
+    (``ECONNREFUSED``, read with ``SO_ERROR``), ``unknown`` otherwise (budget spent, any other error)."""
+    import select
+    import time
+    clock = clock or time.monotonic
+    if not isinstance(port, int) or isinstance(port, bool) or not 0 < port < 65536 or not 0 < step <= PORT_PROBE_STEP:
+        return "unknown"
+    deadline = clock() + timeout
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+            probe.setblocking(False)
+            code = probe.connect_ex(("127.0.0.1", port))
+            if code == 0:
+                return "listening"
+            if code not in (errno.EWOULDBLOCK, errno.EINPROGRESS, errno.EAGAIN):
+                return "free" if code == errno.ECONNREFUSED else "unknown"
+            while True:
+                remaining = deadline - clock()
+                if remaining <= 0:
+                    return "unknown"
+                _, writable, failed = select.select([], [probe], [probe], min(step, remaining))
+                if writable or failed:
+                    error = probe.getsockopt(socket.SOL_SOCKET, socket.SO_ERROR)
+                    if error == 0:
+                        return "listening"
+                    return "free" if error == errno.ECONNREFUSED else "unknown"
+    except (OSError, OverflowError, TypeError, ValueError):
+        return "unknown"
 
 
 def _stop_run(argv, *, run):
