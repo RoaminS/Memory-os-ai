@@ -516,6 +516,49 @@ def test_decision_atomic_write_never_replaces_a_target_changed_during_the_busy_w
 
 
 # --------------------------------------------------------------------------------------------------- POSIX branch
+def test_decision_d9b_the_windows_lock_byte_is_one_reserved_byte_outside_any_content():
+    """D9-B (contract 4.3.0, D9 amended by Romain): ONE named constant, far beyond any reachable file size (an NTFS
+    file stays near or below 2**53 bytes), on the model of SQLite's PENDING_BYTE; its OVERLAPPED split; offset plus
+    length stays a positive signed 64-bit LARGE_INTEGER."""
+    assert _winfs.WINDOWS_LOCK_OFFSET == 1 << 62 and _winfs.WINDOWS_LOCK_LENGTH == 1
+    assert _winfs.lock_overlapped_offsets() == (0, 0x4000_0000)
+    low, high = _winfs.lock_overlapped_offsets()
+    assert (high << 32) | low == _winfs.WINDOWS_LOCK_OFFSET
+    assert _winfs.lock_overlapped_offsets(0x1_2345_6789) == (0x2345_6789, 1)
+    assert _winfs.WINDOWS_LOCK_OFFSET + _winfs.WINDOWS_LOCK_LENGTH < 1 << 63
+    assert _winfs.WINDOWS_LOCK_OFFSET > 1 << 53
+
+
+def test_guard_d9b_every_lock_of_the_product_goes_through_the_one_reserved_byte():
+    """D9-B: no other byte is locked anywhere. In the product, ``LockFileEx``/``UnlockFileEx`` exist only in
+    ``_winfs.py``, where each is called exactly once, with the ``OVERLAPPED`` of ``_overlapped()`` (built once, from
+    ``WINDOWS_LOCK_OFFSET``) and ``WINDOWS_LOCK_LENGTH``; ``flock`` only in ``_winfs.py``; ``msvcrt.locking``,
+    ``lockf`` and ``fcntl`` record locks nowhere."""
+    winfs = SRC / "memory_os_v4" / "_winfs.py"
+    locking = {"LockFile", "LockFileEx", "UnlockFile", "UnlockFileEx", "_LockFileEx", "_UnlockFileEx", "OVERLAPPED"}
+    for path in _product_files():
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        used = set()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Name):
+                used.add(node.id)
+            elif isinstance(node, ast.Attribute):
+                used.add(node.attr)
+            elif isinstance(node, ast.Constant) and isinstance(node.value, str) and node.value in locking:
+                used.add(node.value)
+        assert not used & {"locking", "lockf", "F_SETLK", "F_SETLKW", "F_OFD_SETLK", "F_OFD_SETLKW"}, path
+        if path != winfs:
+            assert not used & (locking | {"flock"}), (path, used & (locking | {"flock"}))
+    text = winfs.read_text(encoding="utf-8")
+    assert text.count("_LockFileEx(msvcrt") == 1 and text.count("_UnlockFileEx(msvcrt") == 1
+    assert "_LockFileEx(msvcrt.get_osfhandle(fd), flags, 0, WINDOWS_LOCK_LENGTH, 0, ctypes.byref(overlapped))" in text
+    assert "_UnlockFileEx(msvcrt.get_osfhandle(fd), 0, WINDOWS_LOCK_LENGTH, 0, ctypes.byref(overlapped))" in text
+    assert text.count("OVERLAPPED(0, 0, ") == 1 and "OVERLAPPED(0, 0, low, high, None)" in text
+    assert text.count("overlapped = _overlapped()") == 2
+    assert "lock_overlapped_offsets(WINDOWS_LOCK_OFFSET)" in text
+    assert text.count("fcntl.flock(") == 2
+
+
 @posix
 def test_posix_open_is_os_open_with_the_same_arguments(monkeypatch, tmp_path):
     calls = []
@@ -1010,7 +1053,9 @@ def test_windows_e3_replace_succeeds_when_the_holder_lets_go_during_the_retries(
 
 
 @windows
-def test_windows_locks_are_lockfileex_on_byte_zero(tmp_path):
+def test_windows_locks_are_lockfileex_on_the_reserved_byte(tmp_path):
+    """D9-B: ``_winfs.lock``/``unlock`` are ``LockFileEx``/``UnlockFileEx`` on ``WINDOWS_LOCK_OFFSET``, never blocking:
+    exclusive against exclusive and shared, shared with shared, in this process (two handles) and across processes."""
     lock = tmp_path / "w.lock"
     first = _winfs.open(lock, os.O_RDWR | os.O_CREAT | os.O_EXCL, 0o600)
     second = _winfs.open(lock, os.O_RDONLY)
@@ -1048,6 +1093,95 @@ def test_windows_locks_are_lockfileex_on_byte_zero(tmp_path):
         _winfs.lock(fd)
     finally:
         os.close(fd)
+
+
+def _raw_lock(fd, offset, *, exclusive=True):
+    """``LockFileEx`` on ONE byte at ``offset`` of ``fd``, never blocking: 0 when obtained, else the Windows error."""
+    import ctypes
+    import msvcrt
+
+    low, high = _winfs.lock_overlapped_offsets(offset)
+    overlapped = _winfs.OVERLAPPED(0, 0, low, high, None)
+    flags = _winfs.LOCKFILE_FAIL_IMMEDIATELY | (_winfs.LOCKFILE_EXCLUSIVE_LOCK if exclusive else 0)
+    if _winfs._LockFileEx(msvcrt.get_osfhandle(fd), flags, 1, 0, ctypes.byref(overlapped)):
+        return 0
+    return ctypes.get_last_error()
+
+
+def _raw_unlock(fd, offset):
+    import ctypes
+    import msvcrt
+
+    low, high = _winfs.lock_overlapped_offsets(offset)
+    overlapped = _winfs.OVERLAPPED(0, 0, low, high, None)
+    return 0 if _winfs._UnlockFileEx(msvcrt.get_osfhandle(fd), 1, 0, ctypes.byref(overlapped)) else \
+        ctypes.get_last_error()
+
+
+@windows
+def test_windows_d9b_the_reserved_byte_lies_outside_the_content_of_an_empty_or_a_small_file(tmp_path):
+    """D9-B, measured: ``LockFileEx``/``UnlockFileEx`` at ``Offset``/``OffsetHigh`` = ``WINDOWS_LOCK_OFFSET`` (2**62)
+    on an empty and on a small file. While ``_winfs.lock`` holds it, another handle reads AND writes the whole content
+    and locks byte 0 itself (byte 0 is no longer the lock), but cannot lock the reserved byte; the size of the file is
+    unchanged (a lock beyond the end of file creates nothing); once unlocked, the reserved byte is free again. Another
+    PROCESS holding the lock does not prevent this process from reading the content either."""
+    measured = {}
+    for name, content in (("empty", b""), ("small", bytes(range(256)) * 16 + b"\r\n\x1a\x00")):
+        path = tmp_path / (name + ".lock")
+        path.write_bytes(content)
+        first = _winfs.open(path, os.O_RDWR)
+        second = _winfs.open(path, os.O_RDWR)
+        try:
+            _winfs.lock(first)
+            with open(path, "rb") as reader:
+                read = reader.read()
+            os.lseek(second, 0, os.SEEK_SET)
+            rewritten = os.write(second, content) if content else 0
+            byte0 = _raw_lock(second, 0)
+            byte0_unlocked = _raw_unlock(second, 0) if byte0 == 0 else None
+            reserved_exclusive = _raw_lock(second, _winfs.WINDOWS_LOCK_OFFSET)
+            reserved_shared = _raw_lock(second, _winfs.WINDOWS_LOCK_OFFSET, exclusive=False)
+            size_held = os.fstat(second).st_size
+            _winfs.unlock(first)
+            reserved_after = _raw_lock(second, _winfs.WINDOWS_LOCK_OFFSET)
+            reserved_after_unlocked = _raw_unlock(second, _winfs.WINDOWS_LOCK_OFFSET) if reserved_after == 0 else None
+        finally:
+            os.close(first)
+            os.close(second)
+        measured[name] = {"bytes": len(content), "read_equal": read == content, "rewritten": rewritten,
+                          "byte0_lock": byte0, "byte0_unlock": byte0_unlocked,
+                          "reserved_exclusive_while_held": reserved_exclusive,
+                          "reserved_shared_while_held": reserved_shared, "size_while_held": size_held,
+                          "reserved_after_unlock": reserved_after, "reserved_unlock": reserved_after_unlocked,
+                          "size_after": path.stat().st_size}
+        assert read == content and rewritten == len(content)
+        assert (byte0, byte0_unlocked) == (0, 0)                              # byte 0 is no longer the lock
+        assert reserved_exclusive == reserved_shared == _winfs.ERROR_LOCK_VIOLATION
+        assert size_held == len(content) and path.stat().st_size == len(content)
+        assert (reserved_after, reserved_after_unlocked) == (0, 0)
+        assert path.read_bytes() == content
+    code = ("import os, sys; sys.path.insert(0, sys.argv[2]); from memory_os_v4 import _winfs; "
+            "fd = _winfs.open(sys.argv[1], os.O_RDONLY); _winfs.lock(fd); print('READY', flush=True); "
+            "sys.stdin.readline()")
+    path = tmp_path / "small.lock"
+    child = subprocess.Popen([sys.executable, "-c", code, str(path), str(SRC)], stdin=subprocess.PIPE,
+                             stdout=subprocess.PIPE, text=True)
+    try:
+        _ready(child)
+        read_across = path.read_bytes()
+        fd = _winfs.open(path, os.O_RDONLY)
+        try:
+            refused = _raw_lock(fd, _winfs.WINDOWS_LOCK_OFFSET)
+        finally:
+            os.close(fd)
+    finally:
+        _release(child)
+    measured["across_processes"] = {"read_equal": read_across == path.read_bytes(), "reserved_lock": refused}
+    print("W1-MEASURE " + json.dumps({"measure": "d9b_reserved_byte", "offset": _winfs.WINDOWS_LOCK_OFFSET,
+                                      "overlapped": _winfs.lock_overlapped_offsets(), **measured}, sort_keys=True),
+          flush=True)
+    assert read_across == bytes(range(256)) * 16 + b"\r\n\x1a\x00"
+    assert refused == _winfs.ERROR_LOCK_VIOLATION
 
 
 @windows

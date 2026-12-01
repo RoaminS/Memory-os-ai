@@ -5,9 +5,11 @@ while an older process still owns the original. Kernel locks release on exit.
 
 4.3.0 (W2, contract D9): ONE mechanism, ``_winfs.lock``/``_winfs.unlock``, for the
 writer and for the readers. POSIX: ``flock(LOCK_EX | LOCK_NB)`` and ``flock(LOCK_UN)``,
-the very calls made before 4.3.0. Windows: ``LockFileEx`` on byte 0, never blocking,
-and ``UnlockFileEx`` (the ``msvcrt.locking`` branch, never tested, is gone; nothing is
-written into writer.lock). As with ``flock``, a Windows lock belongs to the open file
+the very calls made before 4.3.0. Windows: ``LockFileEx`` on the reserved byte
+``_winfs.WINDOWS_LOCK_OFFSET`` (D9-B: outside the content, so writer.lock stays readable
+by any other process while the lease is held), never blocking, and ``UnlockFileEx`` on the
+same byte (the ``msvcrt.locking`` branch, never tested, is gone; nothing is written into
+writer.lock). As with ``flock``, a Windows lock belongs to the open file
 (the handle and its duplicates, ``os.dup``), not to a descriptor number: the reserved
 duplicate keeps the lease when the original is closed, and the lock ends with
 ``UnlockFileEx``, with the last handle, or with the process.
@@ -65,7 +67,7 @@ class WriterLock:
                     "close it before starting the engine. Do not delete writer.lock."
                 )
             try:
-                _winfs.lock(fh.fileno())  # POSIX flock(LOCK_EX | LOCK_NB); Windows LockFileEx, byte 0 (D9)
+                _winfs.lock(fh.fileno())  # POSIX flock(LOCK_EX | LOCK_NB); Windows LockFileEx, reserved byte (D9-B)
             except OSError as exc:
                 fh.close()
                 if exc.errno in {errno.EACCES, errno.EAGAIN}:
@@ -133,7 +135,7 @@ class WriterLock:
                     # A fork inherits the open file description. Explicitly
                     # unlocking it would also release the parent's lease.
                     return
-                _winfs.unlock(fh.fileno())  # POSIX flock(LOCK_UN); Windows UnlockFileEx, byte 0
+                _winfs.unlock(fh.fileno())  # POSIX flock(LOCK_UN); Windows UnlockFileEx, reserved byte (D9-B)
             finally:
                 try:
                     fh.close()

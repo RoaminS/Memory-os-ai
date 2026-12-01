@@ -20,6 +20,10 @@ name: Windows development measure (no gate)
 #   D10, recreation window Q2, offline migration lease and publication, S4 machine guard, fsync_file), like the
 #   _winfs tests: under C:\mos-w1, pytest must return 0 and the exact inventory of the module must pass; their
 #   W2-MEASURE lines are kept in store-pytest.log. This step decides the colour of the run too.
+#   4.3.0, D9-B (D9 amended by Romain): the lock byte is _winfs.WINDOWS_LOCK_OFFSET (2**62), outside the content; the
+#   _winfs and store inventories (read from their modules by winfs_report.py) count the new cases: the reserved byte
+#   on an empty and a small file, and writer/writer, writer/reader, reader/reader between processes with writer.lock
+#   read by another process while the exclusive lock is held (measure writer_lease_held: read ACCEPTED).
 # - 4.3.0, W2 (Codex r1): the portable migration cases of a fault at every write boundary and of a native interruption
 #   (TerminateProcess on Windows) with its resumption (v4/tests/test_sqlite_migration.py), run by node ids under
 #   C:\mos-w1: pytest must return 0 and EXACTLY the five named cases must pass (winfs_report.py --case). Decides too.

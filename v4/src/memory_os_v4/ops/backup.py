@@ -733,7 +733,7 @@ def _try_writer_lock(store: Path):
         raise BackupError("writer.lock is not a regular file")
     fh = lock_path.open("r+b")
     try:
-        _winfs.lock(fh.fileno())                  # Windows: LockFileEx, byte 0 (the engine's own lock byte)
+        _winfs.lock(fh.fileno())                  # Windows: LockFileEx, the engine's reserved lock byte (D9-B)
     except OSError:
         fh.close()
         return "busy"

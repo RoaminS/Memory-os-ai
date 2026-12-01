@@ -3,7 +3,8 @@
 Four groups, as in ``test_winfs_430.py``:
 
 - ``test_windows_*``: measured on ``windows-2025`` by ``.github/workflows/windows-dev.yml``: the writer lease is ONE
-  ``LockFileEx`` byte (D9), the lease belongs to the open file (its duplicates included), the read-only open is
+  ``LockFileEx`` byte, the reserved ``_winfs.WINDOWS_LOCK_OFFSET`` outside the content (D9-B): writer and readers
+  exclude each other across processes while writer.lock stays readable by any process; the lease belongs to the open file (its duplicates included), the read-only open is
   ported but still refused until P6-W (D10), the "recreation window" of a live read (Q2), the offline migration lease
   and its no-replace publication (E3, D8), the S4 machine guard (priority class, page files) and ``fsync_file``.
   Every measure is printed on a line starting ``W2-MEASURE`` (the run keeps the log). None may be skipped;
@@ -168,9 +169,10 @@ def _migration_fixture():
 
 # ------------------------------------------------------------------------------------------------ the writer lease
 def test_windows_writer_lease_is_one_lockfileex_byte_that_excludes_every_other_holder(tmp_path):
-    """D9: the engine's lease is ``LockFileEx`` (exclusive, byte 0, never blocking) through ``_winfs.lock``. While it
-    is held, a second lease of this process is refused (registry), another process can neither start a writer nor
-    take a reader's shared lock; nothing is written into writer.lock; once released, both succeed."""
+    """D9-B: the engine's lease is ``LockFileEx`` (exclusive, on the reserved byte ``_winfs.WINDOWS_LOCK_OFFSET``,
+    never blocking) through ``_winfs.lock``. While it is held, a second lease of this process is refused (registry),
+    another process can neither start a writer nor take a reader's shared lock, but READS writer.lock (byte 0 refused
+    that read, W2 measure ``writer_lease_held``); nothing is written into writer.lock; once released, both succeed."""
     lease = WriterLock(tmp_path)
     try:
         assert (tmp_path / "writer.lock").stat().st_size == 0                 # the msvcrt branch wrote a byte
@@ -178,13 +180,140 @@ def test_windows_writer_lease_is_one_lockfileex_byte_that_excludes_every_other_h
             WriterLock(tmp_path)
         locks, read = _probe(tmp_path)
         measure("writer_lease_held", other_process=locks, read_of_the_locked_writer_lock=read)
-        assert locks == "conflict busy"
+        assert locks == "conflict busy" and read == "read 0 bytes"                # D9-B: the read is ACCEPTED
     finally:
         lease.close()
     locks, read = _probe(tmp_path)
     measure("writer_lease_released", other_process=locks, read=read)
     assert locks == "acquired shared" and read == "read 0 bytes"
     assert (tmp_path / "writer.lock").stat().st_size == 0
+
+
+HOLDER_D9B = """
+import os, sys
+from pathlib import Path
+from memory_os_v4 import _winfs
+from memory_os_v4.writer_lock import WriterLock
+data, held = Path(sys.argv[1]), None
+for line in sys.stdin:
+    command = line.strip()
+    if command == "writer":
+        held = WriterLock(data)
+        reply = "writer held"
+    elif command == "reader":
+        held = _winfs.open(data / "writer.lock", os.O_RDONLY | _winfs.O_NOFOLLOW)
+        _winfs.lock(held, shared=True)
+        reply = "reader held"
+    elif command == "release":
+        held.close() if isinstance(held, WriterLock) else os.close(held)
+        held, reply = None, "released"
+    else:
+        reply = "error unknown command " + repr(command)
+    print(reply, flush=True)
+"""
+
+PROBE_D9B = """
+import hashlib, json, os, sys
+from pathlib import Path
+from memory_os_v4 import _winfs
+from memory_os_v4.writer_lock import WriterConflictError, WriterLock
+data = Path(sys.argv[1])
+out = {"pid": os.getpid()}
+try:
+    WriterLock(data).close()
+    out["writer"] = "acquired"
+except WriterConflictError:
+    out["writer"] = "conflict"
+fd = _winfs.open(data / "writer.lock", os.O_RDONLY | _winfs.O_NOFOLLOW)
+try:
+    _winfs.lock(fd, shared=True)
+    out["reader"] = "shared"
+except BlockingIOError:
+    out["reader"] = "busy"
+finally:
+    os.close(fd)
+try:
+    with open(data / "writer.lock", "rb") as handle:
+        content = handle.read()
+    out["read"] = {"bytes": len(content), "sha256": hashlib.sha256(content).hexdigest()}
+except OSError as exc:
+    out["read"] = {"refused": type(exc).__name__, "winerror": getattr(exc, "winerror", None)}
+print(json.dumps(out, sort_keys=True))
+"""
+
+
+def test_windows_d9b_writer_and_readers_exclude_each_other_across_processes_and_writer_lock_stays_readable(tmp_path):
+    """D9-B, the proof required by Romain (contract 4.3.0 §8, D9 amended): between REAL processes on Windows, with
+    writer.lock holding known bytes. Process A holds, process B probes (a fresh process each time):
+
+    - A writer: B can start no writer (writer/writer) and take no shared lock (writer/reader), and B READS writer.lock:
+      the bytes read are the bytes written;
+    - A reader (shared): B can start no writer (reader/writer, the exclusive refused while a shared is held), B takes
+      its own shared lock (reader/reader admitted), and B reads the same bytes;
+    - A released: B starts a writer and takes a shared lock. writer.lock is never changed (size and bytes)."""
+    import hashlib
+
+    content = b"D9-B writer.lock content\r\n" + bytes(range(256)) + b"\x1a\x00 end\n"
+    (tmp_path / "writer.lock").write_bytes(content)
+    expected = {"bytes": len(content), "sha256": hashlib.sha256(content).hexdigest()}
+    holder = subprocess.Popen([sys.executable, "-c", HOLDER_D9B, str(tmp_path)], stdin=subprocess.PIPE,
+                              stdout=subprocess.PIPE, text=True, env=_env())
+
+    def hold(command):
+        holder.stdin.write(command + "\n")
+        holder.stdin.flush()
+        return holder.stdout.readline().strip()
+
+    def probe():
+        answer = json.loads(_run(PROBE_D9B, tmp_path))
+        assert answer["pid"] != holder.pid and answer["pid"] != os.getpid()      # a third, distinct process
+        return answer
+
+    seen = {}
+    try:
+        seen["holder_writer"] = hold("writer")
+        seen["while_writer"] = probe()
+        seen["holder_release_writer"] = hold("release")
+        seen["holder_reader"] = hold("reader")
+        seen["while_reader"] = probe()
+        seen["holder_release_reader"] = hold("release")
+    finally:
+        holder.stdin.close()
+        holder.wait(timeout=60)
+    seen["released"] = probe()
+    seen["final"] = {"bytes": len((tmp_path / "writer.lock").read_bytes()),
+                     "equal": (tmp_path / "writer.lock").read_bytes() == content}
+    measure("d9b_writer_lock_between_processes", offset=_winfs.WINDOWS_LOCK_OFFSET, expected=expected, **seen)
+    assert (seen["holder_writer"], seen["holder_reader"]) == ("writer held", "reader held")
+    assert seen["holder_release_writer"] == seen["holder_release_reader"] == "released"
+    assert (seen["while_writer"]["writer"], seen["while_writer"]["reader"]) == ("conflict", "busy")
+    assert seen["while_writer"]["read"] == expected                    # readable while the exclusive lock is held
+    assert (seen["while_reader"]["writer"], seen["while_reader"]["reader"]) == ("conflict", "shared")
+    assert seen["while_reader"]["read"] == expected
+    assert (seen["released"]["writer"], seen["released"]["reader"]) == ("acquired", "shared")
+    assert seen["released"]["read"] == expected and seen["final"] == {"bytes": len(content), "equal": True}
+
+
+def test_windows_d9b_the_backup_snapshot_reads_writer_lock_under_its_own_exclusive_lock(tmp_path):
+    """D9-B, caller review (``ops/backup.py``): the JSONL backup takes writer.lock exclusively (``_try_writer_lock``)
+    then copies every file of the store, writer.lock included, by path (``snapshot``). With byte 0 that copy could not
+    read the file the process itself held through another handle (the W4 conflict of D9); on the reserved byte it
+    reads the exact bytes, while another process still sees the writer lease taken."""
+    from memory_os_v4.ops import backup
+
+    content = b"D9-B backup writer.lock\r\n\x00\x1a"
+    (tmp_path / "writer.lock").write_bytes(content)
+    (tmp_path / "items.jsonl").write_bytes(b"")
+    lock = backup._try_writer_lock(tmp_path)
+    assert lock not in (None, "busy")
+    try:
+        other = json.loads(_run(PROBE_D9B, tmp_path))
+        files = backup.snapshot(tmp_path)
+    finally:
+        lock.close()
+    measure("d9b_backup_snapshot_under_lock", other_process=other, writer_lock_bytes=len(files.get("writer.lock", b"")))
+    assert (other["writer"], other["reader"]) == ("conflict", "busy") and other["read"]["bytes"] == len(content)
+    assert files["writer.lock"] == content and files["items.jsonl"] == b""
 
 
 def test_windows_the_lease_belongs_to_the_open_file_and_its_duplicates(tmp_path):
@@ -318,8 +447,9 @@ def test_windows_recreation_window_the_pair_stays_while_a_reader_holds_it(tmp_pa
 
 # ------------------------------------------------------------------------------- offline migration lease (W2, E3)
 def test_windows_offline_migration_lease_snapshot_and_publication(tmp_path):
-    """``offline_lease`` is ``LockFileEx`` (exclusive, byte 0): refused while another process runs a writer; under
-    it the snapshot reads writer.lock through the lease's own handle (a mandatory lock); the published store is
+    """``offline_lease`` is ``LockFileEx`` (exclusive, on the reserved byte, D9-B): refused while another process runs
+    a writer; under it the snapshot reads writer.lock like any other file, by its own handle checked to be the leased
+    file (``_read_leased``); the published store is
     found again (``already_migrated``) and exported; the publication never replaces a destination."""
     from memory_os_v4.sqlite_migrate import export, migrate
 
@@ -910,6 +1040,23 @@ def test_posix_migration_snapshot_ignores_the_lease_descriptor(tmp_path):
 
 
 # --------------------------------------------------------------------------------------------- pure decisions
+def test_decision_d9b_the_leased_writer_lock_is_read_ordinarily_and_only_if_it_is_the_leased_file(tmp_path):
+    """D9-B (``sqlite_migrate._read_leased``, used on Windows): writer.lock is read like any other file (its own
+    handle), and only if that handle is the leased file itself; another file under the path is refused."""
+    from memory_os_v4.sqlite_migrate import _read_leased
+
+    leased, other = tmp_path / "writer.lock", tmp_path / "other.lock"
+    leased.write_bytes(b"leased bytes\r\n")
+    other.write_bytes(b"other")
+    lease = os.open(leased, os.O_RDONLY)
+    try:
+        assert _read_leased(leased, lease) == b"leased bytes\r\n"
+        with pytest.raises(ValueError, match="changed under the offline lease"):
+            _read_leased(other, lease)
+    finally:
+        os.close(lease)
+
+
 def test_decision_pagefile_list_is_summed_and_a_malformed_list_refused():
     """``SYSTEM_PAGEFILE_INFORMATION``: ``TotalInUse`` summed along ``NextEntryOffset``; no page file is 0; a list
     that leaves the buffer, is truncated, or uses more than its size is refused (swap not attested)."""

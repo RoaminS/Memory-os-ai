@@ -38,7 +38,9 @@ still sees its patch. Windows (the branch below ``if WINDOWS``):
   interpreted and counts as a write by someone else (``aces_grant``).
 - ``directory_guard``: the Windows reading of a directory on the path of the backup key (``backup.py``), with
   ``replaceable``: someone else may replace or modify an entry of this directory (``REPLACE_RIGHTS``).
-- ``lock``/``unlock``: ``LockFileEx`` on byte 0, never blocking (exclusive or shared), ``UnlockFileEx``.
+- ``lock``/``unlock``: ``LockFileEx`` on the reserved byte ``WINDOWS_LOCK_OFFSET``, outside the content of any
+  file (D9-B), never blocking (exclusive or shared), ``UnlockFileEx`` on the same byte; the locked file stays
+  readable and writable by any other handle while the lock is held.
 - ``replace``: ``os.replace``; a target held open by another process (winerror 5 or 32, E3) is retried 10 times at
   50 ms, then ``FileBusyError`` (``file_busy``) naming the path. Never delete-then-rename (D8). ``before`` (the
   caller's last look at the target) runs before EVERY attempt, so a target changed during a wait is never replaced.
@@ -81,6 +83,24 @@ else:
 # Windows principals that play root's part: SYSTEM, Administrators, TrustedInstaller (owner of system directories).
 SYSTEM_OWNER_SIDS = frozenset({"S-1-5-18", "S-1-5-32-544",
                                "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464"})
+
+# D9-B (contract 4.3.0, D9 amended by Romain, option B): on Windows the ONE lock byte of every acquirer and releaser
+# (``lock``/``unlock``, hence the writer lease, the readers' shared lock, the offline migration lease, the backup's
+# writer check, the S4 lease and the relay journals). On the model of SQLite's ``PENDING_BYTE`` (a byte that SQLite
+# locks but never stores data in), it lies far beyond any size a file of the product can reach (2**62 bytes = 4 EiB;
+# an NTFS file is capped near 2**53 bytes, 8 PiB): a ``LockFileEx`` byte-range lock is mandatory on Windows (a read or
+# write of a locked range by another handle fails with ERROR_LOCK_VIOLATION), so locking byte 0 made writer.lock
+# unreadable while held (W2 measure ``writer_lease_held``); this byte is never read nor written. Locking beyond the
+# end of file is allowed and changes no size. POSIX keeps ``flock`` on the whole file, unchanged. Measured on
+# windows-2025 by ``test_winfs_430.py`` and ``test_store_windows_430.py``.
+WINDOWS_LOCK_OFFSET = 1 << 62
+WINDOWS_LOCK_LENGTH = 1
+
+
+def lock_overlapped_offsets(offset: int = WINDOWS_LOCK_OFFSET) -> tuple[int, int]:
+    """``(Offset, OffsetHigh)`` of the ``OVERLAPPED`` structure of ``LockFileEx``/``UnlockFileEx`` for ``offset``."""
+    return offset & 0xFFFF_FFFF, offset >> 32
+
 
 REPLACE_ATTEMPTS = 10                # D8: 10 more attempts, 50 ms apart, then file_busy
 REPLACE_DELAY = 0.05
@@ -245,8 +265,9 @@ def mkstemp(*, dir, prefix):  # noqa: A002 - tempfile's own keyword
 
 
 def lock(fd, *, shared=False) -> None:
-    """Non-blocking lock of the whole file (POSIX ``flock``) or of byte 0 (Windows ``LockFileEx``). A lock held
-    elsewhere raises ``BlockingIOError`` on both systems."""
+    """Non-blocking lock of the whole file (POSIX ``flock``) or of the reserved byte ``WINDOWS_LOCK_OFFSET`` (Windows
+    ``LockFileEx``, D9-B: outside the content, which stays readable by other handles). A lock held elsewhere raises
+    ``BlockingIOError`` on both systems."""
     if WINDOWS:
         _lock_windows(fd, shared)
         return
@@ -926,12 +947,13 @@ if WINDOWS:
             raise
 
     def _overlapped() -> OVERLAPPED:
-        return OVERLAPPED(0, 0, 0, 0, None)                 # byte 0
+        low, high = lock_overlapped_offsets(WINDOWS_LOCK_OFFSET)  # D9-B: the reserved byte, the only one locked
+        return OVERLAPPED(0, 0, low, high, None)
 
     def _lock_windows(fd, shared):
         flags = LOCKFILE_FAIL_IMMEDIATELY | (0 if shared else LOCKFILE_EXCLUSIVE_LOCK)
         overlapped = _overlapped()
-        if not _LockFileEx(msvcrt.get_osfhandle(fd), flags, 0, 1, 0, ctypes.byref(overlapped)):
+        if not _LockFileEx(msvcrt.get_osfhandle(fd), flags, 0, WINDOWS_LOCK_LENGTH, 0, ctypes.byref(overlapped)):
             code = ctypes.get_last_error()
             if code == ERROR_LOCK_VIOLATION:
                 raise BlockingIOError(errno.EAGAIN, "Resource temporarily unavailable (lock held elsewhere)")
@@ -939,7 +961,7 @@ if WINDOWS:
 
     def _unlock_windows(fd):
         overlapped = _overlapped()
-        _check(_UnlockFileEx(msvcrt.get_osfhandle(fd), 0, 1, 0, ctypes.byref(overlapped)))
+        _check(_UnlockFileEx(msvcrt.get_osfhandle(fd), 0, WINDOWS_LOCK_LENGTH, 0, ctypes.byref(overlapped)))
 
     def _free_bytes_windows(path):
         available = ctypes.c_ulonglong()

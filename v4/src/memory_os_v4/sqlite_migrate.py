@@ -4,9 +4,10 @@ No implicit backend switch. CLI defaults to dry-run. Read-only kernel leases
 require an existing writer.lock and refuse a running engine.
 
 4.3.0 (W2): Windows too. The lease is ``_winfs.lock`` (``LockFileEx``, exclusive,
-byte 0, never blocking: the engine's own lock byte, D9). A Windows lock is
-mandatory for the bytes it covers, so the snapshot reads writer.lock through the
-lease's own handle (checked to be that file). The publication is an atomic
+never blocking, on the engine's own reserved lock byte ``_winfs.WINDOWS_LOCK_OFFSET``,
+outside the content of writer.lock: D9-B). The snapshot therefore reads writer.lock
+like every other file, by its own handle, checked to be the leased file itself
+(``_read_leased``). The publication is an atomic
 no-replace ``MoveFileExW`` (``os.rename``), retried while another process holds
 a file of the stage (E3, D8: 10 times at 50 ms, then ``file_busy``). A failed migration or export never removes a
 stage another process holds, and its own error is the one raised (``_discard_stage``); its manifests are UTF-8
@@ -81,19 +82,16 @@ def offline_lease(source):
         os.close(fd)
 
 
-def _read_through_lease(path, lease):
-    """Windows: the bytes of the leased writer.lock, read through the lease's own descriptor (another handle may not
-    read a byte range that ``LockFileEx`` locks), after checking that the path is still that very file."""
-    held, current = os.fstat(lease), os.lstat(path)
-    if (held.st_dev, held.st_ino) != (current.st_dev, current.st_ino):
-        raise ValueError("writer.lock changed under the offline lease")
-    os.lseek(lease, 0, os.SEEK_SET)
-    blocks = []
-    while True:
-        block = os.read(lease, 1 << 16)
-        if not block:
-            return b"".join(blocks)
-        blocks.append(block)
+def _read_leased(path, lease):
+    """Windows: the bytes of the leased writer.lock, read like every other file of the snapshot (D9-B: the lease
+    locks the reserved byte ``_winfs.WINDOWS_LOCK_OFFSET``, outside the content, so another handle reads it; the
+    read through the lease's own descriptor that byte 0 required is gone). The identity check is kept, on the very
+    descriptor read: it must be the leased file (volume serial and file index), else refused."""
+    with open(path, "rb") as handle:
+        held, current = os.fstat(lease), os.fstat(handle.fileno())
+        if (held.st_dev, held.st_ino) != (current.st_dev, current.st_ino):
+            raise ValueError("writer.lock changed under the offline lease")
+        return handle.read()
 
 
 def _files(source, lease=None):
@@ -111,7 +109,7 @@ def _files(source, lease=None):
             raise ValueError("Snapshot exceeds qualified 128 MiB bound")
         name = path.relative_to(source).as_posix()
         if _winfs.WINDOWS and lease is not None and name == "writer.lock":
-            files[name] = _read_through_lease(path, lease)     # 4.3.0 (W2): the lock is mandatory on Windows
+            files[name] = _read_leased(path, lease)     # 4.3.0 (D9-B): an ordinary read, its identity checked
         else:
             files[name] = path.read_bytes()
     return files
