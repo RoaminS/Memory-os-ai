@@ -1098,7 +1098,7 @@ if WINDOWS:
     JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x0000_2000
     CREATE_SUSPENDED = 0x0000_0004
 
-    def _spawn_in_job_windows(argv, env, cwd, stderr_fd, creationflags, stdout_fd=None):
+    def _spawn_in_job_windows(argv, env, cwd, stderr_fd, creationflags, stdout_fd=None, may_resume=None):
         """W4 r2 (rule 4, by construction): a new Job Object with KILL_ON_JOB_CLOSE is set up FIRST; the child is
         created SUSPENDED, assigned to the job, and only then its main thread is resumed: nothing of it, nor of any
         process it starts, ever runs outside the job. Any failure: the suspended child is terminated, the job
@@ -1130,6 +1130,10 @@ if WINDOWS:
                                                             env, cwd, startup)
             try:
                 _check(_AssignProcessToJobObject(job, process))
+                # W4 r4 (Codex, point 2): the LAST decision before anything of the child runs; refused, the suspended
+                # child is terminated without ever being resumed.
+                if may_resume is not None and not may_resume():
+                    raise ResumeRefused("the child was not resumed: refused just before its first instruction")
                 if _ResumeThread(thread) == 0xFFFF_FFFF:
                     raise _error(ctypes.get_last_error())
             finally:
@@ -1341,6 +1345,11 @@ IMAGE_FILE_MACHINE_UNKNOWN, IMAGE_FILE_MACHINE_I386 = 0x0000, 0x014C
 IMAGE_FILE_MACHINE_AMD64, IMAGE_FILE_MACHINE_ARM64 = 0x8664, 0xAA64
 
 
+class ResumeRefused(Exception):
+    """``JobChild``: ``may_resume`` said no just before ``ResumeThread``; the suspended child was terminated without
+    ever running, its job closed (W4 r4)."""
+
+
 class JobChild:
     """Windows only (4.3.0, W4 r2; rule 4, decision of Claude): ONE child started inside a Job Object of its own, by
     construction (``_spawn_in_job_windows``: job with KILL_ON_JOB_CLOSE, child created suspended, assigned, then
@@ -1349,11 +1358,11 @@ class JobChild:
     can be terminated as a whole (``terminate_job``); ``close`` closes the job handle, which kills whatever is left.
     ``pid``, ``poll``, ``wait(timeout)`` (``subprocess.TimeoutExpired``) and ``returncode`` are those of the child."""
 
-    def __init__(self, argv, env, *, stderr_fd, creationflags=0, cwd=None, stdout_fd=None):
+    def __init__(self, argv, env, *, stderr_fd, creationflags=0, cwd=None, stdout_fd=None, may_resume=None):
         if not WINDOWS:
             raise OSError(errno.ENOSYS, "Job Objects exist only on Windows")
         self._job, self._process, self.pid = _spawn_in_job_windows(argv, env, cwd, stderr_fd, creationflags,
-                                                                   stdout_fd)
+                                                                   stdout_fd, may_resume)
         self.returncode = None
 
     def poll(self):

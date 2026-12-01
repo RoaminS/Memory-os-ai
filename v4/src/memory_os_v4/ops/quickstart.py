@@ -2351,6 +2351,8 @@ def _foreground_call(foreground, function, *args, step=FOREGROUND_STEP, **kwargs
 # Every write of the demo goes through the server (``memory_chat_save`` over HTTP, SQLite transactions server-side);
 # the relay keeps only its private ledger (``request_journal``), built for a relay that dies (orphan entries).
 RELAY_AUX_DEADLINE = 75.0       # the probe's own fail_after(60) plus the start of an interpreter and of the relay
+AUX_OUTPUT_MAX = 16 * 1024      # W4 r4: at most this many bytes of the auxiliary's answer are ever read
+WINDOWS_COMMAND_LINE_MAX = 32_767   # CreateProcessW's limit, checked on the encoded command line before creation
 RELAY_AUX_SCRIPT = r"""
 import json, sys
 spec = json.loads(sys.argv[1])
@@ -2368,10 +2370,20 @@ except BaseException as exc:
     line = {"ok": False, "code": getattr(exc, "code", None) if ours else None,
             "error": str(exc) if ours else type(exc).__name__}
     code = 1
-sys.stdout.write(json.dumps(line, default=str) + "\n")
-sys.stdout.flush()
+sys.stdout.buffer.write((json.dumps(line, default=str, ensure_ascii=True) + "\n").encode("ascii"))
+sys.stdout.buffer.flush()
 sys.exit(code)
 """
+
+
+def _relay_expected(ready) -> dict:
+    """W4 r4: the ONLY fields of the /ready answer that ``_relay_probe`` reads (version, work state, store instance,
+    data directory): the command line of the auxiliary carries nothing else."""
+    capabilities = ready.get('capabilities') if isinstance(ready.get('capabilities'), dict) else {}
+    store = capabilities.get('store') if isinstance(capabilities.get('store'), dict) else {}
+    return {'version': ready.get('version'), '_data_dir': ready.get('_data_dir'),
+            'capabilities': {'work_state': capabilities.get('work_state'),
+                             'store': {'instance_id': store.get('instance_id')}}}
 
 
 def _relay_aux_argv(python, env, *, demo, expected):
@@ -2380,12 +2392,13 @@ def _relay_aux_argv(python, env, *, demo, expected):
     return [sys.executable, "-I", "-B", "-c", RELAY_AUX_SCRIPT, json.dumps(spec, default=str)]
 
 
-def _foreground_aux_spawn(argv, *, stdout_fd, stderr_fd):
+def _foreground_aux_spawn(argv, *, stdout_fd, stderr_fd, may_resume=None):
     """The auxiliary process in a Job Object of its own and a process group of its own (a console Ctrl+C reaches the
-    apply, which ends the job; never the auxiliary directly)."""
+    apply, which ends the job; never the auxiliary directly). ``may_resume`` is asked just before its first
+    instruction (``_winfs.JobChild``)."""
     from .serve import CREATE_NEW_PROCESS_GROUP
     return _winfs.JobChild(argv, dict(os.environ), stdout_fd=stdout_fd, stderr_fd=stderr_fd,
-                           creationflags=CREATE_NEW_PROCESS_GROUP)
+                           creationflags=CREATE_NEW_PROCESS_GROUP, may_resume=may_resume)
 
 
 def _foreground_end_job(job, *, clock=time.monotonic, sleep=time.sleep, budget=5.0) -> dict:
@@ -2405,28 +2418,111 @@ def _foreground_end_job(job, *, clock=time.monotonic, sleep=time.sleep, budget=5
     return out
 
 
+def _aux_result_valid(phase, result) -> bool:
+    """The schema of a successful answer: what ``_relay_probe`` returns, nothing else."""
+    if not isinstance(result, dict):
+        return False
+    allowed = {'connected', 'tool_count', 'real_client_usage', 'work_state_read_verified'} | (
+        {'demo'} if phase == 'demo' else set())
+    if set(result) - allowed or result.get('connected') is not True:
+        return False
+    if not isinstance(result.get('tool_count'), int) or isinstance(result.get('tool_count'), bool):
+        return False
+    if result.get('real_client_usage') != 'unmeasured':
+        return False
+    if 'work_state_read_verified' in result and result['work_state_read_verified'] is not True:
+        return False
+    if phase == 'demo':
+        demo = result.get('demo')
+        if not isinstance(demo, dict) or set(demo) != {'project', 'request_id', 'saved_and_found',
+                                                       'handoff_instruction'}:
+            return False
+        if demo['saved_and_found'] is not True or not all(isinstance(demo[k], str)
+                                                          for k in ('project', 'request_id', 'handoff_instruction')):
+            return False
+    return True
+
+
+def _aux_answer(phase, raw: bytes):
+    """W4 r4 (Codex, point 1): the answer of an auxiliary from at most ``AUX_OUTPUT_MAX`` bytes: strict UTF-8 (ASCII
+    JSON), EXACTLY one complete line ended by ``\n``, a JSON object of the expected schema. ``(answer, None)`` or
+    ``(None, reason)``; any deviation is a failure."""
+    if len(raw) > AUX_OUTPUT_MAX:
+        return None, 'output too large'
+    try:
+        text = raw.decode('utf-8', errors='strict')
+    except UnicodeDecodeError:
+        return None, 'output not UTF-8'
+    if not text.endswith('\n') or text.count('\n') != 1 or '\r' in text:
+        return None, 'not exactly one complete line'
+    try:
+        answer = json.loads(text[:-1])
+    except ValueError:
+        return None, 'not JSON'
+    if not isinstance(answer, dict):
+        return None, 'not a JSON object'
+    if answer.get('ok') is True:
+        if set(answer) != {'ok', 'result'} or not _aux_result_valid(phase, answer['result']):
+            return None, 'unexpected result schema'
+        return answer, None
+    if (answer.get('ok') is False and set(answer) == {'ok', 'code', 'error'} and isinstance(answer['error'], str)
+            and (answer['code'] is None or isinstance(answer['code'], str))):
+        return answer, None
+    return None, 'unexpected answer schema'
+
+
+def _read_bounded(path, limit):
+    fd = _winfs.open(path, os.O_RDONLY | _winfs.O_NOFOLLOW)
+    try:
+        return os.read(fd, limit + 1)
+    finally:
+        os.close(fd)
+
+
 def _foreground_aux(foreground, phase, argv, *, workdir, step=FOREGROUND_STEP, deadline=None,
                     clock=time.monotonic, sleep=time.sleep):
-    """Run one auxiliary phase (``relay``, ``demo``) and return its result. Never started once Ctrl+C was recorded.
-    Waited for on its handle by steps of at most ``step``; ``deadline`` is enforced HERE: ``expired`` (the job is
-    ended and confirmed, ``relay_probe_expired``), ``interrupted`` (same, then ``KeyboardInterrupt``) and ``failed``
-    (a code or a line that is not a success, ``relay_probe_failed``) are distinct. The job handle is always closed."""
+    """Run one auxiliary phase (``relay``, ``demo``) and return its result.
+
+    - Never started once Ctrl+C was recorded: checked before the files are opened, again just before the creation,
+      and LAST by ``may_resume`` just before the suspended child's first instruction (refused: terminated without
+      running, ``KeyboardInterrupt``). The deadline counts from before the creation.
+    - Waited for on its handle by steps of at most ``step``; ``deadline`` enforced HERE. Outcomes: ``expired``
+      (``relay_probe_expired``), ``interrupted`` (``KeyboardInterrupt``), ``failed`` (``relay_probe_failed``).
+    - A success needs the auxiliary's exit code 0, ONE valid line (``_aux_answer``, at most ``AUX_OUTPUT_MAX`` bytes)
+      AND its job SEEN EMPTY afterwards (``ActiveProcesses == 0``, after ``TerminateJobObject`` if needed); otherwise
+      ``relay_probe_failed`` (``aux_unconfirmed``). The job handle is always closed (KILL_ON_JOB_CLOSE: a last resort,
+      never the proof)."""
     deadline = RELAY_AUX_DEADLINE if deadline is None else deadline
+    began, outcome = clock(), None
     _foreground_checkpoint(foreground)
     record = foreground.setdefault('aux', {})[phase] = {}
+    length = len(subprocess.list2cmdline([str(item) for item in argv]))   # the line CreateProcessW receives
+    if length > WINDOWS_COMMAND_LINE_MAX:
+        record.update(outcome='refused', command_line=length)
+        raise QuickstartError(f'The {phase} check cannot start: its command line is {length} characters '
+                              f'(Windows limit {WINDOWS_COMMAND_LINE_MAX}); nothing started',
+                              code='relay_probe_failed')
     out_path, err_path = workdir / f'{phase}-aux.out', workdir / f'{phase}-aux.err'
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | _winfs.O_NOFOLLOW
     out_fd = _winfs.open(out_path, flags, 0o600)
     try:
         err_fd = _winfs.open(err_path, flags, 0o600)
         try:
-            job = _foreground_aux_spawn(argv, stdout_fd=out_fd, stderr_fd=err_fd)
+            if foreground.get('interrupted'):               # again, just before the creation: nothing created
+                record.update(outcome='interrupted', created=False, seconds=round(clock() - began, 3))
+                raise KeyboardInterrupt
+            try:
+                job = _foreground_aux_spawn(argv, stdout_fd=out_fd, stderr_fd=err_fd,
+                                            may_resume=lambda: not foreground.get('interrupted'))
+            except _winfs.ResumeRefused:
+                record.update(outcome='interrupted', resumed=False, seconds=round(clock() - began, 3))
+                raise KeyboardInterrupt from None
         finally:
             os.close(err_fd)
     finally:
         os.close(out_fd)
     foreground['aux_job'] = job
-    began, outcome = clock(), None
+    confirmed = False
     try:
         while outcome is None:
             if foreground.get('interrupted'):
@@ -2439,25 +2535,33 @@ def _foreground_aux(foreground, phase, argv, *, workdir, step=FOREGROUND_STEP, d
                     outcome = 'exited'
                 except subprocess.TimeoutExpired:
                     pass
-        record.update(outcome=outcome, seconds=round(clock() - began, 3), code=job.poll())
-        if outcome != 'exited' or _foreground_active(job) != 0:
+        record.update(outcome=outcome, seconds=round(clock() - began, 3), code=job.poll(), resumed=True)
+        active = _foreground_active(job)
+        if outcome == 'exited' and active == 0:
+            confirmed = True
+        else:
             # The auxiliary and whatever it started (the relay) end with their job: nothing is waited for in them.
             record['end'] = _foreground_end_job(job, clock=clock, sleep=sleep)
+            confirmed = record['end']['outcome'] == 'ended'
+        record.update(confirmed=confirmed, active_processes=0 if confirmed else (record.get('end') or {}).get(
+            'active_processes', active))
     finally:
         foreground.pop('aux_job', None)
         job.close()
     if outcome == 'interrupted':
         raise KeyboardInterrupt
     if outcome == 'expired':
-        raise QuickstartError(f'The {phase} check exceeded {deadline:.0f} s; it was ended (its Job Object terminated); '
-                              'journal retained, connection not proven', code='relay_probe_expired')
-    lines = [line for line in out_path.read_text(encoding='utf-8', errors='replace').splitlines() if line.strip()]
-    try:
-        answer = json.loads(lines[-1]) if len(lines) == 1 else None
-    except ValueError:
-        answer = None
-    if record['code'] != 0 or not isinstance(answer, dict) or answer.get('ok') is not True:
-        error = answer.get('error') if isinstance(answer, dict) else 'no single JSON line'
+        ended = ('it was ended (its Job Object terminated and seen empty)' if confirmed
+                 else 'its end is NOT confirmed (its Job Object could not be seen empty)')
+        raise QuickstartError(f'The {phase} check exceeded {deadline:.0f} s; {ended}; journal retained, connection '
+                              'not proven', code='relay_probe_expired')
+    if not confirmed:
+        record['error'] = 'aux_unconfirmed'
+        raise QuickstartError(f'The {phase} check is not confirmed ended (aux_unconfirmed: its Job Object could not '
+                              'be seen empty); journal retained, connection not proven', code='relay_probe_failed')
+    answer, reason = _aux_answer(phase, _read_bounded(out_path, AUX_OUTPUT_MAX))
+    if record['code'] != 0 or answer is None or answer.get('ok') is not True:
+        error = reason or (answer or {}).get('error') or f'exit code {record["code"]}'
         record['error'] = error
         raise QuickstartError(f'The {phase} check failed ({error}); journal retained, connection not proven',
                               code=(answer or {}).get('code') or 'relay_probe_failed')
@@ -2649,6 +2753,8 @@ def _foreground_finish(foreground, progress) -> None:
                 progress['foreground_job_closed'] = True
                 foreground['child'].close()
         finally:
+            if foreground.get('aux'):
+                progress['aux'] = foreground['aux']   # outcome, confirmation, active processes of each auxiliary
             if foreground.get('interrupted'):
                 progress['interrupted'] = len(foreground['interrupted'])
             _foreground_restore_interrupts(foreground)
@@ -2935,7 +3041,7 @@ def apply_install(plan, settings, *, download_approved=False, demo=False, home=N
             return await (probe or _relay_probe)(plan['python'], plan['client_env'], demo=False, expected=ready)
         if _winfs.WINDOWS and foreground:
             progress['relay'] = _foreground_aux(foreground, 'relay', _relay_aux_argv(
-                plan['python'], plan['client_env'], demo=False, expected=ready), workdir=journal)
+                plan['python'], plan['client_env'], demo=False, expected=_relay_expected(ready)), workdir=journal)
         else:
             progress['relay'] = anyio.run(connect)
         leave('checks', started)
@@ -2949,7 +3055,7 @@ def apply_install(plan, settings, *, download_approved=False, demo=False, home=N
                 return await (probe or _relay_probe)(plan['python'], plan['client_env'], demo=True, expected=ready)
             if _winfs.WINDOWS and foreground:
                 progress['demo'] = _foreground_aux(foreground, 'demo', _relay_aux_argv(
-                    plan['python'], plan['client_env'], demo=True, expected=ready), workdir=journal)
+                    plan['python'], plan['client_env'], demo=True, expected=_relay_expected(ready)), workdir=journal)
             else:
                 progress['demo'] = anyio.run(demonstrate)
             leave('demo', started)

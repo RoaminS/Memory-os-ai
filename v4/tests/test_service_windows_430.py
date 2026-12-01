@@ -720,8 +720,8 @@ def test_decision_req5_a_late_interruption_never_stops_the_cleanup(monkeypatch):
 class _Aux:
     """A fake auxiliary job: ``lines`` written to its stdout at spawn time, ``code`` once it exits (None: never)."""
 
-    def __init__(self, code=0, lines=(), others=1):
-        self.code, self.lines, self.others = code, list(lines), others
+    def __init__(self, code=0, lines=(), others=1, stubborn=False, raw=None):
+        self.code, self.lines, self.others, self.stubborn, self.raw = code, list(lines), others, stubborn, raw
         self.returncode, self.terminated, self.closed, self.waits = None, 0, False, []
 
     def poll(self):
@@ -730,7 +730,7 @@ class _Aux:
     def wait(self, timeout=None):
         self.waits.append(timeout)
         if self.code is not None:
-            self.returncode, self.others = self.code, 0
+            self.returncode, self.others = self.code, (self.others if self.stubborn else 0)
             return self.code
         raise subprocess.TimeoutExpired("aux", timeout)
 
@@ -739,28 +739,39 @@ class _Aux:
 
     def terminate_job(self, code=1):
         self.terminated += 1
-        self.returncode, self.others = (code if self.returncode is None else self.returncode), 0
+        self.returncode = code if self.returncode is None else self.returncode
+        self.others = self.others if self.stubborn else 0          # stubborn: the job never seen empty
 
     def close(self):
         self.closed = True
 
 
-def _aux(monkeypatch, tmp_path, job, *, during_spawn=None, deadline=None, clock=None, step=0.5):
+RELAY_OK = {"connected": True, "tool_count": 9, "real_client_usage": "unmeasured"}
+
+
+def _aux(monkeypatch, tmp_path, job, *, during_spawn=None, deadline=None, clock=None, step=0.5, phase="relay"):
+    """``_foreground_aux`` with a fake spawn that behaves as ``JobChild``: ``during_spawn`` (creation, assignment),
+    then ``may_resume`` asked LAST; refused, the fake child never runs (nothing written) and ``ResumeRefused``."""
     from memory_os_v4.ops import quickstart
     spawned = []
 
-    def spawn(argv, *, stdout_fd, stderr_fd):
-        for line in job.lines:
-            os.write(stdout_fd, (line + "\n").encode())
+    def spawn(argv, *, stdout_fd, stderr_fd, may_resume=None):
         spawned.append(argv)
         if during_spawn is not None:
             during_spawn()
+        if may_resume is not None and not may_resume():
+            job.never_resumed = True
+            raise _winfs.ResumeRefused("refused")
+        if job.raw is not None:
+            os.write(stdout_fd, job.raw)
+        for line in job.lines:
+            os.write(stdout_fd, (line + "\n").encode())
         return job
     monkeypatch.setattr(quickstart, "_foreground_aux_spawn", spawn)
     foreground = {}
     box = {}
     try:
-        box["result"] = quickstart._foreground_aux(foreground, "relay", ["aux"], workdir=tmp_path, deadline=deadline,
+        box["result"] = quickstart._foreground_aux(foreground, phase, ["aux"], workdir=tmp_path, deadline=deadline,
                                                    step=step, **({"clock": clock} if clock else {}),
                                                    sleep=lambda s: None)
     except BaseException as exc:        # noqa: BLE001 - examined by the test
@@ -772,9 +783,10 @@ def test_decision_req5_the_relay_runs_in_an_auxiliary_job_and_returns_one_json_l
     """Codex W4 r3, rule 4: the relay probe is an auxiliary process in a job of its own; the apply reads a code and
     ONE JSON line; the job handle is closed; nothing of anyio runs in the apply."""
     from memory_os_v4.ops import quickstart
-    job = _Aux(lines=[json.dumps({"ok": True, "result": {"connected": True}})])
+    job = _Aux(lines=[json.dumps({"ok": True, "result": RELAY_OK})])
     box, foreground, spawned = _aux(monkeypatch, tmp_path, job)
-    assert box == {"result": {"connected": True}} and job.closed and foreground["aux"]["relay"]["outcome"] == "exited"
+    assert box == {"result": RELAY_OK} and job.closed and foreground["aux"]["relay"]["outcome"] == "exited"
+    assert foreground["aux"]["relay"]["confirmed"] is True and foreground["aux"]["relay"]["active_processes"] == 0
     assert "start_blocking_portal" not in (SRC / "memory_os_v4/ops/quickstart.py").read_text(encoding="utf-8")
     argv = quickstart._relay_aux_argv("py", {"A": "1"}, demo=False, expected={"x": 1})
     assert argv[:4] == [sys.executable, "-I", "-B", "-c"] and argv[4] == quickstart.RELAY_AUX_SCRIPT
@@ -827,14 +839,16 @@ def test_decision_req5_ctrl_c_during_the_creation_or_the_run_of_the_auxiliary_en
         return real(foreground, *a, **k)
     monkeypatch.setattr(qs, "_foreground_aux", wrapped)
     box, foreground, spawned = _aux(monkeypatch, tmp_path, job, during_spawn=during)
-    assert isinstance(box["error"], KeyboardInterrupt) and job.terminated == 1 and job.closed and spawned
-    assert foreground["aux"]["relay"]["outcome"] == "interrupted"
+    # W4 r4: recorded during the creation, the child is never resumed (refused by may_resume), never waited for.
+    assert isinstance(box["error"], KeyboardInterrupt) and job.terminated == 0 and spawned
+    assert getattr(job, "never_resumed", False) and job.waits == []
+    assert foreground["aux"]["relay"]["outcome"] == "interrupted" and foreground["aux"]["relay"]["resumed"] is False
     monkeypatch.setattr(qs, "_foreground_aux", real)
     (tmp_path / "run").mkdir()
     job = _Aux(code=None)
     spawned = []
 
-    def spawn(argv, *, stdout_fd, stderr_fd):
+    def spawn(argv, *, stdout_fd, stderr_fd, may_resume=None):
         spawned.append(argv)
         return job
     monkeypatch.setattr(quickstart, "_foreground_aux_spawn", spawn)
@@ -849,6 +863,187 @@ def test_decision_req5_ctrl_c_during_the_creation_or_the_run_of_the_auxiliary_en
     with pytest.raises(KeyboardInterrupt):
         quickstart._foreground_aux({"interrupted": [2]}, "demo", ["aux"], workdir=tmp_path / "demo")
     assert spawned == []                                                # never started after Ctrl+C
+
+
+def test_decision_req5_r4_the_answer_is_bounded_strict_one_line_and_of_the_expected_schema(monkeypatch, tmp_path):
+    """Codex W4 r4, point 1: at most ``AUX_OUTPUT_MAX`` bytes are read; strict UTF-8; EXACTLY one complete line ended
+    by ``\n``; the schema of relay and demo answers checked. Any deviation, even with exit code 0: ``relay_probe_failed``
+    (the job closed, the reason in the record)."""
+    from memory_os_v4.ops import quickstart
+    assert 0 < quickstart.AUX_OUTPUT_MAX <= 64 * 1024
+    demo_ok = {**RELAY_OK, "demo": {"project": "p", "request_id": "r", "saved_and_found": True,
+                                    "handoff_instruction": "h"}}
+    ok = (b'{"ok": true, "result": ' + json.dumps(RELAY_OK).encode() + b'}\n')
+    bad = {
+        "large": ok[:-1] + b" " * (quickstart.AUX_OUTPUT_MAX + 10) + b"\n",
+        "invalid_utf8": b'{"ok": true, "result": "\xff\xfe"}\n',
+        "no_newline": ok[:-1],
+        "two_lines": ok + ok,
+        "carriage_return": ok[:-1] + b"\r\n",
+        "empty": b"",
+        "not_json": b"hello\n",
+        "not_object": b"[1, 2]\n",
+        "extra_key": json.dumps({"ok": True, "result": RELAY_OK, "x": 1}).encode() + b"\n",
+        "result_not_object": b'{"ok": true, "result": 1}\n',
+        "not_connected": json.dumps({"ok": True, "result": {**RELAY_OK, "connected": False}}).encode() + b"\n",
+        "tool_count_bool": json.dumps({"ok": True, "result": {**RELAY_OK, "tool_count": True}}).encode() + b"\n",
+        "unknown_field": json.dumps({"ok": True, "result": {**RELAY_OK, "extra": 1}}).encode() + b"\n",
+        "demo_in_relay": json.dumps({"ok": True, "result": demo_ok}).encode() + b"\n",
+        "failure_schema": json.dumps({"ok": False, "error": 3}).encode() + b"\n",
+    }
+    reasons = {}
+    for name, raw in bad.items():
+        (tmp_path / name).mkdir()
+        job = _Aux(code=0, raw=raw)
+        box, foreground, _ = _aux(monkeypatch, tmp_path / name, job)
+        assert isinstance(box.get("error"), quickstart.QuickstartError), (name, box)
+        assert box["error"].code == "relay_probe_failed" and job.closed, name
+        reasons[name] = foreground["aux"]["relay"]["error"]
+    assert reasons["large"] == "output too large" and reasons["invalid_utf8"] == "output not UTF-8"
+    assert reasons["no_newline"] == reasons["two_lines"] == reasons["carriage_return"] == "not exactly one complete line"
+    assert reasons["unknown_field"] == "unexpected result schema" and reasons["failure_schema"] == "unexpected answer schema"
+    # The read itself is bounded: never more than AUX_OUTPUT_MAX + 1 bytes asked for.
+    asked = []
+    real_read = os.read
+    monkeypatch.setattr(quickstart.os, "read", lambda fd, n: (asked.append(n), real_read(fd, n))[1])
+    (tmp_path / "huge").mkdir()
+    box, _, _ = _aux(monkeypatch, tmp_path / "huge", _Aux(code=0, raw=b"x" * (4 * quickstart.AUX_OUTPUT_MAX)))
+    assert box["error"].code == "relay_probe_failed" and asked == [quickstart.AUX_OUTPUT_MAX + 1]
+    monkeypatch.setattr(quickstart.os, "read", real_read)
+    # The valid answers: relay, demo, and a product refusal keeping its code.
+    (tmp_path / "demo").mkdir()
+    box, _, _ = _aux(monkeypatch, tmp_path / "demo", _Aux(code=0, lines=[json.dumps({"ok": True, "result": demo_ok})]),
+                     phase="demo")
+    assert box == {"result": demo_ok}
+    (tmp_path / "refusal").mkdir()
+    box, _, _ = _aux(monkeypatch, tmp_path / "refusal", _Aux(code=1, lines=[json.dumps(
+        {"ok": False, "code": "relay_version", "error": "Relay handshake version differs"})]))
+    assert box["error"].code == "relay_version" and "handshake" in str(box["error"])
+
+
+def test_decision_req5_r4_an_interruption_before_the_first_instruction_never_starts_the_auxiliary(monkeypatch,
+                                                                                                   tmp_path):
+    """Codex W4 r4, point 2: Ctrl+C recorded while the files are opened, during the creation or during the assignment
+    to the job: the auxiliary never runs (refused before the creation, or by ``may_resume`` just before
+    ``ResumeThread``: its witness output is never written), ``KeyboardInterrupt``. The deadline counts from BEFORE
+    the creation."""
+    from memory_os_v4.ops import quickstart
+    # 1. During the opening of the files: checked again just before the creation, nothing created.
+    real_open = quickstart._winfs.open
+    holder = {}
+
+    def opening(path, flags, *mode):
+        fd = real_open(path, flags, *mode)
+        if str(path).endswith("-aux.err"):
+            holder["foreground"].setdefault("interrupted", []).append(2)
+        return fd
+    monkeypatch.setattr(quickstart._winfs, "open", opening)
+    spawned = []
+    monkeypatch.setattr(quickstart, "_foreground_aux_spawn", lambda argv, **k: spawned.append(argv))
+    holder["foreground"] = {}
+    (tmp_path / "open").mkdir()
+    with pytest.raises(KeyboardInterrupt):
+        quickstart._foreground_aux(holder["foreground"], "relay", ["aux"], workdir=tmp_path / "open")
+    assert spawned == [] and holder["foreground"]["aux"]["relay"]["created"] is False
+    monkeypatch.setattr(quickstart._winfs, "open", real_open)
+    # 2./3. During the creation, during the assignment: may_resume refuses; the child never resumed, never waited.
+    for window in ("creation", "assignment"):
+        (tmp_path / window).mkdir()
+        job = _Aux(code=0, lines=[json.dumps({"ok": True, "result": RELAY_OK})])
+        state = {}
+
+        def during(state=state):
+            state["foreground"]["interrupted"] = [2]
+        real = quickstart._foreground_aux
+
+        def wrapped(foreground, *a, state=state, real=real, **k):
+            state["foreground"] = foreground
+            return real(foreground, *a, **k)
+        monkeypatch.setattr(quickstart, "_foreground_aux", wrapped)
+        box, foreground, spawned = _aux(monkeypatch, tmp_path / window, job, during_spawn=during)
+        monkeypatch.setattr(quickstart, "_foreground_aux", real)
+        assert isinstance(box["error"], KeyboardInterrupt) and job.never_resumed and job.waits == [], window
+        assert (tmp_path / window / "relay-aux.out").read_bytes() == b"", window     # the witness: never written
+        assert foreground["aux"]["relay"] == {"outcome": "interrupted", "resumed": False,
+                                              "seconds": foreground["aux"]["relay"]["seconds"]}
+    # The deadline starts before the creation: a creation that takes the whole budget is already expired.
+    now = [0.0]
+    job = _Aux(code=None)
+
+    def slow(argv, *, stdout_fd, stderr_fd, may_resume=None):
+        now[0] += 100.0
+        return job
+    monkeypatch.setattr(quickstart, "_foreground_aux_spawn", slow)
+    foreground = {}
+    (tmp_path / "slow").mkdir()
+    with pytest.raises(quickstart.QuickstartError) as expired:
+        quickstart._foreground_aux(foreground, "relay", ["aux"], workdir=tmp_path / "slow", deadline=3.0,
+                                   clock=lambda: now[0], sleep=lambda s: None)
+    assert expired.value.code == "relay_probe_expired" and job.waits == []
+    assert foreground["aux"]["relay"]["seconds"] >= 100.0
+
+
+def test_decision_req5_r4_a_success_needs_the_auxiliary_job_seen_empty(monkeypatch, tmp_path):
+    """Codex W4 r4, point 3: exit code 0 and a valid line are NOT enough: the auxiliary's job must be seen empty
+    (``ActiveProcesses == 0``) afterwards, otherwise ``relay_probe_failed`` (``aux_unconfirmed``). An expiration says
+    "ended" only when the end is observed, otherwise "NOT confirmed". The records reach the ``progress`` journal."""
+    from memory_os_v4.ops import quickstart
+    line = [json.dumps({"ok": True, "result": RELAY_OK})]
+    (tmp_path / "stubborn").mkdir()
+    job = _Aux(code=0, lines=line, stubborn=True)
+    box, foreground, _ = _aux(monkeypatch, tmp_path / "stubborn", job)
+    assert isinstance(box["error"], quickstart.QuickstartError) and box["error"].code == "relay_probe_failed"
+    assert "aux_unconfirmed" in str(box["error"]) and job.terminated == 1 and job.closed
+    record = foreground["aux"]["relay"]
+    assert record["confirmed"] is False and record["error"] == "aux_unconfirmed" and record["active_processes"] == 1
+    assert record["end"]["outcome"] == "unconfirmed"
+    # A relay grandchild still there after the exit: ended by the job, then seen empty: a success.
+    (tmp_path / "lagging").mkdir()
+    lagging = _Aux(code=0, lines=line)
+    lagging.wait = lambda timeout=None, j=lagging: (setattr(j, "returncode", 0), j.waits.append(timeout), 0)[2]
+    box, foreground, _ = _aux(monkeypatch, tmp_path / "lagging", lagging)
+    assert box == {"result": RELAY_OK} and lagging.terminated == 1
+    assert foreground["aux"]["relay"]["end"]["outcome"] == "ended" and foreground["aux"]["relay"]["confirmed"] is True
+    for name, stubborn, words in (("ended", False, "it was ended"), ("unconfirmed", True, "NOT confirmed")):
+        (tmp_path / name).mkdir()
+        box, foreground, _ = _aux(monkeypatch, tmp_path / name, _Aux(code=None, stubborn=stubborn), deadline=3.0,
+                                  clock=_fast_clock())
+        assert box["error"].code == "relay_probe_expired" and words in str(box["error"]), name
+        assert ("it was ended" in str(box["error"])) is (not stubborn)
+        assert foreground["aux"]["relay"]["confirmed"] is (not stubborn)
+    # The journal: _foreground_finish copies every auxiliary record (outcome, confirmation, active processes).
+    signals = _Signals()
+    finish = {"aux": foreground["aux"]}
+    quickstart._foreground_defer_interrupts(finish, signals)
+    progress = {}
+    quickstart._foreground_finish(finish, progress)
+    assert progress["aux"]["relay"]["outcome"] == "expired" and progress["aux"]["relay"]["confirmed"] is False
+    assert progress["aux"]["relay"]["active_processes"] == 1
+
+
+def test_decision_req5_r4_the_command_carries_only_the_needed_fields_and_a_too_long_one_is_refused(monkeypatch,
+                                                                                                    tmp_path):
+    """Codex W4 r4 (non-blocking): the auxiliary's command line carries only what ``_relay_probe`` reads of /ready
+    (version, work state, store instance, data directory); the encoded Windows command line (``list2cmdline``) is
+    measured BEFORE the creation and refused early and clearly beyond 32 767 characters (nothing started)."""
+    from memory_os_v4.ops import quickstart
+    ready = {"ok": True, "version": "4.3.0", "_data_dir": "D", "pid": 7, "server": "s", "token": "never",
+             "capabilities": {"work_state": True, "x": [1] * 1000, "store": {"instance_id": "I", "path": "P"}}}
+    assert quickstart._relay_expected(ready) == {"version": "4.3.0", "_data_dir": "D", "capabilities": {
+        "work_state": True, "store": {"instance_id": "I"}}}
+    assert quickstart._relay_expected({}) == {"version": None, "_data_dir": None,
+                                              "capabilities": {"work_state": None, "store": {"instance_id": None}}}
+    source = (SRC / "memory_os_v4/ops/quickstart.py").read_text(encoding="utf-8")
+    assert source.count("expected=_relay_expected(ready))") == 2      # the two Windows phases; POSIX unchanged
+    assert quickstart.WINDOWS_COMMAND_LINE_MAX == 32_767
+    spawned = []
+    monkeypatch.setattr(quickstart, "_foreground_aux_spawn", lambda argv, **k: spawned.append(argv))
+    argv = quickstart._relay_aux_argv("py", {"A": "x" * 40_000}, demo=False, expected=quickstart._relay_expected(ready))
+    foreground = {}
+    with pytest.raises(quickstart.QuickstartError) as refused:
+        quickstart._foreground_aux(foreground, "relay", argv, workdir=tmp_path)
+    assert refused.value.code == "relay_probe_failed" and "32767" in str(refused.value) and spawned == []
+    assert foreground["aux"]["relay"]["outcome"] == "refused" and not (tmp_path / "relay-aux.out").exists()
 
 
 def test_decision_req5_a_read_only_call_is_abandoned_within_one_step_of_ctrl_c():
@@ -1241,12 +1436,14 @@ async def main():
                                         "MEMORY_V4_PROJECT": "*", "PYTHONPATH": "", "PYTHONNOUSERSITE": "1"})
     async with stdio_client(params) as (read, write), ClientSession(read, write) as session:
         await session.initialize()                     # the REAL transport: a relay process, its pipes, its session
-        with open(spec["mark"], "w") as handle:
-            handle.write(str(os.getpid()))
         try:
-            await anyio.sleep(300)
+            with anyio.CancelScope() as scope:         # the cleanup is TRIGGERED (Codex W4 r4, non-blocking)...
+                scope.cancel()
+                await anyio.sleep(300)
         finally:
-            with anyio.CancelScope(shield=True):       # a delayed, shielded cleanup of the transport
+            with anyio.CancelScope(shield=True):       # ...and the witness is written INSIDE the shielded cleanup,
+                with open(spec["mark"], "w") as handle:    # the transport still open; Ctrl+C is sent only once it exists
+                    handle.write(str(os.getpid()))
                 await anyio.sleep(120)
 anyio.run(main)
 """
@@ -2129,6 +2326,12 @@ def test_windows_req5_the_job_is_set_up_before_anything_runs_and_a_failure_refus
             return result
         monkeypatch.setattr(_winapi, "CreateProcess", recording)
         refusals = {}
+        # W4 r4, point 2: may_resume refuses just before ResumeThread: the suspended child never runs.
+        with pytest.raises(_winfs.ResumeRefused) as refused:
+            _winfs.JobChild([base, "-I", "-S", "-B", "-c", f"open({str(marker)!r}, 'w').close()"],
+                            dict(os.environ), stderr_fd=fd, creationflags=CREATE_NEW_PROCESS_GROUP,
+                            may_resume=lambda: False)
+        refusals["may_resume"] = type(refused.value).__name__
         for name in ("_AssignProcessToJobObject", "_ResumeThread"):
             failing = (lambda *a: 0) if name == "_AssignProcessToJobObject" else (lambda *a: 0xFFFF_FFFF)
             monkeypatch.setattr(_winfs, name, failing)
@@ -2160,8 +2363,89 @@ def test_windows_req5_the_job_is_set_up_before_anything_runs_and_a_failure_refus
             created_gone=[gone(pid) for pid in created])
     assert active_running >= 2 and inside is True
     assert initial_gone_after_close == [True, True]          # Codex W4 r3: close() really ends both
-    assert set(refusals) == {"_AssignProcessToJobObject", "_ResumeThread"} and not marker.exists()
-    assert len(created) == 2 and all(gone(pid) for pid in created)
+    assert set(refusals) == {"may_resume", "_AssignProcessToJobObject", "_ResumeThread"} and not marker.exists()
+    assert refusals["may_resume"] == "ResumeRefused"
+    assert len(created) == 3 and all(gone(pid) for pid in created)
+
+
+def test_windows_req5_r4_an_auxiliary_interrupted_before_its_first_instruction_never_runs(monkeypatch, tmp_path):
+    """Codex W4 r4, points 2 and 3, real: ``_foreground_aux`` with the product's ``JobChild``. Ctrl+C recorded while
+    the files are opened (nothing created), during ``CreateProcess`` or during ``AssignProcessToJobObject``
+    (``may_resume`` refuses: the suspended auxiliary is terminated without running): its marker file is NEVER
+    written, ``KeyboardInterrupt``. Control: not interrupted, the same auxiliary writes its marker, answers one valid
+    line, and its job is SEEN EMPTY (the success needs it)."""
+    import _winapi
+    from memory_os_v4.ops import quickstart
+    answer = json.dumps({"ok": True, "result": RELAY_OK})
+    created, results = [], {}
+    real_create, real_assign, real_open = _winapi.CreateProcess, _winfs._AssignProcessToJobObject, _winfs.open
+
+    def script(marker):
+        return (f"import sys; open({str(marker)!r}, 'w').close(); "
+                f"sys.stdout.buffer.write({(answer + chr(10)).encode()!r}); sys.stdout.buffer.flush()")
+    for window in ("open", "create", "assign", "control"):
+        work = tmp_path / window
+        work.mkdir()
+        marker = work / "ran"
+        foreground = {}
+
+        def interrupt():
+            foreground.setdefault("interrupted", []).append(2)
+
+        def creating(*args):
+            result = real_create(*args)
+            created.append((window, result[2]))
+            if window == "create":
+                interrupt()
+            return result
+
+        def assigning(job, process):
+            if window == "assign":
+                interrupt()
+            return real_assign(job, process)
+
+        def opening(path, flags, *mode):
+            fd = real_open(path, flags, *mode)
+            if window == "open" and str(path).endswith("-aux.err"):
+                interrupt()
+            return fd
+        monkeypatch.setattr(_winapi, "CreateProcess", creating)
+        monkeypatch.setattr(_winfs, "_AssignProcessToJobObject", assigning)
+        monkeypatch.setattr(quickstart._winfs, "open", opening)
+        began = time.monotonic()
+        try:
+            value = quickstart._foreground_aux(foreground, "relay", [sys.executable, "-I", "-S", "-B", "-c",
+                                                                     script(marker)], workdir=work)
+            results[window] = {"raised": None, "value": value}
+        except BaseException as exc:      # noqa: BLE001 - examined below
+            results[window] = {"raised": type(exc).__name__}
+        monkeypatch.undo()
+        results[window].update(seconds=round(time.monotonic() - began, 3), record=foreground["aux"]["relay"])
+        time.sleep(1.0)
+        results[window]["marker_written"] = marker.exists()
+    import ctypes
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.OpenProcess.restype = ctypes.c_void_p
+
+    def gone(pid):
+        handle = k32.OpenProcess(0x1000, False, pid)
+        if not handle:
+            return True
+        code = ctypes.c_ulong()
+        k32.GetExitCodeProcess(ctypes.c_void_p(handle), ctypes.byref(code))
+        k32.CloseHandle(ctypes.c_void_p(handle))
+        return code.value != 259
+    measure("req5_r4_aux_before_resume", results=results, created=[w for w, _ in created],
+            created_gone=[gone(pid) for _, pid in created])
+    for window in ("open", "create", "assign"):
+        assert results[window]["raised"] == "KeyboardInterrupt", results
+        assert results[window]["marker_written"] is False, results
+    assert results["open"]["record"]["created"] is False and [w for w, _ in created] == ["create", "assign", "control"]
+    assert results["create"]["record"]["resumed"] is False and results["assign"]["record"]["resumed"] is False
+    control = results["control"]
+    assert control["raised"] is None and control["value"] == RELAY_OK and control["marker_written"] is True, control
+    assert control["record"]["confirmed"] is True and control["record"]["active_processes"] == 0, control
+    assert all(gone(pid) for _, pid in created)
 
 
 def test_windows_e6_the_port_probe_serves_a_signal_during_the_probe_and_a_blocking_probe_would_not(tmp_path):
