@@ -657,8 +657,8 @@ def test_decision_req5_launcher_gone_interpreter_alive_is_never_confirmed_withou
 
 
 def test_decision_req5_every_wait_of_the_stop_is_a_short_step(monkeypatch):
-    """Codex W4 r2, point 3: no wait of the stop is longer than 0.5 s, on the event path and on the termination
-    path (the former ``child.wait(timeout=budget)`` of 5 s is gone)."""
+    """Codex W4 r2, point 3: no wait of the stop is longer than 0.5 s, on the event path and on the termination path
+    (the former ``child.wait(timeout=budget)`` of 5 s is gone)."""
     from memory_os_v4.ops import quickstart
     sleeps = []
     child = _Job(code=None)
@@ -666,13 +666,40 @@ def test_decision_req5_every_wait_of_the_stop_is_a_short_step(monkeypatch):
                                       sleep=sleeps.append)
     assert out["outcome"] == "terminated"
     assert child.waits and max(child.waits) <= 0.5 and (not sleeps or max(sleeps) <= 0.5)
+
+
+def test_guard_e6_every_explicit_wait_of_the_foreground_phases_is_bounded_by_one_step():
+    """Codex W4 r3 (exact guard, named for what it proves): in every ``_foreground*`` function and in
+    ``_apply_foreground``, each call of ``wait``, ``join``, ``sleep``, ``result``, ``select`` or ``communicate`` has
+    exactly ONE argument (positional or ``timeout=``), which is the step itself (``step``, ``FOREGROUND_READY_STEP``)
+    or ``min(<step>, ...)`` with ``<step>`` one of ``step``, ``serve.WAIT_STEP``, ``0.5``; no call without one (an
+    implicit wait), none with a larger constant. The steps are at most 0.5 s. What it cannot see: a blocking call
+    under another name (the worker thread of ``_foreground_call`` and the auxiliary process carry those)."""
     import ast as ast_module
+    from memory_os_v4.ops import quickstart
+    assert quickstart.FOREGROUND_STEP <= 0.5 and quickstart.FOREGROUND_READY_STEP <= 0.5 and serve.WAIT_STEP <= 0.5
+    steps = {"step", "FOREGROUND_READY_STEP"}
+    min_heads = {"step", "serve.WAIT_STEP", "0.5"}
     tree = ast_module.parse((SRC / "memory_os_v4/ops/quickstart.py").read_text(encoding="utf-8"))
-    for function in (n for n in tree.body if isinstance(n, ast_module.FunctionDef) and n.name.startswith("_foreground")):
+    functions = [n for n in tree.body if isinstance(n, ast_module.FunctionDef)
+                 and (n.name.startswith("_foreground") or n.name == "_apply_foreground")]
+    checked = []
+    for function in functions:
         for call in (n for n in ast_module.walk(function) if isinstance(n, ast_module.Call)):
-            for keyword in call.keywords:
-                if keyword.arg == "timeout" and isinstance(keyword.value, ast_module.Name):
-                    assert keyword.value.id in {"step"}, (function.name, ast_module.unparse(call))
+            name = call.func.attr if isinstance(call.func, ast_module.Attribute) else getattr(call.func, "id", None)
+            if name not in {"wait", "join", "sleep", "result", "select", "communicate"}:
+                continue
+            arguments = [*call.args, *(k.value for k in call.keywords)]
+            assert len(arguments) == 1 and all(k.arg in (None, "timeout") for k in call.keywords), (
+                function.name, ast_module.unparse(call))
+            value = arguments[0]
+            text = ast_module.unparse(value)
+            ok = text in steps or (isinstance(value, ast_module.Call) and ast_module.unparse(value.func) == "min"
+                                   and ast_module.unparse(value.args[0]) in min_heads)
+            assert ok, (function.name, ast_module.unparse(call))
+            checked.append((function.name, ast_module.unparse(call)))
+    assert {name for name, _ in checked} >= {"_foreground_call", "_foreground_stop", "_foreground_aux",
+                                              "_foreground_end_job", "_apply_foreground"}, checked
 
 
 def test_decision_req5_a_late_interruption_never_stops_the_cleanup(monkeypatch):
@@ -690,12 +717,143 @@ def test_decision_req5_a_late_interruption_never_stops_the_cleanup(monkeypatch):
     assert signals.handlers == {_Signals.SIGINT: "default-int", _Signals.SIGBREAK: "default-break"}
 
 
-def test_decision_req5_long_phases_are_cancelled_within_one_step_and_never_started_after_ctrl_c():
-    """Codex W4 r2, point 2: a read-only blocking call (readiness, doctor) and an asynchronous phase (the relay
-    connection) are abandoned within one step of a recorded Ctrl+C (the async task is CANCELLED); a phase is never
-    started once Ctrl+C was recorded (no ``--demo`` after an interruption)."""
+class _Aux:
+    """A fake auxiliary job: ``lines`` written to its stdout at spawn time, ``code`` once it exits (None: never)."""
+
+    def __init__(self, code=0, lines=(), others=1):
+        self.code, self.lines, self.others = code, list(lines), others
+        self.returncode, self.terminated, self.closed, self.waits = None, 0, False, []
+
+    def poll(self):
+        return self.returncode
+
+    def wait(self, timeout=None):
+        self.waits.append(timeout)
+        if self.code is not None:
+            self.returncode, self.others = self.code, 0
+            return self.code
+        raise subprocess.TimeoutExpired("aux", timeout)
+
+    def active_processes(self):
+        return (self.returncode is None) + self.others
+
+    def terminate_job(self, code=1):
+        self.terminated += 1
+        self.returncode, self.others = (code if self.returncode is None else self.returncode), 0
+
+    def close(self):
+        self.closed = True
+
+
+def _aux(monkeypatch, tmp_path, job, *, during_spawn=None, deadline=None, clock=None, step=0.5):
+    from memory_os_v4.ops import quickstart
+    spawned = []
+
+    def spawn(argv, *, stdout_fd, stderr_fd):
+        for line in job.lines:
+            os.write(stdout_fd, (line + "\n").encode())
+        spawned.append(argv)
+        if during_spawn is not None:
+            during_spawn()
+        return job
+    monkeypatch.setattr(quickstart, "_foreground_aux_spawn", spawn)
+    foreground = {}
+    box = {}
+    try:
+        box["result"] = quickstart._foreground_aux(foreground, "relay", ["aux"], workdir=tmp_path, deadline=deadline,
+                                                   step=step, **({"clock": clock} if clock else {}),
+                                                   sleep=lambda s: None)
+    except BaseException as exc:        # noqa: BLE001 - examined by the test
+        box["error"] = exc
+    return box, foreground, spawned
+
+
+def test_decision_req5_the_relay_runs_in_an_auxiliary_job_and_returns_one_json_line(monkeypatch, tmp_path):
+    """Codex W4 r3, rule 4: the relay probe is an auxiliary process in a job of its own; the apply reads a code and
+    ONE JSON line; the job handle is closed; nothing of anyio runs in the apply."""
+    from memory_os_v4.ops import quickstart
+    job = _Aux(lines=[json.dumps({"ok": True, "result": {"connected": True}})])
+    box, foreground, spawned = _aux(monkeypatch, tmp_path, job)
+    assert box == {"result": {"connected": True}} and job.closed and foreground["aux"]["relay"]["outcome"] == "exited"
+    assert "start_blocking_portal" not in (SRC / "memory_os_v4/ops/quickstart.py").read_text(encoding="utf-8")
+    argv = quickstart._relay_aux_argv("py", {"A": "1"}, demo=False, expected={"x": 1})
+    assert argv[:4] == [sys.executable, "-I", "-B", "-c"] and argv[4] == quickstart.RELAY_AUX_SCRIPT
+    assert json.loads(argv[5]) == {"python": "py", "env": {"A": "1"}, "demo": False, "expected": {"x": 1}}
+
+
+def test_decision_req5_a_timeout_error_of_the_probe_is_a_failure_never_a_wait(monkeypatch, tmp_path):
+    """Codex W4 r3, point 1: the probe's own ``TimeoutError`` (anyio.fail_after) is an exit 1 with its line: the apply
+    refuses at once (``relay_probe_failed``), no loop; the job is closed. Garbage or two lines: failed too."""
+    from memory_os_v4.ops import quickstart
+    job = _Aux(code=1, lines=[json.dumps({"ok": False, "code": None, "error": "TimeoutError"})])
+    (tmp_path / "a").mkdir()
+    box, foreground, _ = _aux(monkeypatch, tmp_path / "a", job)
+    assert isinstance(box["error"], quickstart.QuickstartError) and box["error"].code == "relay_probe_failed"
+    assert "TimeoutError" in str(box["error"]) and job.closed and len(job.waits) == 1
+    for index, lines in enumerate((["not json"], ['{"ok": true, "result": 1}', '{"ok": true, "result": 2}'], [])):
+        (tmp_path / f"g{index}").mkdir()
+        box, _, _ = _aux(monkeypatch, tmp_path / f"g{index}", _Aux(code=0, lines=lines))
+        assert box["error"].code == "relay_probe_failed", lines
+
+
+def test_decision_req5_an_auxiliary_past_its_deadline_is_ended_by_its_job_and_said_expired(monkeypatch, tmp_path):
+    """The parent enforces the deadline: ``expired`` (distinct code ``relay_probe_expired``), the job terminated and
+    seen empty, its handle closed."""
+    from memory_os_v4.ops import quickstart
+    job = _Aux(code=None)
+    box, foreground, _ = _aux(monkeypatch, tmp_path, job, deadline=3.0, clock=_fast_clock())
+    assert isinstance(box["error"], quickstart.QuickstartError) and box["error"].code == "relay_probe_expired"
+    record = foreground["aux"]["relay"]
+    assert record["outcome"] == "expired" and record["end"]["outcome"] == "ended" and job.terminated == 1
+    assert job.closed and max(job.waits) <= 0.5
+
+
+def test_decision_req5_ctrl_c_during_the_creation_or_the_run_of_the_auxiliary_ends_its_job(monkeypatch, tmp_path):
+    """Ctrl+C recorded WHILE the auxiliary is being created, or while it runs (its transport stuck in a long cleanup):
+    the job is terminated and seen empty within one step, closed, and ``KeyboardInterrupt`` raised; recorded BEFORE,
+    the auxiliary is never created (no demo after Ctrl+C)."""
     import threading
-    import anyio
+    from memory_os_v4.ops import quickstart
+    job = _Aux(code=None)
+    holder = {}
+
+    def during():
+        holder["foreground"]["interrupted"] = [2]
+    from memory_os_v4.ops import quickstart as qs
+    real = qs._foreground_aux
+
+    def wrapped(foreground, *a, **k):
+        holder["foreground"] = foreground
+        return real(foreground, *a, **k)
+    monkeypatch.setattr(qs, "_foreground_aux", wrapped)
+    box, foreground, spawned = _aux(monkeypatch, tmp_path, job, during_spawn=during)
+    assert isinstance(box["error"], KeyboardInterrupt) and job.terminated == 1 and job.closed and spawned
+    assert foreground["aux"]["relay"]["outcome"] == "interrupted"
+    monkeypatch.setattr(qs, "_foreground_aux", real)
+    (tmp_path / "run").mkdir()
+    job = _Aux(code=None)
+    spawned = []
+
+    def spawn(argv, *, stdout_fd, stderr_fd):
+        spawned.append(argv)
+        return job
+    monkeypatch.setattr(quickstart, "_foreground_aux_spawn", spawn)
+    foreground = {}
+    threading.Timer(0.3, lambda: foreground.setdefault("interrupted", []).append(2)).start()
+    began = time.monotonic()
+    with pytest.raises(KeyboardInterrupt):
+        quickstart._foreground_aux(foreground, "relay", ["aux"], workdir=tmp_path / "run", step=0.1)
+    assert time.monotonic() - began <= 0.3 + 0.1 + 0.4 and job.terminated == 1 and job.closed
+    (tmp_path / "demo").mkdir()
+    spawned.clear()
+    with pytest.raises(KeyboardInterrupt):
+        quickstart._foreground_aux({"interrupted": [2]}, "demo", ["aux"], workdir=tmp_path / "demo")
+    assert spawned == []                                                # never started after Ctrl+C
+
+
+def test_decision_req5_a_read_only_call_is_abandoned_within_one_step_of_ctrl_c():
+    """``_foreground_call`` (readiness, doctor: read only): a recorded Ctrl+C is raised within one step."""
+    import threading
     from memory_os_v4.ops import quickstart
     foreground = {}
     threading.Timer(0.3, lambda: foreground.setdefault("interrupted", []).append(2)).start()
@@ -703,29 +861,25 @@ def test_decision_req5_long_phases_are_cancelled_within_one_step_and_never_start
     with pytest.raises(KeyboardInterrupt):
         quickstart._foreground_call(foreground, time.sleep, 10)
     assert time.monotonic() - began <= 0.3 + quickstart.FOREGROUND_STEP + 0.3
-    state = {}
 
-    async def relay():
-        state["started"] = True
-        try:
-            await anyio.sleep(60)
-        finally:
-            state["cancelled"] = True
-    foreground = {}
-    threading.Timer(0.3, lambda: foreground.setdefault("interrupted", []).append(2)).start()
-    began = time.monotonic()
-    with pytest.raises(KeyboardInterrupt):
-        quickstart._foreground_run_async(foreground, relay)
-    served = foreground["interrupt_served_at"] - began
-    assert served <= 0.3 + quickstart.FOREGROUND_STEP + 0.3 and state == {"started": True, "cancelled": True}
-    demo = {}
 
-    async def demonstrate():
-        demo["started"] = True
-    with pytest.raises(KeyboardInterrupt):
-        quickstart._foreground_run_async(foreground, demonstrate)
-    assert demo == {}
-    assert quickstart._foreground_run_async({}, demonstrate) is None and demo == {"started": True}
+def test_decision_req5_the_finally_closes_and_restores_even_when_the_stop_raises(monkeypatch):
+    """Codex W4 r3 (non-blocking): an exception of the stop never skips the closes nor the restoration of the
+    handlers."""
+    from memory_os_v4.ops import quickstart
+    signals = _Signals()
+    foreground = {"child": _Job(code=None), "aux_job": _Aux(code=None), "responder": _Responder(101)}
+    quickstart._foreground_defer_interrupts(foreground, signals)
+    aux, responder, child = foreground["aux_job"], foreground["responder"], foreground["child"]
+
+    def broken(foreground, **kwargs):
+        raise RuntimeError("stop failed")
+    monkeypatch.setattr(quickstart, "_foreground_stop", broken)
+    progress = {}
+    quickstart._foreground_finish(foreground, progress)
+    assert progress["foreground_stop"]["outcome"] == "unconfirmed" and progress["foreground_job_closed"] is True
+    assert aux.closed and responder.closed and child.closed
+    assert signals.handlers == {_Signals.SIGINT: "default-int", _Signals.SIGBREAK: "default-break"}
 
 
 def _apply_foreground(monkeypatch, tmp_path, *, responder, child=None, ready_after=0, interrupt_in_popen=False):
@@ -1074,6 +1228,45 @@ time.sleep(0.2)
 json.dump({"result": result, "started": started, "ended": ended, "handler_at": got[0] if got else None},
           open(mark, "w", encoding="utf-8"))
 """
+AUX_SLOW_TRANSPORT = r"""
+import json, os, sys
+import anyio
+from mcp import ClientSession, StdioServerParameters
+from mcp.client.stdio import stdio_client
+spec = json.loads(sys.argv[1])
+
+async def main():
+    params = StdioServerParameters(command=spec["python"], args=["-m", "memory_os_v4.ops.relay"],
+                                   env={**os.environ, **spec["env"], "MEMORY_V4_CLIENT_ID": "w4-test",
+                                        "MEMORY_V4_PROJECT": "*", "PYTHONPATH": "", "PYTHONNOUSERSITE": "1"})
+    async with stdio_client(params) as (read, write), ClientSession(read, write) as session:
+        await session.initialize()                     # the REAL transport: a relay process, its pipes, its session
+        with open(spec["mark"], "w") as handle:
+            handle.write(str(os.getpid()))
+        try:
+            await anyio.sleep(300)
+        finally:
+            with anyio.CancelScope(shield=True):       # a delayed, shielded cleanup of the transport
+                await anyio.sleep(120)
+anyio.run(main)
+"""
+# The product's auxiliary script with a probe that raises anyio.fail_after's TimeoutError (Codex W4 r3, point 1),
+# or that never ends (the parent's deadline).
+AUX_TIMEOUT_ERROR = """
+import anyio
+from memory_os_v4.ops import quickstart
+async def probe(*args, **kwargs):
+    with anyio.fail_after(0.2):
+        await anyio.sleep(5)
+quickstart._relay_probe = probe
+"""
+AUX_HANGS = """
+import anyio
+from memory_os_v4.ops import quickstart
+async def probe(*args, **kwargs):
+    await anyio.sleep(300)
+quickstart._relay_probe = probe
+"""
 QS_SCRIPT = r"""
 import json, os, signal, subprocess, sys, time
 spec = json.load(open(sys.argv[1], encoding="utf-8"))
@@ -1112,34 +1305,39 @@ if mode.startswith("tree"):
                                           creationflags=subprocess.CREATE_NEW_PROCESS_GROUP)
         return holder["child"]
     quickstart._foreground_popen = popen
-if mode == "interrupt_relay":
-    import anyio
-    real_popen, real_run_async = quickstart._foreground_popen, quickstart._foreground_run_async
+if mode in ("interrupt_relay", "relay_timeout_error", "relay_expired"):
+    real_popen, real_aux, real_end = quickstart._foreground_popen, quickstart._foreground_aux, quickstart._foreground_end_job
     def popen(argv, env, stderr):
         holder["job_child"] = real_popen(argv, env, stderr)
         return holder["job_child"]
-    async def slow_relay(python, env, *, demo=False, expected=None):
-        if demo:
-            open(spec["demo_mark"], "w").close()
-        open(spec["relay_mark"], "w").close()
+    def aux(foreground, phase, argv, **kwargs):
+        out.setdefault("aux_phases", []).append(phase)
         try:
-            await anyio.sleep(120)
-        finally:
-            open(spec["relay_cancelled"], "w").close()
-    def run_async(foreground, factory, **kwargs):
-        try:
-            return real_run_async(foreground, factory, **kwargs)
-        except KeyboardInterrupt:
-            out["served_at"] = time.time()
-            out["served_monotonic_after_record"] = foreground.get("interrupt_served_at")
+            return real_aux(foreground, phase, argv, **kwargs)
+        except BaseException as exc:
+            out["aux_raised_at"] = time.time()
+            out["aux_error"] = type(exc).__name__
+            out["aux_record"] = (foreground.get("aux") or {}).get(phase)
             raise
-    quickstart._foreground_popen, quickstart._relay_probe = popen, slow_relay
-    quickstart._foreground_run_async = run_async
+    def end_job(job, **kwargs):
+        result = real_end(job, **kwargs)
+        out.setdefault("aux_end", []).append(result)
+        return result
+    def aux_argv(python, env, *, demo, expected):
+        if demo:
+            open(spec["demo_mark"], "w").close()      # never reached after Ctrl+C: the demo is never even built
+        payload = json.dumps({"python": python, "env": env, "demo": demo, "expected": expected,
+                              "mark": spec["relay_mark"]}, default=str)
+        return [sys.executable, "-I", "-B", "-c", spec["aux_scripts"][mode], payload]
+    quickstart._foreground_popen, quickstart._foreground_aux = popen, aux
+    quickstart._foreground_end_job, quickstart._relay_aux_argv = end_job, aux_argv
+    if mode == "relay_expired":
+        quickstart.RELAY_AUX_DEADLINE = 4.0
 if plan["ok"]:
     started = time.monotonic()
     try:
         result = quickstart.apply_install(plan, settings, **({"timeout": 15} if mode.startswith("tree") else {}),
-                                          **({"demo": True} if mode == "interrupt_relay" else {}))
+                                          **({"demo": True} if mode.startswith(("interrupt", "relay_")) else {}))
     except KeyboardInterrupt:
         out["interrupted_at"] = time.time()
         result = {"ok": False, "code": "interrupted"}
@@ -1333,8 +1531,8 @@ def quickstart_interrupted(label):
     qspec = path(label + "-qs.json")
     marks = {"relay_mark": path("relay.mark"), "relay_cancelled": path("relay.cancelled"), "demo_mark": path("demo.mark")}
     json.dump({"out": path(label + "-qs-out.json"), "sleeper": spec["sleeper"], "tree_parent": spec["tree_parent"],
-               "tree_grandchild": spec["tree_grandchild"], "pidfile": path(label + "-grandchild.pid"), **marks},
-              open(qspec, "w", encoding="utf-8"))
+               "tree_grandchild": spec["tree_grandchild"], "pidfile": path(label + "-grandchild.pid"),
+               "aux_scripts": spec["aux_scripts"], **marks}, open(qspec, "w", encoding="utf-8"))
     log = open(path(label + ".log"), "wb")
     process = subprocess.Popen([spec["exact_python"], "-I", "-B", "-c", spec["qs_script"], qspec, "interrupt_relay"],
                                env=env, cwd=d, stdout=log, stderr=subprocess.STDOUT)
@@ -1354,14 +1552,20 @@ def quickstart_interrupted(label):
     r["log"] = tail(label)
     if isinstance(r.get("job_child_pid"), int):
         r["job_child_alive_after"] = alive(r["job_child_pid"])
+    try:
+        r["aux_pid"] = int(open(marks["relay_mark"]).read())
+        r["aux_alive_after"] = alive(r["aux_pid"])
+    except (OSError, ValueError):
+        r["aux_pid"] = None
     return r
 
 def quickstart_run(label, mode):
     qspec = path(label + "-qs.json")
     json.dump({"out": path(label + "-qs-out.json"), "sleeper": spec["sleeper"], "tree_parent": spec["tree_parent"],
                "tree_grandchild": spec["tree_grandchild"], "pidfile": path(label + "-grandchild.pid"),
-               **({"relay_mark": path("relay.mark"), "relay_cancelled": path("relay.cancelled"),
-                   "demo_mark": path("demo.mark")} if mode == "interrupt_relay" else {})},
+               "aux_scripts": spec["aux_scripts"],
+               **({"relay_mark": path(label + "-relay.mark"), "relay_cancelled": path(label + "-relay.cancelled"),
+                   "demo_mark": path(label + "-demo.mark")} if mode.startswith(("interrupt", "relay_")) else {})},
               open(qspec, "w", encoding="utf-8"))
     with open(path(label + ".log"), "wb") as log:
         done = subprocess.run([spec["exact_python"], "-I", "-B", "-c", spec["qs_script"], qspec, mode], env=env, cwd=d,
@@ -1428,6 +1632,10 @@ try:
             r = quickstart_run("qs-foreign", "foreign")
         elif name == "qs_interrupt_relay":
             r = quickstart_interrupted("qs-interrupt")
+        elif name in ("relay_timeout_error", "relay_expired"):
+            r = quickstart_run("qs-" + name, name)
+            if isinstance(r.get("job_child_pid"), int):
+                r["job_child_alive_after"] = alive(r["job_child_pid"])
         elif name == "qs_acl_parent":
             r = quickstart_run("qs-acl", "apply")
         elif name in ("tree_orphan", "tree_stubborn"):
@@ -1491,6 +1699,14 @@ finally:
 """
 
 
+def _relay_aux_script_text():
+    from memory_os_v4.ops import quickstart
+    return quickstart.RELAY_AUX_SCRIPT
+
+
+RELAY_AUX_SCRIPT_TEXT = _relay_aux_script_text()
+
+
 def _free_port():
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
@@ -1525,6 +1741,9 @@ def _host(tmp_path, scenarios, *, timeout=900, extra=None, env=None):
             "naive": NAIVE, "witness": WITNESS, "self_break": SELF_BREAK, "reader": READER,
             "sleeper": SLEEPER, "qs_script": QS_SCRIPT, "home": str(inst.home), "tree_parent": TREE_PARENT,
             "tree_grandchild": TREE_GRANDCHILD, "probe_witness": PROBE_WITNESS, "probe_port": _free_port(),
+            "aux_scripts": {"interrupt_relay": AUX_SLOW_TRANSPORT,
+                            "relay_timeout_error": AUX_TIMEOUT_ERROR + RELAY_AUX_SCRIPT_TEXT,
+                            "relay_expired": AUX_HANGS + RELAY_AUX_SCRIPT_TEXT},
             **(extra or {})}
     (work / "spec.json").write_text(json.dumps(spec), encoding="utf-8")
     host = subprocess.Popen([sys.executable, "-I", "-B", "-c", HOST, str(work / "spec.json")], cwd=work,
@@ -1822,23 +2041,48 @@ def test_windows_req5_a_failed_apply_leaves_no_process_of_the_tree(tmp_path):
 
 
 def test_windows_req5_ctrl_c_during_the_relay_probe_is_served_within_one_step_and_no_demo_follows(tmp_path):
-    """Codex W4 r2, point 2, real: a console Ctrl+C while the relay probe runs (patched to wait 120 s) is served
-    within one step (0.5 s) plus a margin: the probe task is cancelled, the apply ends interrupted, the temporary
-    server's job is stopped, and the ``--demo`` asked for never starts. Also measures whether the apply process
-    already runs in a Job Object (nested jobs)."""
+    """Codex W4 r3, rule 4, real: the relay check runs in an auxiliary process with a job of its own; its REAL
+    transport (a relay process, its pipes, an initialized session) is stuck in a long SHIELDED cleanup. A console
+    Ctrl+C reaches the apply only: it ends the auxiliary job (TerminateJobObject, seen empty) within one step plus a
+    margin, nothing is waited for in the transport; the ``--demo`` asked for is never built; the temporary server's
+    job is stopped; the auxiliary is dead afterwards."""
     home, port, env, extra = _fresh_home(tmp_path, "interrupt-home")
     _, result = _host(tmp_path, ["qs_interrupt_relay"], env=env, extra=extra)
     case = result["scenarios"]["qs_interrupt_relay"]
-    served = (case.get("served_at") or 0) - case["sent_at"]
+    served = (case.get("aux_raised_at") or 0) - case["sent_at"]
     measure("req5_interrupt_relay", served_seconds=round(served, 3),
             ended_seconds=round((case.get("interrupted_at") or 0) - case["sent_at"], 3),
-            **{k: case.get(k) for k in ("relay_started", "rc", "in_any_job", "relay_mark", "relay_cancelled",
-                                        "demo_mark", "job_child_pid", "job_child_code", "job_child_alive_after",
-                                        "log")})
+            **{k: case.get(k) for k in ("relay_started", "rc", "in_any_job", "demo_mark", "aux_phases", "aux_error",
+                                        "aux_record", "aux_end", "aux_pid", "aux_alive_after", "job_child_pid",
+                                        "job_child_code", "job_child_alive_after", "log")})
     assert case["relay_started"] is True, case.get("log")
-    assert case.get("served_at") and 0 <= served <= 0.5 + 0.5, case
-    assert case["relay_cancelled"] is True and case["demo_mark"] is False, case
+    assert case.get("aux_error") == "KeyboardInterrupt" and 0 <= served <= 0.5 + 0.5, case
+    assert case["aux_record"]["outcome"] == "interrupted" and case["aux_end"][-1]["outcome"] == "ended", case
+    assert case["aux_end"][-1]["active_processes"] == 0 and case["aux_alive_after"] is False, case
+    assert case["demo_mark"] is False and case["aux_phases"] == ["relay"], case
     assert case["job_child_alive_after"] is False and case.get("interrupted_at"), case
+
+
+def test_windows_req5_a_relay_timeout_error_or_an_expired_check_refuses_and_stops_the_server(tmp_path):
+    """Codex W4 r3, point 1, real: the probe raises anyio.fail_after's ``TimeoutError`` (the product's auxiliary
+    script prints it and exits 1): the apply refuses at once (``relay_probe_failed``), no loop; a probe that never
+    ends is ended by the PARENT's deadline (4 s here; ``relay_probe_expired``, its job terminated and seen empty).
+    In both cases the temporary server is stopped (its job empty) and nothing of either job is alive afterwards."""
+    home, port, env, extra = _fresh_home(tmp_path, "relay-home")
+    _, result = _host(tmp_path, ["relay_timeout_error", "relay_expired"], env=env, extra=extra)
+    for name, code in (("relay_timeout_error", "relay_probe_failed"), ("relay_expired", "relay_probe_expired")):
+        case = result["scenarios"][name]
+        apply = case.get("apply") or {}
+        measure("req5_" + name, rc=case.get("rc"), apply_seconds=case.get("apply_seconds"),
+                **{k: case.get(k) for k in ("aux_error", "aux_record", "aux_end", "job_child_pid",
+                                            "job_child_alive_after", "log")},
+                **{k: apply.get(k) for k in ("ok", "code", "error", "stage", "foreground_stop")})
+        assert apply.get("ok") is False and apply.get("code") == code, (apply, case.get("log"))
+        assert apply["foreground_stop"]["outcome"] == "stopped" and apply["foreground_stop"]["active_processes"] == 0
+        assert case["job_child_alive_after"] is False, case
+    assert "TimeoutError" in result["scenarios"]["relay_timeout_error"]["apply"]["error"]
+    expired = result["scenarios"]["relay_expired"]
+    assert expired["aux_record"]["outcome"] == "expired" and expired["aux_end"][-1]["outcome"] == "ended"
 
 
 def test_windows_req5_the_job_is_set_up_before_anything_runs_and_a_failure_refuses(monkeypatch, tmp_path):
@@ -1852,12 +2096,13 @@ def test_windows_req5_the_job_is_set_up_before_anything_runs_and_a_failure_refus
     log = tmp_path / "job.log"
     fd = _winfs.open(log, os.O_WRONLY | os.O_CREAT | _winfs.O_NOFOLLOW, 0o600)
     marker = tmp_path / "ran"
-    sleeper = ("import subprocess, sys, time; subprocess.Popen([sys.executable, '-I', '-S', '-B', '-c', "
-               "'import time; time.sleep(120)']); time.sleep(120)")
+    grandchild_pid = tmp_path / "grandchild.pid"
+    sleeper = ("import subprocess, sys, time; g = subprocess.Popen([sys.executable, '-I', '-S', '-B', '-c', "
+               "'import time; time.sleep(120)']); open(sys.argv[1], 'w').write(str(g.pid)); time.sleep(120)")
     base = getattr(sys, "_base_executable", sys.executable)
     try:
-        child = _winfs.JobChild([base, "-I", "-S", "-B", "-c", sleeper], dict(os.environ), stderr_fd=fd,
-                                creationflags=CREATE_NEW_PROCESS_GROUP)
+        child = _winfs.JobChild([base, "-I", "-S", "-B", "-c", sleeper, str(grandchild_pid)], dict(os.environ),
+                                stderr_fd=fd, creationflags=CREATE_NEW_PROCESS_GROUP)
         deadline = time.monotonic() + 30
         while child.active_processes() < 2 and time.monotonic() < deadline:
             time.sleep(0.1)
@@ -1865,8 +2110,12 @@ def test_windows_req5_the_job_is_set_up_before_anything_runs_and_a_failure_refus
         holder = _winfs.ProcessHandle(child.pid)
         inside = child.contains(holder)
         holder.close()
+        while not grandchild_pid.exists() and time.monotonic() < deadline:
+            time.sleep(0.1)
+        initial = [child.pid, int(grandchild_pid.read_text())]
         child.close()                                       # KILL_ON_JOB_CLOSE
         time.sleep(1.0)
+        initial_gone_after_close = None
         created = []
         real_create = _winapi.CreateProcess
 
@@ -1900,10 +2149,13 @@ def test_windows_req5_the_job_is_set_up_before_anything_runs_and_a_failure_refus
         k32.GetExitCodeProcess(ctypes.c_void_p(handle), ctypes.byref(code))
         k32.CloseHandle(ctypes.c_void_p(handle))
         return code.value != 259
+    initial_gone_after_close = [gone(pid) for pid in initial]
     measure("req5_job_object", in_any_job_before=in_job, active_running=active_running, child_in_job=inside,
+            initial=initial, initial_gone_after_close=initial_gone_after_close,
             refusals=refusals, marker_written=marker.exists(), created=created,
             created_gone=[gone(pid) for pid in created])
     assert active_running >= 2 and inside is True
+    assert initial_gone_after_close == [True, True]          # Codex W4 r3: close() really ends both
     assert set(refusals) == {"_AssignProcessToJobObject", "_ResumeThread"} and not marker.exists()
     assert len(created) == 2 and all(gone(pid) for pid in created)
 

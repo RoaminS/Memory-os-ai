@@ -115,7 +115,7 @@ def test_windows_dev_steps_measure_winfs_then_the_suite_and_keep_the_evidence():
     assert steps.index(w3) < steps.index(w4) < steps.index(suite)
     service = load("winfs_report").inventory(ROOT / "v4/tests/test_service_windows_430.py", "windows")
     assert all(name.startswith(("test_windows_", "test_decision_", "test_guard_")) for name in service)
-    assert sum(name.startswith("test_windows_") for name in service) == 15
+    assert sum(name.startswith("test_windows_") for name in service) == 16
     # Decision on requirement 5: the quickstart apply runs in the venv of the cell lock with the wheel of this commit.
     assert '$env:MEMORY_OS_W3_P4_EXACT = "$env:RUNNER_TEMP\\e8-exact"' in w4
     cells = load("winfs_report").inventory(ROOT / "v4/tests/test_cell_windows_430.py", "windows")

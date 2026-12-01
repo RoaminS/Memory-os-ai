@@ -1098,7 +1098,7 @@ if WINDOWS:
     JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x0000_2000
     CREATE_SUSPENDED = 0x0000_0004
 
-    def _spawn_in_job_windows(argv, env, cwd, stderr_fd, creationflags):
+    def _spawn_in_job_windows(argv, env, cwd, stderr_fd, creationflags, stdout_fd=None):
         """W4 r2 (rule 4, by construction): a new Job Object with KILL_ON_JOB_CLOSE is set up FIRST; the child is
         created SUSPENDED, assigned to the job, and only then its main thread is resumed: nothing of it, nor of any
         process it starts, ever runs outside the job. Any failure: the suspended child is terminated, the job
@@ -1117,7 +1117,8 @@ if WINDOWS:
             current = _winapi.GetCurrentProcess()
             import builtins
             with builtins.open(os.devnull, "r+b") as null:     # this module's own ``open`` is os.open's
-                for source in (msvcrt.get_osfhandle(null.fileno()), msvcrt.get_osfhandle(null.fileno()),
+                for source in (msvcrt.get_osfhandle(null.fileno()),
+                               msvcrt.get_osfhandle(null.fileno() if stdout_fd is None else stdout_fd),
                                msvcrt.get_osfhandle(stderr_fd)):
                     duplicates.append(_winapi.DuplicateHandle(current, source, current, 0, True,
                                                               _winapi.DUPLICATE_SAME_ACCESS))
@@ -1348,10 +1349,11 @@ class JobChild:
     can be terminated as a whole (``terminate_job``); ``close`` closes the job handle, which kills whatever is left.
     ``pid``, ``poll``, ``wait(timeout)`` (``subprocess.TimeoutExpired``) and ``returncode`` are those of the child."""
 
-    def __init__(self, argv, env, *, stderr_fd, creationflags=0, cwd=None):
+    def __init__(self, argv, env, *, stderr_fd, creationflags=0, cwd=None, stdout_fd=None):
         if not WINDOWS:
             raise OSError(errno.ENOSYS, "Job Objects exist only on Windows")
-        self._job, self._process, self.pid = _spawn_in_job_windows(argv, env, cwd, stderr_fd, creationflags)
+        self._job, self._process, self.pid = _spawn_in_job_windows(argv, env, cwd, stderr_fd, creationflags,
+                                                                   stdout_fd)
         self.returncode = None
 
     def poll(self):
@@ -1376,13 +1378,18 @@ class JobChild:
         return _in_job_windows(process._handle, self._job)
 
     def close(self) -> None:
-        if self._process is not None:
-            self.poll()
-            _CloseHandle(self._process)
-            self._process = None
-        if self._job is not None:
-            _CloseHandle(self._job)        # KILL_ON_JOB_CLOSE: nothing of the job outlives this handle
-            self._job = None
+        """Both handles are closed whatever happens (Codex W4 r3: a failing ``poll`` never skips a close)."""
+        try:
+            if self._process is not None:
+                try:
+                    self.poll()
+                finally:
+                    process, self._process = self._process, None
+                    _CloseHandle(process)
+        finally:
+            if self._job is not None:
+                job, self._job = self._job, None
+                _CloseHandle(job)          # KILL_ON_JOB_CLOSE: nothing of the job outlives this handle
 
 
 def process_in_any_job() -> bool:

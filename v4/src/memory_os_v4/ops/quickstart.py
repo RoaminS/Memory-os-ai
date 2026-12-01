@@ -2344,24 +2344,124 @@ def _foreground_call(foreground, function, *args, step=FOREGROUND_STEP, **kwargs
     return box.get('value')
 
 
-def _foreground_run_async(foreground, factory, *, step=FOREGROUND_STEP):
-    """An asynchronous phase (the relay connection, the demo) in a portal thread, waited for by steps of at most
-    ``step``. A recorded interruption CANCELS the task (the relay and its connection are abandoned by their own
-    cleanup) and is raised; a phase is never started once an interruption was recorded (point 2: no ``--demo`` after
-    Ctrl+C)."""
-    import concurrent.futures
-    from anyio.from_thread import start_blocking_portal
+# Codex W4 r3, rule 4 (decision of Claude): the relay probe and the demo leave the process of the apply. They run in an
+# AUXILIARY process (this interpreter, -I), started like the temporary server (``_winfs.JobChild``: a Job Object of its
+# own, KILL_ON_JOB_CLOSE, created suspended, assigned, resumed), which prints ONE JSON line and exits 0 or 1. The apply
+# only waits on its handle by steps, reads a code and a line: no anyio portal, no cooperative cancellation here.
+# Every write of the demo goes through the server (``memory_chat_save`` over HTTP, SQLite transactions server-side);
+# the relay keeps only its private ledger (``request_journal``), built for a relay that dies (orphan entries).
+RELAY_AUX_DEADLINE = 75.0       # the probe's own fail_after(60) plus the start of an interpreter and of the relay
+RELAY_AUX_SCRIPT = r"""
+import json, sys
+spec = json.loads(sys.argv[1])
+try:
+    import anyio
+    from memory_os_v4.ops import quickstart
+
+    async def main():
+        return await quickstart._relay_probe(spec["python"], spec["env"], demo=spec["demo"], expected=spec["expected"])
+    result = anyio.run(main)
+    line, code = {"ok": True, "result": result}, 0
+except BaseException as exc:
+    from memory_os_v4.ops import quickstart
+    ours = isinstance(exc, quickstart.QuickstartError)
+    line = {"ok": False, "code": getattr(exc, "code", None) if ours else None,
+            "error": str(exc) if ours else type(exc).__name__}
+    code = 1
+sys.stdout.write(json.dumps(line, default=str) + "\n")
+sys.stdout.flush()
+sys.exit(code)
+"""
+
+
+def _relay_aux_argv(python, env, *, demo, expected):
+    """The command of the auxiliary process (a test seam: a test replaces the script, never the mechanism)."""
+    spec = {"python": python, "env": env, "demo": demo, "expected": expected}
+    return [sys.executable, "-I", "-B", "-c", RELAY_AUX_SCRIPT, json.dumps(spec, default=str)]
+
+
+def _foreground_aux_spawn(argv, *, stdout_fd, stderr_fd):
+    """The auxiliary process in a Job Object of its own and a process group of its own (a console Ctrl+C reaches the
+    apply, which ends the job; never the auxiliary directly)."""
+    from .serve import CREATE_NEW_PROCESS_GROUP
+    return _winfs.JobChild(argv, dict(os.environ), stdout_fd=stdout_fd, stderr_fd=stderr_fd,
+                           creationflags=CREATE_NEW_PROCESS_GROUP)
+
+
+def _foreground_end_job(job, *, clock=time.monotonic, sleep=time.sleep, budget=5.0) -> dict:
+    """``TerminateJobObject``, then the job seen EMPTY (``ActiveProcesses == 0``), by waits of at most 0.5 s within
+    ``budget``: ``ended`` or ``unconfirmed`` (never assumed)."""
+    out = {}
+    try:
+        job.terminate_job(1)
+    except OSError as exc:
+        out['terminate_error'] = f'{type(exc).__name__} (winerror {getattr(exc, "winerror", None)})'
+    deadline = clock() + budget
+    active = _foreground_active(job)
+    while active != 0 and clock() < deadline:
+        sleep(min(0.5, max(0.01, deadline - clock())))
+        active = _foreground_active(job)
+    out.update(outcome='ended' if active == 0 else 'unconfirmed', active_processes=active)
+    return out
+
+
+def _foreground_aux(foreground, phase, argv, *, workdir, step=FOREGROUND_STEP, deadline=None,
+                    clock=time.monotonic, sleep=time.sleep):
+    """Run one auxiliary phase (``relay``, ``demo``) and return its result. Never started once Ctrl+C was recorded.
+    Waited for on its handle by steps of at most ``step``; ``deadline`` is enforced HERE: ``expired`` (the job is
+    ended and confirmed, ``relay_probe_expired``), ``interrupted`` (same, then ``KeyboardInterrupt``) and ``failed``
+    (a code or a line that is not a success, ``relay_probe_failed``) are distinct. The job handle is always closed."""
+    deadline = RELAY_AUX_DEADLINE if deadline is None else deadline
     _foreground_checkpoint(foreground)
-    with start_blocking_portal() as portal:
-        future = portal.start_task_soon(factory)
-        while True:
-            try:
-                return future.result(timeout=step)
-            except concurrent.futures.TimeoutError:
-                if foreground.get('interrupted'):
-                    foreground['interrupt_served_at'] = time.monotonic()
-                    future.cancel()
-                    raise KeyboardInterrupt from None
+    record = foreground.setdefault('aux', {})[phase] = {}
+    out_path, err_path = workdir / f'{phase}-aux.out', workdir / f'{phase}-aux.err'
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | _winfs.O_NOFOLLOW
+    out_fd = _winfs.open(out_path, flags, 0o600)
+    try:
+        err_fd = _winfs.open(err_path, flags, 0o600)
+        try:
+            job = _foreground_aux_spawn(argv, stdout_fd=out_fd, stderr_fd=err_fd)
+        finally:
+            os.close(err_fd)
+    finally:
+        os.close(out_fd)
+    foreground['aux_job'] = job
+    began, outcome = clock(), None
+    try:
+        while outcome is None:
+            if foreground.get('interrupted'):
+                outcome = 'interrupted'
+            elif clock() - began >= deadline:
+                outcome = 'expired'
+            else:
+                try:
+                    job.wait(timeout=min(step, max(0.01, deadline - (clock() - began))))
+                    outcome = 'exited'
+                except subprocess.TimeoutExpired:
+                    pass
+        record.update(outcome=outcome, seconds=round(clock() - began, 3), code=job.poll())
+        if outcome != 'exited' or _foreground_active(job) != 0:
+            # The auxiliary and whatever it started (the relay) end with their job: nothing is waited for in them.
+            record['end'] = _foreground_end_job(job, clock=clock, sleep=sleep)
+    finally:
+        foreground.pop('aux_job', None)
+        job.close()
+    if outcome == 'interrupted':
+        raise KeyboardInterrupt
+    if outcome == 'expired':
+        raise QuickstartError(f'The {phase} check exceeded {deadline:.0f} s; it was ended (its Job Object terminated); '
+                              'journal retained, connection not proven', code='relay_probe_expired')
+    lines = [line for line in out_path.read_text(encoding='utf-8', errors='replace').splitlines() if line.strip()]
+    try:
+        answer = json.loads(lines[-1]) if len(lines) == 1 else None
+    except ValueError:
+        answer = None
+    if record['code'] != 0 or not isinstance(answer, dict) or answer.get('ok') is not True:
+        error = answer.get('error') if isinstance(answer, dict) else 'no single JSON line'
+        record['error'] = error
+        raise QuickstartError(f'The {phase} check failed ({error}); journal retained, connection not proven',
+                              code=(answer or {}).get('code') or 'relay_probe_failed')
+    return answer['result']
 
 
 def _foreground_attested(foreground, answered) -> bool:
@@ -2517,6 +2617,41 @@ def _apply_foreground(foreground, plan, settings, service, *, home, timeout, clo
     _foreground_checkpoint(foreground)
     raise QuickstartError('Readiness timeout of the temporary foreground server; private server log kept; no client '
                           'config written', code='service_startup_failed')
+
+
+def _foreground_finish(foreground, progress) -> None:
+    """The ``finally`` of a Windows apply (Codex W4 r3): stop the temporary server (confirmed, one more attempt), then
+    close every handle, then restore the signal handlers; each step runs even when the one before raised. Interruptions
+    are still only recorded here: this cleanup is not interruptible."""
+    try:
+        if foreground.get('child') is not None and not foreground.get('stopped'):
+            try:
+                progress['foreground_stop'] = _foreground_stop(foreground)
+            except Exception as exc:          # noqa: BLE001 - recorded; the closes below run anyway
+                progress['foreground_stop'] = {'outcome': 'unconfirmed', 'error': type(exc).__name__}
+            if not foreground.get('stopped'):    # one more confirmed attempt, on the job
+                try:
+                    progress['foreground_stop_retry'] = _foreground_stop(foreground)
+                except Exception as exc:      # noqa: BLE001 - recorded; the closes below run anyway
+                    progress['foreground_stop_retry'] = {'outcome': 'unconfirmed', 'error': type(exc).__name__}
+    finally:
+        try:
+            for key in ('aux_job', 'responder'):
+                handle = foreground.pop(key, None)
+                if handle is not None:
+                    try:
+                        handle.close()
+                    except OSError:
+                        pass
+            if foreground.get('child') is not None and not foreground.get('closed'):
+                # The job handle is closed last: KILL_ON_JOB_CLOSE ends whatever could not be confirmed (rule 4).
+                foreground['closed'] = True
+                progress['foreground_job_closed'] = True
+                foreground['child'].close()
+        finally:
+            if foreground.get('interrupted'):
+                progress['interrupted'] = len(foreground['interrupted'])
+            _foreground_restore_interrupts(foreground)
 
 
 def _stop_foreground(foreground, settings, *, progress, enter, leave) -> None:
@@ -2799,7 +2934,8 @@ def apply_install(plan, settings, *, download_approved=False, demo=False, home=N
         async def connect():
             return await (probe or _relay_probe)(plan['python'], plan['client_env'], demo=False, expected=ready)
         if _winfs.WINDOWS and foreground:
-            progress['relay'] = _foreground_run_async(foreground, connect)     # cancelled within one step
+            progress['relay'] = _foreground_aux(foreground, 'relay', _relay_aux_argv(
+                plan['python'], plan['client_env'], demo=False, expected=ready), workdir=journal)
         else:
             progress['relay'] = anyio.run(connect)
         leave('checks', started)
@@ -2812,7 +2948,8 @@ def apply_install(plan, settings, *, download_approved=False, demo=False, home=N
             async def demonstrate():
                 return await (probe or _relay_probe)(plan['python'], plan['client_env'], demo=True, expected=ready)
             if _winfs.WINDOWS and foreground:
-                progress['demo'] = _foreground_run_async(foreground, demonstrate)
+                progress['demo'] = _foreground_aux(foreground, 'demo', _relay_aux_argv(
+                    plan['python'], plan['client_env'], demo=True, expected=ready), workdir=journal)
             else:
                 progress['demo'] = anyio.run(demonstrate)
             leave('demo', started)
@@ -2843,24 +2980,8 @@ def apply_install(plan, settings, *, download_approved=False, demo=False, home=N
             progress['sqlite_attestation'] = {**attested, 'server': dict(served) if isinstance(served, dict) else {
                 'version': None, 'ok': False, 'state': 'unattested', 'code': progress['code']}}
     finally:
-        if _winfs.WINDOWS and foreground.get('child') is not None and not foreground.get('stopped'):
-            # Any failure while the temporary child runs: it is stopped (never left serving), then the refusal stands.
-            # Interruptions are still only recorded here (point 1): this cleanup is not interruptible.
-            progress['foreground_stop'] = _foreground_stop(foreground)
-            if not foreground.get('stopped'):    # one more confirmed attempt, on the job (point 2)
-                progress['foreground_stop_retry'] = _foreground_stop(foreground)
-        if _winfs.WINDOWS and foreground.get('child') is not None and not foreground.get('closed'):
-            # The job handle is closed last: KILL_ON_JOB_CLOSE ends whatever could not be confirmed (rule 4).
-            responder = foreground.pop('responder', None)
-            if responder is not None:
-                responder.close()
-            foreground['child'].close()
-            foreground['closed'] = True
-            progress['foreground_job_closed'] = True
-        if _winfs.WINDOWS and foreground.get('interrupted'):
-            progress['interrupted'] = len(foreground['interrupted'])
         if _winfs.WINDOWS:
-            _foreground_restore_interrupts(foreground)
+            _foreground_finish(foreground, progress)
         steps = progress['steps']
         progress['timing'] = {'profile': profile, 'download_bytes': plan['provision']['download_bytes'],
                               'steps_ms': {name: steps[name]['elapsed_ms'] for name in steps if 'elapsed_ms' in steps[name]},
