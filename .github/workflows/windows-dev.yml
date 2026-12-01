@@ -45,6 +45,14 @@ name: Windows development measure (no gate)
 #   pins of sqlite_runtime.STANDALONE_BINARIES come from. The W3 step runs the new B1/B2 cases of the cell module
 #   (binaries hashed by the product, a BUILD planted on a copy of python.org refused, the native architecture with
 #   PROCESSOR_ARCHITECTURE removed or forged, the displayed commands run by Windows PowerShell 5.1).
+# - 4.3.0, W4 (step "W4 service and stop"): the service tests (v4/tests/test_service_windows_430.py): `serve` in the
+#   foreground runs the server as one child of a new process group and forwards Ctrl+C/Ctrl+Break as CTRL_BREAK_EVENT
+#   (sent inside a console of the test's own, CREATE_NEW_CONSOLE), documented exit code (D11), stop alone and with a
+#   reader holding the WAL pair (E5), the server's own code on Ctrl+C and Ctrl+Break (Q3), uvicorn's code 3 read as a
+#   stop on a signal, the E6 witness (forwarding within one wait step; a blocking wait as discriminant control), E7
+#   (pywin32 under -I -S with the paths injected from this venv, refusal when one is missing), doctor and health
+#   against the foreground server; W4-MEASURE lines in service-pytest.log. Like the store tests: under C:\mos-w1,
+#   pytest must return 0 and the exact inventory of the module must pass. This step decides too.
 #
 # Trigger: a push of feature/4.3.0 only. Actions pinned by SHA (the pins of linux-cells.yml), tools by exact version.
 # Writes: tools, caches, the uv Python, TEMP/TMP of suite A and the outputs under RUNNER_TEMP. Declared exceptions:
@@ -177,6 +185,20 @@ jobs:
           & $py -I -B tools/w1/winfs_report.py --junit "$env:W1OUT\migration.xml" --output "$env:W1OUT\migration-report.json" --platform windows --pytest-rc "$pytestRc" ($cases | ForEach-Object { "--case=$_" })
           if ($LASTEXITCODE -ne 0) { throw "W2 migration verdict refused" }
           if ($pytestRc -ne 0) { throw "W2 migration tests: pytest returned $pytestRc" }
+      - name: W4 service and stop (every Windows case passes; exact inventory)
+        timeout-minutes: 30
+        run: |
+          $py = "$env:RUNNER_TEMP\w1env\Scripts\python.exe"
+          $env:PYTHONPATH = "$PWD\v4\src;$PWD\v4"
+          New-Item -ItemType Directory -Force "C:\mos-w1\service" | Out-Null
+          $env:TEMP = $env:TMP = $env:TMPDIR = "C:\mos-w1\service"
+          & $py -B -m pytest -c pyproject.toml -q -p no:cacheprovider -rs -s "--junitxml=$env:W1OUT\service.xml" v4/tests/test_service_windows_430.py 2>&1 |
+            Tee-Object -FilePath "$env:W1OUT\service-pytest.log"
+          $pytestRc = $LASTEXITCODE
+          "service-pytest rc=$pytestRc" | Out-File -Append -Encoding utf8 "$env:W1OUT\native-rc.txt"
+          & $py -I -B tools/w1/winfs_report.py --junit "$env:W1OUT\service.xml" --output "$env:W1OUT\service-report.json" --platform windows --pytest-rc "$pytestRc" --tests v4/tests/test_service_windows_430.py
+          if ($LASTEXITCODE -ne 0) { throw "W4 service verdict refused" }
+          if ($pytestRc -ne 0) { throw "W4 service tests: pytest returned $pytestRc" }
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: w3-dist

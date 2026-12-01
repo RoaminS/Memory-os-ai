@@ -28,6 +28,7 @@ from .clients import (
 )
 from .diagnostics import exception_label
 from .settings import OpsSettings
+from .. import _winfs
 
 PROFILES = ("lexical", "semantic")
 
@@ -86,7 +87,8 @@ def _server(settings: OpsSettings) -> list[Check]:
                 "server",
                 "FAIL",
                 f"/health with token → {with_token}",
-                "start the service (launchctl bootstrap …) and check server.log",
+                "start it in the foreground (memory-os-admin serve)" if _winfs.WINDOWS
+                else "start the service (launchctl bootstrap …) and check server.log",
             )
         )
         return checks
@@ -173,10 +175,19 @@ def _get_without_token(url: str) -> int:
         return -1
 
 
-def _service(settings: OpsSettings) -> Check:
-    """State of the service through the service interface (launchd or systemd --user); read-only."""
+def _service(settings: OpsSettings, ready: bool = False) -> Check:
+    """State of the service through the service interface (launchd or systemd --user); read-only.
+
+    4.3.0, W4 (contract 4.3.0 D11): Windows has no service manager here (a scheduled task is deferred until it is
+    measured on a standard account); the service is ``memory-os-admin serve`` in the foreground, and its state is the
+    answer of ``/ready`` (``ready``): PASS while it answers ready, WARN otherwise (nothing to repair, never FAIL)."""
     from . import service as managers
 
+    if _winfs.WINDOWS:
+        if ready:
+            return Check("service", "PASS", "foreground serve answering /ready (no service manager on Windows, D11)")
+        return Check("service", "WARN", "no service manager on Windows (D11) and no server answering /ready",
+                     "start it in the foreground: memory-os-admin serve --profile <lexical|semantic>")
     manager = managers.host_manager()
     name = "systemd" if manager is not None and manager.kind == "systemd-user" else "launchd"
     if not settings.service_label:
@@ -442,7 +453,8 @@ def run(settings: OpsSettings | None = None, home: Path | None = None) -> list[C
     )
     checks.append(_sqlite_runtime())
     checks += _server(settings)
-    checks += [_service(settings), _store(settings), _backup(settings), _storage(settings)]
+    ready = isinstance(deployed_info, dict) and deployed_info.get("ready") is True
+    checks += [_service(settings, ready), _store(settings), _backup(settings), _storage(settings)]
     if (settings.store_dir / "store.sqlite3").exists():
         checks.append(_backup_capacity(settings))
     from .request_journal import directory, scan, key, RESOLVED

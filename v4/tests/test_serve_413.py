@@ -34,7 +34,8 @@ def installation(tmp_path, monkeypatch):
     home = tmp_path / "home"
     home.mkdir()
     port = free_port()
-    for key, value in {"HOME": str(home), "MEMORY_V4_URL": f"http://127.0.0.1:{port}/mcp/",
+    # USERPROFILE: Path.home() on Windows (4.3.0, W4); HOME elsewhere.
+    for key, value in {"HOME": str(home), "USERPROFILE": str(home), "MEMORY_V4_URL": f"http://127.0.0.1:{port}/mcp/",
                        "MEMORY_V4_TOKEN_FILE": str(home / "token"), "MEMORY_V4_DIR": str(home / "store"),
                        "MEMORY_V4_OPS_DIR": str(home / "ops"),
                        "MEMORY_V4_SERVICE_LABEL": "local.memory-os-serve-test"}.items():
@@ -76,9 +77,10 @@ def test_refusals_before_anything_starts(installation, monkeypatch):
     (home / "token").write_text("x" * 43 + "\n")
     os.chmod(home / "token", 0o644)
     refused("token_unsafe", profile="lexical", allow_unqualified=True, home=home, detected=UNRETAINED)
+    # 4.3.0, W4: Windows is no refusal of its own any more (serve runs a foreground child there, D11): the same
+    # checks decide, here the unsafe token.
     monkeypatch.setattr(serve.sys, "platform", "win32")
-    refused("platform_windows_unsupported", profile="lexical", allow_unqualified=True, home=home,
-            detected=UNRETAINED)
+    refused("token_unsafe", profile="lexical", allow_unqualified=True, home=home, detected=UNRETAINED)
 
 
 def test_unqualified_plan_is_the_installation_environment(installation, monkeypatch):
@@ -153,6 +155,7 @@ sys.exit(cli.main(["serve", "--profile", "lexical", "--allow-unqualified-platfor
 """
 
 
+@pytest.mark.skipif(os.name == "nt", reason="POSIX signals and execve; Windows: test_service_windows_430.py (W4)")
 @pytest.mark.parametrize("stop", [signal.SIGTERM, signal.SIGINT])
 def test_serve_runs_in_the_foreground_and_stops_cleanly_on_a_signal(installation, stop):
     """The process is replaced by the server: same PID, loopback only, clean stop, exit code 0, lease released."""

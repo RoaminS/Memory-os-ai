@@ -1068,7 +1068,11 @@ def _exit_cleanly_on_stop_signals() -> None:
     uvicorn shuts down gracefully, restores the previous handlers, then RE-RAISES the captured signal. With the default
     SIGTERM action the process would die there, before ``run``'s ``finally`` closes the engine (the store would not be
     closed cleanly). These handlers turn that re-raised SIGTERM/SIGINT into ``SystemExit(0)``: the engine is closed,
-    the writer lease released, and the exit code is 0 (a requested stop is a clean stop)."""
+    the writer lease released, and the exit code is 0 (a requested stop is a clean stop).
+
+    4.3.0, W4 (contract 4.3.0 E5, D11): on Windows the stop that ``serve`` forwards is Ctrl+Break (``SIGBREAK``, which
+    uvicorn handles there and re-raises the same way: with the default action the C runtime ends the process with
+    code 3, during startup without any clean close). It is handled like SIGTERM: ``SystemExit(0)``."""
     import signal
     import threading
 
@@ -1080,6 +1084,8 @@ def _exit_cleanly_on_stop_signals() -> None:
 
     for signum in (signal.SIGTERM, signal.SIGINT):
         signal.signal(signum, stop)
+    if _winfs.WINDOWS:
+        signal.signal(signal.SIGBREAK, stop)
 
 
 # ---------------------------------------------------------------- selfcheck

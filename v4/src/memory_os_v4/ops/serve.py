@@ -8,8 +8,29 @@ only mode allowed on an unqualified platform (decision D7).
 * What quickstart checks before installing is checked before starting: the cell (or the explicit
   ``--allow-unqualified-platform``), the qualified runtime and build, the existing private token (never created
   here), the provisioned resources of the profile.
-* The process is then REPLACED by the server (``os.execve``): it listens on 127.0.0.1 only, handles SIGINT and SIGTERM
-  itself (clean shutdown, engine closed, writer lease released) and its exit code is the command's.
+* POSIX: the process is then REPLACED by the server (``os.execve``): it listens on 127.0.0.1 only, handles SIGINT and
+  SIGTERM itself (clean shutdown, engine closed, writer lease released) and its exit code is the command's.
+* Windows (4.3.0, W4; contract 4.3.0 E5, E6, D11): ``execve`` does not replace a process there. The server is started
+  as ONE child in a new process group (``CREATE_NEW_PROCESS_GROUP``), with the same argv and environment, and
+  ``serve`` stays in the foreground until it exits (``run_foreground_windows``):
+
+  - Ctrl+C (``SIGINT``) and Ctrl+Break (``SIGBREAK``) received by ``serve`` are FORWARDED to the child's group as
+    ``CTRL_BREAK_EVENT`` (a ``CTRL_C_EVENT`` cannot be limited to a process group, and a child of a new group ignores
+    Ctrl+C); the server stops cleanly on it (uvicorn, then the engine is closed, the writer lease released). A
+    console Ctrl+Break reaches both processes: the second delivery is harmless (uvicorn forces an exit only on a
+    repeated SIGINT, never forwarded). ``serve`` never kills the child: it waits for its own exit.
+  - Exit code (D11, documented product code): the child's code is the command's, except after a forwarded stop, where
+    ``UVICORN_SIGNAL_EXIT`` (3: the C runtime's ``_exit(3)`` when uvicorn re-raises the captured ``SIGBREAK`` with
+    the default action) is read as a stop on a signal and becomes ``SIGNAL_STOP_EXIT`` (0: a requested stop is a
+    clean stop, as SIGINT/SIGTERM on POSIX). The server itself turns that re-raised ``SIGBREAK`` into a clean exit 0
+    (``server._exit_cleanly_on_stop_signals``), so 3 only comes from a server without that handler.
+  - E6: every wait of ``serve`` on Windows is a ``wait(timeout=WAIT_STEP)`` of at most 0.5 s, never a blocking
+    ``wait()``: a signal does not interrupt a blocking call on Windows (W0: a ``SIGBREAK`` handler ran only at the end
+    of a 20 s ``time.sleep``), so the forwarding handler runs within ``WAIT_STEP`` of the event.
+  - E5: a reader holding the WAL pair delays the stop by the busy timeout of the store's SQLite connection
+    (``WAL_WAIT_SECONDS`` = 5 s, ``sqlite_store``: ``busy_timeout=5000``), then the server exits anyway, leaving the
+    WAL and SHM files to the reader; the stop is expected within ``WAL_WAIT_SECONDS + STOP_MARGIN_SECONDS``. A reader
+    never prevents the stop. Measured on windows-2025 (``test_service_windows_430.py``).
 * Inherited ``MEMORY_V4_*`` variables are dropped: only the installation's own environment reaches the server.
   Declared exception, as for ``quickstart``: an explicit ``MEMORY_V4_CL100K_PATH`` is honoured by the provisioning
   plan (``provision.plan``) and written into the server environment, so the server uses the table the operator named.
@@ -26,6 +47,14 @@ from pathlib import Path
 import sys
 
 from .. import _winfs
+
+# 4.3.0, W4 (contract 4.3.0 E5, E6, D11): the foreground child of ``serve`` on Windows.
+UVICORN_SIGNAL_EXIT = 3           # C runtime _exit(3): uvicorn re-raised the captured SIGBREAK, default action
+SIGNAL_STOP_EXIT = 0              # the documented product code of a stop on a signal (a requested stop is clean)
+WAIT_STEP = 0.5                   # E6: no wait of serve on Windows is longer (a signal does not interrupt one)
+WAL_WAIT_SECONDS = 5.0            # E5: busy timeout of the store connection (sqlite_store: busy_timeout=5000)
+STOP_MARGIN_SECONDS = 3.0         # E5: the stop ends within WAL_WAIT_SECONDS + STOP_MARGIN_SECONDS of the event
+CREATE_NEW_PROCESS_GROUP = 0x0000_0200   # Win32 process creation flag (subprocess.CREATE_NEW_PROCESS_GROUP)
 
 UNQUALIFIED_ENV = "MEMORY_V4_PLATFORM_UNQUALIFIED"
 UNQUALIFIED_WARNING = ("WARNING: unqualified platform ({label}): Memory OS AI makes no qualification claim here; "
@@ -51,8 +80,6 @@ def plan(settings, *, profile=None, allow_unqualified=False, home=None, environ=
     environ = os.environ if environ is None else environ
     python = python or str(Path(sys.executable).absolute())
     notices: list[str] = []
-    if sys.platform.startswith("win"):
-        raise ServeRefused("platform_windows_unsupported", "native Windows is not supported (planned for 4.2.0)")
     if container_listen_all:
         from ..http_security import in_container
         if not (in_container() if container is None else container):
@@ -174,5 +201,68 @@ def main(args, settings) -> int:
         return 0
     sys.stdout.flush()
     sys.stderr.flush()
+    if _winfs.WINDOWS:
+        return run_foreground_windows(result["argv"], result["env"])
     os.execve(result["argv"][0], result["argv"], result["env"])   # never returns
     return 1  # pragma: no cover
+
+
+def exit_code_windows(code: int, *, stop_requested: bool) -> int:
+    """The command's exit code for the child's ``code`` (D11): after a forwarded stop, 0 and
+    ``UVICORN_SIGNAL_EXIT`` are a stop on a signal (``SIGNAL_STOP_EXIT``); any other code is the child's, as a signed
+    32-bit value (an NTSTATUS such as 0xC000013A is returned as the same 32 bits)."""
+    if stop_requested and code in (0, UVICORN_SIGNAL_EXIT):
+        return SIGNAL_STOP_EXIT
+    return code - (1 << 32) if code > 0x7FFF_FFFF else code
+
+
+def run_foreground_windows(argv, env, *, popen=None, signals=None, kill=None, step: float = WAIT_STEP,
+                           on_forward=None) -> int:
+    """Windows: run the server as one child of a new process group, forward Ctrl+C/Ctrl+Break, return its code.
+
+    The handlers are installed BEFORE the child exists (a stop requested while it starts is forwarded as soon as it
+    exists) and restored after it exits. ``popen``, ``signals``, ``kill`` and ``on_forward`` (called with the signal
+    number after each forwarding) are injected by the tests; ``step`` is at most ``WAIT_STEP`` (E6)."""
+    import signal as signal_module
+    import subprocess
+
+    signals = signals or signal_module
+    popen = popen or subprocess.Popen
+    kill = kill or os.kill
+    if not 0 < step <= WAIT_STEP:
+        raise ValueError(f"step must be in (0, {WAIT_STEP}]")
+    state = {"child": None, "requested": [], "forwarded": 0, "errors": []}
+
+    def forward():
+        try:
+            kill(state["child"].pid, signals.CTRL_BREAK_EVENT)
+            state["forwarded"] += 1
+        except OSError as exc:          # nothing else is tried: the child is never killed by serve
+            state["errors"].append(f"{type(exc).__name__}: winerror {getattr(exc, 'winerror', None)}")
+
+    def handler(signum, frame):
+        state["requested"].append(signum)
+        if state["child"] is not None and state["child"].poll() is None:
+            forward()
+            if on_forward is not None:
+                on_forward(signum)
+
+    previous = {signum: signals.signal(signum, handler) for signum in (signals.SIGINT, signals.SIGBREAK)}
+    try:
+        child = popen(argv, env=env, creationflags=CREATE_NEW_PROCESS_GROUP)
+        state["child"] = child
+        if state["requested"] and not state["forwarded"] and child.poll() is None:
+            forward()                  # requested while the child was being created
+        while True:
+            try:
+                code = child.wait(timeout=step)
+                break
+            except subprocess.TimeoutExpired:
+                continue
+    finally:
+        for signum, before in previous.items():
+            signals.signal(signum, before)
+    if state["errors"]:
+        print(json.dumps({"ok": False, "code": "serve_stop_not_forwarded", "errors": state["errors"]}),
+              file=sys.stderr)
+    return exit_code_windows(code, stop_requested=bool(state["requested"]))

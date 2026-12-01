@@ -105,6 +105,17 @@ def test_windows_dev_steps_measure_winfs_then_the_suite_and_keep_the_evidence():
     download = next(s for s in steps if "download-artifact" in s)
     assert "name: w3-dist" in download and steps.index(download) == steps.index(w3) - 1
     assert steps.index(migration) < steps.index(w3) < steps.index(suite)
+    # 4.3.0, W4: the service tests (E5, E6, E7, Q3, doctor/health), the same verdict on THEIR module, never
+    # continue-on-error, before the wheel of W3 and the suites.
+    w4 = next(s for s in steps if s.startswith("name: W4 service and stop"))
+    assert "continue-on-error" not in w4 and "--tests v4/tests/test_service_windows_430.py" in w4
+    assert "$pytestRc = $LASTEXITCODE" in w4 and '--pytest-rc "$pytestRc"' in w4 and "--platform windows" in w4
+    assert 'if ($pytestRc -ne 0) { throw' in w4 and "--junitxml" in w4 and "service-pytest.log" in w4
+    assert '$env:TEMP = $env:TMP = $env:TMPDIR = "C:\\mos-w1\\service"' in w4
+    assert steps.index(migration) < steps.index(w4) < steps.index(download) < steps.index(suite)
+    service = load("winfs_report").inventory(ROOT / "v4/tests/test_service_windows_430.py", "windows")
+    assert all(name.startswith(("test_windows_", "test_decision_", "test_guard_")) for name in service)
+    assert sum(name.startswith("test_windows_") for name in service) == 7
     cells = load("winfs_report").inventory(ROOT / "v4/tests/test_cell_windows_430.py", "windows")
     assert any(name.startswith("test_windows_e8_") for name in cells) and any(n.startswith("test_windows_e1_") for n in cells)
     inventory = load("winfs_report").inventory(ROOT / "v4/tests/test_store_windows_430.py", "windows")
