@@ -529,34 +529,331 @@ def test_decision_d9b_the_windows_lock_byte_is_one_reserved_byte_outside_any_con
     assert _winfs.WINDOWS_LOCK_OFFSET > 1 << 53
 
 
+_RECORD_LOCKS = frozenset({"locking", "lockf", "F_SETLK", "F_SETLKW", "F_OFD_SETLK", "F_OFD_SETLKW"})
+_WIN_LOCK_NAMES = frozenset({"LockFile", "LockFileEx", "UnlockFile", "UnlockFileEx", "_LockFileEx", "_UnlockFileEx",
+                             "OVERLAPPED", "_overlapped", "_lock_windows", "_unlock_windows",
+                             "lock_overlapped_offsets"})
+_OVERLAPPED_FIELDS = frozenset({"Internal", "InternalHigh", "Offset", "OffsetHigh", "Pointer", "hEvent"})
+_LOCK_CONSTANTS = ("WINDOWS_LOCK_OFFSET", "WINDOWS_LOCK_LENGTH")
+# The one call of each Windows lock function: (binding, Win32 name, enclosing function, expected arguments).
+_LOCK_SITES = {
+    "_LockFileEx": ("LockFileEx", "_lock_windows",
+                    "msvcrt.get_osfhandle(fd), flags, 0, WINDOWS_LOCK_LENGTH, 0, ctypes.byref(overlapped)"),
+    "_UnlockFileEx": ("UnlockFileEx", "_unlock_windows",
+                      "msvcrt.get_osfhandle(fd), 0, WINDOWS_LOCK_LENGTH, 0, ctypes.byref(overlapped)"),
+}
+
+
+def _scoped(tree):
+    """Every node with the names of its enclosing functions and classes (outermost first) and its parent."""
+    out = []
+    stack = [(tree, (), None)]
+    while stack:
+        node, scope, parent = stack.pop()
+        out.append((node, scope, parent))
+        inner = scope + (node.name,) if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) \
+            else scope
+        stack.extend((child, inner, node) for child in ast.iter_child_nodes(node))
+    return out
+
+
+def _targets(node):
+    """The assignment targets of a statement, unpacked (tuples, lists, starred)."""
+    if isinstance(node, ast.Assign):
+        pending = list(node.targets)
+    elif isinstance(node, (ast.AugAssign, ast.AnnAssign, ast.For, ast.AsyncFor)):
+        pending = [node.target]
+    elif isinstance(node, ast.NamedExpr):
+        pending = [node.target]
+    elif isinstance(node, ast.Delete):
+        pending = list(node.targets)
+    elif isinstance(node, (ast.With, ast.AsyncWith)):
+        pending = [item.optional_vars for item in node.items if item.optional_vars is not None]
+    else:
+        return []
+    found = []
+    while pending:
+        target = pending.pop()
+        if isinstance(target, (ast.Tuple, ast.List)):
+            pending.extend(target.elts)
+        elif isinstance(target, ast.Starred):
+            pending.append(target.value)
+        else:
+            found.append(target)
+    return found
+
+
+def _args_text(call):
+    return ", ".join(ast.unparse(arg) for arg in call.args)
+
+
+def lock_guard_problems(sources: dict, winfs: str) -> list:
+    """Structural guard of the Windows lock byte (D9-B; Codex D9-B r1, non-blocking point, W4-0), on the AST.
+
+    ``sources`` maps a file name to its source; ``winfs`` names the ``_winfs.py`` among them. The list of problems is
+    empty only when ALL of these hold:
+
+    - everywhere: no record lock (``locking``, ``lockf``, ``F_SETLK``, ``F_SETLKW``, ``F_OFD_SETLK*``) as a name, an
+      attribute or a string; no write of a field of an ``OVERLAPPED`` (``Offset``, ``OffsetHigh``, ``Internal``,
+      ``InternalHigh``, ``Pointer``, ``hEvent``) through ANY attribute target (assignment, augmented or annotated
+      assignment, unpacking, ``for``/``with`` target, ``del``) nor through ``setattr``/``delattr`` with that constant
+      name: e.g. ``overlapped.OffsetHigh = 0`` is rejected wherever it is written; ``WINDOWS_LOCK_OFFSET`` and
+      ``WINDOWS_LOCK_LENGTH`` are bound exactly once, at module level of ``_winfs.py`` (``1 << 62`` and ``1``), and
+      never rebound as a name or an attribute anywhere (``_winfs.WINDOWS_LOCK_OFFSET = 0`` is rejected);
+    - outside ``_winfs.py``: none of the Windows lock names (``LockFile``, ``LockFileEx``, ``UnlockFile``,
+      ``UnlockFileEx``, their ``_`` bindings, ``OVERLAPPED``, ``_overlapped``, ``_lock_windows``, ``_unlock_windows``,
+      ``lock_overlapped_offsets``) nor ``flock``, as a name, an attribute or a string;
+    - in ``_winfs.py``: ``_LockFileEx`` and ``_UnlockFileEx`` are bound once each, by ``_fn(_k32, "<Win32 name>", ...,
+      ctypes.POINTER(OVERLAPPED))``, and named exactly once more each: as the function of ONE call, in
+      ``_lock_windows`` and ``_unlock_windows`` respectively, whose arguments are exactly
+      ``msvcrt.get_osfhandle(fd), flags, 0, WINDOWS_LOCK_LENGTH, 0, ctypes.byref(overlapped)`` (lock) and
+      ``msvcrt.get_osfhandle(fd), 0, WINDOWS_LOCK_LENGTH, 0, ctypes.byref(overlapped)`` (unlock), no keyword; the
+      Win32 names appear as strings only there, as attributes never (no ``kernel32.LockFileEx``); ``flags`` of the
+      lock is bound once and includes ``LOCKFILE_FAIL_IMMEDIATELY`` (never blocking); in each of these two functions
+      ``overlapped`` is bound once, by ``_overlapped()``, and read only in that ``byref``; ``_overlapped`` is called
+      exactly twice, without argument, from these two functions, and named nowhere else; ``OVERLAPPED`` (one class)
+      is named only in the two ``POINTER`` of the bindings, in the return annotation of ``_overlapped`` and as the
+      function of the ONE construction of the product, ``OVERLAPPED(0, 0, low, high, None)`` in ``_overlapped``,
+      where ``low, high`` are bound once, by ``lock_overlapped_offsets(WINDOWS_LOCK_OFFSET)``, the only call of that
+      function in the product; ``flock`` is called exactly twice, as ``fcntl.flock`` in ``lock`` and ``unlock``.
+
+    Scope (what an AST cannot see, declared): code built at run time (``eval``, ``exec``, ``compile``, ``importlib``
+    of a file outside these sources), an attribute or a Win32 function named by a computed string (``getattr(x,
+    name)``, ``kernel32[name]``), a write into the memory of a structure through ``ctypes`` (``memmove``, ``cast``,
+    ``from_buffer``, a pointer obtained elsewhere), aliases created by a test (``monkeypatch``), and any module outside
+    ``v4/src``. The semantics of the constants is pinned by
+    ``test_decision_d9b_the_windows_lock_byte_is_one_reserved_byte_outside_any_content``; the real byte is measured on
+    Windows by ``test_windows_locks_are_lockfileex_on_the_reserved_byte``."""
+    problems = []
+    trees = {name: ast.parse(source, filename=name) for name, source in sources.items()}
+    for name, tree in trees.items():
+        nodes = _scoped(tree)
+        own = name == winfs
+        module_binds = []
+        for node, scope, parent in nodes:
+            where = f"{name}:{getattr(node, 'lineno', '?')}"
+            words = ({node.id} if isinstance(node, ast.Name) else {node.attr} if isinstance(node, ast.Attribute)
+                     else {node.value} if isinstance(node, ast.Constant) and isinstance(node.value, str) else set())
+            if words & _RECORD_LOCKS:
+                problems.append(f"{where}: record lock {sorted(words & _RECORD_LOCKS)}")
+            if not own and words & (_WIN_LOCK_NAMES | {"flock"}):
+                problems.append(f"{where}: Windows lock name outside _winfs.py {sorted(words)}")
+            for target in _targets(node):
+                if isinstance(target, ast.Attribute) and target.attr in _OVERLAPPED_FIELDS:
+                    problems.append(f"{where}: OVERLAPPED field written ({ast.unparse(target)})")
+                bound = target.id if isinstance(target, ast.Name) else \
+                    target.attr if isinstance(target, ast.Attribute) else None
+                if bound in _LOCK_CONSTANTS:
+                    first = (own and scope == () and parent is tree and isinstance(target, ast.Name)
+                             and isinstance(node, ast.Assign) and len(node.targets) == 1 and bound not in module_binds)
+                    if first:
+                        module_binds.append(bound)
+                    else:
+                        problems.append(f"{where}: {bound} rebound ({ast.unparse(target)})")
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) \
+                    and node.func.id in ("setattr", "delattr") and len(node.args) >= 2 \
+                    and isinstance(node.args[1], ast.Constant) and node.args[1].value in _OVERLAPPED_FIELDS:
+                problems.append(f"{where}: OVERLAPPED field written through {node.func.id}")
+        if not own:
+            continue
+        # ------------------------------------------------------------------------------------------- _winfs.py
+        module_constants = {target.id: node.value for node in tree.body if isinstance(node, ast.Assign)
+                            for target in node.targets if isinstance(target, ast.Name) and target.id in _LOCK_CONSTANTS}
+        if {k: ast.unparse(v) for k, v in module_constants.items()} != {"WINDOWS_LOCK_OFFSET": "1 << 62",
+                                                                       "WINDOWS_LOCK_LENGTH": "1"}:
+            problems.append(f"{name}: the lock constants are not bound once at module level as 1 << 62 and 1")
+        classes = [node for node, _, _ in nodes if isinstance(node, ast.ClassDef) and node.name == "OVERLAPPED"]
+        functions = {}
+        for node, scope, _ in nodes:
+            if isinstance(node, ast.FunctionDef):
+                functions.setdefault(node.name, []).append(node)
+        if len(classes) != 1:
+            problems.append(f"{name}: {len(classes)} OVERLAPPED classes, expected 1")
+        for function in ("_overlapped", "_lock_windows", "_unlock_windows", "lock", "unlock"):
+            if len(functions.get(function, [])) != 1:
+                problems.append(f"{name}: {len(functions.get(function, []))} definitions of {function}, expected 1")
+        seen = {key: [] for key in ("bind", "call", "overlapped_call", "construct", "offsets_call", "flock")}
+        for node, scope, parent in nodes:
+            where = f"{name}:{getattr(node, 'lineno', '?')}"
+            if isinstance(node, ast.Constant) and isinstance(node.value, str) \
+                    and node.value in {"LockFile", "LockFileEx", "UnlockFile", "UnlockFileEx"}:
+                binding = next((b for b, (win32, _, _) in _LOCK_SITES.items() if win32 == node.value), None)
+                if not (binding and isinstance(parent, ast.Call) and isinstance(parent.func, ast.Name)
+                        and parent.func.id == "_fn" and len(parent.args) > 1 and parent.args[1] is node):
+                    problems.append(f"{where}: Win32 lock name {node.value!r} outside its _fn binding")
+            elif isinstance(node, ast.Attribute) and node.attr in _WIN_LOCK_NAMES:
+                problems.append(f"{where}: Windows lock name as an attribute ({ast.unparse(node)})")
+            elif isinstance(node, ast.Attribute) and node.attr == "flock":
+                if not (isinstance(parent, ast.Call) and parent.func is node and ast.unparse(node) == "fcntl.flock"
+                        and scope in (("lock",), ("unlock",))):
+                    problems.append(f"{where}: flock outside fcntl.flock(...) in lock/unlock")
+                else:
+                    seen["flock"].append(scope[-1])
+            if isinstance(node, ast.Name) and node.id in _LOCK_SITES:
+                win32, function, expected = _LOCK_SITES[node.id]
+                if isinstance(node.ctx, ast.Store):
+                    value = parent.value if isinstance(parent, ast.Assign) and len(parent.targets) == 1 else None
+                    if not (isinstance(value, ast.Call) and ast.unparse(value.func) == "_fn" and len(value.args) > 2
+                            and ast.unparse(value.args[0]) == "_k32" and isinstance(value.args[1], ast.Constant)
+                            and value.args[1].value == win32 and not value.keywords
+                            and ast.unparse(value.args[-1]) == "ctypes.POINTER(OVERLAPPED)"):
+                        problems.append(f"{where}: {node.id} bound otherwise than by _fn(_k32, {win32!r}, ...)")
+                    seen["bind"].append(node.id)
+                elif isinstance(parent, ast.Call) and parent.func is node and scope[-1:] == (function,):
+                    if _args_text(parent) != expected or parent.keywords:
+                        problems.append(f"{where}: {node.id}({_args_text(parent)}), expected {node.id}({expected})")
+                    seen["call"].append(node.id)
+                else:
+                    problems.append(f"{where}: {node.id} named outside its one call in {function}")
+            if isinstance(node, ast.Name) and node.id == "_overlapped":
+                if isinstance(parent, ast.Call) and parent.func is node and not parent.args and not parent.keywords \
+                        and scope[-1:] in (("_lock_windows",), ("_unlock_windows",)):
+                    seen["overlapped_call"].append(scope[-1])
+                else:
+                    problems.append(f"{where}: _overlapped named outside a call without argument in "
+                                    "_lock_windows/_unlock_windows")
+            if isinstance(node, ast.Name) and node.id == "OVERLAPPED":
+                pointer = (isinstance(parent, ast.Call) and ast.unparse(parent.func) == "ctypes.POINTER"
+                           and parent.args == [node] and scope == ())
+                annotation = isinstance(parent, ast.FunctionDef) and parent.name == "_overlapped" \
+                    and parent.returns is node
+                construct = isinstance(parent, ast.Call) and parent.func is node and scope[-1:] == ("_overlapped",)
+                if construct:
+                    seen["construct"].append(_args_text(parent))
+                    if _args_text(parent) != "0, 0, low, high, None" or parent.keywords:
+                        problems.append(f"{where}: OVERLAPPED({_args_text(parent)}), expected "
+                                        "OVERLAPPED(0, 0, low, high, None)")
+                elif not (pointer or annotation):
+                    problems.append(f"{where}: OVERLAPPED named outside the two POINTER bindings, the annotation and "
+                                    "the one construction")
+            if isinstance(node, ast.Name) and node.id == "lock_overlapped_offsets" and isinstance(node.ctx, ast.Load):
+                if isinstance(parent, ast.Call) and parent.func is node and scope[-1:] == ("_overlapped",) \
+                        and _args_text(parent) == "WINDOWS_LOCK_OFFSET" and not parent.keywords:
+                    seen["offsets_call"].append(scope[-1])
+                else:
+                    problems.append(f"{where}: lock_overlapped_offsets used otherwise than "
+                                    "lock_overlapped_offsets(WINDOWS_LOCK_OFFSET) in _overlapped")
+        if sorted(seen["bind"]) != ["_LockFileEx", "_UnlockFileEx"]:
+            problems.append(f"{name}: bindings {sorted(seen['bind'])}, expected one of each")
+        if sorted(seen["call"]) != ["_LockFileEx", "_UnlockFileEx"]:
+            problems.append(f"{name}: calls {sorted(seen['call'])}, expected one of each")
+        if sorted(seen["overlapped_call"]) != ["_lock_windows", "_unlock_windows"]:
+            problems.append(f"{name}: _overlapped() called from {sorted(seen['overlapped_call'])}")
+        if len(seen["construct"]) != 1:
+            problems.append(f"{name}: {len(seen['construct'])} OVERLAPPED constructions, expected 1")
+        if seen["offsets_call"] != ["_overlapped"]:
+            problems.append(f"{name}: lock_overlapped_offsets called {len(seen['offsets_call'])} times, expected 1")
+        if sorted(seen["flock"]) != ["lock", "unlock"]:
+            problems.append(f"{name}: fcntl.flock called in {sorted(seen['flock'])}, expected lock and unlock")
+        for function, local, value in (("_lock_windows", "overlapped", "_overlapped()"),
+                                       ("_unlock_windows", "overlapped", "_overlapped()"),
+                                       ("_lock_windows", "flags", None),
+                                       ("_overlapped", "low", "lock_overlapped_offsets(WINDOWS_LOCK_OFFSET)"),
+                                       ("_overlapped", "high", "lock_overlapped_offsets(WINDOWS_LOCK_OFFSET)")):
+            for definition in functions.get(function, [])[:1]:
+                stores = [(node, parent) for node, _, parent in _scoped(definition) if isinstance(node, ast.Name)
+                          and node.id == local and isinstance(node.ctx, (ast.Store, ast.Del))]
+                loads = [(node, parent) for node, _, parent in _scoped(definition) if isinstance(node, ast.Name)
+                         and node.id == local and isinstance(node.ctx, ast.Load)]
+                assigned = [parent for _, parent in stores if isinstance(parent, ast.Assign)]
+                assigned += [owner for node, parent in stores if isinstance(parent, ast.Tuple)
+                             for owner, _, _ in _scoped(definition)
+                             if isinstance(owner, ast.Assign) and parent in owner.targets]
+                if len(stores) != 1 or len(assigned) != 1:
+                    problems.append(f"{name}: {local} bound {len(stores)} times in {function}, expected once")
+                    continue
+                if value is not None and ast.unparse(assigned[0].value) != value:
+                    problems.append(f"{name}: {local} = {ast.unparse(assigned[0].value)} in {function}, "
+                                    f"expected {value}")
+                if local == "flags" and "LOCKFILE_FAIL_IMMEDIATELY" not in {
+                        n.id for n in ast.walk(assigned[0].value) if isinstance(n, ast.Name)}:
+                    problems.append(f"{name}: the lock flags of {function} miss LOCKFILE_FAIL_IMMEDIATELY")
+                if local == "overlapped":
+                    uses = [parent for _, parent in loads]
+                    if len(uses) != 1 or not (isinstance(uses[0], ast.Call)
+                                              and ast.unparse(uses[0].func) == "ctypes.byref"):
+                        problems.append(f"{name}: overlapped read {len(uses)} times in {function}, expected only "
+                                        "in ctypes.byref(overlapped)")
+    return problems
+
+
 def test_guard_d9b_every_lock_of_the_product_goes_through_the_one_reserved_byte():
-    """D9-B: no other byte is locked anywhere. In the product, ``LockFileEx``/``UnlockFileEx`` exist only in
-    ``_winfs.py``, where each is called exactly once, with the ``OVERLAPPED`` of ``_overlapped()`` (built once, from
-    ``WINDOWS_LOCK_OFFSET``) and ``WINDOWS_LOCK_LENGTH``; ``flock`` only in ``_winfs.py``; ``msvcrt.locking``,
-    ``lockf`` and ``fcntl`` record locks nowhere."""
+    """D9-B, structural (Codex D9-B r1, non-blocking point, W4-0): ``lock_guard_problems`` on the AST of every file of
+    the product finds nothing. Its docstring states exactly what the guard requires and what it cannot see."""
     winfs = SRC / "memory_os_v4" / "_winfs.py"
-    locking = {"LockFile", "LockFileEx", "UnlockFile", "UnlockFileEx", "_LockFileEx", "_UnlockFileEx", "OVERLAPPED"}
-    for path in _product_files():
-        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-        used = set()
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Name):
-                used.add(node.id)
-            elif isinstance(node, ast.Attribute):
-                used.add(node.attr)
-            elif isinstance(node, ast.Constant) and isinstance(node.value, str) and node.value in locking:
-                used.add(node.value)
-        assert not used & {"locking", "lockf", "F_SETLK", "F_SETLKW", "F_OFD_SETLK", "F_OFD_SETLKW"}, path
-        if path != winfs:
-            assert not used & (locking | {"flock"}), (path, used & (locking | {"flock"}))
-    text = winfs.read_text(encoding="utf-8")
-    assert text.count("_LockFileEx(msvcrt") == 1 and text.count("_UnlockFileEx(msvcrt") == 1
-    assert "_LockFileEx(msvcrt.get_osfhandle(fd), flags, 0, WINDOWS_LOCK_LENGTH, 0, ctypes.byref(overlapped))" in text
-    assert "_UnlockFileEx(msvcrt.get_osfhandle(fd), 0, WINDOWS_LOCK_LENGTH, 0, ctypes.byref(overlapped))" in text
-    assert text.count("OVERLAPPED(0, 0, ") == 1 and "OVERLAPPED(0, 0, low, high, None)" in text
-    assert text.count("overlapped = _overlapped()") == 2
-    assert "lock_overlapped_offsets(WINDOWS_LOCK_OFFSET)" in text
-    assert text.count("fcntl.flock(") == 2
+    sources = {str(path): path.read_text(encoding="utf-8") for path in _product_files()}
+    assert str(winfs) in sources
+    assert lock_guard_problems(sources, str(winfs)) == []
+
+
+def test_guard_d9b_rejects_synthetic_counterexamples():
+    """W4-0: the guard REJECTS each synthetic source below (the real ``_winfs.py`` with one edit, or one more file of
+    the product), and names the cause. Among them, the counterexample of Codex D9-B r1: ``overlapped.OffsetHigh = 0``
+    after the ``OVERLAPPED`` is built, in ``_lock_windows``, which the substring counts of D9-B did not see."""
+    winfs = SRC / "memory_os_v4" / "_winfs.py"
+    real = winfs.read_text(encoding="utf-8")
+    other = str(SRC / "memory_os_v4" / "synthetic_other.py")
+    lock_line = "        overlapped = _overlapped()\n        if not _LockFileEx("
+    unlock_line = "        overlapped = _overlapped()\n        _check(_UnlockFileEx("
+    construct = "        return OVERLAPPED(0, 0, low, high, None)\n"
+    assert real.count(lock_line) == real.count(unlock_line) == real.count(construct) == 1
+
+    def edit(old, new):
+        assert real.count(old) == 1, old
+        return {str(winfs): real.replace(old, new)}
+
+    cases = {
+        "OffsetHigh after the construction (Codex D9-B r1)": (
+            edit(lock_line, "        overlapped = _overlapped()\n        overlapped.OffsetHigh = 0\n"
+                            "        if not _LockFileEx("), "OVERLAPPED field written (overlapped.OffsetHigh)"),
+        "Offset augmented in the unlock": (
+            edit(unlock_line, "        overlapped = _overlapped()\n        overlapped.Offset += 1\n"
+                              "        _check(_UnlockFileEx("), "OVERLAPPED field written (overlapped.Offset)"),
+        "field through setattr": (
+            edit(lock_line, "        overlapped = _overlapped()\n        setattr(overlapped, 'OffsetHigh', 0)\n"
+                            "        if not _LockFileEx("), "OVERLAPPED field written through setattr"),
+        "field in a tuple unpacking": (
+            edit(construct, "        made = OVERLAPPED(0, 0, low, high, None)\n        made.Offset, x = 0, 0\n"
+                            "        return made\n"), "OVERLAPPED field written (made.Offset)"),
+        "second construction": (
+            edit(unlock_line, "        overlapped = OVERLAPPED(0, 0, 0, 0, None)\n        _check(_UnlockFileEx("),
+            "OVERLAPPED named outside"),
+        "construction with other offsets": (
+            edit(construct, "        return OVERLAPPED(0, 0, 0, 0, None)\n"), "expected OVERLAPPED(0, 0, low, high"),
+        "construction by keywords": (
+            edit(construct, "        return OVERLAPPED(Offset=low, OffsetHigh=high)\n"),
+            "expected OVERLAPPED(0, 0, low, high"),
+        "other offset source": (
+            edit("lock_overlapped_offsets(WINDOWS_LOCK_OFFSET)  #", "lock_overlapped_offsets(0)  #"),
+            "lock_overlapped_offsets used otherwise"),
+        "longer range": (
+            edit("flags, 0, WINDOWS_LOCK_LENGTH, 0, ctypes.byref(overlapped))",
+                 "flags, 0, 2, 0, ctypes.byref(overlapped))"), "expected _LockFileEx("),
+        "blocking lock": (
+            edit("flags = LOCKFILE_FAIL_IMMEDIATELY | (0 if shared else LOCKFILE_EXCLUSIVE_LOCK)",
+                 "flags = 0 if shared else LOCKFILE_EXCLUSIVE_LOCK"), "miss LOCKFILE_FAIL_IMMEDIATELY"),
+        "alias of the binding": (
+            edit("    def _overlapped() -> OVERLAPPED:", "    lock_any = _LockFileEx\n\n"
+                                                         "    def _overlapped() -> OVERLAPPED:"),
+            "_LockFileEx named outside its one call"),
+        "raw kernel32 call": (
+            edit(unlock_line, "        overlapped = _overlapped()\n        _k32.LockFileEx(0, 0, 0, 9, 0, None)\n"
+                              "        _check(_UnlockFileEx("), "Windows lock name as an attribute"),
+        "rebound constant in _winfs": (
+            edit("WINDOWS_LOCK_LENGTH = 1\n", "WINDOWS_LOCK_LENGTH = 1\nWINDOWS_LOCK_OFFSET = 0\n"),
+            "WINDOWS_LOCK_OFFSET rebound"),
+        "rebound constant elsewhere": (
+            {str(winfs): real, other: "from memory_os_v4 import _winfs\n_winfs.WINDOWS_LOCK_OFFSET = 0\n"},
+            "WINDOWS_LOCK_OFFSET rebound"),
+        "lock name elsewhere": (
+            {str(winfs): real, other: "import ctypes\nctypes.windll.kernel32.LockFileEx(0, 2, 0, 1, 0, None)\n"},
+            "Windows lock name outside _winfs.py"),
+        "record lock elsewhere": (
+            {str(winfs): real, other: "import msvcrt\nmsvcrt.locking(0, 1, 1)\n"}, "record lock"),
+    }
+    for label, (sources, cause) in cases.items():
+        problems = lock_guard_problems(sources, str(winfs))
+        assert any(cause in problem for problem in problems), (label, problems)
 
 
 @posix
