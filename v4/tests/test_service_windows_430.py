@@ -1038,9 +1038,11 @@ open(mark + ".probing", "w").close()
 started = time.time()
 if mode == "product":
     result = service.port_state(port)
-else:                            # control: ONE blocking connection with the same 4 s budget
+else:                            # control: ONE connection in BLOCKING mode (no timeout: a plain connect syscall);
+    # run 46626983553: a connection with a timeout (create_connection(timeout=4)) already served the handler at once
     try:
-        socket.create_connection(("127.0.0.1", port), timeout=4.0).close()
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as blocking:
+            blocking.connect(("127.0.0.1", port))
         result = "listening"
     except ConnectionRefusedError:
         result = "free"
@@ -1731,8 +1733,8 @@ def test_windows_req5_a_failed_apply_leaves_no_process_of_the_tree(tmp_path):
 
 def test_windows_e6_the_port_probe_serves_a_signal_during_the_probe_and_a_blocking_probe_would_not(tmp_path):
     """Codex W4 r1, point 5, real witness: during ``service.port_state`` of a free port (refused after ~2 s on
-    Windows) a Ctrl+Break handler runs within one step (0.5 s); the control, ONE blocking connection with the same
-    budget, runs it only once the connection has ended."""
+    Windows) a Ctrl+Break handler runs within one step (0.5 s); the control, ONE connection in blocking mode (a
+    plain connect), runs it only once the connection has ended."""
     _, result = _host(tmp_path, ["probe_witness"])
     case = result["scenarios"]["probe_witness"]
     product, control = case["product"]["witness"], case["control"]["witness"]
