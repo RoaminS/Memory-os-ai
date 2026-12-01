@@ -345,6 +345,10 @@ class _WindowsView:
         return getattr(_winfs, name)
 
 
+class _PosixView(_WindowsView):
+    WINDOWS = False
+
+
 class _FakeChild:
     """A temporary foreground child: ``exit_after`` waits before it ends with ``code`` (None: never by itself)."""
 
@@ -376,6 +380,7 @@ def test_decision_req5_the_windows_plan_without_a_manager_is_foreground_and_in_t
     monkeypatch.setenv("MEMORY_V4_URL", "http://127.0.0.1:41999/mcp/")
     settings = OpsSettings.from_env()
     monkeypatch.setattr(quickstart, "_selected_backend", lambda *a, **k: "sqlite")
+    monkeypatch.setattr(quickstart, "_winfs", _PosixView())
     posix_plan = quickstart._service_plan(settings, tmp_path, "py", {}, profile="lexical", manager=None)
     monkeypatch.setattr(quickstart, "_winfs", _WindowsView())
     plan = quickstart._service_plan(settings, tmp_path, "py", {}, profile="lexical", manager=None)
@@ -1298,6 +1303,29 @@ def test_windows_req5_quickstart_apply_proves_with_a_temporary_child_and_uninsta
     assert after["preview"]["out"]["blocker_codes"] == [] and after["apply"]["rc"] == 0
     assert after["apply"]["out"]["service"]["outcome"] == "foreground-not-running"
     assert after["store_kept"] and after["token_kept"] and len(after["journals"]) == 1
+
+
+def test_windows_port_probe_reads_free_listening_and_never_free_on_a_timeout():
+    """W4 (run 46590221285): on Windows a refused loopback connection arrives after the SYN retransmissions; the probe
+    waits for it (``WINDOWS_PORT_PROBE_SECONDS``) and reads ``free`` only on the refusal; a listener is ``listening``."""
+    import time as clock
+    from memory_os_v4.ops import service as managers
+    port = _free_port()
+    began = clock.monotonic()
+    free = managers.port_state(port)
+    free_seconds = clock.monotonic() - began
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", port))
+        listener.listen(1)
+        began = clock.monotonic()
+        listening = managers.port_state(port)
+        listening_seconds = clock.monotonic() - began
+    import errno
+    measure("port_probe", free=free, free_seconds=round(free_seconds, 3), listening=listening,
+            listening_seconds=round(listening_seconds, 3), econnrefused=errno.ECONNREFUSED,
+            floor=managers.WINDOWS_PORT_PROBE_SECONDS)
+    assert (free, listening) == ("free", "listening")
+    assert free_seconds < managers.WINDOWS_PORT_PROBE_SECONDS
 
 
 def test_windows_req5_quickstart_apply_refuses_ready_answered_by_another_process(tmp_path):

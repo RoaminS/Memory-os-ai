@@ -29,7 +29,13 @@ import socket
 import subprocess
 from pathlib import Path
 
+from .. import _winfs
+
 DEFAULT_LABEL = "local.memory-os-v4"
+# 4.3.0, W4 (measured, run 46590221285): on Windows a connection to a loopback port nobody listens on is refused only
+# after the SYN retransmissions (about 2 s), so a 0.5 s probe never reads "free" there. The probe waits at least this
+# long on Windows; "free" is still ONLY the refusal (WSAECONNREFUSED, errno.ECONNREFUSED on Windows).
+WINDOWS_PORT_PROBE_SECONDS = 4.0
 ATTESTED_ENV = ("MEMORY_V4_TOKEN_FILE", "MEMORY_V4_DIR")
 
 
@@ -57,6 +63,8 @@ def port_state(port, *, timeout: float = 0.5) -> str:
     """
     if not isinstance(port, int) or isinstance(port, bool) or not 0 < port < 65536:
         return "unknown"
+    if _winfs.WINDOWS:
+        timeout = max(timeout, WINDOWS_PORT_PROBE_SECONDS)
     try:
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
             probe.settimeout(timeout)
