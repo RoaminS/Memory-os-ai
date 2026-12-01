@@ -380,6 +380,21 @@ def test_decision_claude_add_arguments_are_those_of_the_add(monkeypatch):
     assert seen == [["claude", *qs.claude_add_args(entry)]]
 
 
+def test_decision_relay_form_names_python_exe_on_windows():
+    """Run a075c92: on Windows the relay entry's interpreter is ``...\\Scripts\\python.exe``; the POSIX pattern
+    (``python``, ``python3``, ``python3.11``) never matched it, so no entry was ever proven ours (uninstall kept it
+    ``unproven``). ``windows_interpreter``: an absolute Windows path whose name is ``python[3[.N]].exe``."""
+    for good in ("C:\\a\\Scripts\\python.exe", "D:\\Jo Doe\\venv\\Scripts\\Python.EXE", "C:\\py\\python3.11.exe",
+                 "C:\\py\\python3.exe"):
+        assert qs.windows_interpreter(good), good
+    for bad in ("python.exe", "C:python.exe", "Scripts\\python.exe", "C:\\a\\pythonw.exe", "C:\\a\\python",
+                "/usr/bin/python3", "C:\\a\\python.exe.bat", "C:\\a\\cpython.exe", None, 3):
+        assert not qs.windows_interpreter(bad), bad
+    if not WINDOWS:     # the POSIX form is unchanged
+        entry = {"command": "/v/bin/python3", "args": ["-m", "memory_os_v4.ops.relay"], "env": {}}
+        assert qs.relay_form(entry) and not qs.relay_form({**entry, "command": "C:\\v\\Scripts\\python.exe"})
+
+
 # ----------------------------------------------------------------------------------------------------- guards
 def _tree(relative):
     return ast.parse((SRC / "memory_os_v4" / relative).read_text(encoding="utf-8"))

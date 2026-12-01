@@ -167,6 +167,18 @@ INTERPRETER = re.compile(r"python(3(\.[0-9]+)?)?")
 TRANSPORT_KEYS = {"type": "stdio", "source": "custom", "enabled": True, "tools": ["*"]}
 
 
+# 4.3.0, W5: the interpreter of a relay entry on Windows (``python.exe`` of the venv, ``Scripts\\python.exe``), an
+# absolute Windows path; Windows compares file names case-insensitively.
+WINDOWS_INTERPRETER = re.compile(r"python(3(\.[0-9]+)?)?\.exe", re.IGNORECASE)
+
+
+def windows_interpreter(command) -> bool:
+    """Windows form of the interpreter check of ``relay_form`` (``ntpath``: the same answer on every host)."""
+    import ntpath
+    return (isinstance(command, str) and ntpath.isabs(command) and ntpath.splitdrive(command)[0] != ""
+            and WINDOWS_INTERPRETER.fullmatch(ntpath.basename(command)) is not None)
+
+
 def relay_form(entry) -> bool:
     """Strict recognised form: an ABSOLUTE interpreter running exactly ``-m memory_os_v4.ops.relay``.
 
@@ -179,7 +191,10 @@ def relay_form(entry) -> bool:
     if any(key in entry and entry[key] != value for key, value in TRANSPORT_KEYS.items()):
         return False
     command = entry.get("command")
-    if not isinstance(command, str) or not os.path.isabs(command) or not INTERPRETER.fullmatch(os.path.basename(command)):
+    if _winfs.WINDOWS:
+        if not windows_interpreter(command):   # 4.3.0, W5: the interpreter is python.exe on Windows
+            return False
+    elif not isinstance(command, str) or not os.path.isabs(command) or not INTERPRETER.fullmatch(os.path.basename(command)):
         return False
     if entry.get("args") != RELAY_ARGS:
         return False
