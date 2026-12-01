@@ -28,6 +28,7 @@ import signal
 import socket
 import subprocess
 import sys
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -537,183 +538,204 @@ def test_decision_req5_the_foreground_preflight_needs_a_free_port_and_an_empty_s
         assert blocked == ["port_or_label_occupied", "store_not_empty"]
 
 
-class _Proc:
-    """A fake ``_winfs.ProcessHandle``: facts as read on the handle; ``alive`` until terminated or ended."""
-    table = {}
+class _Job(_FakeChild):
+    """A fake ``_winfs.JobChild``: the child plus ``others`` (processes it started, e.g. the interpreter behind a
+    venv launcher), all in the job. ``active_processes`` is what the job says; ``unreadable`` makes it fail."""
 
-    def __init__(self, pid):
-        if pid not in self.table:
-            raise OSError(87, "The parameter is incorrect")
-        record = self.table[pid]
-        self.pid, self.parent, self.created = pid, record["parent"], record["created"]
-        self.record, self.closed = record, False
+    def __init__(self, pid=100, code=0, exit_after=0, alive=True, others=1, members=(101,)):
+        super().__init__(pid=pid, code=code, exit_after=exit_after, alive=alive)
+        self.others, self.members, self.unreadable, self.terminated, self.closed = others, set(members), False, 0, False
+        self.unkillable = False
 
-    def wait(self, timeout=0.0):
-        return not self.record["alive"]
+    def wait(self, timeout=None):
+        code = super().wait(timeout)
+        self.others = 0                          # the interpreter ends with its launcher on the event
+        return code
 
-    def exit_code(self):
-        return None if self.record["alive"] else self.record.get("code", 0)
-
-    def terminate(self, code=1):
-        if self.record.get("unkillable"):
+    def active_processes(self):
+        if self.unreadable:
             raise OSError(5, "Access is denied")
-        self.record.update(alive=False, code=code, terminated=True)
+        return (self.returncode is None) + self.others
+
+    def terminate_job(self, code=1):
+        self.terminated += 1
+        if self.unkillable:
+            raise OSError(5, "Access is denied")
+        self.returncode, self.others = (code if self.returncode is None else self.returncode), 0
+
+    def contains(self, process):
+        return process.pid in self.members or process.pid == self.pid
 
     def close(self):
         self.closed = True
 
 
-def _processes(monkeypatch, table, *, children=None):
-    """Install the fake process layer: ``table`` = {pid: {parent, created, alive}}; ``children`` overrides the
-    snapshot (a callable, e.g. one that fails)."""
+class _Responder:
+    def __init__(self, pid, alive=True):
+        self.pid, self.alive, self.closed = pid, alive, False
+
+    def exit_code(self):
+        return None if self.alive else 0
+
+    def close(self):
+        self.closed = True
+
+
+def _fast_clock():
+    ticks = iter(range(0, 100_000))
+    return lambda: next(ticks) * 0.5
+
+
+def test_decision_req5_ready_is_attested_by_the_job_of_the_temporary_child(monkeypatch):
+    """Codex W4 r2, rule 4: the responder, held by handle, must be IN THE JOB of the temporary child
+    (``IsProcessInJob``) and alive: no chain of parents, no enumeration. A process outside the job (another server on
+    the port), a dead one, or one that cannot be opened is refused."""
     from memory_os_v4.ops import quickstart
-    _Proc.table = table
-    monkeypatch.setattr(quickstart._winfs, "ProcessHandle", _Proc)
-    monkeypatch.setattr(quickstart._winfs, "process_children", children or (
-        lambda pid: [p for p, record in table.items() if record["parent"] == pid]))
+    alive = {101: True, 300: True, 102: False}
+
+    def handle(pid):
+        if pid not in alive:
+            raise OSError(87, "The parameter is incorrect")
+        return _Responder(pid, alive[pid])
+    monkeypatch.setattr(quickstart._winfs, "ProcessHandle", handle)
+    foreground = {"child": _Job(members=(101, 102))}
+    assert quickstart._foreground_attested(foreground, 101) and foreground["responder"].pid == 101
+    assert not quickstart._foreground_attested(foreground, 300)             # outside the job
+    assert not quickstart._foreground_attested(foreground, 102)             # in the job, but dead
+    assert not quickstart._foreground_attested(foreground, 105)             # cannot be opened
+    assert not quickstart._foreground_attested(foreground, None) and not quickstart._foreground_attested(foreground, True)
+    assert not hasattr(quickstart._winfs, "process_children")                # no enumeration left in the product
 
 
-def _held(child_pid=100):
-    return {"child": _FakeChild(pid=child_pid), "handle": _Proc(child_pid)}
+def test_guard_rule4_no_process_enumeration_in_the_product():
+    """Rule 4: the stop and the attestation read the Job Object; no process enumeration exists in the product."""
+    words = ("CreateToolhelp32Snapshot", "Process32First", "Process32Next", "PROCESSENTRY32", "EnumProcesses",
+             "process_children")
+    for path in sorted((SRC / "memory_os_v4").rglob("*.py")):
+        text = path.read_text(encoding="utf-8")
+        assert not any(word in text for word in words), path
 
 
-def test_decision_req5_ready_is_attested_by_handle_from_the_child_or_the_interpreter_behind_its_launcher(
-        monkeypatch):
-    """Codex W4 r1, point 3: the responder is the child, or a process held by handle whose parent (read ON its
-    handle) is the child and created after it. A stale parent PID (created before the child), a deeper descendant,
-    another process, a PID that vanished, or one reused by a foreign process (its handle says another parent) are
-    refused."""
-    from memory_os_v4.ops import quickstart
-    table = {100: {"parent": 1, "created": 5000, "alive": True}, 101: {"parent": 100, "created": 5001, "alive": True},
-             102: {"parent": 100, "created": 4999, "alive": True}, 103: {"parent": 101, "created": 6000, "alive": True},
-             104: {"parent": 7, "created": 6000, "alive": True}}
-    _processes(monkeypatch, table)
-    foreground = _held()
-    assert quickstart._foreground_attested(foreground, 100)                 # the child itself
-    assert quickstart._foreground_attested(foreground, 101)                 # its launcher's interpreter
-    assert not quickstart._foreground_attested(foreground, 102)             # stale parent PID (older)
-    assert not quickstart._foreground_attested(foreground, 103)             # a deeper descendant
-    assert not quickstart._foreground_attested(foreground, 104)             # another process
-    assert not quickstart._foreground_attested(foreground, 105)             # unknown
-    assert not quickstart._foreground_attested(foreground, None)
-    assert not quickstart._foreground_attested(foreground, True)
-    assert sorted(foreground["tree"]) == [101]                               # only the attested one is held
-    # A PID reused between the snapshot and the open: the snapshot says parent 100, the handle says otherwise.
-    table[106] = {"parent": 9, "created": 7000, "alive": True}
-    monkeypatch.setattr(quickstart._winfs, "process_children", lambda pid: [101, 106])
-    assert not quickstart._foreground_attested(foreground, 106) and 106 not in foreground["tree"]
-    table[101]["alive"] = False                                               # the held interpreter has exited
-    assert not quickstart._foreground_attested(foreground, 101)
-    dead = {"child": _FakeChild(pid=100, alive=False), "handle": _Proc(100)}
-    assert not quickstart._foreground_attested(dead, 100)
-
-
-def _stop_table():
-    return {100: {"parent": 1, "created": 5000, "alive": True}, 101: {"parent": 100, "created": 5001, "alive": True}}
-
-
-def test_decision_req5_the_temporary_child_stops_on_ctrl_break_with_the_documented_code(monkeypatch):
-    """CTRL_BREAK_EVENT to the child's group, waits of WAIT_STEP within the bound; 0 and uvicorn's 3 are code 0 when
-    the event was SENT; stopped = the child AND the tracked interpreter behind it have exited, confirmed on their
-    handles; then (and only then) ``stopped`` is set and the handles closed."""
+def test_decision_req5_the_stop_is_confirmed_only_by_an_empty_job(monkeypatch):
+    """CTRL_BREAK_EVENT to the child's group, waits of WAIT_STEP: ``stopped`` only when the JOB holds no active
+    process; 0 and uvicorn's 3 are code 0 after an event sent."""
     from memory_os_v4.ops import quickstart
     for code, expected in ((0, 0), (3, 0), (1, 1)):
-        table = _stop_table()
-        _processes(monkeypatch, table)
-        foreground = _held()
-        child = foreground["child"]
-        child.code, child.exit_after = code, 2
-
-        def kill(pid, event, table=table):
-            table[100]["alive"] = table[101]["alive"] = False
-        out = quickstart._foreground_stop(foreground, kill=kill)
-        assert (out["outcome"], out["exit_code"], out["child_code"]) == ("stopped", expected, code), out
-        assert out["tree"] == [101] and foreground["stopped"] is True and foreground["handle"].closed
-        assert set(child.waits) == {serve.WAIT_STEP} and out["bound_seconds"] == 8.0
+        foreground = {"child": _Job(code=code, exit_after=2)}
+        sent = []
+        out = quickstart._foreground_stop(foreground, kill=lambda pid, event: sent.append(pid), sleep=lambda s: None)
+        assert (out["outcome"], out["exit_code"], out["child_code"], out["active_processes"]) == (
+            "stopped", expected, code, 0), out
+        assert foreground["stopped"] is True and sent == [100]
+        assert foreground["child"].waits and max(foreground["child"].waits) <= serve.WAIT_STEP
 
 
-def test_decision_req5_an_unconfirmed_stop_terminates_by_handle_and_is_never_called_stopped(monkeypatch):
-    """Codex W4 r1, point 2: the child ignores the event, or the event cannot be sent, or the snapshot cannot be
-    read: every HELD handle is terminated (TerminateProcess on the handle, never a PID) and the end is confirmed;
-    a process that cannot be terminated makes the outcome ``unconfirmed`` and ``stopped`` stays unset."""
+def test_decision_req5_launcher_gone_interpreter_alive_is_never_confirmed_without_the_job(monkeypatch):
+    """Codex W4 r2, counter-example of point 1: the launcher has exited, its interpreter (never seen, never
+    enumerated) is alive: the job says 1 active process, so the stop is NOT confirmed by the launcher's exit; the
+    job is terminated and the end confirmed on the job. A job that cannot be read is never taken as empty:
+    ``unconfirmed``, ``stopped`` unset."""
     from memory_os_v4.ops import quickstart
-    ticks = iter(range(0, 100_000))
-    clock = lambda: next(ticks) * 0.5                                   # noqa: E731 - a fast clock
-    table = _stop_table()
-    _processes(monkeypatch, table)
-    foreground = _held()
-    foreground["child"].code = None                                     # never exits by itself
-    quickstart._foreground_track(foreground)                            # the interpreter is held
-    out = quickstart._foreground_stop(foreground, kill=lambda pid, event: None, clock=clock)
-    assert out["outcome"] == "terminated" and out["terminated"]["alive"] == []
-    assert table[100].get("terminated") and table[101].get("terminated") and foreground["stopped"] is True
-
-    def refused(pid, event):
-        raise OSError(6, "The handle is invalid")
-
-    def unreadable(pid):
-        raise OSError(5, "snapshot refused")
-    table = _stop_table()
-    _processes(monkeypatch, table)
-    foreground = _held()
-    foreground["child"].code = None
-    quickstart._foreground_track(foreground)
-    monkeypatch.setattr(quickstart._winfs, "process_children", unreadable)   # an error never skips the terminations
-    out = quickstart._foreground_stop(foreground, kill=refused, clock=clock)
-    assert "event_error" in out and out["outcome"] == "terminated" and table[101].get("terminated")
-    table = _stop_table()
-    table[101]["unkillable"] = True
-    _processes(monkeypatch, table)
-    foreground = _held()
-    foreground["child"].code = None
-    quickstart._foreground_track(foreground)
-    out = quickstart._foreground_stop(foreground, kill=lambda pid, event: None, clock=clock)
-    assert out["outcome"] == "unconfirmed" and out["terminated"]["alive"] == [101]
-    assert "stopped" not in foreground and not foreground["handle"].closed
+    child = _Job(code=0, alive=False, others=1)
+    child.wait = lambda timeout=None: 0                                   # the launcher is already gone
+    foreground = {"child": child}
+    out = quickstart._foreground_stop(foreground, kill=lambda pid, event: None, clock=_fast_clock(),
+                                      sleep=lambda s: None)
+    assert out["outcome"] == "terminated" and child.terminated == 1 and foreground["stopped"] is True
+    blind = _Job(code=None)
+    blind.unreadable = True
+    foreground = {"child": blind}
+    out = quickstart._foreground_stop(foreground, kill=lambda pid, event: None, clock=_fast_clock(),
+                                      sleep=lambda s: None)
+    assert out["outcome"] == "unconfirmed" and "stopped" not in foreground and blind.terminated == 1
+    stubborn = _Job(code=None)
+    stubborn.unkillable = True
+    foreground = {"child": stubborn}
+    out = quickstart._foreground_stop(foreground, kill=lambda pid, event: None, clock=_fast_clock(),
+                                      sleep=lambda s: None)
+    assert out["outcome"] == "unconfirmed" and "terminate_error" in out and "stopped" not in foreground
 
 
-def test_decision_req5_the_interpreter_is_stopped_even_once_its_launcher_has_exited(monkeypatch):
-    """Point 2: the launcher (the child) has already exited, its interpreter still runs: it is found through the
-    child's handle (held, so its PID names it), held by its own handle, terminated and confirmed."""
+def test_decision_req5_every_wait_of_the_stop_is_a_short_step(monkeypatch):
+    """Codex W4 r2, point 3: no wait of the stop is longer than 0.5 s, on the event path and on the termination
+    path (the former ``child.wait(timeout=budget)`` of 5 s is gone)."""
     from memory_os_v4.ops import quickstart
-    table = _stop_table()
-    table[100]["alive"] = False
-    _processes(monkeypatch, table)
-    foreground = {"child": _FakeChild(pid=100, code=0, alive=False), "handle": _Proc(100)}
-    ticks = iter(range(0, 100_000))
-    out = quickstart._foreground_stop(foreground, kill=lambda pid, event: None, clock=lambda: next(ticks) * 0.5)
-    assert out["outcome"] == "terminated" and table[101].get("terminated") and foreground["stopped"] is True
+    sleeps = []
+    child = _Job(code=None)
+    out = quickstart._foreground_stop({"child": child}, kill=lambda pid, event: None, clock=_fast_clock(),
+                                      sleep=sleeps.append)
+    assert out["outcome"] == "terminated"
+    assert child.waits and max(child.waits) <= 0.5 and (not sleeps or max(sleeps) <= 0.5)
+    import ast as ast_module
+    tree = ast_module.parse((SRC / "memory_os_v4/ops/quickstart.py").read_text(encoding="utf-8"))
+    for function in (n for n in tree.body if isinstance(n, ast_module.FunctionDef) and n.name.startswith("_foreground")):
+        for call in (n for n in ast_module.walk(function) if isinstance(n, ast_module.Call)):
+            for keyword in call.keywords:
+                if keyword.arg == "timeout" and isinstance(keyword.value, ast_module.Name):
+                    assert keyword.value.id in {"step"}, (function.name, ast_module.unparse(call))
 
 
 def test_decision_req5_a_late_interruption_never_stops_the_cleanup(monkeypatch):
     """Point 1, second window: Ctrl+C during the cleanup is only recorded; the cleanup ends and is confirmed."""
     from memory_os_v4.ops import quickstart
-    table = _stop_table()
-    _processes(monkeypatch, table)
     signals = _Signals()
-    foreground = _held()
+    foreground = {"child": _Job(exit_after=1)}
     quickstart._foreground_defer_interrupts(foreground, signals)
 
     def kill(pid, event):
         signals.handlers[_Signals.SIGINT](_Signals.SIGINT, None)          # interrupted during the cleanup
-        table[100]["alive"] = table[101]["alive"] = False
-    foreground["child"].exit_after = 1
-    out = quickstart._foreground_stop(foreground, kill=kill)
+    out = quickstart._foreground_stop(foreground, kill=kill, sleep=lambda s: None)
     assert out["outcome"] == "stopped" and foreground["stopped"] is True and foreground["interrupted"] == [2]
     quickstart._foreground_restore_interrupts(foreground)
     assert signals.handlers == {_Signals.SIGINT: "default-int", _Signals.SIGBREAK: "default-break"}
 
 
+def test_decision_req5_long_phases_are_cancelled_within_one_step_and_never_started_after_ctrl_c():
+    """Codex W4 r2, point 2: a read-only blocking call (readiness, doctor) and an asynchronous phase (the relay
+    connection) are abandoned within one step of a recorded Ctrl+C (the async task is CANCELLED); a phase is never
+    started once Ctrl+C was recorded (no ``--demo`` after an interruption)."""
+    import threading
+    import anyio
+    from memory_os_v4.ops import quickstart
+    foreground = {}
+    threading.Timer(0.3, lambda: foreground.setdefault("interrupted", []).append(2)).start()
+    began = time.monotonic()
+    with pytest.raises(KeyboardInterrupt):
+        quickstart._foreground_call(foreground, time.sleep, 10)
+    assert time.monotonic() - began <= 0.3 + quickstart.FOREGROUND_STEP + 0.3
+    state = {}
+
+    async def relay():
+        state["started"] = True
+        try:
+            await anyio.sleep(60)
+        finally:
+            state["cancelled"] = True
+    foreground = {}
+    threading.Timer(0.3, lambda: foreground.setdefault("interrupted", []).append(2)).start()
+    began = time.monotonic()
+    with pytest.raises(KeyboardInterrupt):
+        quickstart._foreground_run_async(foreground, relay)
+    served = foreground["interrupt_served_at"] - began
+    assert served <= 0.3 + quickstart.FOREGROUND_STEP + 0.3 and state == {"started": True, "cancelled": True}
+    demo = {}
+
+    async def demonstrate():
+        demo["started"] = True
+    with pytest.raises(KeyboardInterrupt):
+        quickstart._foreground_run_async(foreground, demonstrate)
+    assert demo == {}
+    assert quickstart._foreground_run_async({}, demonstrate) is None and demo == {"started": True}
+
+
 def _apply_foreground(monkeypatch, tmp_path, *, responder, child=None, ready_after=0, interrupt_in_popen=False):
-    """``_apply_foreground`` with a fake child, fake handles and a fake /ready; the deferral runs with a fake signal
-    module (installed only from the main thread: this runs there)."""
+    """``_apply_foreground`` with a fake job child, fake handles and a fake /ready; the deferral runs with a fake
+    signal module."""
     from memory_os_v4.ops import auth, provision, quickstart
-    child = child or _FakeChild(pid=100)
+    child = child or _Job(pid=100, members=(101,))
     calls = {"ready": 0}
     signals = _Signals()
-    _processes(monkeypatch, {100: {"parent": 1, "created": 5000, "alive": child.returncode is None},
-                             101: {"parent": 100, "created": 5001, "alive": True},
-                             300: {"parent": 2, "created": 9000, "alive": True}})
+    monkeypatch.setattr(quickstart._winfs, "ProcessHandle", lambda pid: _Responder(pid))
 
     def ready(*a, **k):
         calls["ready"] += 1
@@ -756,7 +778,7 @@ def test_decision_req5_apply_foreground_starts_one_child_and_requires_its_own_re
     assert "error" not in box and box["ready"]["pid"] == 101
     assert progress["steps"]["service"] == {"created": False, "mode": "foreground", "pid": 100}
     assert progress["responder"]["same_process"] is True and progress["service"]["mode"] == "foreground"
-    assert foreground["child"].pid == 100 and foreground["handle"].pid == 100 and 101 in foreground["tree"]
+    assert foreground["child"].pid == 100 and foreground["responder"].pid == 101
     assert "leave service_ready" in stages and (tmp_path / "ops" / "logs" / "server.err").is_file()
     assert all(callable(h) for h in signals.handlers.values())          # deferred until the cleanup
     quickstart._foreground_restore_interrupts(foreground)
@@ -766,10 +788,10 @@ def test_decision_req5_apply_foreground_starts_one_child_and_requires_its_own_re
 def test_decision_req5_an_interruption_right_after_the_creation_is_raised_once_the_child_is_registered(
         monkeypatch, tmp_path):
     """Point 1, first window: Ctrl+C between the creation of the child and its registration is recorded, then raised
-    at the first checkpoint, when ``foreground`` already holds the child and its handle (the finally stops it)."""
+    at the first checkpoint, when ``foreground`` already holds the child (the finally stops its job)."""
     box, progress, foreground, _, _ = _apply_foreground(monkeypatch, tmp_path, responder=101, interrupt_in_popen=True)
     assert isinstance(box["error"], KeyboardInterrupt)
-    assert foreground["child"].pid == 100 and foreground["handle"].pid == 100 and foreground["interrupted"] == [2]
+    assert foreground["child"].pid == 100 and foreground["interrupted"] == [2]
     assert progress["steps"]["service"]["pid"] == 100
 
 
@@ -779,12 +801,11 @@ def test_decision_req5_apply_foreground_refuses_ready_from_another_process(monke
     assert isinstance(box["error"], quickstart.QuickstartError) and box["error"].code == "service_startup_failed"
     assert progress["responder"] == {"identified": True, "same_process": False, "foreground_child": 100,
                                      "responder": 300}
-    assert foreground["child"].pid == 100 and 300 not in foreground["tree"]
 
 
 def test_decision_req5_apply_foreground_refuses_a_child_that_exits_before_ready(monkeypatch, tmp_path):
     box, progress, _, _, _ = _apply_foreground(monkeypatch, tmp_path, responder=101, ready_after=10,
-                                               child=_FakeChild(pid=100, code=2, alive=False))
+                                               child=_Job(pid=100, code=2, alive=False))
     assert box["error"].code == "service_startup_failed" and progress["startup_failure"]["foreground_exit_code"] == 2
 
 
@@ -800,12 +821,12 @@ def test_decision_req5_stop_stage_requires_code_0_in_the_bound_and_tells_the_use
         monkeypatch.setattr(quickstart, "_foreground_stop", lambda foreground, s=stopped: dict(s))
         progress = {"profile": "lexical"}
         if ok:
-            quickstart._stop_foreground({}, settings, progress=progress, **noop)
+            quickstart._stop_foreground({"child": _Job()}, settings, progress=progress, **noop)
             assert progress["next_step"]["command"] == "memory-os-admin serve --profile lexical"
             assert progress["foreground_stop"]["writer_lease"] == "absent"
         else:
             with pytest.raises(quickstart.QuickstartError) as refused:
-                quickstart._stop_foreground({}, settings, progress=progress, **noop)
+                quickstart._stop_foreground({"child": _Job()}, settings, progress=progress, **noop)
             assert refused.value.code == "foreground_stop_failed" and "next_step" not in progress
 
 
@@ -1057,9 +1078,10 @@ QS_SCRIPT = r"""
 import json, os, signal, subprocess, sys, time
 spec = json.load(open(sys.argv[1], encoding="utf-8"))
 mode = sys.argv[2]
+from memory_os_v4 import _winfs
 from memory_os_v4.ops import quickstart
 from memory_os_v4.ops.settings import OpsSettings
-out = {}
+out = {"in_any_job": _winfs.process_in_any_job()}
 settings, backend = quickstart.settings_for_install(OpsSettings.from_env())
 plan = quickstart.prepare(settings, clients=(), backend=backend, profile="lexical")
 service = plan.get("service") or {}
@@ -1076,29 +1098,65 @@ if mode == "foreign":
     def popen(argv, env, stderr):
         holder["foreign"] = subprocess.Popen(argv, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                              creationflags=subprocess.CREATE_NEW_PROCESS_GROUP)
-        holder["sleeper"] = subprocess.Popen([sys.executable, "-I", "-B", "-c", spec["sleeper"]],
-                                             creationflags=subprocess.CREATE_NEW_PROCESS_GROUP)
+        holder["sleeper"] = _winfs.JobChild([sys.executable, "-I", "-B", "-c", spec["sleeper"]], dict(os.environ),
+                                            stderr_fd=stderr, creationflags=subprocess.CREATE_NEW_PROCESS_GROUP)
         return holder["sleeper"]
     quickstart._foreground_popen = popen
 if mode.startswith("tree"):
     base = getattr(sys, "_base_executable", sys.executable)          # no venv launcher: the tree is exactly 2 levels
     def popen(argv, env, stderr):
-        holder["child"] = subprocess.Popen([base, "-I", "-S", "-B", "-c", spec["tree_parent"], base, spec["pidfile"],
-                                            "1" if mode == "tree_stubborn" else "0", spec["tree_grandchild"]],
-                                           creationflags=subprocess.CREATE_NEW_PROCESS_GROUP)
+        # In a job by construction, as the product does it: the grandchild is never enumerated, the job holds it.
+        holder["child"] = _winfs.JobChild([base, "-I", "-S", "-B", "-c", spec["tree_parent"], base, spec["pidfile"],
+                                           "1" if mode == "tree_stubborn" else "0", spec["tree_grandchild"]],
+                                          dict(os.environ), stderr_fd=stderr,
+                                          creationflags=subprocess.CREATE_NEW_PROCESS_GROUP)
         return holder["child"]
     quickstart._foreground_popen = popen
+if mode == "interrupt_relay":
+    import anyio
+    real_popen, real_run_async = quickstart._foreground_popen, quickstart._foreground_run_async
+    def popen(argv, env, stderr):
+        holder["job_child"] = real_popen(argv, env, stderr)
+        return holder["job_child"]
+    async def slow_relay(python, env, *, demo=False, expected=None):
+        if demo:
+            open(spec["demo_mark"], "w").close()
+        open(spec["relay_mark"], "w").close()
+        try:
+            await anyio.sleep(120)
+        finally:
+            open(spec["relay_cancelled"], "w").close()
+    def run_async(foreground, factory, **kwargs):
+        try:
+            return real_run_async(foreground, factory, **kwargs)
+        except KeyboardInterrupt:
+            out["served_at"] = time.time()
+            out["served_monotonic_after_record"] = foreground.get("interrupt_served_at")
+            raise
+    quickstart._foreground_popen, quickstart._relay_probe = popen, slow_relay
+    quickstart._foreground_run_async = run_async
 if plan["ok"]:
     started = time.monotonic()
     try:
-        result = quickstart.apply_install(plan, settings, **({"timeout": 15} if mode.startswith("tree") else {}))
+        result = quickstart.apply_install(plan, settings, **({"timeout": 15} if mode.startswith("tree") else {}),
+                                          **({"demo": True} if mode == "interrupt_relay" else {}))
+    except KeyboardInterrupt:
+        out["interrupted_at"] = time.time()
+        result = {"ok": False, "code": "interrupted"}
     except Exception as exc:
         result = {"ok": False, "code": getattr(exc, "code", None), "error": f"{type(exc).__name__}: {exc}"}
     out["apply_seconds"] = round(time.monotonic() - started, 3)
     out["apply"] = {k: result.get(k) for k in ("ok", "code", "error", "stage", "responder", "foreground_stop",
-                                                 "next_step", "relay", "doctor", "service", "stamp")}
+                                                 "foreground_stop_retry", "foreground_job_closed", "next_step",
+                                                 "relay", "doctor", "service", "stamp")}
     out["apply"]["steps"] = {k: {kk: vv for kk, vv in v.items() if kk != "elapsed_ms"}
                              for k, v in (result.get("steps") or {}).items()}
+if "job_child" in holder:
+    out["job_child_pid"] = holder["job_child"].pid
+    out["job_child_code"] = holder["job_child"].poll()
+for key in ("relay_mark", "relay_cancelled", "demo_mark"):
+    if key in spec:
+        out[key] = os.path.exists(spec[key])
 if "child" in holder:
     out["tree_child_pid"] = holder["child"].pid
     try:
@@ -1270,10 +1328,40 @@ def foreground_case(label, argv, *, send=True, wait_for=None):
     result["log"] = tail(label)
     return result
 
+def quickstart_interrupted(label):
+    # Ctrl+C (console) once the relay probe is running; the apply process is in this console's group 0.
+    qspec = path(label + "-qs.json")
+    marks = {"relay_mark": path("relay.mark"), "relay_cancelled": path("relay.cancelled"), "demo_mark": path("demo.mark")}
+    json.dump({"out": path(label + "-qs-out.json"), "sleeper": spec["sleeper"], "tree_parent": spec["tree_parent"],
+               "tree_grandchild": spec["tree_grandchild"], "pidfile": path(label + "-grandchild.pid"), **marks},
+              open(qspec, "w", encoding="utf-8"))
+    log = open(path(label + ".log"), "wb")
+    process = subprocess.Popen([spec["exact_python"], "-I", "-B", "-c", spec["qs_script"], qspec, "interrupt_relay"],
+                               env=env, cwd=d, stdout=log, stderr=subprocess.STDOUT)
+    log.close()
+    children.append(process)
+    r = {"relay_started": bool(wait(lambda: os.path.exists(marks["relay_mark"]), 300))}
+    r["sent_at"] = time.time()
+    if r["relay_started"]:
+        os.kill(0, signal.CTRL_C_EVENT)
+    try:
+        r["rc"] = process.wait(timeout=120)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        r["rc"] = None
+    if exists(label + "-qs-out.json"):
+        r.update(json.load(open(path(label + "-qs-out.json"), encoding="utf-8")))
+    r["log"] = tail(label)
+    if isinstance(r.get("job_child_pid"), int):
+        r["job_child_alive_after"] = alive(r["job_child_pid"])
+    return r
+
 def quickstart_run(label, mode):
     qspec = path(label + "-qs.json")
     json.dump({"out": path(label + "-qs-out.json"), "sleeper": spec["sleeper"], "tree_parent": spec["tree_parent"],
-               "tree_grandchild": spec["tree_grandchild"], "pidfile": path(label + "-grandchild.pid")},
+               "tree_grandchild": spec["tree_grandchild"], "pidfile": path(label + "-grandchild.pid"),
+               **({"relay_mark": path("relay.mark"), "relay_cancelled": path("relay.cancelled"),
+                   "demo_mark": path("demo.mark")} if mode == "interrupt_relay" else {})},
               open(qspec, "w", encoding="utf-8"))
     with open(path(label + ".log"), "wb") as log:
         done = subprocess.run([spec["exact_python"], "-I", "-B", "-c", spec["qs_script"], qspec, mode], env=env, cwd=d,
@@ -1338,6 +1426,8 @@ try:
             r = quickstart_uninstall_case()
         elif name == "qs_foreign_ready":
             r = quickstart_run("qs-foreign", "foreign")
+        elif name == "qs_interrupt_relay":
+            r = quickstart_interrupted("qs-interrupt")
         elif name == "qs_acl_parent":
             r = quickstart_run("qs-acl", "apply")
         elif name in ("tree_orphan", "tree_stubborn"):
@@ -1721,14 +1811,101 @@ def test_windows_req5_a_failed_apply_leaves_no_process_of_the_tree(tmp_path):
     for name in ("tree_orphan", "tree_stubborn"):
         case = result["scenarios"][name]
         apply = case.get("apply") or {}
-        measure("req5_" + name, rc=case.get("rc"), child=case.get("tree_child_pid"),
+        measure("req5_" + name, rc=case.get("rc"), child=case.get("tree_child_pid"), in_any_job=case.get("in_any_job"),
                 grandchild=case.get("tree_grandchild_pid"), alive_after=case.get("alive_after"), log=case.get("log"),
                 **{k: apply.get(k) for k in ("ok", "code", "error", "stage", "foreground_stop", "foreground_stop_retry")})
         assert apply.get("ok") is False and apply.get("code") == "service_startup_failed", (apply, case.get("log"))
         stopped = apply["foreground_stop"]
-        assert stopped["outcome"] == "terminated" and stopped["terminated"]["alive"] == [], stopped
-        assert case["tree_grandchild_pid"] in stopped["tree"], stopped
+        assert stopped["outcome"] == "terminated" and stopped["active_processes"] == 0, stopped
+        assert stopped["job_terminated"] is True and apply.get("foreground_job_closed") in (None, True), stopped
         assert case["alive_after"] == {"tree_child_pid": False, "tree_grandchild_pid": False}, case["alive_after"]
+
+
+def test_windows_req5_ctrl_c_during_the_relay_probe_is_served_within_one_step_and_no_demo_follows(tmp_path):
+    """Codex W4 r2, point 2, real: a console Ctrl+C while the relay probe runs (patched to wait 120 s) is served
+    within one step (0.5 s) plus a margin: the probe task is cancelled, the apply ends interrupted, the temporary
+    server's job is stopped, and the ``--demo`` asked for never starts. Also measures whether the apply process
+    already runs in a Job Object (nested jobs)."""
+    home, port, env, extra = _fresh_home(tmp_path, "interrupt-home")
+    _, result = _host(tmp_path, ["qs_interrupt_relay"], env=env, extra=extra)
+    case = result["scenarios"]["qs_interrupt_relay"]
+    served = (case.get("served_at") or 0) - case["sent_at"]
+    measure("req5_interrupt_relay", served_seconds=round(served, 3),
+            ended_seconds=round((case.get("interrupted_at") or 0) - case["sent_at"], 3),
+            **{k: case.get(k) for k in ("relay_started", "rc", "in_any_job", "relay_mark", "relay_cancelled",
+                                        "demo_mark", "job_child_pid", "job_child_code", "job_child_alive_after",
+                                        "log")})
+    assert case["relay_started"] is True, case.get("log")
+    assert case.get("served_at") and 0 <= served <= 0.5 + 0.5, case
+    assert case["relay_cancelled"] is True and case["demo_mark"] is False, case
+    assert case["job_child_alive_after"] is False and case.get("interrupted_at"), case
+
+
+def test_windows_req5_the_job_is_set_up_before_anything_runs_and_a_failure_refuses(monkeypatch, tmp_path):
+    """Rule 4, by construction (real): a ``JobChild`` runs its grandchildren inside its job (``IsProcessInJob``),
+    the job empties on the child's exit and ``close`` kills what is left; when the assignment to the job or the
+    resumption of the main thread fails, NOTHING runs: the child created suspended is terminated (its marker file is
+    never written) and the error is raised. Also measures whether this process already runs in a job."""
+    import _winapi
+    from memory_os_v4.ops.serve import CREATE_NEW_PROCESS_GROUP
+    in_job = _winfs.process_in_any_job()
+    log = tmp_path / "job.log"
+    fd = _winfs.open(log, os.O_WRONLY | os.O_CREAT | _winfs.O_NOFOLLOW, 0o600)
+    marker = tmp_path / "ran"
+    sleeper = ("import subprocess, sys, time; subprocess.Popen([sys.executable, '-I', '-S', '-B', '-c', "
+               "'import time; time.sleep(120)']); time.sleep(120)")
+    base = getattr(sys, "_base_executable", sys.executable)
+    try:
+        child = _winfs.JobChild([base, "-I", "-S", "-B", "-c", sleeper], dict(os.environ), stderr_fd=fd,
+                                creationflags=CREATE_NEW_PROCESS_GROUP)
+        deadline = time.monotonic() + 30
+        while child.active_processes() < 2 and time.monotonic() < deadline:
+            time.sleep(0.1)
+        active_running = child.active_processes()
+        holder = _winfs.ProcessHandle(child.pid)
+        inside = child.contains(holder)
+        holder.close()
+        child.close()                                       # KILL_ON_JOB_CLOSE
+        time.sleep(1.0)
+        created = []
+        real_create = _winapi.CreateProcess
+
+        def recording(*args):
+            result = real_create(*args)
+            created.append(result[2])
+            return result
+        monkeypatch.setattr(_winapi, "CreateProcess", recording)
+        refusals = {}
+        for name in ("_AssignProcessToJobObject", "_ResumeThread"):
+            failing = (lambda *a: 0) if name == "_AssignProcessToJobObject" else (lambda *a: 0xFFFF_FFFF)
+            monkeypatch.setattr(_winfs, name, failing)
+            with pytest.raises(OSError) as refused:
+                _winfs.JobChild([base, "-I", "-S", "-B", "-c", f"open({str(marker)!r}, 'w').close()"],
+                                dict(os.environ), stderr_fd=fd, creationflags=CREATE_NEW_PROCESS_GROUP)
+            monkeypatch.undo()
+            monkeypatch.setattr(_winapi, "CreateProcess", recording)
+            refusals[name] = type(refused.value).__name__
+        time.sleep(1.0)
+    finally:
+        os.close(fd)
+    import ctypes
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.OpenProcess.restype = ctypes.c_void_p
+
+    def gone(pid):
+        handle = k32.OpenProcess(0x1000, False, pid)
+        if not handle:
+            return True
+        code = ctypes.c_ulong()
+        k32.GetExitCodeProcess(ctypes.c_void_p(handle), ctypes.byref(code))
+        k32.CloseHandle(ctypes.c_void_p(handle))
+        return code.value != 259
+    measure("req5_job_object", in_any_job_before=in_job, active_running=active_running, child_in_job=inside,
+            refusals=refusals, marker_written=marker.exists(), created=created,
+            created_gone=[gone(pid) for pid in created])
+    assert active_running >= 2 and inside is True
+    assert set(refusals) == {"_AssignProcessToJobObject", "_ResumeThread"} and not marker.exists()
+    assert len(created) == 2 and all(gone(pid) for pid in created)
 
 
 def test_windows_e6_the_port_probe_serves_a_signal_during_the_probe_and_a_blocking_probe_would_not(tmp_path):

@@ -634,17 +634,6 @@ if WINDOWS:
     _GetSecurityDescriptorControl = _fn(_adv, "GetSecurityDescriptorControl", wintypes.BOOL, ctypes.c_void_p,
                                         ctypes.POINTER(wintypes.WORD), ctypes.POINTER(wintypes.DWORD))
 
-    class PROCESSENTRY32W(ctypes.Structure):
-        _fields_ = [("dwSize", wintypes.DWORD), ("cntUsage", wintypes.DWORD), ("th32ProcessID", wintypes.DWORD),
-                    ("th32DefaultHeapID", ctypes.c_size_t), ("th32ModuleID", wintypes.DWORD),
-                    ("cntThreads", wintypes.DWORD), ("th32ParentProcessID", wintypes.DWORD),
-                    ("pcPriClassBase", ctypes.c_long), ("dwFlags", wintypes.DWORD),
-                    ("szExeFile", wintypes.WCHAR * 260)]
-
-    _CreateToolhelp32Snapshot = _fn(_k32, "CreateToolhelp32Snapshot", wintypes.HANDLE, wintypes.DWORD,
-                                    wintypes.DWORD)
-    _Process32FirstW = _fn(_k32, "Process32FirstW", wintypes.BOOL, wintypes.HANDLE, ctypes.POINTER(PROCESSENTRY32W))
-    _Process32NextW = _fn(_k32, "Process32NextW", wintypes.BOOL, wintypes.HANDLE, ctypes.POINTER(PROCESSENTRY32W))
     _OpenProcess = _fn(_k32, "OpenProcess", wintypes.HANDLE, wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
     _GetProcessTimes = _fn(_k32, "GetProcessTimes", wintypes.BOOL, wintypes.HANDLE, ctypes.POINTER(wintypes.FILETIME),
                            ctypes.POINTER(wintypes.FILETIME), ctypes.POINTER(wintypes.FILETIME),
@@ -664,6 +653,41 @@ if WINDOWS:
         _fields_ = [("ExitStatus", ctypes.c_long), ("PebBaseAddress", ctypes.c_void_p),
                     ("AffinityMask", ctypes.c_size_t), ("BasePriority", ctypes.c_long),
                     ("UniqueProcessId", ctypes.c_size_t), ("InheritedFromUniqueProcessId", ctypes.c_size_t)]
+
+    class JOBOBJECT_BASIC_LIMIT_INFORMATION(ctypes.Structure):
+        _fields_ = [("PerProcessUserTimeLimit", ctypes.c_int64), ("PerJobUserTimeLimit", ctypes.c_int64),
+                    ("LimitFlags", wintypes.DWORD), ("MinimumWorkingSetSize", ctypes.c_size_t),
+                    ("MaximumWorkingSetSize", ctypes.c_size_t), ("ActiveProcessLimit", wintypes.DWORD),
+                    ("Affinity", ctypes.c_size_t), ("PriorityClass", wintypes.DWORD),
+                    ("SchedulingClass", wintypes.DWORD)]
+
+    class IO_COUNTERS(ctypes.Structure):
+        _fields_ = [(name, ctypes.c_uint64) for name in ("ReadOperationCount", "WriteOperationCount",
+                                                         "OtherOperationCount", "ReadTransferCount",
+                                                         "WriteTransferCount", "OtherTransferCount")]
+
+    class JOBOBJECT_EXTENDED_LIMIT_INFORMATION(ctypes.Structure):
+        _fields_ = [("BasicLimitInformation", JOBOBJECT_BASIC_LIMIT_INFORMATION), ("IoInfo", IO_COUNTERS),
+                    ("ProcessMemoryLimit", ctypes.c_size_t), ("JobMemoryLimit", ctypes.c_size_t),
+                    ("PeakProcessMemoryUsed", ctypes.c_size_t), ("PeakJobMemoryUsed", ctypes.c_size_t)]
+
+    class JOBOBJECT_BASIC_ACCOUNTING_INFORMATION(ctypes.Structure):
+        _fields_ = [("TotalUserTime", ctypes.c_int64), ("TotalKernelTime", ctypes.c_int64),
+                    ("ThisPeriodTotalUserTime", ctypes.c_int64), ("ThisPeriodTotalKernelTime", ctypes.c_int64),
+                    ("TotalPageFaultCount", wintypes.DWORD), ("TotalProcesses", wintypes.DWORD),
+                    ("ActiveProcesses", wintypes.DWORD), ("TotalTerminatedProcesses", wintypes.DWORD)]
+
+    _CreateJobObjectW = _fn(_k32, "CreateJobObjectW", wintypes.HANDLE, ctypes.c_void_p, wintypes.LPCWSTR)
+    _SetInformationJobObject = _fn(_k32, "SetInformationJobObject", wintypes.BOOL, wintypes.HANDLE, ctypes.c_int,
+                                   ctypes.c_void_p, wintypes.DWORD)
+    _QueryInformationJobObject = _fn(_k32, "QueryInformationJobObject", wintypes.BOOL, wintypes.HANDLE,
+                                     ctypes.c_int, ctypes.c_void_p, wintypes.DWORD, ctypes.POINTER(wintypes.DWORD))
+    _AssignProcessToJobObject = _fn(_k32, "AssignProcessToJobObject", wintypes.BOOL, wintypes.HANDLE,
+                                    wintypes.HANDLE)
+    _TerminateJobObject = _fn(_k32, "TerminateJobObject", wintypes.BOOL, wintypes.HANDLE, wintypes.UINT)
+    _IsProcessInJob = _fn(_k32, "IsProcessInJob", wintypes.BOOL, wintypes.HANDLE, wintypes.HANDLE,
+                          ctypes.POINTER(wintypes.BOOL))
+    _ResumeThread = _fn(_k32, "ResumeThread", wintypes.DWORD, wintypes.HANDLE)
 
     _ntdll = ctypes.WinDLL("ntdll")
     _NtQueryInformationProcess = _fn(_ntdll, "NtQueryInformationProcess", ctypes.c_long, wintypes.HANDLE, ctypes.c_int,
@@ -1071,22 +1095,66 @@ if WINDOWS:
     def _process_terminate_windows(handle, code):
         _check(_TerminateProcess(handle, code))
 
-    def _process_children_windows(pid):
-        snapshot = _CreateToolhelp32Snapshot(0x0000_0002, 0)
-        if snapshot is None or snapshot == INVALID_HANDLE_VALUE:
+    JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x0000_2000
+    CREATE_SUSPENDED = 0x0000_0004
+
+    def _spawn_in_job_windows(argv, env, cwd, stderr_fd, creationflags):
+        """W4 r2 (rule 4, by construction): a new Job Object with KILL_ON_JOB_CLOSE is set up FIRST; the child is
+        created SUSPENDED, assigned to the job, and only then its main thread is resumed: nothing of it, nor of any
+        process it starts, ever runs outside the job. Any failure: the suspended child is terminated, the job
+        closed, and the error raised (nothing was started)."""
+        import _winapi
+        import msvcrt
+        import subprocess
+        job = _CreateJobObjectW(None, None)
+        if not job:
             raise _error(ctypes.get_last_error())
-        found_children = []
+        duplicates, process = [], None
         try:
-            entry = PROCESSENTRY32W()
-            entry.dwSize = ctypes.sizeof(PROCESSENTRY32W)
-            found = _Process32FirstW(snapshot, ctypes.byref(entry))
-            while found:
-                if entry.th32ParentProcessID == pid and entry.th32ProcessID != pid:
-                    found_children.append(entry.th32ProcessID)
-                found = _Process32NextW(snapshot, ctypes.byref(entry))
+            limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION()
+            limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+            _check(_SetInformationJobObject(job, 9, ctypes.byref(limits), ctypes.sizeof(limits)))
+            current = _winapi.GetCurrentProcess()
+            with open(os.devnull, "r+b") as null:
+                for source in (msvcrt.get_osfhandle(null.fileno()), msvcrt.get_osfhandle(null.fileno()),
+                               msvcrt.get_osfhandle(stderr_fd)):
+                    duplicates.append(_winapi.DuplicateHandle(current, source, current, 0, True,
+                                                              _winapi.DUPLICATE_SAME_ACCESS))
+            startup = subprocess.STARTUPINFO(dwFlags=subprocess.STARTF_USESTDHANDLES, hStdInput=duplicates[0],
+                                             hStdOutput=duplicates[1], hStdError=duplicates[2],
+                                             lpAttributeList={"handle_list": list(duplicates)})
+            process, thread, pid, _ = _winapi.CreateProcess(None, subprocess.list2cmdline([str(a) for a in argv]),
+                                                            None, None, True, creationflags | CREATE_SUSPENDED,
+                                                            env, cwd, startup)
+            try:
+                _check(_AssignProcessToJobObject(job, process))
+                if _ResumeThread(thread) == 0xFFFF_FFFF:
+                    raise _error(ctypes.get_last_error())
+            finally:
+                _CloseHandle(thread)
+        except BaseException:
+            if process is not None:
+                _TerminateProcess(process, 1)
+                _CloseHandle(process)
+            _CloseHandle(job)
+            raise
         finally:
-            _CloseHandle(snapshot)
-        return found_children
+            for handle in duplicates:
+                _CloseHandle(handle)
+        return job, process, pid
+
+    def _job_active_windows(job):
+        info = JOBOBJECT_BASIC_ACCOUNTING_INFORMATION()
+        _check(_QueryInformationJobObject(job, 1, ctypes.byref(info), ctypes.sizeof(info), None))
+        return int(info.ActiveProcesses)
+
+    def _job_terminate_windows(job, code):
+        _check(_TerminateJobObject(job, code))
+
+    def _in_job_windows(process, job):
+        result = wintypes.BOOL(0)
+        _check(_IsProcessInJob(process, job, ctypes.byref(result)))
+        return bool(result.value)
 
     def _process_machines_windows():
         try:        # looked up at call time: absent before Windows 10 1709 / Server 2016, never assumed
@@ -1100,15 +1168,43 @@ if WINDOWS:
         return process.value, native.value
 
 
-def sid_name(sid: str):
-    """Windows only (4.3.0, W4 r1, point 6): the readable ``DOMAIN\\name`` of a SID (``LookupAccountSidW``, local
-    machine), or None when it cannot be resolved (never an error: a refusal names the SID anyway)."""
+# W4 r2 (Codex r2, non-blocking): only WELL-KNOWN SIDs are named, those the local security authority knows by itself
+# (no domain is ever asked); an account of a machine or a domain (S-1-5-21-...) is left as its SID, or said to be
+# this user. The lookup runs in a thread and is given at most SID_NAME_SECONDS.
+WELL_KNOWN_SID_PREFIXES = ("S-1-1-", "S-1-2-", "S-1-3-", "S-1-5-32-", "S-1-5-80-", "S-1-15-2-")
+WELL_KNOWN_SIDS = frozenset({"S-1-5-1", "S-1-5-2", "S-1-5-3", "S-1-5-4", "S-1-5-6", "S-1-5-7", "S-1-5-9",
+                             "S-1-5-10", "S-1-5-11", "S-1-5-12", "S-1-5-13", "S-1-5-14", "S-1-5-15", "S-1-5-18",
+                             "S-1-5-19", "S-1-5-20"})
+SID_NAME_SECONDS = 1.0
+
+
+def sid_name(sid: str, *, timeout: float = SID_NAME_SECONDS):
+    """Windows only (4.3.0, W4 r1, point 6; bounded and local in r2): the readable name of a WELL-KNOWN SID
+    (``LookupAccountSidW`` on this machine, in the language of the system), ``"this user"`` for the SID of the current
+    user, else None (the refusal names the SID alone). Never an error; never longer than ``timeout``."""
     if not WINDOWS or not isinstance(sid, str) or not sid.startswith("S-"):
         return None
     try:
-        return _sid_name_windows(sid)
+        if sid == current_sid():
+            return "this user"
     except OSError:
+        pass
+    if sid not in WELL_KNOWN_SIDS and not sid.startswith(WELL_KNOWN_SID_PREFIXES):
         return None
+    import threading
+    box = {}
+
+    def lookup():
+        try:
+            box["name"] = _sid_name_windows(sid)
+        except OSError:
+            box["name"] = None
+    worker = threading.Thread(target=lookup, daemon=True)
+    worker.start()
+    deadline = time.monotonic() + timeout
+    while worker.is_alive() and time.monotonic() < deadline:
+        worker.join(min(0.25, max(0.0, deadline - time.monotonic())))
+    return box.get("name")
 
 
 def current_sid() -> str:
@@ -1243,6 +1339,59 @@ IMAGE_FILE_MACHINE_UNKNOWN, IMAGE_FILE_MACHINE_I386 = 0x0000, 0x014C
 IMAGE_FILE_MACHINE_AMD64, IMAGE_FILE_MACHINE_ARM64 = 0x8664, 0xAA64
 
 
+class JobChild:
+    """Windows only (4.3.0, W4 r2; rule 4, decision of Claude): ONE child started inside a Job Object of its own, by
+    construction (``_spawn_in_job_windows``: job with KILL_ON_JOB_CLOSE, child created suspended, assigned, then
+    resumed). Every process the child starts (a venv launcher's interpreter, the server) is in the job: the stop is
+    read on the job (``active_processes``, ``QueryInformationJobObject``), never by enumerating processes; the job
+    can be terminated as a whole (``terminate_job``); ``close`` closes the job handle, which kills whatever is left.
+    ``pid``, ``poll``, ``wait(timeout)`` (``subprocess.TimeoutExpired``) and ``returncode`` are those of the child."""
+
+    def __init__(self, argv, env, *, stderr_fd, creationflags=0, cwd=None):
+        if not WINDOWS:
+            raise OSError(errno.ENOSYS, "Job Objects exist only on Windows")
+        self._job, self._process, self.pid = _spawn_in_job_windows(argv, env, cwd, stderr_fd, creationflags)
+        self.returncode = None
+
+    def poll(self):
+        if self.returncode is None and self._process is not None and _process_wait_windows(self._process, 0):
+            self.returncode = _process_exit_code_windows(self._process)
+        return self.returncode
+
+    def wait(self, timeout=None):
+        if self.poll() is None:
+            if timeout is None or not _process_wait_windows(self._process, timeout):
+                import subprocess
+                raise subprocess.TimeoutExpired("job child", timeout)
+        return self.poll()
+
+    def active_processes(self) -> int:
+        return _job_active_windows(self._job)
+
+    def terminate_job(self, code: int = 1) -> None:
+        _job_terminate_windows(self._job, code)
+
+    def contains(self, process: "ProcessHandle") -> bool:
+        return _in_job_windows(process._handle, self._job)
+
+    def close(self) -> None:
+        if self._process is not None:
+            self.poll()
+            _CloseHandle(self._process)
+            self._process = None
+        if self._job is not None:
+            _CloseHandle(self._job)        # KILL_ON_JOB_CLOSE: nothing of the job outlives this handle
+            self._job = None
+
+
+def process_in_any_job() -> bool:
+    """Windows only (W4 r2, measured): whether THIS process already belongs to a Job Object (nested jobs are allowed
+    since Windows 8; a refusal to nest is then said by the failed assignment)."""
+    if not WINDOWS:
+        raise OSError(errno.ENOSYS, "Job Objects exist only on Windows")
+    return _in_job_windows(_GetCurrentProcess(), None)
+
+
 class ProcessHandle:
     """Windows only (4.3.0, W4; Codex W4 r1, point 3): ONE process held by its handle (``OpenProcess``), for the life
     of this object. Everything is read ON the handle when it is opened: ``pid`` (``GetProcessId``), ``parent``
@@ -1271,15 +1420,6 @@ class ProcessHandle:
         if self._handle is not None:
             _CloseHandle(self._handle)
             self._handle = None
-
-
-def process_children(pid: int) -> list:
-    """Windows only (4.3.0, W4): CANDIDATE PIDs whose recorded parent is ``pid`` (Toolhelp snapshot). A candidate is
-    only a number: a caller opens it (``ProcessHandle``) and keeps it only when the facts read ON that handle say
-    parent = ``pid`` and creation after ``pid``'s own (held by handle meanwhile)."""
-    if not WINDOWS:
-        raise OSError(errno.ENOSYS, "process facts are read on Windows only")
-    return _process_children_windows(int(pid))
 
 
 def process_machines() -> tuple:

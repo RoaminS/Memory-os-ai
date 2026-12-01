@@ -2149,7 +2149,9 @@ NOT_FREE = [errno.ETIMEDOUT, errno.EACCES, errno.EPERM, errno.EWOULDBLOCK, errno
 
 
 def fake_socket(monkeypatch, answer, *, opened=None):
-    """``socket.socket`` of ``ops/service.py`` replaced: ``connect_ex`` returns ``answer`` (or raises it)."""
+    """``socket.socket`` of ``ops/service.py`` replaced: ``connect_ex`` returns ``answer`` (or raises it). It also
+    answers the non-blocking probe of Windows (``setblocking``; an answer that would be waited for makes the
+    ``select`` fail: never a free port), so the "an error is never a free port" assertions run on every system."""
     class Probe:
         def __init__(self, *args):
             if answer == "no-socket":
@@ -2165,6 +2167,15 @@ def fake_socket(monkeypatch, answer, *, opened=None):
 
         def settimeout(self, seconds):
             assert seconds > 0
+
+        def setblocking(self, flag):          # 4.3.0, W4 r2: the Windows probe is non-blocking (port_state_stepped)
+            assert flag is False
+
+        def fileno(self):                     # a waited answer is never a socket here: the select fails, "unknown"
+            return -1
+
+        def getsockopt(self, level, option):
+            return answer
 
         def connect_ex(self, address):
             assert address[0] == "127.0.0.1"

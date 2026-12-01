@@ -2280,10 +2280,11 @@ def _foreground_env(service_env: dict) -> dict:
 
 
 def _foreground_popen(argv, env, stderr):
-    """The temporary child of a Windows apply: the plan's server command, in a process group of its own."""
+    """The temporary child of a Windows apply: the plan's server command, in a process group of its own AND in a Job
+    Object of its own by construction (``_winfs.JobChild``: created suspended, assigned, resumed; Codex W4 r2, rule
+    4). A failure to set up the job refuses before anything runs."""
     from .serve import CREATE_NEW_PROCESS_GROUP
-    return subprocess.Popen(argv, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=stderr,
-                            creationflags=CREATE_NEW_PROCESS_GROUP)
+    return _winfs.JobChild(argv, env, stderr_fd=stderr, creationflags=CREATE_NEW_PROCESS_GROUP)
 
 
 def _foreground_defer_interrupts(foreground, signals=None) -> None:
@@ -2317,92 +2318,89 @@ def _foreground_checkpoint(foreground) -> None:
         raise KeyboardInterrupt
 
 
-def _foreground_track(foreground) -> None:
-    """The children of the temporary child (the interpreter behind its venv launcher), each held BY HANDLE: a
-    snapshot candidate is kept only when the facts read on ITS handle say parent = the child and creation after the
-    child, which is itself held by handle (its PID cannot be reused meanwhile). Kept even once the launcher has
-    exited. A failure to read the candidates is recorded, never fatal (point 2)."""
-    held = foreground.get('handle')
-    tree = foreground.setdefault('tree', {})
-    if held is None:
-        return
-    try:
-        candidates = _winfs.process_children(held.pid)
-    except OSError as exc:
-        foreground.setdefault('errors', []).append(f'process_children: {type(exc).__name__}')
-        return
-    for pid in candidates:
-        if pid in tree:
-            continue
+FOREGROUND_STEP = 0.5        # E6: every wait of the foreground phases, interruptions served at this pace
+
+
+def _foreground_call(foreground, function, *args, step=FOREGROUND_STEP, **kwargs):
+    """A blocking READ-ONLY call of the foreground phases (readiness, doctor) in a worker thread, waited for by steps
+    of at most ``step``: a recorded interruption is raised within one step and the call is abandoned (Codex W4 r2,
+    point 2). Never used for a write."""
+    import threading
+    _foreground_checkpoint(foreground)
+    box = {}
+
+    def run():
         try:
-            handle = _winfs.ProcessHandle(pid)
-        except OSError:
-            continue
-        if handle.parent == held.pid and handle.created >= held.created and handle.pid == pid:
-            tree[pid] = handle
-        else:
-            handle.close()
+            box['value'] = function(*args, **kwargs)
+        except BaseException as exc:      # noqa: BLE001 - handed back to the caller below
+            box['error'] = exc
+    worker = threading.Thread(target=run, name='memory-os-foreground-call', daemon=True)
+    worker.start()
+    while worker.is_alive():
+        worker.join(step)
+        _foreground_checkpoint(foreground)
+    if 'error' in box:
+        raise box['error']
+    return box.get('value')
+
+
+def _foreground_run_async(foreground, factory, *, step=FOREGROUND_STEP):
+    """An asynchronous phase (the relay connection, the demo) in a portal thread, waited for by steps of at most
+    ``step``. A recorded interruption CANCELS the task (the relay and its connection are abandoned by their own
+    cleanup) and is raised; a phase is never started once an interruption was recorded (point 2: no ``--demo`` after
+    Ctrl+C)."""
+    import concurrent.futures
+    from anyio.from_thread import start_blocking_portal
+    _foreground_checkpoint(foreground)
+    with start_blocking_portal() as portal:
+        future = portal.start_task_soon(factory)
+        while True:
+            try:
+                return future.result(timeout=step)
+            except concurrent.futures.TimeoutError:
+                if foreground.get('interrupted'):
+                    foreground['interrupt_served_at'] = time.monotonic()
+                    future.cancel()
+                    raise KeyboardInterrupt from None
 
 
 def _foreground_attested(foreground, answered) -> bool:
-    """The ``/ready`` responder is the temporary child itself or a process of its tree held by handle (the interpreter
-    behind its venv launcher), alive while the child still runs. Anything else (another process on the port, a
-    deeper descendant, a reused PID) is not attested (point 3: identity by handle)."""
-    child, held = foreground['child'], foreground.get('handle')
-    if held is None or isinstance(answered, bool) or not isinstance(answered, int) or child.poll() is not None:
+    """The ``/ready`` responder, held by handle (``_winfs.ProcessHandle``: its PID cannot be reused while held), is
+    IN THE JOB of the temporary child (``IsProcessInJob``; rule 4) and alive. No chain of parents, no enumeration."""
+    child = foreground['child']
+    if isinstance(answered, bool) or not isinstance(answered, int):
         return False
-    if answered == held.pid:
-        return True
-    _foreground_track(foreground)
-    process = foreground['tree'].get(answered)
-    return process is not None and process.exit_code() is None
-
-
-def _foreground_terminate(foreground, *, clock=time.monotonic, budget=5.0) -> dict:
-    """Last resort of a stop that is not confirmed: ``TerminateProcess`` on every HELD handle of the tree (the child
-    and the processes tracked behind it, after one more tracking whose failure never skips the terminations), then
-    the exit of each is CONFIRMED by a wait on its handle (steps of at most 0.5 s, ``budget`` in all)."""
-    errors = []
+    responder = foreground.get('responder')
+    if responder is None or responder.pid != answered:
+        if responder is not None:
+            responder.close()
+            foreground.pop('responder', None)
+        try:
+            responder = _winfs.ProcessHandle(answered)
+        except OSError:
+            return False
+        foreground['responder'] = responder
     try:
-        _foreground_track(foreground)
-    except Exception as exc:            # noqa: BLE001 - recorded; the held handles are terminated anyway
-        errors.append(f'track: {type(exc).__name__}')
-    handles = [h for h in (foreground.get('handle'), *foreground.get('tree', {}).values()) if h is not None]
-    if foreground.get('handle') is None and foreground['child'].poll() is None:
-        try:
-            foreground['child'].kill()      # no handle of ours: TerminateProcess on the Popen's own handle
-        except OSError as exc:
-            errors.append(f'kill: {type(exc).__name__}')
-    for handle in handles:
-        try:
-            if not handle.wait(0):
-                handle.terminate(1)
-        except OSError as exc:
-            errors.append(f'terminate {handle.pid}: {type(exc).__name__}')
-    began, alive = clock(), []
-    for handle in handles:
-        try:
-            while not handle.wait(min(0.5, max(0.0, budget - (clock() - began)))):
-                if clock() - began >= budget:
-                    alive.append(handle.pid)
-                    break
-        except OSError as exc:
-            errors.append(f'wait {handle.pid}: {type(exc).__name__}')
-            alive.append(handle.pid)
-    if foreground.get('handle') is None:
-        try:
-            foreground['child'].wait(timeout=budget)
-        except subprocess.TimeoutExpired:
-            alive.append(foreground['child'].pid)
-    return {'pids': [handle.pid for handle in handles], 'alive': alive, 'errors': errors}
+        return child.contains(responder) and responder.exit_code() is None
+    except OSError:
+        return False
 
 
-def _foreground_stop(foreground, *, kill=None, clock=time.monotonic) -> dict:
-    """``CTRL_BREAK_EVENT`` to the child's group, waits of ``serve.WAIT_STEP`` (E6) within ``WAL_WAIT_SECONDS +
-    STOP_MARGIN_SECONDS``: the child AND its tracked tree must have exited (each confirmed on its handle). Otherwise,
-    or when the event cannot be sent: terminated by handle, and confirmed. ``outcome``: ``stopped`` (exited on the
-    event), ``exited-before-stop``, ``terminated`` (confirmed) or ``unconfirmed``; ``foreground['stopped']`` is set
-    ONLY on a confirmed end of the whole tree (point 2), and the handles are closed only then."""
+def _foreground_active(child):
+    """Processes still alive in the job, or None when the job cannot be read (never taken as zero)."""
+    try:
+        return child.active_processes()
+    except OSError:
+        return None
+
+
+def _foreground_stop(foreground, *, kill=None, clock=time.monotonic, sleep=time.sleep) -> dict:
+    """``CTRL_BREAK_EVENT`` to the child's group, then waits of at most ``serve.WAIT_STEP`` (E6) within
+    ``WAL_WAIT_SECONDS + STOP_MARGIN_SECONDS`` until the JOB holds no active process (read on the job, never by
+    enumerating; rule 4). Otherwise, or when the event cannot be sent: ``TerminateJobObject`` and the same confirmation
+    (waits of at most 0.5 s, 5 s in all). ``outcome``: ``stopped`` (the job emptied on the event),
+    ``exited-before-stop``, ``terminated`` (confirmed) or ``unconfirmed`` (the job still holds a process, or cannot be
+    read); ``foreground['stopped']`` is set ONLY when the job was seen empty."""
     import signal
     from . import serve
     child = foreground['child']
@@ -2410,49 +2408,53 @@ def _foreground_stop(foreground, *, kill=None, clock=time.monotonic) -> dict:
     bound = serve.WAL_WAIT_SECONDS + serve.STOP_MARGIN_SECONDS
     out = {'pid': child.pid, 'bound_seconds': bound}
     began = clock()
-    try:
-        _foreground_track(foreground)
-    except Exception as exc:            # noqa: BLE001 - recorded; the stop goes on
-        out['track_error'] = type(exc).__name__
-    code = child.poll()
-    if code is not None:
+    if child.poll() is not None:
         out['already_exited'] = True
-    else:
+    active = _foreground_active(child)
+    if active != 0:
         try:
-            kill(child.pid, getattr(signal, 'CTRL_BREAK_EVENT', 1))   # the child is unreaped: its PID is still its own
+            kill(child.pid, getattr(signal, 'CTRL_BREAK_EVENT', 1))     # the group of the child, even once it exited
             out['event'] = 'CTRL_BREAK_EVENT'
-            while clock() - began < bound:
-                try:
-                    code = child.wait(timeout=serve.WAIT_STEP)
-                    break
-                except subprocess.TimeoutExpired:
-                    continue
         except OSError as exc:
             out['event_error'] = f'{type(exc).__name__} (winerror {getattr(exc, "winerror", None)})'
-    pending = []
-    for handle in [h for h in (foreground.get('handle'), *foreground.get('tree', {}).values()) if h is not None]:
-        try:
-            while not handle.wait(min(serve.WAIT_STEP, max(0.0, bound - (clock() - began)))):
-                if clock() - began >= bound:
-                    pending.append(handle.pid)
-                    break
-        except OSError:
-            pending.append(handle.pid)
+        while 'event' in out and clock() - began < bound:
+            active = _foreground_active(child)
+            if active == 0:
+                break
+            if child.poll() is None:
+                try:
+                    child.wait(timeout=min(serve.WAIT_STEP, max(0.01, bound - (clock() - began))))
+                except subprocess.TimeoutExpired:
+                    pass
+            else:
+                sleep(min(serve.WAIT_STEP, max(0.01, bound - (clock() - began))))
+            active = _foreground_active(child)
+            if active == 0:
+                break
     out['seconds'] = round(clock() - began, 3)
-    out['tree'] = sorted(foreground.get('tree', {}))
-    if code is not None and not pending:
-        exit_code = serve.exit_code_windows(code, stop_requested='event' in out)
-        out.update(outcome='exited-before-stop' if out.get('already_exited') else 'stopped', child_code=code,
-                   exit_code=exit_code)
-        confirmed = True
+    code = child.poll()
+    if active == 0 and code is not None:
+        out.update(outcome='exited-before-stop' if out.get('already_exited') and 'event' not in out else 'stopped',
+                   child_code=code, exit_code=serve.exit_code_windows(code, stop_requested='event' in out),
+                   active_processes=0)
     else:
-        out['terminated'] = _foreground_terminate(foreground, clock=clock)
-        confirmed = not out['terminated']['alive']
-        out.update(outcome='terminated' if confirmed else 'unconfirmed', child_code=child.poll(), exit_code=None)
-    if confirmed:
+        out['job_terminated'] = True
+        try:
+            child.terminate_job(1)
+        except OSError as exc:
+            out['terminate_error'] = f'{type(exc).__name__} (winerror {getattr(exc, "winerror", None)})'
+        deadline = clock() + 5.0
+        active = _foreground_active(child)
+        while active != 0 and clock() < deadline:
+            sleep(min(0.5, max(0.01, deadline - clock())))
+            active = _foreground_active(child)
+        out.update(outcome='terminated' if active == 0 else 'unconfirmed', child_code=child.poll(), exit_code=None,
+                   active_processes=active)
+    if out['outcome'] != 'unconfirmed':
         foreground['stopped'] = True
-        for handle in [h for h in (foreground.get('handle'), *foreground.get('tree', {}).values()) if h is not None]:
-            handle.close()
+        responder = foreground.pop('responder', None)
+        if responder is not None:
+            responder.close()
     return out
 
 
@@ -2474,7 +2476,6 @@ def _apply_foreground(foreground, plan, settings, service, *, home, timeout, clo
     try:
         child = _foreground_popen(service['argv'], _foreground_env(service['env']), fd)
         foreground['child'] = child
-        foreground['handle'] = _winfs.ProcessHandle(child.pid)    # the unreaped child: its PID is its own
     finally:
         os.close(fd)
     progress['steps']['service'] = {'created': False, 'mode': 'foreground', 'pid': child.pid}
@@ -2490,15 +2491,15 @@ def _apply_foreground(foreground, plan, settings, service, *, home, timeout, clo
             progress['startup_failure'] = {'foreground_exit_code': code, 'log_path': str(log)}
             raise QuickstartError(f'Server startup failed: the temporary foreground server exited with code {code}; '
                                   f'private server log kept, content not copied: {log}', code='service_startup_failed')
-        _foreground_track(foreground)
-        ready = _ready(settings, plan['identity'], backend=plan['backend'], profile=plan.get('profile') or 'semantic')
+        ready = _foreground_call(foreground, _ready, settings, plan['identity'], backend=plan['backend'],
+                                 profile=plan.get('profile') or 'semantic')
         if ready:
             answered = responder_pid(ready)
             attested = _foreground_attested(foreground, answered)
             if attested:
                 # Read again once the responder is held by handle: its PID now names that very process.
-                again = _ready(settings, plan['identity'], backend=plan['backend'],
-                               profile=plan.get('profile') or 'semantic')
+                again = _foreground_call(foreground, _ready, settings, plan['identity'], backend=plan['backend'],
+                                         profile=plan.get('profile') or 'semantic')
                 attested = responder_pid(again) == answered and _foreground_attested(foreground, answered)
             progress['responder'] = {'identified': answered is not None, 'same_process': attested,
                                      'foreground_child': child.pid, 'responder': answered}
@@ -2513,6 +2514,7 @@ def _apply_foreground(foreground, plan, settings, service, *, home, timeout, clo
             leave('service_ready', start)
             return ready
         sleep(FOREGROUND_READY_STEP)
+    _foreground_checkpoint(foreground)
     raise QuickstartError('Readiness timeout of the temporary foreground server; private server log kept; no client '
                           'config written', code='service_startup_failed')
 
@@ -2527,6 +2529,9 @@ def _stop_foreground(foreground, settings, *, progress, enter, leave) -> None:
     stopped['writer_lease'] = writer_lease_state(settings.store_dir)
     progress['foreground_stop'] = stopped
     leave('foreground_stop', started)
+    if stopped['outcome'] != 'unconfirmed':
+        foreground['child'].close()       # the job is empty: its handle closes, nothing can outlive it anyway
+        foreground['closed'] = True
     if (stopped['outcome'] != 'stopped' or stopped['exit_code'] != 0 or stopped['seconds'] > stopped['bound_seconds']
             or stopped['port'] != 'free' or stopped['writer_lease'] not in ('free', 'absent')):
         raise QuickstartError('The temporary foreground server did not stop cleanly (CTRL_BREAK_EVENT, exit code 0 within '
@@ -2773,7 +2778,10 @@ def apply_install(plan, settings, *, download_approved=False, demo=False, home=N
         failure_code = 'doctor_failed'
         started = enter('checks')
         effective = replace(settings, service_label=service['label'])
-        checks = (doctor_run or doctor.run)(effective)
+        if _winfs.WINDOWS and foreground:
+            checks = _foreground_call(foreground, doctor_run or doctor.run, effective)   # read only, interruptible
+        else:
+            checks = (doctor_run or doctor.run)(effective)
         selected = {c['client'] for c in plan['clients']}
         checks = [c for c in checks if not c.area.startswith('client:') or c.area.split(':', 1)[1] in selected]
         # Areas and statuses only: details and hints may quote anything (run doctor again to read them).
@@ -2790,15 +2798,23 @@ def apply_install(plan, settings, *, download_approved=False, demo=False, home=N
         ready = {**ready, '_data_dir': str(settings.store_dir)}
         async def connect():
             return await (probe or _relay_probe)(plan['python'], plan['client_env'], demo=False, expected=ready)
-        progress['relay'] = anyio.run(connect)
+        if _winfs.WINDOWS and foreground:
+            progress['relay'] = _foreground_run_async(foreground, connect)     # cancelled within one step
+        else:
+            progress['relay'] = anyio.run(connect)
         leave('checks', started)
         if progress['relay'].get('connected') is not True:
             raise QuickstartError('Relay connection not proven', code='relay_probe_failed')
+        if _winfs.WINDOWS and foreground:
+            _foreground_checkpoint(foreground)                 # never a demo after an interruption
         if demo:
             started = enter('demo')
             async def demonstrate():
                 return await (probe or _relay_probe)(plan['python'], plan['client_env'], demo=True, expected=ready)
-            progress['demo'] = anyio.run(demonstrate)
+            if _winfs.WINDOWS and foreground:
+                progress['demo'] = _foreground_run_async(foreground, demonstrate)
+            else:
+                progress['demo'] = anyio.run(demonstrate)
             leave('demo', started)
         if _winfs.WINDOWS and foreground.get('child') is not None:
             _foreground_checkpoint(foreground)
@@ -2831,8 +2847,16 @@ def apply_install(plan, settings, *, download_approved=False, demo=False, home=N
             # Any failure while the temporary child runs: it is stopped (never left serving), then the refusal stands.
             # Interruptions are still only recorded here (point 1): this cleanup is not interruptible.
             progress['foreground_stop'] = _foreground_stop(foreground)
-            if not foreground.get('stopped'):    # one more confirmed attempt, by handle (point 2)
+            if not foreground.get('stopped'):    # one more confirmed attempt, on the job (point 2)
                 progress['foreground_stop_retry'] = _foreground_stop(foreground)
+        if _winfs.WINDOWS and foreground.get('child') is not None and not foreground.get('closed'):
+            # The job handle is closed last: KILL_ON_JOB_CLOSE ends whatever could not be confirmed (rule 4).
+            responder = foreground.pop('responder', None)
+            if responder is not None:
+                responder.close()
+            foreground['child'].close()
+            foreground['closed'] = True
+            progress['foreground_job_closed'] = True
         if _winfs.WINDOWS and foreground.get('interrupted'):
             progress['interrupted'] = len(foreground['interrupted'])
         if _winfs.WINDOWS:
