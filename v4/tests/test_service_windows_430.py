@@ -2068,8 +2068,12 @@ def test_windows_req5_a_relay_timeout_error_or_an_expired_check_refuses_and_stop
     script prints it and exits 1): the apply refuses at once (``relay_probe_failed``), no loop; a probe that never
     ends is ended by the PARENT's deadline (4 s here; ``relay_probe_expired``, its job terminated and seen empty).
     In both cases the temporary server is stopped (its job empty) and nothing of either job is alive afterwards."""
-    home, port, env, extra = _fresh_home(tmp_path, "relay-home")
-    _, result = _host(tmp_path, ["relay_timeout_error", "relay_expired"], env=env, extra=extra)
+    result = {"scenarios": {}}
+    for name in ("relay_timeout_error", "relay_expired"):       # each on a fresh installation (run 46665495337)
+        base = tmp_path / name
+        base.mkdir()
+        home, port, env, extra = _fresh_home(base, "relay-home")
+        result["scenarios"].update(_host(base, [name], env=env, extra=extra)[1]["scenarios"])
     for name, code in (("relay_timeout_error", "relay_probe_failed"), ("relay_expired", "relay_probe_expired")):
         case = result["scenarios"][name]
         apply = case.get("apply") or {}
