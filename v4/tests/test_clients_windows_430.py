@@ -358,7 +358,9 @@ def closed_world(source: str, side: str) -> tuple:
                     pending.append((func.id, definitions[func.id][0], None))
                 elif func.id in PURE_BUILTINS:
                     target = f"builtin:{func.id}"
-                    # W5 r6 (Codex W5 r5): no keyword (key=...) and no callable value passed to a builtin.
+                    # W5 r6 (Codex W5 r5): EVERY keyword (key=...) to a builtin is refused; of the arguments, only
+                    # some SYNTACTIC forms that may be callables are refused (an attribute, a lambda, a module
+                    # function); an imported function passed by name is not; no type analysis (form check only).
                     if inner.keywords or any(isinstance(arg, (ast.Attribute, ast.Lambda)) or (
                             isinstance(arg, ast.Name) and arg.id in definitions) for arg in inner.args):
                         problems.append(f"{side} {name}: callable or keyword argument to {func.id}")
@@ -425,8 +427,7 @@ def shared_guard_problems(product_source: str, bootstrap_source: str) -> list:
 # deliberate, reviewed update of the table. The closed-world guard (form) and StrictFS (behaviour) stay secondary.
 PIN_ROOTS = {
     "product": ("install_observation_kind", "windows_folder_decision", "desktop_observations", "desktop_install_kind",
-                "desktop_decision", "windows_folder", "desktop_package", "Client.config_path",
-                "Client._windows_config_path"),
+                "desktop_decision", "windows_folder", "desktop_package", "Client"),
     "bootstrap": ("install_observation_kind", "windows_folder_decision", "desktop_observations", "desktop_install_kind",
                   "desktop_decision", "windows_folder", "windows_desktop_package", "client_path",
                   "windows_client_path"),
@@ -434,9 +435,10 @@ PIN_ROOTS = {
 
 
 def canonical(node) -> str:
-    """A normalized dump of an AST, stable across CPython 3.11-3.13: node type and fields, positions dropped, fields
-    that are None or empty left out (``type_params`` of 3.12, ``type_comment``, ``kind`` of ``Constant``…).
-    Docstrings are part of it."""
+    """A normalized dump of an AST: node type and fields, positions dropped, fields that are None or empty left out
+    (``type_params`` of 3.12, ``type_comment``, ``kind`` of ``Constant``…). Docstrings are part of it. Its stability
+    across CPython versions is shown by REPLAYING the frozen tables under 3.11, 3.12 and 3.13 (W5_mesures.md), not by
+    ``test_decision_w5r6_the_pin_is_stable_across_python_versions`` alone."""
     if isinstance(node, ast.AST):
         fields = []
         for name in node._fields:
@@ -450,36 +452,30 @@ def canonical(node) -> str:
     return repr(node)
 
 
+def _digest(node) -> str:
+    return hashlib.sha256(canonical(node).encode()).hexdigest()
+
+
 def module_objects(tree) -> dict:
-    """{qualified name: node} of the module: functions, classes (whole), ``Class.member`` (methods and fields),
-    ``Class<header>`` (decorators and bases), module-level assignments, and every import statement of the module."""
+    """{name: node} of the module: functions, classes (WHOLE: W5 r7, every member, special methods included),
+    module-level assignments by target name, and every import statement of the module."""
     objects = {}
     for node in tree.body:
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
             objects[node.name] = node
-        elif isinstance(node, ast.ClassDef):
-            objects[node.name] = node
-            objects[f"{node.name}<header>"] = ast.ClassDef(name=node.name, bases=node.bases, keywords=node.keywords,
-                                                           body=[], decorator_list=node.decorator_list)
-            for member in node.body:
-                if isinstance(member, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                    objects[f"{node.name}.{member.name}"] = member
-                elif isinstance(member, ast.AnnAssign) and isinstance(member.target, ast.Name):
-                    objects[f"{node.name}.{member.target.id}"] = member
-        elif isinstance(node, (ast.Assign, ast.AnnAssign)):
+        elif isinstance(node, (ast.Assign, ast.AnnAssign, ast.AugAssign)):
             for target in (node.targets if isinstance(node, ast.Assign) else [node.target]):
                 for name in ast.walk(target):
                     if isinstance(name, ast.Name):
-                        objects[name.id] = node
+                        objects.setdefault(name.id, node)
         elif isinstance(node, (ast.Import, ast.ImportFrom)):
             objects[f"import {ast.unparse(node)}"] = node
     return objects
 
 
 def perimeter(source: str, roots) -> dict:
-    """The guarded perimeter: the roots, then by transitive closure every module object referenced BY NAME from an
-    object of the perimeter (a name, ``self.member`` in a method, a class used: whole); a method brings its class
-    header; every import statement of the module is in it."""
+    """The guarded perimeter (for the NAMED per-object table): the roots, then by transitive closure every module
+    object referenced by name from an object of the perimeter (a class: whole), and every import statement."""
     objects = module_objects(ast.parse(source))
     chosen = {name: node for name, node in objects.items() if name.startswith("import ")}
     pending = list(roots)
@@ -488,29 +484,84 @@ def perimeter(source: str, roots) -> dict:
         if name in chosen or name not in objects:
             continue
         node = chosen[name] = objects[name]
-        owner = name.split(".")[0] if "." in name else None
-        if owner:
-            pending.append(f"{owner}<header>")
-        for inner in ast.walk(node):
-            if isinstance(inner, ast.Name) and inner.id in objects:
-                pending.append(inner.id)
-            elif isinstance(inner, ast.Attribute) and isinstance(inner.value, ast.Name) and inner.value.id == "self" \
-                    and owner and f"{owner}.{inner.attr}" in objects:
-                pending.append(f"{owner}.{inner.attr}")
+        pending += [inner.id for inner in ast.walk(node) if isinstance(inner, ast.Name) and inner.id in objects]
     return chosen
 
 
 def pin_table(source: str, side: str) -> dict:
-    return {name: hashlib.sha256(canonical(node).encode()).hexdigest()
-            for name, node in sorted(perimeter(source, PIN_ROOTS[side]).items())}
+    return {name: _digest(node) for name, node in sorted(perimeter(source, PIN_ROOTS[side]).items())}
+
+
+def statement_label(node) -> str:
+    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+        return f"def {node.name}"
+    if isinstance(node, ast.ClassDef):
+        return f"class {node.name}"
+    if isinstance(node, (ast.Import, ast.ImportFrom)):
+        return f"import {ast.unparse(node)}"
+    if isinstance(node, ast.Assign):
+        return "assign " + ", ".join(ast.unparse(target) for target in node.targets)
+    if isinstance(node, (ast.AnnAssign, ast.AugAssign)):
+        return f"{type(node).__name__.lower()} {ast.unparse(node.target)}"
+    return f"statement {type(node).__name__}"
+
+
+def skeleton(source: str, side: str) -> list:
+    """W5 r7: the ORDERED sequence of every top-level statement, ``(label, SHA-256 prefix)``. Product: every statement
+    pinned whole. Bootstrap: every statement that is not a ``def``/``class`` pinned whole (``if``, ``try``, ``with``,
+    ``for``, expressions, simple/augmented/annotated assignments, imports, conditional ones included); a function or
+    class of the perimeter pinned whole; any other function or class reduced to its name, decorators and signature
+    (bases for a class): added, removed, renamed or newly decorated is seen, its body is not pinned."""
+    tree = ast.parse(source)
+    inside = {name for name in perimeter(source, PIN_ROOTS[side]) if not name.startswith("import ")}
+    out = []
+    for node in tree.body:
+        whole = side == "product" or not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) \
+            or node.name in inside
+        if whole:
+            pinned = node
+        elif isinstance(node, ast.ClassDef):
+            pinned = ast.ClassDef(name=node.name, bases=node.bases, keywords=node.keywords, body=[],
+                                  decorator_list=node.decorator_list)
+        else:
+            pinned = type(node)(name=node.name, args=node.args, body=[], decorator_list=node.decorator_list,
+                                returns=node.returns)
+        out.append((statement_label(node), _digest(pinned)[:16]))
+    return out
+
+
+def skeleton_problems(source: str, side: str, expected) -> list:
+    """Named differences of the ordered skeleton: ``<side> module statement n°k: <label> added|removed|changed``."""
+    import difflib
+    actual = skeleton(source, side)
+    if actual == list(expected):
+        return []
+    problems = []
+    matcher = difflib.SequenceMatcher(a=list(expected), b=actual, autojunk=False)
+    for tag, i1, i2, j1, j2 in matcher.get_opcodes():
+        if tag == "equal":
+            continue
+        before = {label for label, _ in expected[i1:i2]}
+        for j in range(j1, j2):
+            verb = "changed" if actual[j][0] in before else "added"
+            problems.append(f"{side} module statement n°{j}: {actual[j][0]} {verb}")
+        after = {label for label, _ in actual[j1:j2]}
+        for i in range(i1, i2):
+            if expected[i][0] not in after:
+                problems.append(f"{side} module statement n°{i}: {expected[i][0]} removed")
+    return problems
 
 
 def pin_problems(product_source: str, bootstrap_source: str, pinned=None) -> list:
-    """Every difference with the frozen table, named: an object changed, entering or leaving the perimeter; and the
-    five shared functions not identical between the product and the bootstrap."""
+    """Every difference with the frozen tables, named: the product module (whole digest, then its ordered skeleton),
+    the bootstrap skeleton, the per-object tables of the perimeter (changed, entered, left), and the five shared
+    functions not identical between the product and the bootstrap."""
     pinned = PINNED if pinned is None else pinned
     problems, tables = [], {}
+    if _digest(ast.parse(product_source)) != PINNED_MODULE["product"]:
+        problems.append("product module changed: v4/src/memory_os_v4/ops/clients.py")
     for side, source in (("product", product_source), ("bootstrap", bootstrap_source)):
+        problems += skeleton_problems(source, side, PINNED_SKELETON[side])
         tables[side] = pin_table(source, side)
         for name in sorted(set(tables[side]) | set(pinned[side])):
             if name not in pinned[side]:
@@ -529,17 +580,10 @@ PINNED = {
     "product": {
         'CLAUDE_DESKTOP_EDIT_HINT': "2001f171153e21082fc011b6399a26fbb176683ead08a35c4041132a903413a8",
         'CLAUDE_DESKTOP_PACKAGE_PREFIX': "dcb6f5cea9a6748689f29b76f8443a1cc5f0a45d10c06b231cc07b113d87e988",
-        'Client._windows_config_path': "9e6bee8b85ae4a4f0b8847535e320db082660f04a5839d0d3b3ed2f375116c23",
-        'Client.config_path': "1eae1c442a10a5de30087e84e1be6d82cc2f3efadc354148e18c7e53a566e5f8",
-        'Client.key': "2ec8da2f0e9f959b99dcdb2b0f7ddb7df29abc2ab9179e407906e12618fe576f",
-        'Client.linux_path': "c4393809d5c9b99a331e72ae33e2a862b896aa92115ae199182e9b70d1cc1267",
-        'Client.name': "b3230aa55b657d999c3e99bfd9353ed0d6766afe6255c912808cfb4836cbeb74",
-        'Client.override_env': "558d35216113e303e500b623ebbcf896c4b8fc552d3c39618c2efe4f749a5db0",
-        'Client.path': "1ade40cda9c08421e747971cd11c33641ef6e26462d62873d8e6f2bfce21c08d",
-        'Client.xdg_subpath': "0e75ad931f17c0bd4d05aa3766b1b6272d845211ee397a1e1bfb0ffdf90a379f",
-        'Client<header>': "862199c12c69f512e2e434183731c2a793b8b0dfc5d6967acc56aab7a3edd4ff",
+        'Client': "f4ebb81e535c5e9cca1e5253fedab7f1ddd30bba94a1670d3ba5676576ee56cb",
         'ClientPathError': "aaacfec9f02c0acf22040fb2c0e23eba90f1a6457e858dbb0e8da0b994c54786",
         'LINUX_UNSUPPORTED_REASONS': "aa38e7699f363110c97d86b019e8bbb66dc34f230c850d5101a2ca6d03fa5ff0",
+        'WINDOWS_FMT': "ec7ea89ceaf13b3c56921a4e774b27f72c64e2537ee1032cefc147e48c81fe68",
         'WINDOWS_OS': "f6fc961f62b77980524272a909939d23902bdb8dff1257a6178ef71d1d3ad7e7",
         'WINDOWS_OVERRIDE_ENV': "d7ff26c48a1afb8c163c8a6a274107a220e72903fad495c7b706ae077828d3a6",
         'WINDOWS_PATHS': "b32556340bbf7b3e1c362b77fadae8a64825d6e36808e617949a4b628d0ef126",
@@ -613,6 +657,253 @@ PINNED = {
         'windows_folder_decision': "7f1890905df9125613d16b8310863975c10af49ae2f02d3804a0943676836327",
     },
 }
+PINNED_MODULE = {"product": "30b63817c0e97f46a18102019bb567f00a3fc3a8255769ec9f1cdb86c6a58b88"}
+PINNED_SKELETON = {
+    "product": [
+        ('statement Expr', "8bc33fd468c08fad"),
+        ('import from __future__ import annotations', "a93a37fbc054b1d7"),
+        ('import from collections.abc import Mapping', "3987ca1b4d07854c"),
+        ('import from dataclasses import dataclass, replace', "92a5ff75ac9b487d"),
+        ('import import json', "211ee42757705c7e"),
+        ('import import os', "ac3a74d6dd975a8e"),
+        ('import from pathlib import Path', "103cb266715a59e1"),
+        ('import import shlex', "7159ff9f451ba939"),
+        ('import import sys', "f7252e3c1dbe1d5e"),
+        ('import from .. import _winfs', "64d86d29441d810f"),
+        ('import from pathlib import PureWindowsPath', "76aa6ff6c2751e24"),
+        ('import import stat', "c22b5a111acc3bea"),
+        ('assign SERVER', "15172caccb63f444"),
+        ('assign RELAY_MARKERS', "03571a51b958ecae"),
+        ('assign GEMINI_SYSTEM_SETTINGS', "f65f1e29b02037ec"),
+        ('assign LINUX_UNSUPPORTED_REASONS', "aa38e7699f363110"),
+        ('assign WINDOWS_OS', "f6fc961f62b77980"),
+        ('assign WINDOWS_PATHS', "b32556340bbf7b3e"),
+        ('assign WINDOWS_FMT', "ec7ea89ceaf13b3c"),
+        ('assign WINDOWS_OVERRIDE_ENV', "d7ff26c48a1afb8c"),
+        ('assign GEMINI_SYSTEM_SETTINGS_WINDOWS', "a0c6509ebb94e1de"),
+        ('assign CLAUDE_DESKTOP_PACKAGE_PREFIX', "dcb6f5cea9a67486"),
+        ('assign CLAUDE_DESKTOP_EDIT_HINT', "2001f171153e2108"),
+        ('assign _WINDOWS_UNDOCUMENTED', "c49a5df296c10751"),
+        ('assign _WINDOWS_REFUSED', "f2271b2e857869bf"),
+        ('assign WINDOWS_UNSUPPORTED_REASONS', "c1aa8dd444ecb888"),
+        ('def windows_display', "e732caf460cb1b5e"),
+        ('def install_observation_kind', "4bcfc73b5d72b022"),
+        ('def windows_folder_decision', "7f1890905df91256"),
+        ('def desktop_observations', "9469c38b9688faa4"),
+        ('def desktop_install_kind', "e1507146eb3f6f48"),
+        ('def desktop_decision', "0a02f21bf8d89157"),
+        ('def windows_folder', "e3aa178724021e74"),
+        ('def desktop_package', "654f4cef1bb172f5"),
+        ('class ClientPathError', "aaacfec9f02c0acf"),
+        ('def normalize_platform', "a7a78651e28bc3b8"),
+        ('def host_platform', "11821e969c4fb65a"),
+        ('def is_macos', "6d988ba7a639e182"),
+        ('class Client', "f4ebb81e535c5e9c"),
+        ('annassign CLIENTS', "0e5c6e52b4672dfc"),
+        ('def platform_clients', "798d6a18bb49b082"),
+        ('def clients_for_platform', "eae6674be9cd1709"),
+        ('def unsupported_clients_for_platform', "3381e83905475a56"),
+        ('def gemini_system_settings_notice', "3849ea81bea773c6"),
+        ('def grok_claude_duplicate_notice', "4f885cf0ac92f20d"),
+        ('def client_notices', "57a86f94b90794af"),
+        ('def classify', "ef96722ad937ea47"),
+        ('class DuplicateKey', "fda8f22d5b9a523c"),
+        ('def _no_duplicates', "4568518b992bc91c"),
+        ('def strict_loads', "daba6edda9db4f8c"),
+        ('def _toml_entry', "74fb00088a057b58"),
+        ('def read_entry', "aa0e65f08cd0b217"),
+        ('def relay_command', "5ffca9892df72a38"),
+        ('def snippet', "31466a3ada45ad1d"),
+        ('assign SAFE_ARGUMENT_CHARS', "81b6fe99dd8505d2"),
+        ('assign PASTE_SHELL', "8a513972ae2d7374"),
+        ('def argument_problem', "0c16495dff35d470"),
+        ('def windows_quote', "66003e98f4479b16"),
+        ('def windows_paste', "84d8e2edd4261614"),
+        ('def windows_snippet', "30e816f51a6406d6"),
+        ('def windows_setup_text', "53b7a174b8231865"),
+        ('def _jsonc', "aa438a00af982594"),
+    ],
+    "bootstrap": [
+        ('statement Expr', "c5a8c99df9c879df"),
+        ('import from __future__ import annotations', "a93a37fbc054b1d7"),
+        ('import import argparse', "356e6775028bc09e"),
+        ('import import hashlib', "092cb77ae0770f16"),
+        ('import import json', "211ee42757705c7e"),
+        ('import import os', "ac3a74d6dd975a8e"),
+        ('import from pathlib import Path, PurePosixPath', "7ad9db646e41a0e9"),
+        ('import import platform', "734591fe6aee4376"),
+        ('import import re', "6b81b4ca19c88ec5"),
+        ('import import shlex', "7159ff9f451ba939"),
+        ('import import shutil', "b461ae95c16c1e73"),
+        ('import import stat', "c22b5a111acc3bea"),
+        ('import import struct', "02c4f206b5ca701c"),
+        ('import import subprocess', "9d97d469cf8d6646"),
+        ('import import sys', "f7252e3c1dbe1d5e"),
+        ('import import sysconfig', "a732057bd36792e6"),
+        ('import import time', "ff05bad0fd9a7212"),
+        ('import import urllib.error', "532ccfe0e99dc9f7"),
+        ('import import urllib.request', "6e0f76526c6d4c47"),
+        ('import import zipfile', "4123c8e546e07497"),
+        ('assign BOOTSTRAP_FORMAT', "fc6b0f769e600efb"),
+        ('assign PIN_BEGIN', "8c7467fef81b825f"),
+        ('assign PIN_END', "68604584a7f4ed4b"),
+        ('assign RELEASE_PIN', "5aa800c119540af6"),
+        ('assign PACKAGE', "54ca70ab7f7bd6b4"),
+        ('assign MODULE', "112a7be0c660f231"),
+        ('assign PROFILES', "8f5c4e5d52974a75"),
+        ('assign EXTRAS', "eb42eb2a8f7d4773"),
+        ('assign ARCH_MACHINES', "1f68f2ae87a08e3a"),
+        ('assign CELLS', "69156bcf67c3f9d3"),
+        ('assign SEMANTIC_CELLS', "67596be0beefde5f"),
+        ('assign WINDOWS_MACHINE_NAMES', "f7b462f8c3baa976"),
+        ('assign WINDOWS_NATIVE_ARCH', "a78773b4f12f2846"),
+        ('assign WINDOWS_INTERPRETER_MACHINES', "d82fe6458781bca0"),
+        ('assign MIN_SQLITE', "8eacec62b6fc6a07"),
+        ('assign UV_MINIMUM', "3cf5b988fac5e3fe"),
+        ('assign STANDALONE_BUILD', "ed6349f93cbb17de"),
+        ('assign STANDALONE_SOURCE', "3b2b6153a83b7710"),
+        ('assign STANDALONE_SQLITE_DECLARED', "f39002fc0cbe90f2"),
+        ('assign STANDALONE', "1a9b11881b6ab6ca"),
+        ('assign STANDALONE_ONLY_CELLS', "a262c925fa3e5684"),
+        ('assign STANDALONE_BINARIES', "f9b7b394f3b3d0cd"),
+        ('assign STANDALONE_BINARY_MAX_BYTES', "f509531435a226bc"),
+        ('assign VENV_CONFIG', "d08bdb42cde12876"),
+        ('assign DEFAULT_VENV', "69b8c3db6f653b20"),
+        ('assign EPHEMERAL_MARKERS', "6c84cda6e222cc64"),
+        ('assign (NOT_TESTED, UNSIGNED)', "30d26aedb65a1113"),
+        ('assign (P9_KIND, P9_MAX_BYTES)', "4be87c0940087f6a"),
+        ('assign OS_RELEASE_PATHS', "c6dbbdfa958d1ab3"),
+        ('assign KERNEL_RELEASE_PATH', "a02d3ce1935c33c6"),
+        ('assign INSTALLER_FILES', "ad8c5191123dbdf7"),
+        ('assign HEX64', "755b2a62fc376adc"),
+        ('assign CONSTRAINT', "69a328406e42d0d9"),
+        ('assign UV_ENV_KEEP', "1480cded6b4aba52"),
+        ('assign CHILD_ENV_KEEP', "be3d741e2817a76e"),
+        ('assign DEFAULT_CLIENTS', "992aae4b7e9377ca"),
+        ('assign CLIENT_OVERRIDE_ENV', "085f034c62a8596d"),
+        ('assign LINUX_CLIENT_OVERRIDE_ENV', "a68fca808c32a7b8"),
+        ('assign CLIENT_TABLE', "65d2e66b2be6034b"),
+        ('assign WINDOWS_CLIENT_TABLE', "60c20f0605218188"),
+        ('assign WINDOWS_CLIENT_OVERRIDE_ENV', "51823053896d416e"),
+        ('assign CLAUDE_DESKTOP_PACKAGE_PREFIX', "dcb6f5cea9a67486"),
+        ('assign CLAUDE_DESKTOP_EDIT_HINT', "2001f171153e2108"),
+        ('assign _WINDOWS_UNDOCUMENTED', "c49a5df296c10751"),
+        ('assign _WINDOWS_REFUSED', "f2271b2e857869bf"),
+        ('assign WINDOWS_UNSUPPORTED_REASONS', "c1aa8dd444ecb888"),
+        ('assign LINUX_UNSUPPORTED_REASONS', "aa38e7699f363110"),
+        ('assign (SERVICE_LABEL, SERVICE_PORT)', "28a11980204e484d"),
+        ('assign SERVICE_URL', "b2b19a86a0171570"),
+        ('assign READY_URL', "f0cccb389eab221c"),
+        ('assign (TOKEN_SUBPATH, STORE_SUBPATH, OPS_SUBPATH)', "556b046a33378e09"),
+        ('assign BACKUP_KEY_SUBPATH', "7a40c494dc0b3fb0"),
+        ('assign NEW_STORE_SUBPATH', "3ecbc4bb63033064"),
+        ('assign JOURNAL_SUBPATH', "aebe086aca399aea"),
+        ('assign WRITING_ACTIONS', "1e47cc71010c8fb4"),
+        ('assign CONFIRM_PROMPT', "caac6dadbbf19647"),
+        ('assign PLAN_DIGEST_VERSION', "8aa838d6e791999a"),
+        ('assign PLAN_DIGEST_CLIENT_KEYS', "b4da3df7bdfb71d6"),
+        ('assign PLAN_DIGEST_SERVICE_KEYS', "52a5cc893103a3cd"),
+        ('assign WRITES_BEFORE_ANSWER', "dfcf302e4ae8760d"),
+        ('assign CHECKED_BEFORE', "edff397ee602e970"),
+        ('assign CHECKED_AFTER', "0def90aca3686c8f"),
+        ('assign EXIT_NOT_CONFIRMED', "8b5b01dc2e35c1e7"),
+        ('assign ENTRY_SCAN_MAX_BYTES', "cd61b1015880d5f3"),
+        ('assign TOKEN_PATTERN', "0d774e56a93759f7"),
+        ('assign PREVIEW_WRITES', "e8819d3dc0e8dd81"),
+        ('assign PREVIEW_NETWORK', "fd695e212a283330"),
+        ('assign (PROBE_TIMEOUT, UV_TIMEOUT, QUICKSTART_TIMEOUT)', "50ac25a8604a81bc"),
+        ('assign (QUICKSTART_APPLY_TIMEOUT, READY_TIMEOUT, READY_ATTEMPTS, READY_PAUSE)', "3f6cdc73b74fd741"),
+        ('assign PROBE_SCRIPT', "ec3dbc7eb42b8b80"),
+        ('assign PRODUCT_E1_SCRIPT', "4dd0abec398f7410"),
+        ('assign INSTALLED_SCRIPT', "d25847e98e1b7160"),
+        ('def _dotted', "48d84975b90f6614"),
+        ('def _sha256_bytes', "78e904884052c1de"),
+        ('def sha256_file', "a1a0e6143ef82e60"),
+        ('def canonical_name', "c77f39f28cfcfa83"),
+        ('def quote', "2de93662f5c41bd3"),
+        ('def is_ephemeral', "e8f298ad3c58ac38"),
+        ('def lock_fingerprint', "5981b719aada86aa"),
+        ('def _lock_problem', "318fc819c15b82fa"),
+        ('def load_pin', "8f935c2ee9a5d160"),
+        ('def render_pin_block', "1955464d10dce6f6"),
+        ('def fill_pin', "4f23c4fb3ce91ca2"),
+        ('def wheel_content_fingerprint', "1974f87fdf2870e4"),
+        ('def parse_os_release', "cbb9dbbf299b5ace"),
+        ('def _read_first', "59726cecc6a78afd"),
+        ('assign _READ', "4979a042888088b9"),
+        ('def architecture', "aeb61fe0d9395cb8"),
+        ('def windows_machine_facts', "72e6a4fdc9f4b2dc"),
+        ('def windows_architecture', "8a5f09f7f3d4fe2e"),
+        ('def detect_host', "5bf39a508d48f884"),
+        ('def match_cell', "6f863c8253afc43a"),
+        ('def standalone_minors', "8d721e9060068a05"),
+        ('def _run', "9863fb411e032f19"),
+        ('def uv_environment', "8b12bbc60bb5f015"),
+        ('def child_environment', "c85e2e99a0df6f9f"),
+        ('def quickstart_environment', "077b058e9821bb74"),
+        ('def parse_clients_arg', "cd2b432bbe347986"),
+        ('def normalize_os', "e6956615547b3c0b"),
+        ('def client_override_env', "fe221d1618af2105"),
+        ('def detect_client_env_overrides', "0206021b8e545392"),
+        ('def path_problem', "e00d5bc2034150bf"),
+        ('def write_new', "4e4dcaa0d2c09a7f"),
+        ('def check_uv', "e2d583bc4196fef4"),
+        ('def probe_python', "c64a83855f9f3165"),
+        ('def _unfollowed_entry', "564986975bb886ef"),
+        ('def _read_unfollowed', "8f22e04607d7428a"),
+        ('def plain_final_path', "e0693bfcefac9b11"),
+        ('def _final_directory', "e7ad155444b1242a"),
+        ('def _read_installed', "d29bfc8a8cf8baf0"),
+        ('def venv_home', "413653f1ab4652f6"),
+        ('def standalone_installation', "da10dbca24dd44f9"),
+        ('def proof_state', "a81cce2204c03eb6"),
+        ('def _inventory', "c3b1aa7619e7526e"),
+        ('def requirements_text', "5e87580e0eec844a"),
+        ('def uv_commands', "3f30a89025c3c1c5"),
+        ('def quickstart_command', "2f4f4321a07ee47c"),
+        ('def build_plan', "07264af9a9fe7d8b"),
+        ('def _attestation', "6746fc2d621e216c"),
+        ('assign _OWN', "a68b7ee7e1255bd8"),
+        ('def _own', "68f61ef540574e9f"),
+        ('def apply_plan', "487935066636cc3d"),
+        ('def _public', "c96821928736955d"),
+        ('def _under', "06f3dd94b117ab12"),
+        ('def client_path', "349c31d8aac39b2b"),
+        ('class _WindowsRefusal', "885c2e5bca091c69"),
+        ('def install_observation_kind', "4bcfc73b5d72b022"),
+        ('def windows_folder_decision', "7f1890905df91256"),
+        ('def desktop_observations', "9469c38b9688faa4"),
+        ('def desktop_install_kind', "e1507146eb3f6f48"),
+        ('def desktop_decision', "0a02f21bf8d89157"),
+        ('def windows_folder', "e8a52d5e41239eb0"),
+        ('def windows_desktop_package', "c6fd26cf109b21e6"),
+        ('def windows_client_path', "391dbd2587858949"),
+        ('def config_file_problem', "ba1527318620c3f7"),
+        ('def mentions_server', "1f3128aa8fcc7122"),
+        ('def detect_clients', "7dcf5256b5e7cf90"),
+        ('def service_definition', "2d9d5aa6752ecb88"),
+        ('def store_directory', "b7ccf26c19b38f2b"),
+        ('def interactive_extras', "f6ce21d642787ab7"),
+        ('def quickstart_plan_digest', "88cbb4e50b0df337"),
+        ('def expected_service', "caf653bd795bf780"),
+        ('def installation_env', "ffbbff4f452bcc66"),
+        ('def follow_up', "1cff79bf0630dba2"),
+        ('def compare_preview', "56edeaeff8e5eb82"),
+        ('class Terminal', "385827279643c925"),
+        ('def open_terminal', "34589828ddb3c9a9"),
+        ('def confirmed', "c6be20b88e841f69"),
+        ('def read_token_file', "e1a49bf6c9d37d05"),
+        ('class _NoRedirect', "939e32d644df52af"),
+        ('def check_ready', "480766f995d1cae3"),
+        ('def render_interactive', "bbc01961c2b0e24c"),
+        ('def _announcement', "5aa362ff5cf5028b"),
+        ('def interactive', "092512daa1c3c073"),
+        ('def render', "1eceec74927a3550"),
+        ('def parser', "2a67339825c3ff79"),
+        ('def main', "e4d46a400721861b"),
+        ('statement If', "648c6528dcc9dbd0"),
+    ],
+}
 
 
 def test_guard_w5r6_the_guarded_perimeter_is_pinned():
@@ -654,7 +945,8 @@ def test_guard_w5r6_every_change_is_named():
             (product.replace("        super().__init__(message)\n        self.code = code\n",
                              '        super().__init__(message)\n        os.stat(".")\n        self.code = code\n', 1),
              bootstrap),
-            ["product pinned object changed: ClientPathError"]),
+            ["product pinned object changed: ClientPathError", "product module changed",
+             "product module statement n°"]),
         "the platform prelude": (
             (product.replace("    raw = host_platform() if platform is None else platform\n",
                              "    raw = host_platform() if platform is None else platform\n    os.stat('.')\n", 1),
@@ -664,12 +956,12 @@ def test_guard_w5r6_every_change_is_named():
             (product.replace('        if os_kind == "darwin":\n            rel_path = self.path\n',
                              '        if os_kind == "darwin":\n            os.stat(".")\n            rel_path = self.path\n',
                              1), bootstrap),
-            ["product pinned object changed: Client.config_path"]),
+            ["product pinned object changed: Client", "product module statement n°", ": class Client changed"]),
         "a POSIX branch of client_path": (
             (product, bootstrap.replace('    if os_kind == "darwin":\n        relative = record["darwin"]\n',
                                         '    if os_kind == "darwin":\n        os.stat(".")\n'
                                         '        relative = record["darwin"]\n', 1)),
-            ["bootstrap pinned object changed: client_path"]),
+            ["bootstrap pinned object changed: client_path", ": def client_path changed"]),
         "an object entering the perimeter": (
             _both(*_both(product, bootstrap, "def desktop_observations(base, parts) -> tuple:",
                          "def _peek(path):\n    return path\n\n\ndef desktop_observations(base, parts) -> tuple:"),
@@ -678,13 +970,65 @@ def test_guard_w5r6_every_change_is_named():
              "product pinned object changed: desktop_observations"]),
         "a module import added": (
             (product.replace(future, future + "import ctypes\n", 1), bootstrap),
-            ["product perimeter: import import ctypes entered"]),
+            ["product perimeter: import import ctypes entered", ": import import ctypes added"]),
     }
     for name, ((mutated_product, mutated_bootstrap), diagnostics) in mutations.items():
         assert (mutated_product, mutated_bootstrap) != (product, bootstrap), name
         problems = pin_problems(mutated_product, mutated_bootstrap)
         for expected in diagnostics:
             assert any(expected in problem for problem in problems), (name, expected, problems)
+
+
+def test_guard_w5r7_the_frontier_is_closed():
+    """W5 r7 (Codex W5 r6): the module frontier. Each mutation refused with its NAMED diagnostic, in the product and
+    in the bootstrap where it applies: a ``__getattribute__`` with an observation added to a class of the perimeter;
+    ``if sys.platform == "win32": CLAUDE_DESKTOP_PACKAGE_PREFIX = "claude_msix_"`` at module level; ``….update({...})``
+    of a table of the perimeter at module level; an augmented assignment of a constant of the perimeter; a
+    conditional import; a decorator added to a bootstrap function outside the perimeter."""
+    product, bootstrap = _sources()
+    tail = "\n\nif sys.platform == 'win32':\n    CLAUDE_DESKTOP_PACKAGE_PREFIX = 'claude_msix_'\n"
+    getattribute = ("    def __getattribute__(self, name):\n        os.stat('.')\n"
+                    "        return object.__getattribute__(self, name)\n\n")
+    mutations = {
+        "Client.__getattribute__ (product)": (
+            (product.replace("    def on(self, platform: str | None = None) -> \"Client\":",
+                             getattribute + "    def on(self, platform: str | None = None) -> \"Client\":", 1), bootstrap),
+            ["product module changed", ": class Client changed", "product pinned object changed: Client"]),
+        "_WindowsRefusal.__getattribute__ (bootstrap)": (
+            (product, bootstrap.replace("class _WindowsRefusal(Exception):\n",
+                                        "class _WindowsRefusal(Exception):\n" + getattribute, 1)),
+            ["bootstrap module statement n°", ": class _WindowsRefusal changed",
+             "bootstrap pinned object changed: _WindowsRefusal"]),
+        "a conditional reassignment of the package prefix": (
+            (product + tail, bootstrap + tail),
+            ["product module changed", "product module statement n°62: statement If added",
+             "bootstrap module statement n°178: statement If added"]),
+        "WINDOWS_PATHS.update at module level": (
+            (product + "\nWINDOWS_PATHS.update({'codex': ('USERPROFILE', '.codex\\\\config.toml')})\n",
+             bootstrap + "\nWINDOWS_CLIENT_TABLE.update({'codex': ('USERPROFILE', '.codex\\\\config.toml')})\n"),
+            ["product module statement n°62: statement Expr added", "bootstrap module statement n°178: statement Expr added"]),
+        "an augmented assignment of a constant of the perimeter": (
+            (product + "\nCLAUDE_DESKTOP_PACKAGE_PREFIX += 'x'\n", bootstrap + "\nCLAUDE_DESKTOP_PACKAGE_PREFIX += 'x'\n"),
+            ["product module statement n°62: augassign CLAUDE_DESKTOP_PACKAGE_PREFIX added",
+             "bootstrap module statement n°178: augassign CLAUDE_DESKTOP_PACKAGE_PREFIX added"]),
+        "a conditional import": (
+            (product + "\ntry:\n    import ctypes\nexcept ImportError:\n    pass\n",
+             bootstrap + "\ntry:\n    import ctypes\nexcept ImportError:\n    pass\n"),
+            ["product module statement n°62: statement Try added", "bootstrap module statement n°178: statement Try added"]),
+        "a decorator on a bootstrap function outside the perimeter": (
+            (product, bootstrap.replace("\ndef canonical_name(name: str) -> str:",
+                                        "\n@functools.lru_cache\ndef canonical_name(name: str) -> str:", 1)),
+            ["bootstrap module statement n°", ": def canonical_name changed"]),
+    }
+    for name, ((mutated_product, mutated_bootstrap), diagnostics) in mutations.items():
+        assert (mutated_product, mutated_bootstrap) != (product, bootstrap), name
+        problems = pin_problems(mutated_product, mutated_bootstrap)
+        for expected in diagnostics:
+            assert any(expected in problem for problem in problems), (name, expected, problems)
+    # The body of a bootstrap function OUTSIDE the perimeter is not pinned (W6 will change the bootstrap): declared.
+    outside = bootstrap.replace('    return re.sub(r"[-_.]+", "-", name).lower()',
+                                '    return re.sub(r"[-_.]+", "-", name).lower().strip()', 1)
+    assert outside != bootstrap and pin_problems(product, outside) == []
 
 
 def test_decision_w5r6_the_pin_is_stable_across_python_versions():
@@ -868,9 +1212,10 @@ class StrictFS:
     answer from a script (one answer consumed per call, per path); ``os.stat``, ``os.listdir``, ``os.access``,
     ``os.readlink``, the observing ``os.path`` functions listed below, the observing ``pathlib.Path`` methods listed
     below and ``builtins.open``, and any ``lstat``/``scandir`` outside the script, are recorded as UNEXPECTED and fail
-    the call. SCOPE (W5 r5, Codex W5 r4): it does NOT divert ``io.open``, ``os.open`` nor native APIs (``ctypes``…):
-    those ways are closed by the closed-world guard (``closed_world``), not by this interception. ``trace`` is the
-    exact sequence ``(primitive, normalized path)``."""
+    the call. SCOPE (W5 r5-r7): it does NOT divert ``io.open``, ``os.open`` nor native APIs (``ctypes``…); it is the
+    BEHAVIOUR check on 12 sequences. The guarantee that no such call is added is the PIN (``pin_problems``); the
+    closed-world check (``closed_world``) is a secondary check of form. ``trace`` is the exact sequence
+    ``(primitive, normalized path)``."""
     OS = ("stat", "listdir", "access", "readlink")
     OS_PATH = ("exists", "lexists", "isdir", "isfile", "islink", "ismount", "getsize", "getmtime", "realpath",
                "samefile")
