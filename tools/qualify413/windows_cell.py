@@ -20,9 +20,9 @@
        ``CTRL_BREAK_EVENT`` (never ``terminate()``), documented code and bound of the stop (D11), ``uninstall`` without a
        manager: refused while serving, then applied, data kept. Never the port 8765; the token is never printed nor an
        argument (scanned in every log of the gate).
-* P6W  P6 on Windows (``p6_worker.py``, frozen data): measured twice (D10): with the product as it is, the restored
-       store's read-only open must still be REFUSED (``readonly_open_unqualified_platform``: the bail is in place);
-       then the ported read-only path itself, enabled in the worker process only, must give identical rankings.
+* P6W  P6 on Windows (``p6_worker.py``, frozen data, S4 at the IDLE class); then D10 on ``open_readonly`` itself:
+       REFUSED with the product as it is (the bail is in place); the ported path, enabled in a probe process only,
+       reads the closed store without writing and reads it live while another process runs the engine.
 * P7   installed relay (``windows_relay_case.py``) and MCP SDK under ``-I -S`` with pywin32 (D12), stops by
        ``CTRL_BREAK_EVENT``.
 * P8BW a lexical store made on Linux by the PUBLISHED 4.2.0 wheel (``p8bw_create.py``, digest checked), handed over by
@@ -983,50 +983,36 @@ class Run:
 
     # ------------------------------------------------------------ P6W
     def p6w(self):
+        """P6 on Windows: the worker of the Linux cells (frozen data, write, search, reopen, backup, restore; the S4
+        steps at the IDLE class, the reading of nice 15), then D10 on the very function of the bail,
+        ``sqlite_store.open_readonly`` (doctor, health, scan_sqlite): with the product as it is it must REFUSE
+        (``readonly_open_unqualified_platform``); with the ported path enabled IN THE PROBE PROCESS ONLY it must read
+        the closed store without writing a byte (offline, ``immutable``) and read it live while another process runs
+        the engine, or refuse by a named code. Run 46918516281 showed that the engine's ``write_mode="read_only"``
+        is a write POLICY of the writer, not this open: the bail is judged on ``open_readonly`` itself."""
         venv = self.venv_path
         worker = HERE / "p6_worker.py"
         module = _load("qualify413_p6_worker", worker)
-        results = {}
-        for label, bail in (("product", True), ("ported-readonly", False)):
-            d = self.R / f"p6w-{label}"
-            d.mkdir()
-            (d / "plan.json").write_text(json.dumps({"format": module.PLAN_FORMAT, "source_commit": self.report["commit"],
-                                                     "version": self.version,
-                                                     "lexical": {"fixed_data_sha256": module.fixed_data_sha256()}}),
-                                         encoding="utf-8")
-            (d / "copy-owner.json").write_text(json.dumps({"owner": module.PLAN_FORMAT}) + "\n", encoding="utf-8")
-            env = self.environment(d / "home", d / "tmp", PYTHONOPTIMIZE="0", MEMORY_V4_DIR=d / "lexical-store",
-                                   MEMORY_V4_OPS_DIR=d / "ops", MEMORY_V4_BACKUP_DIR=d / "backups",
-                                   MEMORY_V4_BACKUP_KEY=d / "backup.key", MEMORY_V4_TOKEN_FILE=d / "never-a-real.token")
-            # The ported path is enabled in THIS worker process only (the product keeps its bail, D10).
-            runner = ("import runpy, sys\n"
-                      + ("" if bail else "import memory_os_v4.sqlite_store as s\ns._readonly_qualified = lambda: True\n")
-                      + "sys.argv = [sys.argv[1], *sys.argv[2:]]\nrunpy.run_path(sys.argv[0], run_name='__main__')\n")
-            rc, out = self.step(f"worker-{label}", [venv / "Scripts/python.exe", "-I", "-B", "-c", runner, worker,
-                                                    "--plan", d / "plan.json", "--kind", "lexical-store"],
-                                env=env, cwd=d, timeout=900, expect=(0, 1), creationflags=IDLE_PRIORITY_CLASS)
-            line = json.loads((d / "lexical-store.json").read_text(encoding="utf-8")) \
-                if (d / "lexical-store.json").is_file() else None
-            results[label] = {"rc": rc, "line": line, "tail": out[-1200:]}
-        product = results["product"]
-        self.note("product_bail", {"rc": product["rc"], "wrote_report": product["line"] is not None,
-                                   "tail": product["tail"][-600:]})
-        self.check("D10: with the product as it is, the read-only open of the restored store is still REFUSED on "
-                   "Windows (readonly_open_unqualified_platform): the bail is in place",
-                   product["rc"] != 0 and product["line"] is None
-                   and "readonly_open_unqualified_platform" in product["tail"], product["tail"][-600:])
-        ported = results["ported-readonly"]
-        line = ported["line"] or {}
-        if ported["line"] is not None:
-            shutil.copyfile(self.R / "p6w-ported-readonly/lexical-store.json", self.output / "p6w-lexical-store.json")
-            self.report["artifacts"]["p6w-lexical-store.json"] = sha256(self.output / "p6w-lexical-store.json")
+        d = self.R / "p6w"
+        d.mkdir()
+        (d / "plan.json").write_text(json.dumps({"format": module.PLAN_FORMAT, "source_commit": self.report["commit"],
+                                                 "version": self.version,
+                                                 "lexical": {"fixed_data_sha256": module.fixed_data_sha256()}}),
+                                     encoding="utf-8")
+        (d / "copy-owner.json").write_text(json.dumps({"owner": module.PLAN_FORMAT}) + "\n", encoding="utf-8")
+        env = self.environment(d / "home", d / "tmp", PYTHONOPTIMIZE="0", MEMORY_V4_DIR=d / "lexical-store",
+                               MEMORY_V4_OPS_DIR=d / "ops", MEMORY_V4_BACKUP_DIR=d / "backups",
+                               MEMORY_V4_BACKUP_KEY=d / "backup.key", MEMORY_V4_TOKEN_FILE=d / "never-a-real.token")
+        self.step("worker", [venv / "Scripts/python.exe", "-I", "-B", worker, "--plan", d / "plan.json", "--kind",
+                             "lexical-store"], env=env, cwd=d, timeout=900, creationflags=IDLE_PRIORITY_CLASS)
+        line = json.loads((d / "lexical-store.json").read_text(encoding="utf-8"))
+        shutil.copyfile(d / "lexical-store.json", self.output / "p6w-lexical-store.json")
+        self.report["artifacts"]["p6w-lexical-store.json"] = sha256(self.output / "p6w-lexical-store.json")
         moments = line.get("rankings", {})
-        self.note("bail_bypassed_in_the_worker_process_only", True)
-        self.check("ported read-only path (enabled in the worker only): write, search, reopen, backup, restore",
-                   ported["rc"] == 0 and line.get("ok") is True and (line.get("backup") or {}).get("ok") is True
-                   and (line.get("restore") or {}).get("ok") is True, ported["tail"][-800:])
-        self.check("identical rankings at the three moments on the frozen queries and facts (after_restore through "
-                   "the ported read-only open)",
+        self.check("write, search, reopen, backup, restore (S4 at the IDLE class)", line.get("ok") is True
+                   and (line.get("backup") or {}).get("ok") is True and (line.get("restore") or {}).get("ok") is True
+                   and (line.get("restore") or {}).get("archive_sha256") == (line.get("backup") or {}).get("archive_sha256"))
+        self.check("identical rankings at the three moments on the frozen queries and facts",
                    set(moments) == {"after_write", "after_reopen", "after_restore"}
                    and moments["after_write"] == moments["after_reopen"] == moments["after_restore"]
                    and list(moments["after_write"]) == list(module.LEXICAL_QUERIES)
@@ -1041,6 +1027,74 @@ class Run:
         self.check("store written by the installed wheel, without ML",
                    Path(line.get("package_path", "C:/")).is_relative_to(venv)
                    and not any((line.get("find_spec") or {"x": 1}).values()), line.get("package_path"))
+        # D10: open_readonly itself, offline then live
+        store = d / "lexical-store"
+        probe = ("import json, sys\nfrom pathlib import Path\nimport memory_os_v4.sqlite_store as s\n"
+                 "from memory_os_v4.sqlite_stats import scan_sqlite\n"
+                 "db, mode = Path(sys.argv[1]), sys.argv[2]\nout = {'mode': mode}\n"
+                 "def read():\n"
+                 "    with s.open_readonly(db) as c:\n"
+                 "        return {'tables': c.execute(\"SELECT count(*) FROM sqlite_master WHERE type='table'\").fetchone()[0],\n"
+                 "                'user_version': c.execute('PRAGMA user_version').fetchone()[0]}\n"
+                 "if mode != 'product':\n"
+                 "    s._readonly_qualified = lambda: True      # the ported path, in THIS process only (D10)\n"
+                 "try:\n"
+                 "    out['read'] = read()\n"
+                 "    if mode == 'ported-offline':\n"
+                 "        out['scan'] = {k: v for k, v in scan_sqlite(db).items() if isinstance(v, (int, str, bool))}\n"
+                 "except s.ReadOnlyStoreError as exc:\n"
+                 "    out['refused'] = exc.args[0] if exc.args else repr(exc)\n"
+                 "    out['code'] = getattr(exc, 'code', None)\n"
+                 "except Exception as exc:\n"
+                 "    out['error'] = f'{type(exc).__name__}: {exc}'\n"
+                 "print(json.dumps(out, default=str))\n")
+        holder = ("import sys, time\nfrom pathlib import Path\nfrom memory_os_v4 import Config, MemoryV4\n"
+                  "with MemoryV4(config=Config.lexical(data_dir=sys.argv[1])) as engine:\n"
+                  "    engine.search('ferry', top_k=1, project='qualify-410-lexical', rerank=False)\n"
+                  "    Path(sys.argv[2]).write_text('open')\n"
+                  "    deadline = time.monotonic() + 120\n"
+                  "    while not Path(sys.argv[3]).exists() and time.monotonic() < deadline:\n"
+                  "        time.sleep(0.2)\n")
+        python = venv / "Scripts/python.exe"
+
+        def run_probe(mode):
+            rc, out = self.step(f"readonly-{mode}", [python, "-I", "-B", "-c", probe, store / "store.sqlite3", mode],
+                                env=env, cwd=d, timeout=300)
+            return self.last_json(out)
+
+        listing = sorted(p.name for p in store.iterdir())
+        digest = store_digest(store)
+        product = run_probe("product")
+        offline = run_probe("ported-offline")
+        self.note("readonly", {"product": product, "offline": offline, "listing": listing})
+        self.check("D10: with the product as it is, open_readonly is REFUSED on Windows "
+                   "(readonly_open_unqualified_platform): the bail is in place",
+                   "readonly_open_unqualified_platform" in json.dumps(product) and "read" not in product, product)
+        self.check("ported open_readonly (enabled in the probe process only), offline: the closed store is read, "
+                   "scan_sqlite passes, no byte and no file of the store changed",
+                   "read" in offline and "scan" in offline and not offline.get("error")
+                   and sorted(p.name for p in store.iterdir()) == listing and store_digest(store) == digest, offline)
+        opened, stop = d / "holder-open", d / "holder-stop"
+        log = open(self.output / "logs" / "P6W-holder.log", "wb")
+        engine = subprocess.Popen([str(python), "-I", "-B", "-c", holder, str(store), str(opened), str(stop)],
+                                  env=env, cwd=d, stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
+        try:
+            began = time.monotonic()
+            while not opened.exists() and engine.poll() is None and time.monotonic() - began < 120:
+                time.sleep(0.2)
+            live = run_probe("ported-live") if opened.exists() else {"holder": "never opened", "rc": engine.poll()}
+        finally:
+            stop.write_text("stop")
+            try:
+                code = engine.wait(timeout=120)
+            except subprocess.TimeoutExpired:
+                engine.kill()          # the holder is a test engine of this gate, never a served process
+                code = None
+            log.close()
+        self.note("readonly_live", {**live, "holder_exit": code})
+        self.check("ported open_readonly while another process runs the engine: a live read, or a refusal by a named "
+                   "code (store_busy_retry...), never an unexplained error; the engine closes normally",
+                   code == 0 and ("read" in live or (live.get("refused") and not live.get("error"))), live)
 
     # ------------------------------------------------------------ P7
     def p7(self):
