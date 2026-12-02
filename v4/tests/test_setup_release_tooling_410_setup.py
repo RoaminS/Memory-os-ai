@@ -8,6 +8,7 @@ from __future__ import annotations
 import base64
 import importlib.util
 import json
+import os
 import re
 import subprocess
 import sys
@@ -44,6 +45,9 @@ def script(name, monkeypatch):
 def isolated(code, blocked):
     env = {"PATH": "/usr/bin:/bin", "PYTHONPATH": str(ROOT / "v4/src"), "PYTHONDONTWRITEBYTECODE": "1",
            "HOME": "/nonexistent-home-for-test"}
+    # W7-P1: a Windows child needs SYSTEMROOT to initialise its sockets (asyncio imports _overlapped: WinError 10106
+    # without it); absent on POSIX, so the environment there is unchanged.
+    env.update({name: os.environ[name] for name in ("SYSTEMROOT",) if name in os.environ})
     return subprocess.run([sys.executable, "-B", "-c", f"BLOCKED = {tuple(blocked)!r}\n" + BLOCKER + code],
                           capture_output=True, text=True, timeout=120, env=env)
 

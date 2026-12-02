@@ -92,7 +92,10 @@ class Release:
     def script(self, *, https_only=False) -> str:
         """The shipped script with its two test lines rewritten: file:// base, and file allowed unless https_only."""
         assert len(BASE_LINE.findall(TEXT)) == 1 and len(PROTO_LINE.findall(TEXT)) == 1
-        text = BASE_LINE.sub(f'  RELEASE_BASE="file://{self.release}"', TEXT)
+        # A function as replacement: the path is inserted verbatim (a Windows path holds backslashes, which a template
+        # replacement would read as escapes: re.error "bad escape \\m", W7-P1).
+        base = f'  RELEASE_BASE="file://{self.release}"'
+        text = BASE_LINE.sub(lambda _match: base, TEXT)
         return text if https_only else PROTO_LINE.sub('  CURL_PROTO="=https,file"', text)
 
     def run(self, *args, shell="/bin/sh", cwd=None, script=None, tmpdir=None):
@@ -346,7 +349,9 @@ def test_the_interpreter_runs_without_site_pth_sitecustomize_or_bytecode(tmp_pat
                              text=True, timeout=120)
     assert created.returncode == 0, created.stderr
     witness = tmp_path / "site-ran"
-    site = next((home_python / "lib").glob("python*/site-packages"))
+    # The venv layout of the system: lib/pythonX.Y/site-packages (POSIX) or Lib/site-packages (Windows) (W7-P1).
+    site = next(p for p in (*(home_python / "lib").glob("python*/site-packages"), home_python / "Lib" / "site-packages")
+                if p.is_dir())
     (site / "zz_witness.pth").write_text(f"import pathlib; pathlib.Path({str(witness)!r}).write_text('pth')\n")
     (site / "sitecustomize.py").write_text(f"import pathlib; pathlib.Path({str(witness)!r}).write_text('site')\n")
     r = Release(tmp_path / "run", uname="Darwin", python=home_python / "bin" / "python")

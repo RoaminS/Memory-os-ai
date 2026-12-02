@@ -536,6 +536,9 @@ def test_real_lexical_store_harness_needs_no_ml_module(tmp_path):
     source = Path(__file__).resolve().parents[1] / "src"
     env = {"PATH": "/usr/bin:/bin", "PYTHONPATH": str(source), "PYTHONDONTWRITEBYTECODE": "1",
            "HOME": str(tmp_path / "home"), "HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1"}
+    # W7-P1: a Windows child needs SYSTEMROOT to initialise its sockets (asyncio imports _overlapped: WinError 10106
+    # without it); absent on POSIX, so the environment there is unchanged.
+    env.update({name: os.environ[name] for name in ("SYSTEMROOT",) if name in os.environ})
     (tmp_path / "home").mkdir()
     done = subprocess.run([sys.executable, "-B", "-c", NO_ML_CHILD, str(tmp_path / "store")],
                           capture_output=True, text=True, timeout=120, env=env)

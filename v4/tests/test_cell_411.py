@@ -14,6 +14,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from memory_os_v4 import _winfs
 from memory_os_v4.ops import cell, provision, qualified_runtime, storage
 from memory_os_v4.ops import quickstart as qs
 from memory_os_v4.ops.settings import OpsSettings
@@ -675,7 +676,19 @@ def test_linux_guard_refuses_every_non_retained_linux(tmp_path, monkeypatch, rep
         provision.guard(tmp_path)
 
 
+class _NotWindowsView:
+    """``_winfs`` as a host that is NOT Windows sees it (``WINDOWS`` false), every other name the real one."""
+    WINDOWS = False
+
+    def __getattr__(self, name):
+        return getattr(_winfs, name)
+
+
 def test_guard_still_refuses_other_platforms(tmp_path, monkeypatch):
+    # W7-P1: since W4 a REAL Windows host reporting win32 is the retained Windows cell (its branch of the guard:
+    # test_service_windows_430.py::test_decision_req5_the_provision_guard_reads_the_windows_cell_disk_and_page_files);
+    # "win32" reported by a host that is not Windows stays another platform, refused on every host.
+    monkeypatch.setattr(provision, "_winfs", _NotWindowsView())
     monkeypatch.setattr(provision, "sys_platform", lambda: "win32")
     monkeypatch.setattr(provision.shutil, "disk_usage", lambda *a: SimpleNamespace(free=20_000_000_000))
     with pytest.raises(provision.ProvisionError, match="qualified only for macOS and the retained Linux cell"):

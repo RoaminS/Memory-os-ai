@@ -16,7 +16,9 @@ from setup_fixture_410 import install, prepare, setup_context
 
 # Mode 0000 stops only a non-root user, and a link created by root is owned by root: these cases need a non-root
 # uid; the root cases are simulated explicitly below (Codex 4.2.0 r3).
-nonroot = pytest.mark.skipif(os.geteuid() == 0, reason="needs a non-root uid (root bypasses modes)")
+# W7-P1: os.geteuid exists on POSIX only; without it (Windows) no process is root, as for a non-root uid.
+nonroot = pytest.mark.skipif(hasattr(os, "geteuid") and os.geteuid() == 0,
+                             reason="needs a non-root uid (root bypasses modes)")
 
 
 @pytest.fixture

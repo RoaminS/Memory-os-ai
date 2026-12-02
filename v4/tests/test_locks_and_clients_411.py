@@ -422,9 +422,11 @@ def test_manifest_url_schema_enforces_step3_frozen_urls_and_refuses_malformed_ur
     assert f_man["schema_version"] == 2 and f_man["lock_state"] == "frozen" and f_cat["lock_state"] == "frozen"
     assert f_man["pylock_sha256"] == hashlib.sha256(pylock.encode("utf-8")).hexdigest()
     assert all(w["url"].startswith("https://files.pythonhosted.org/") for a in f_man["artifacts"] for w in a["wheels"])
-    cat.write_text(json.dumps(f_cat, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    con.write_text(f_con, encoding="utf-8")
-    man.write_text(json.dumps(f_man, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    # W7-P1: the exact bytes (LF) whose digests the manifest anchors; a text-mode write would turn them into CRLF on
+    # Windows after the digests were computed.
+    cat.write_bytes((json.dumps(f_cat, indent=2, sort_keys=True) + "\n").encode("utf-8"))
+    con.write_bytes(f_con.encode("utf-8"))
+    man.write_bytes((json.dumps(f_man, indent=2, sort_keys=True) + "\n").encode("utf-8"))
     bind()
     assert qualified_runtime.cell_lock(cell_id, profile="lexical") is not None
 
