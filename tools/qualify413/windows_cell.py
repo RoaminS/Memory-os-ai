@@ -564,10 +564,15 @@ class Run:
                               "windows_only": sum(n for f in counts["windows_only"].values() for n in f.values())})
         self.check("platform markers: one family code each, motivated in the list; exact inventory per family and file",
                    not problems, problems[:20])
+        # The selection goes through an argument file (pytest's @file, one argument per line): as arguments, the
+        # 297 node ids exceed the Windows command line (run 46918516281: WinError 206).
+        selection_file = work / "p1-selection.args"
+        selection_file.write_text("\n".join(p1_selection(listed)) + "\n", encoding="utf-8")
+        self.report["artifacts"]["p1-selection.args"] = sha256(selection_file)
         junit_written = work / "p1-junit.xml"
         run_json = work / "p1-run.json"
         rc, _ = self.step("suite", [*common, f"--basetemp={work / 'basetemp'}", f"--junitxml={junit_written}", "-rs",
-                                    "v4/tests", "-m", P1_MARK_EXPRESSION, *p1_selection(listed)],
+                                    "v4/tests", "-m", P1_MARK_EXPRESSION, f"@{selection_file}"],
                           env={**env, "MEMORY_OS_P1_MARKERS_OUT": str(run_json)}, cwd=ROOT, timeout=7200, expect=(0, 1))
         if not junit_written.is_file():
             raise Refused(f"P1: pytest wrote no JUnit report (rc={rc}); see logs/P1-suite.log")
