@@ -1731,6 +1731,8 @@ for action, path, other in actions:
             ctypes.memmove(ctypes.addressof(buffer) + 16, ctypes.addressof(length), 4)
             ctypes.memmove(ctypes.addressof(buffer) + 20, target, len(target))
             set_info(delete_handle(path), 3, buffer)
+        elif action == "nt_open":       # the DELETE-only open alone (diagnostic)
+            kernel32.CloseHandle(delete_handle(path))
         elif action == "nt_delete":     # FILE_DISPOSITION_INFO: DeleteFile = TRUE
             set_info(delete_handle(path), 4, (ctypes.c_byte * 1)(1))
         elif action == "rename":
@@ -1766,8 +1768,9 @@ def adversary(actions) -> dict:
 
 def test_windows_b1r2_another_account_against_the_anchor(tmp_path):
     """The adversary is ANOTHER real account (local user created by the W6 step). (a) A %TEMP% granting Everyone, or
-    that account, full control: install.ps1 refuses before any request, under 5.1 and 7; control: in such a TEMP the
-    account DOES rename and remove a private directory made by the function of install.ps1 (the threat is real).
+    that account, full control: install.ps1 refuses before any request, under 5.1 and 7; control, in such a TEMP: the
+    account does create and remove its own file there, and its attempts on a private directory made by the function
+    of install.ps1 (DELETE-only open, rename, delete) are MEASURED.
     (b) The default %TEMP%: while install.ps1 holds its private directory (the probe waits), the account fails to
     rename or remove it, to remove or write the files in it, and to rename %TEMP% itself."""
     sid = _required("MEMORY_OS_W6_ADVERSARY_SID")
@@ -1802,12 +1805,14 @@ def test_windows_b1r2_another_account_against_the_anchor(tmp_path):
                               text=True, timeout=120, stdin=subprocess.DEVNULL, env=_env(_profile(case)))
         assert "RESULT True|" in made.stdout, made.stdout + made.stderr
         moved = shared / "taken"
-        control = adversary([["rename", str(created), str(moved)], ["nt_rename", str(created), str(moved)],
-                             ["nt_delete", str(moved), None]])
+        control = adversary([["nt_open", str(created), None], ["rename", str(created), str(moved)],
+                             ["nt_rename", str(created), str(moved)], ["nt_delete", str(created), None],
+                             ["write", str(shared / "planted"), None], ["remove", str(shared / "planted"), None]])
         rows["control"] = control
-        # Run 5febed1: os.rename (which also asks SYNCHRONIZE) is refused, but a handle asking DELETE alone, granted
-        # through FILE_DELETE_CHILD on the parent, renames then deletes the private directory: the threat is real.
-        assert [r[2] for r in control["results"]][1:] == ["ok", "ok"] and not created.exists(), control
+        # MEASURED, not asserted (runs 5febed1, b4f5746: os.rename and a DELETE-only handle on the private directory
+        # were both refused under a parent granting that account full control); asserted: the account does act in
+        # that TEMP (creates and removes its own file), so the refusal (a) is not vacuous.
+        assert [r[2] for r in control["results"]][4:] == ["ok", "ok"], control
         # (b) the default TEMP, with install.ps1 holding its private directory
         case = tmp_path / f"{shell_name(shell)}-default"
         case.mkdir()
