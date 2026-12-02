@@ -3,11 +3,15 @@
 ``windows-2025`` runner, but the refusal of a qualifying report, the P1 list and marker inventory, the firewall log
 reader, the store digest, the uninstall judgement and the workflow's frozen form are decided here."""
 import ast
+import hashlib
 import importlib.util
+import io
 import json
 from pathlib import Path
 import re
 import sqlite3
+import types
+import zipfile
 
 import pytest
 
@@ -25,43 +29,436 @@ def _load(name):
 
 
 wc = _load("windows_cell")
-GITHUB = {"GITHUB_ACTIONS": "true", "GITHUB_EVENT_NAME": "workflow_dispatch", wc.QUALIFYING_INPUT: "true"}
+SHA = "0123456789abcdef0123456789abcdef01234567"
+OTHER_SHA = "fedcba9876543210fedcba9876543210fedcba98"
+REPO = "RoaminS/Memory-os-ai"
+QUALIFYING = {"GITHUB_ACTIONS": "true", "GITHUB_EVENT_NAME": "push", "GITHUB_REF": "refs/heads/qualify/4.3.0",
+              "GITHUB_RUN_ATTEMPT": "1", "GITHUB_SHA": SHA, "GITHUB_REPOSITORY": REPO, "GITHUB_RUN_ID": "7"}
+DEV_WORKFLOW = ROOT / ".github/workflows/windows-dev.yml"
+ARGV = ["--cell", wc.CELL, "--dist", "dist", "--cpython", "3.11.18", "--gates", "P3"]
 
 
-# ---------------------------------------------------------------- trial / qualifying
+# ---------------------------------------------------------------- trial / qualifying (B-4 option (b))
 def test_a_trial_is_always_allowed_and_says_so():
     assert wc.qualifying_refusal("trial", {}) is None
+    assert wc.qualifying_refusal("trial", {**QUALIFYING, "GITHUB_EVENT_NAME": "workflow_dispatch"}) is None
     assert wc.report_header("trial") == {"mode": "trial", "qualifying": False, "trial": True}
     assert wc.report_header("qualifying") == {"mode": "qualifying", "qualifying": True, "trial": False}
 
 
-@pytest.mark.parametrize("missing", ["GITHUB_ACTIONS", "GITHUB_EVENT_NAME", wc.QUALIFYING_INPUT])
-def test_a_qualifying_report_needs_github_a_dispatch_and_the_explicit_input(missing):
-    assert wc.qualifying_refusal("qualifying", GITHUB) is None
-    assert wc.qualifying_refusal("qualifying", {k: v for k, v in GITHUB.items() if k != missing})
-    for wrong in ("false", "True", "1", ""):
-        assert wc.qualifying_refusal("qualifying", {**GITHUB, missing: wrong})
-    assert wc.qualifying_refusal("qualifying", {**GITHUB, "GITHUB_EVENT_NAME": "push"})
+REFUSED_ENVIRONMENTS = [
+    # event
+    *[{"GITHUB_EVENT_NAME": e} for e in ("workflow_dispatch", "pull_request", "pull_request_target", "schedule",
+                                         "workflow_run", "repository_dispatch", "create", "", None)],
+    # ref
+    *[{"GITHUB_REF": r} for r in ("refs/heads/feature/4.3.0", "refs/heads/main", "refs/tags/qualify/4.3.0",
+                                  "refs/heads/qualify/4.3.0-x", "refs/heads/Qualify/4.3.0", "refs/heads/qualify/4.3.1",
+                                  "refs/pull/1/merge", "qualify/4.3.0", "", None)],
+    # re-run
+    *[{"GITHUB_RUN_ATTEMPT": a} for a in ("2", "3", "0", "01", "", None)],
+    # commit
+    *[{"GITHUB_SHA": s} for s in (SHA[:7], SHA.upper(), SHA + "0", "", None)],
+    {"GITHUB_ACTIONS": None}, {"GITHUB_ACTIONS": "false"}, {"GITHUB_REPOSITORY": None},
+    # the former path (workflow_dispatch + explicit input) is gone: refused
+    {"GITHUB_EVENT_NAME": "workflow_dispatch", "MEMORY_OS_W7_QUALIFYING_INPUT": "true"},
+]
 
 
-@pytest.mark.parametrize("environ", [{}, {**GITHUB, "GITHUB_EVENT_NAME": "push"},
-                                     {**GITHUB, wc.QUALIFYING_INPUT: "false"}])
-def test_the_tool_refuses_a_qualifying_run_before_doing_anything(tmp_path, capsys, monkeypatch, environ):
+def _env(change):
+    env = {**QUALIFYING, **change}
+    return {k: v for k, v in env.items() if v is not None}
+
+
+def test_b4_a_qualifying_run_is_a_push_of_qualify_430_at_its_first_attempt_only():
+    assert wc.qualifying_refusal("qualifying", QUALIFYING) is None
+    assert wc.QUALIFY_REF == "refs/heads/qualify/4.3.0" and wc.FEATURE_BRANCH == "feature/4.3.0"
+    assert not hasattr(wc, "QUALIFYING_INPUT")                 # the dispatch path is removed, not kept aside
+
+
+@pytest.mark.parametrize("change", REFUSED_ENVIRONMENTS, ids=lambda c: json.dumps(c))
+def test_b4_every_other_event_ref_attempt_or_commit_is_refused(change):
+    assert wc.qualifying_refusal("qualifying", _env(change))
+    assert wc.qualifying_refusal("trial", _env(change)) is None
+
+
+class Sentinel:
+    def __init__(self, *args, **kwargs):
+        raise AssertionError("Run reached: the refusal must come before any action")
+
+
+def _never(*args, **kwargs):
+    raise AssertionError("an action (git, API) was taken before the refusal")
+
+
+class NeverApi:
+    get_json = get_bytes = staticmethod(_never)
+
+
+@pytest.mark.parametrize("change", REFUSED_ENVIRONMENTS, ids=lambda c: json.dumps(c))
+def test_the_tool_refuses_a_qualifying_run_before_doing_anything(tmp_path, capsys, monkeypatch, change):
+    """Refused from the environment alone: no Run, no output, no git, no API, on any system."""
     output = tmp_path / "report"
-
-    class Sentinel:
-        def __init__(self, *args, **kwargs):
-            raise AssertionError("Run reached: the refusal must come before any action")
-
     monkeypatch.setattr(wc, "Run", Sentinel)
-    rc = wc.main(["--cell", wc.CELL, "--dist", str(tmp_path / "dist"), "--cpython", "3.11.18", "--output",
-                  str(output), "--mode", "qualifying"], environ=environ)
+    monkeypatch.setattr(wc, "on_windows", lambda: True)
+    environ = {**_env(change), wc.TOKEN_VARIABLE: "tok-sentinel"}
+    rc = wc.main([*ARGV, "--output", str(output), "--mode", "qualifying"], environ=environ, git=_never,
+                 api=NeverApi())
     assert rc == 2 and not output.exists()
-    refusal = json.loads(capsys.readouterr().err)
+    err = capsys.readouterr().err
+    refusal = json.loads(err)
     assert refusal["ok"] is False and refusal["mode"] == "qualifying" and refusal["refused"]
+    assert wc.TOKEN_VARIABLE not in environ and "tok-sentinel" not in err     # removed at once, never printed
 
 
-def test_the_workflow_never_asks_for_a_qualifying_report_unless_dispatched_with_the_input():
+class Git:
+    """A simulated git: HEAD, the explicit fetch of feature/4.3.0 and its head."""
+
+    def __init__(self, head=SHA, feature=SHA, fetch_rc=0):
+        self.head, self.feature, self.fetch_rc, self.calls = head, feature, fetch_rc, []
+
+    def __call__(self, *argv):
+        self.calls.append(argv)
+        out = types.SimpleNamespace(returncode=0, stdout="", stderr="")
+        if argv[:1] == ("fetch",):
+            out.returncode = self.fetch_rc
+        elif argv[:3] == ("rev-parse", "--verify", "HEAD^{commit}"):
+            out.stdout, out.returncode = (self.head or "") + "\n", 0 if self.head else 128
+        elif argv[:2] == ("rev-parse", "--verify") and argv[2].startswith(wc.FEATURE_FETCHED):
+            out.stdout, out.returncode = (self.feature or "") + "\n", 0 if self.feature else 128
+        else:
+            raise AssertionError(argv)
+        return out
+
+
+def test_b4_the_feature_head_is_fetched_explicitly_and_compared_by_equality():
+    git = Git()
+    got = wc.git_candidate(git)
+    assert got["head"] == got["feature_head"] == SHA
+    fetch = next(c for c in git.calls if c[0] == "fetch")
+    assert "origin" in fetch and f"+refs/heads/feature/4.3.0:{wc.FEATURE_FETCHED}" in fetch
+    assert wc.candidate_problems(QUALIFYING, SHA, SHA) == []
+
+
+@pytest.mark.parametrize("git, expected", [
+    (Git(head=OTHER_SHA), "is not GITHUB_SHA"),
+    (Git(feature=OTHER_SHA), "is not the head of feature/4.3.0"),         # an older commit of the branch: refused
+    (Git(fetch_rc=128), "head of feature/4.3.0 unreadable"),
+    (Git(head=None), "HEAD of the checkout unreadable"),
+    (Git(feature=None), "head of feature/4.3.0 unreadable"),
+])
+def test_b4_a_commit_that_is_not_the_head_of_feature_is_refused_before_any_gate(tmp_path, capsys, monkeypatch, git,
+                                                                                 expected):
+    output = tmp_path / "report"
+    monkeypatch.setattr(wc, "Run", Sentinel)
+    monkeypatch.setattr(wc, "on_windows", lambda: True)
+    rc = wc.main([*ARGV, "--output", str(output), "--mode", "qualifying"],
+                 environ={**QUALIFYING, wc.TOKEN_VARIABLE: "t"}, git=git, api=NeverApi())
+    assert rc == 2 and not output.exists()
+    assert expected in json.loads(capsys.readouterr().err)["refused"]
+
+
+# ---------------------------------------------------------------- B-6: windows-dev on the same commit (API simulated)
+MODULES = {"W4": "test_service_windows_430.py", "W5": "test_clients_windows_430.py",
+           "W6": "test_bootstrap_windows_430.py"}
+W_NODES = {"W4": "test_windows_req5_a", "W5": "test_windows_claude_b", "W6": "test_windows_install_c"}
+
+
+def _listed(extra=()):
+    deselect = [{"noeud": f"tests/{MODULES[k]}::{name}", "categorie": "w"} for k, name in W_NODES.items()]
+    deselect += [{"noeud": "tests/test_other.py::test_x", "categorie": "g"}, *extra]
+    return {"par_cellule": {wc.CELL: {"deselect": deselect}},
+            "comptes": {"deselect_cellule_par_categorie": {"w": sum(e["categorie"] == "w" for e in deselect)}}}
+
+
+def _tests_root(base):
+    root = base / "tests"
+    root.mkdir(parents=True, exist_ok=True)
+    for key, module in MODULES.items():
+        (root / module).write_text(f"def {W_NODES[key]}():\n    pass\n\n\ndef test_decision_{key.lower()}():\n    pass\n\n\n"
+                                   "def test_posix_only_there():\n    pass\n\n\ndef helper():\n    pass\n",
+                                   encoding="utf-8")
+    return root
+
+
+def _junit(module, cases):
+    body = "".join(f'<testcase classname="v4.tests.{module[:-3]}" name="{name}" time="0.1">{inner}</testcase>'
+                   for name, inner in cases)
+    return (f'<?xml version="1.0" encoding="utf-8"?><testsuites><testsuite name="pytest">{body}</testsuite>'
+            "</testsuites>").encode()
+
+
+def _verdict(n, skips="none accepted", **change):
+    return json.dumps({"format": "memory-os-w1-winfs-v2", "verdict": "ok", "pytest_rc": 0, "expected": n, "cases": n,
+                       "passed": n, "declared_skips": [], "missing": [], "unexpected": [], "problems": [],
+                       "skips": skips, **change}).encode()
+
+
+def _zip(members):
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        for name, data in members.items():
+            archive.writestr(name, data)
+    return buffer.getvalue()
+
+
+class DevApi:
+    """A simulated GitHub API with ONE green windows-dev run of SHA (W4/W5/W6, artifacts, digests), to be degraded."""
+
+    def __init__(self, sha=SHA, *, runs=None, cases=None, verdicts=None, digest=True, drop=(), job_conclusion="success",
+                 step_conclusion=None, total=None, members_drop=(), error=None):
+        self.calls = []
+        self.error = error
+        cases = cases or {k: [(W_NODES[k], ""), (f"test_decision_{k.lower()}", "")] for k in MODULES}
+        verdicts = verdicts or {k: _verdict(2) for k in MODULES}
+        files = {"windows-dev-w1": {"service.xml": _junit(MODULES["W4"], cases["W4"]),
+                                    "service-report.json": verdicts["W4"],
+                                    "clients.xml": _junit(MODULES["W5"], cases["W5"]),
+                                    "clients-report.json": verdicts["W5"]},
+                 "windows-dev-w6": {"w6.xml": _junit(MODULES["W6"], cases["W6"]), "w6-report.json": verdicts["W6"]}}
+        for name in members_drop:
+            for members in files.values():
+                members.pop(name, None)
+        self.blobs = {100: _zip(files["windows-dev-w1"]), 101: _zip(files["windows-dev-w6"])}
+        self.runs = runs if runs is not None else [self.run(41, sha)]
+        self.total = total
+        self.artifacts = [{"id": aid, "name": name, "size_in_bytes": len(self.blobs[aid]), "expired": False,
+                           "digest": ("sha256:" + hashlib.sha256(self.blobs[aid]).hexdigest()) if digest is True
+                           else digest, "workflow_run": {"id": 41, "head_sha": sha}}
+                          for aid, name in ((100, "windows-dev-w1"), (101, "windows-dev-w6")) if name not in drop]
+        steps = [{"name": "Lexical environment", "conclusion": "success", "number": 3}]
+        steps += [{"name": f"{wc.DEV_STEPS[k]['step']} (every Windows case passes; exact inventory, no skip)",
+                   "conclusion": (step_conclusion or {}).get(k, "success"), "number": 12 + i}
+                  for i, k in enumerate(MODULES)]
+        self.jobs = [{"id": 9, "name": "w3-build", "conclusion": "success", "head_sha": sha, "steps": []},
+                     {"id": 10, "name": "windows-dev", "conclusion": job_conclusion, "status": "completed",
+                      "head_sha": sha, "run_attempt": 1, "steps": steps}]
+
+    @staticmethod
+    def run(run_id, sha, status="completed", conclusion="success", event="push", branch="feature/4.3.0",
+            path=".github/workflows/windows-dev.yml"):
+        return {"id": run_id, "head_sha": sha, "status": status, "conclusion": conclusion, "event": event,
+                "head_branch": branch, "path": path, "run_attempt": 1, "run_number": 5}
+
+    def get_json(self, path):
+        self.calls.append(path)
+        if self.error:
+            raise self.error
+        if "/actions/workflows/windows-dev.yml/runs?head_sha=" in path:
+            assert path.startswith(f"/repos/{REPO}/") and f"head_sha={SHA}" in path
+            return {"total_count": self.total if self.total is not None else len(self.runs),
+                    "workflow_runs": self.runs}
+        if path.endswith("/jobs?filter=latest&per_page=100"):
+            assert "/actions/runs/41/" in path
+            return {"total_count": len(self.jobs), "jobs": self.jobs}
+        if path.endswith("/artifacts?per_page=100"):
+            assert "/actions/runs/41/" in path
+            return {"total_count": len(self.artifacts), "artifacts": self.artifacts}
+        raise AssertionError(path)
+
+    def get_bytes(self, path):
+        self.calls.append(path)
+        aid = int(re.fullmatch(rf"/repos/{REPO}/actions/artifacts/(\d+)/zip", path).group(1))
+        return self.blobs[aid]
+
+
+def _evidence(tmp_path, api, listed=None):
+    return wc.windows_dev_evidence(api, REPO, SHA, listed or _listed(), _tests_root(tmp_path))
+
+
+def test_b6_a_green_windows_dev_of_the_same_commit_is_recorded_node_by_node(tmp_path):
+    record, files, problems = _evidence(tmp_path, DevApi())
+    assert problems == [] and record["verdict"] == "ok"
+    assert record["run"]["id"] == 41 and record["run"]["conclusion"] == "success" and record["run"]["run_attempt"] == 1
+    assert record["job"]["id"] == 10
+    assert set(record["steps"]) == {"W4", "W5", "W6"}
+    for key in MODULES:
+        step = record["steps"][key]
+        assert step["conclusion"] == "success" and step["skips"] == "none accepted" and step["inventory"] == 2
+        assert sorted(step["cases"]) == sorted([f"{W_NODES[key]}: passed", f"test_decision_{key.lower()}: passed"])
+    assert all(a["digest_verified"] is True for a in record["artifacts"].values())
+    assert record["w_nodes"]["expected"] == record["w_nodes"]["listed"] == record["w_nodes"]["passed"] == 3
+    assert {r["step"] for r in record["w_nodes"]["nodes"]} == {"W4", "W5", "W6"}
+    assert sorted(files) == ["W4-service-report.json", "W4-service.xml", "W5-clients-report.json", "W5-clients.xml",
+                             "W6-w6-report.json", "W6-w6.xml"]
+
+
+@pytest.mark.parametrize("runs, expected", [
+    ([], "no windows-dev.yml run for"),                                                              # absent
+    ([DevApi.run(41, SHA, status="in_progress", conclusion=None)], "not completed"),                 # in progress
+    ([DevApi.run(41, SHA, status="queued", conclusion=None)], "not completed"),
+    ([DevApi.run(41, SHA, conclusion="cancelled")], "concluded 'cancelled'"),                        # cancelled
+    ([DevApi.run(41, SHA, conclusion="failure")], "concluded 'failure'"),                            # failed
+    ([DevApi.run(41, SHA, conclusion="timed_out")], "concluded 'timed_out'"),
+    ([DevApi.run(41, SHA, conclusion="skipped")], "concluded 'skipped'"),
+    ([DevApi.run(41, OTHER_SHA)], "only other commits"),                                             # other SHA
+    ([DevApi.run(41, SHA, path=".github/workflows/windows-cell.yml")], "no windows-dev.yml run"),    # other workflow
+    ([DevApi.run(40, SHA), DevApi.run(41, SHA, conclusion="failure")], "concluded 'failure'"),       # latest fails
+    ([DevApi.run(41, SHA), DevApi.run(42, SHA, status="in_progress", conclusion=None)], "not completed"),
+    ([DevApi.run(41, SHA, event="workflow_dispatch")], "not a push of feature/4.3.0"),
+    ([DevApi.run(41, SHA, branch="qualify/4.3.0")], "not a push of feature/4.3.0"),
+], ids=["absent", "in_progress", "queued", "cancelled", "failure", "timed_out", "skipped", "other_sha",
+        "other_workflow", "latest_failure", "latest_in_progress", "dispatch", "other_branch"])
+def test_b6_every_state_but_a_completed_success_of_the_same_commit_is_refused(tmp_path, runs, expected):
+    record, files, problems = _evidence(tmp_path, DevApi(runs=runs))
+    assert record["verdict"] == "refused" and any(expected in p for p in problems), problems
+    assert files == {}
+
+
+@pytest.mark.parametrize("api, expected", [
+    (lambda: DevApi(job_conclusion="failure"), "job windows-dev of run 41"),
+    (lambda: DevApi(step_conclusion={"W4": "skipped"}), "step W4"),
+    (lambda: DevApi(drop=("windows-dev-w6",)), "artifact windows-dev-w6: 0"),
+    (lambda: DevApi(digest="sha256:" + "0" * 64), "is not its digest"),
+    (lambda: DevApi(members_drop=("service.xml",)), "service.xml"),
+    (lambda: DevApi(verdicts={"W4": _verdict(2, skips="declared"), "W5": _verdict(2), "W6": _verdict(2)}),
+     "--no-skip required"),
+    (lambda: DevApi(verdicts={"W4": _verdict(2), "W5": _verdict(2, verdict="refused"), "W6": _verdict(2)}),
+     "W5: verdict not ok"),
+    (lambda: DevApi(cases={"W4": [(W_NODES["W4"], ""), ("test_decision_w4", "")], "W5": [(W_NODES["W5"], "")],
+                           "W6": [(W_NODES["W6"], ""), ("test_decision_w6", "")]}), "W5: cases are not the inventory"),
+    (lambda: DevApi(cases={"W4": [(W_NODES["W4"], '<skipped message="declared: x"/>'), ("test_decision_w4", "")],
+                           "W5": [(W_NODES["W5"], ""), ("test_decision_w5", "")],
+                           "W6": [(W_NODES["W6"], ""), ("test_decision_w6", "")]}), "test_windows_req5_a: skipped"),
+    (lambda: DevApi(cases={"W4": [(W_NODES["W4"], ""), ("test_decision_w4", "")],
+                           "W5": [(W_NODES["W5"], ""), ("test_decision_w5", "")],
+                           "W6": [(W_NODES["W6"], '<failure message="x"/>'), ("test_decision_w6", "")]}),
+     "tests/test_bootstrap_windows_430.py::test_windows_install_c: failure in step W6"),
+    (lambda: DevApi(total=101), "not every run judged"),
+    (lambda: DevApi(error=OSError("HTTP Error 403: Forbidden")), "OSError: HTTP Error 403"),
+], ids=["job_failed", "step_skipped", "artifact_missing", "digest_mismatch", "member_missing", "w4_skips_accepted",
+        "verdict_refused", "inventory_short", "w_node_skipped", "w_node_failed", "paginated", "api_error"])
+def test_b6_the_steps_artifacts_and_w_nodes_are_judged_closed_by_default(tmp_path, api, expected):
+    record, files, problems = _evidence(tmp_path, api())
+    assert record["verdict"] == "refused" and any(expected in p for p in problems), problems
+
+
+def test_b6_a_w_node_outside_w4_w6_or_a_count_that_differs_is_refused(tmp_path):
+    listed = _listed([{"noeud": "tests/test_store_windows_430.py::test_windows_s", "categorie": "w"}])
+    record, files, problems = _evidence(tmp_path, DevApi(), listed)
+    assert any("not a node of a W4/W5/W6 module" in p for p in problems)
+    listed = _listed()
+    listed["comptes"]["deselect_cellule_par_categorie"]["w"] = 31
+    record, files, problems = _evidence(tmp_path, DevApi(), listed)
+    assert any("3 listed, comptes say 31" in p for p in problems)
+
+
+def test_b6_a_missing_digest_is_recorded_not_invented(tmp_path):
+    record, files, problems = _evidence(tmp_path, DevApi(digest=None))
+    assert problems == [] and {a["digest_verified"] for a in record["artifacts"].values()} == {"no digest given"}
+
+
+def _main(tmp_path, monkeypatch, mode, environ, api, git=None):
+    seen = {}
+
+    class Recorder:
+        def __init__(self, output, dist, cpython, gates, mode, p8bw_store=None, qualification=None,
+                     qualification_files=None):
+            seen.update(mode=mode, qualification=qualification, files=qualification_files, environ=dict(environ))
+
+        def run(self):
+            return 0
+
+    monkeypatch.setattr(wc, "Run", Recorder)
+    monkeypatch.setattr(wc, "on_windows", lambda: True)
+    monkeypatch.setattr(wc, "ROOT", tmp_path)          # the modules of the inventories: tmp_path/v4/tests
+    monkeypatch.setattr(wc, "HERE", tmp_path)          # the P1 list: tmp_path/p1_deselection_<cell>.json
+    _tests_root(tmp_path / "v4")
+    (tmp_path / f"p1_deselection_{wc.CELL}.json").write_text(json.dumps(_listed()), encoding="utf-8")
+    rc = wc.main([*ARGV, "--output", str(tmp_path / "report"), "--mode", mode], environ=environ, git=git or Git(),
+                 api=api)
+    return rc, seen
+
+
+@pytest.mark.parametrize("runs", [[], [DevApi.run(41, SHA, status="in_progress", conclusion=None)],
+                                  [DevApi.run(41, SHA, conclusion="cancelled")],
+                                  [DevApi.run(41, SHA, conclusion="failure")], [DevApi.run(41, OTHER_SHA)]],
+                         ids=["absent", "in_progress", "cancelled", "failure", "other_sha"])
+def test_b6_a_qualifying_run_without_a_green_windows_dev_is_refused_before_any_gate(tmp_path, capsys, monkeypatch,
+                                                                                    runs):
+    rc, seen = _main(tmp_path, monkeypatch, "qualifying", {**QUALIFYING, wc.TOKEN_VARIABLE: "tok-xyz"},
+                     DevApi(runs=runs))
+    assert rc == 2 and seen == {} and not (tmp_path / "report").exists()
+    err = capsys.readouterr().err
+    assert json.loads(err)["refused"].startswith("windows-dev: ") and "tok-xyz" not in err
+
+
+def test_b6_a_qualifying_run_with_a_green_windows_dev_reaches_the_gates_with_its_record(tmp_path, capsys,
+                                                                                         monkeypatch):
+    environ = {**QUALIFYING, wc.TOKEN_VARIABLE: "tok-xyz"}
+    rc, seen = _main(tmp_path, monkeypatch, "qualifying", environ, DevApi())
+    assert rc == 0 and seen["mode"] == "qualifying"
+    record = seen["qualification"]
+    assert record["effect"] == "required (qualifying)" and "not an authentication" in record["guard"]
+    assert record["observed"]["GITHUB_EVENT_NAME"] == "push" and record["observed"]["GITHUB_REF"] == wc.QUALIFY_REF
+    assert record["candidate"]["head"] == record["candidate"]["feature_head"] == SHA
+    assert record["windows_dev"]["verdict"] == "ok" and record["windows_dev"]["run"]["id"] == 41
+    assert wc.TOKEN_VARIABLE not in seen["environ"] and "tok-xyz" not in json.dumps(record)
+    assert "tok-xyz" not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("environ, api", [
+    ({**QUALIFYING, "GITHUB_REF": "refs/heads/feature/4.3.0"}, lambda: DevApi(runs=[DevApi.run(41, SHA, "in_progress", None)])),
+    ({**QUALIFYING, "GITHUB_REF": "refs/heads/feature/4.3.0", "GITHUB_RUN_ATTEMPT": "2"}, lambda: DevApi()),
+    ({**QUALIFYING, "GITHUB_REF": "refs/heads/feature/4.3.0"}, lambda: DevApi(error=OSError("unreachable"))),
+], ids=["in_progress", "green_rerun", "api_error"])
+def test_b6_in_a_trial_the_lookup_is_information_only(tmp_path, monkeypatch, environ, api):
+    rc, seen = _main(tmp_path, monkeypatch, "trial", {**environ, wc.TOKEN_VARIABLE: "t"}, api(), git=Git(feature=OTHER_SHA))
+    assert rc == 0 and seen["mode"] == "trial"
+    record = seen["qualification"]
+    assert record["effect"].startswith("information only") and record["candidate"]["problems"]
+    assert "verdict" in record["windows_dev"]
+
+
+def test_b6_the_token_is_an_authorization_header_never_carried_over_a_redirect(monkeypatch):
+    import urllib.request
+    captured = {}
+
+    class Response(io.BytesIO):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+    def urlopen(request, timeout):
+        captured["request"] = request
+        return Response(b'{"ok": 1}')
+
+    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+    api = wc.GitHubApi("tok-123")
+    assert api.get_json("/repos/a/b/actions/runs/1/artifacts") == {"ok": 1}
+    request = captured["request"]
+    assert request.full_url == "https://api.github.com/repos/a/b/actions/runs/1/artifacts"
+    assert request.get_header("Authorization") == "Bearer tok-123" and "Authorization" not in request.headers
+    redirected = urllib.request.HTTPRedirectHandler().redirect_request(
+        request, None, 302, "Found", {}, "https://storage.example/artifact.zip")
+    assert redirected.get_header("Authorization") is None and "tok-123" not in repr(redirected.header_items())
+
+
+def test_b6_the_api_host_is_github_only(tmp_path, monkeypatch):
+    rc, seen = _main(tmp_path, monkeypatch, "qualifying",
+                     {**QUALIFYING, wc.TOKEN_VARIABLE: "t", "GITHUB_API_URL": "https://evil.example"}, NeverApi())
+    assert rc == 2 and seen == {}
+
+
+def test_b6_the_real_list_sends_its_31_w_nodes_to_the_w4_w5_w6_modules():
+    listed = json.loads(LIST.read_text(encoding="utf-8"))
+    nodes = wc.w_nodes(listed)
+    assert len(nodes) == listed["comptes"]["deselect_cellule_par_categorie"]["w"] == 31
+    modules = {spec["module"] for spec in wc.DEV_STEPS.values()}
+    assert all(n.startswith("tests/") and n.split("::")[0].rsplit("/", 1)[-1] in modules for n in nodes)
+
+
+def test_b6_the_inventory_is_the_one_of_the_verdict_tool():
+    spec = importlib.util.spec_from_file_location("w7_test_winfs_report", ROOT / "tools/w1/winfs_report.py")
+    report = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(report)
+    for spec_ in wc.DEV_STEPS.values():
+        module = ROOT / "v4/tests" / spec_["module"]
+        assert wc.module_inventory(module) == report.inventory(module, "windows") != []
+
+
+def test_the_workflow_qualifies_only_on_a_push_of_qualify_430():
     text = WORKFLOW.read_text(encoding="utf-8")
     assert re.findall(r"runs-on: (\S+)", text) and all(
         label in ("windows-2025", "ubuntu-24.04") for label in re.findall(r"runs-on: (\S+)", text))
@@ -69,11 +466,47 @@ def test_the_workflow_never_asks_for_a_qualifying_report_unless_dispatched_with_
     assert "windows-latest" not in code and "ubuntu-latest" not in code
     uses = re.findall(r"uses: (\S+)", text)
     assert uses and all(re.fullmatch(r"[\w.-]+/[\w.-]+@[0-9a-f]{40}", use) for use in uses), uses
-    # the only place where the mode can become "qualifying": an explicit dispatch input, false by default
+    # B-4 (b): the only triggers; the only place where the mode can become "qualifying"
+    assert re.search(r'\non:\n  push:\n    branches: \["feature/4\.3\.0", "qualify/4\.3\.0"\]\n\n', code)
+    assert "workflow_dispatch" not in code and "inputs." not in code and "QUALIFYING_INPUT" not in code
     assert "--mode qualifying" not in text
-    assert text.count("inputs.qualifying") == 2 and re.search(r"qualifying:\n\s+description: .+\n\s+type: boolean\n"
-                                                              r"\s+default: false", text)
-    assert "github.event_name == 'workflow_dispatch' && inputs.qualifying" in text
+    condition = "(github.event_name == 'push' && github.ref == 'refs/heads/qualify/4.3.0')"
+    assert f"W7_MODE: ${{{{ {condition} && 'qualifying' || 'trial' }}}}" in code
+    assert code.count(condition) == 2
+    # one qualifying run at a time, never cancelled in progress; trials in a group of their own
+    assert re.search(r"\nconcurrency:\n  group: \$\{\{ " + re.escape(condition)
+                     + r" && 'windows-cell-qualify-4\.3\.0' \|\| format\('windows-cell-trial-\{0\}', github\.run_id\) "
+                     r"\}\}\n  cancel-in-progress: false\n", code)
+    # actions: read on the two Windows jobs only; the token only in the environment of the tool's two steps
+    assert re.search(r"\npermissions:\n  contents: read\n\n", code)
+    jobs = re.split(r"\n  (?=[\w-]+:\n)", code.split("\njobs:\n", 1)[1])
+    by_name = {job.split(":", 1)[0].strip(): job for job in jobs}
+    assert sorted(by_name) == ["build", "p8bw-store", "windows-gates", "windows-p1"]
+    for name, job in by_name.items():
+        assert ("actions: read" in job) == (name in ("windows-gates", "windows-p1")), name
+    assert code.count("actions: read") == 2 and "write" not in code.split("\njobs:\n")[0]
+    assert "secrets." not in code and code.count("${{ github.token }}") == 2
+    assert code.count("MEMORY_OS_W7_GITHUB_TOKEN: ${{ github.token }}") == 2
+    for name in ("windows-gates", "windows-p1"):
+        steps = re.split(r"\n      - ", by_name[name])
+        with_token = [s for s in steps if "github.token" in s]
+        assert len(with_token) == 1 and "windows_cell.py" in with_token[0] and "--mode \"$env:W7_MODE\"" in with_token[0]
+    assert "MEMORY_OS_W7_GITHUB_TOKEN" not in code.replace("MEMORY_OS_W7_GITHUB_TOKEN: ${{ github.token }}", "")
+
+
+def test_windows_dev_runs_w4_w5_w6_without_any_skip_and_only_on_feature():
+    text = DEV_WORKFLOW.read_text(encoding="utf-8")
+    code = "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("#"))
+    assert re.search(r'\non:\n  push:\n    branches: \["feature/4\.3\.0"\]\n\n', code)
+    steps = re.split(r"\n      - ", code)
+    for key, spec in wc.DEV_STEPS.items():
+        found = [s for s in steps if s.startswith(f"name: {spec['step']}")]
+        assert len(found) == 1, key
+        verdict = [line for line in found[0].splitlines() if "winfs_report.py" in line]
+        assert len(verdict) == 1 and verdict[0].rstrip().endswith("--no-skip"), key
+        assert spec["junit"] in verdict[0] and spec["report"] in verdict[0] and spec["module"] in verdict[0], key
+    uploads = {m.group(1): m.group(2) for m in re.finditer(r"name: (windows-dev-w[16])\n\s+path: (.+)", code)}
+    assert uploads == {"windows-dev-w1": "${{ runner.temp }}/w1-out/", "windows-dev-w6": "${{ runner.temp }}/w1-out/w6/"}
 
 
 def test_the_d6_image_family_is_the_label_windows_2025_whatever_its_tool_set():

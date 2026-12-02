@@ -56,6 +56,8 @@ name: Windows development measure (no gate)
 #   CTRL_BREAK_EVENT, code 0), refused when another process answers /ready, and uninstall refused while a serve
 #   holds the writer lease, in the venv e8-exact of the W3 step (cell lock + wheel of this commit). Like the store tests: under C:\mos-w1,
 #   pytest must return 0 and the exact inventory of the module must pass. This step decides too.
+#   4.3.0 Point B (B-6): no skip at all is accepted (--no-skip), as in W5 and W6; windows-cell.yml requires, for a
+#   qualifying run, a windows-dev run of the same commit completed with success and reads these three steps' outputs.
 # - 4.3.0, W5 (step "W5 clients"): the client tests (v4/tests/test_clients_windows_430.py): Claude Desktop (classic),
 #   VS Code (Copilot rule) and Gemini CLI written under a test %USERPROFILE%/%APPDATA%, read back, private DACL,
 #   idempotent, removed by uninstall; Claude Code through a fake claude.exe (pip's distlib launcher t64.exe, from the
@@ -261,7 +263,7 @@ jobs:
           & $py -I -B tools/w1/winfs_report.py --junit "$env:W1OUT\cell.xml" --output "$env:W1OUT\cell-report.json" --platform windows --pytest-rc "$pytestRc" --tests v4/tests/test_cell_windows_430.py
           if ($LASTEXITCODE -ne 0) { throw "W3 cell verdict refused" }
           if ($pytestRc -ne 0) { throw "W3 cell tests: pytest returned $pytestRc" }
-      - name: W4 service and stop (every Windows case passes; exact inventory)
+      - name: W4 service and stop (every Windows case passes; exact inventory, no skip)
         timeout-minutes: 30
         run: |
           $py = "$env:RUNNER_TEMP\w1env\Scripts\python.exe"
@@ -275,7 +277,7 @@ jobs:
             Tee-Object -FilePath "$env:W1OUT\service-pytest.log"
           $pytestRc = $LASTEXITCODE
           "service-pytest rc=$pytestRc" | Out-File -Append -Encoding utf8 "$env:W1OUT\native-rc.txt"
-          & $py -I -B tools/w1/winfs_report.py --junit "$env:W1OUT\service.xml" --output "$env:W1OUT\service-report.json" --platform windows --pytest-rc "$pytestRc" --tests v4/tests/test_service_windows_430.py
+          & $py -I -B tools/w1/winfs_report.py --junit "$env:W1OUT\service.xml" --output "$env:W1OUT\service-report.json" --platform windows --pytest-rc "$pytestRc" --tests v4/tests/test_service_windows_430.py --no-skip
           if ($LASTEXITCODE -ne 0) { throw "W4 service verdict refused" }
           if ($pytestRc -ne 0) { throw "W4 service tests: pytest returned $pytestRc" }
       - name: W5 clients (every Windows case passes; exact inventory)

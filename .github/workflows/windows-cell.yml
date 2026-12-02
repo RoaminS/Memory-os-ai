@@ -10,9 +10,16 @@ name: Windows cell (windows-x86_64-py311)
 #   store (tools/qualify413/p8bw_create.py), handed over as w7-p8bw-store with its SHA256SUMS.
 # - windows-gates: P3 (declared outbound firewall rule), P4 (E8, D13, D12), P5W, P6W (D10), P7 (D12), P8BW.
 # - windows-p1: P1, the portable suite with its list and the posix_only markers (D17 among them).
-# TRIAL ONLY until Romain's Point B: a push runs the gates in mode trial (report "trial": true, "qualifying": false).
-# A qualifying report needs a workflow_dispatch with the explicit input qualifying: true, checked AGAIN by the tool
-# itself (GITHUB_EVENT_NAME and MEMORY_OS_W7_QUALIFYING_INPUT); otherwise it refuses before doing anything.
+# Mode (4.3.0 Point B, B-4 option (b), D22 extended to the dedicated branch qualify/4.3.0; B-6): a push of
+# feature/4.3.0 runs the gates in mode TRIAL (report "trial": true, "qualifying": false). W7_MODE is "qualifying" if
+# and only if the event is a push AND the ref is refs/heads/qualify/4.3.0: the only qualifying path (no
+# workflow_dispatch any more). The tool checks it AGAIN itself before doing anything (exit 2, no report otherwise):
+# push of that ref, first attempt only (a re-run is refused: not a new decision), GITHUB_SHA = the HEAD checked out =
+# the head of feature/4.3.0 fetched explicitly, and a windows-dev.yml run completed with success for exactly that
+# head_sha (W4/W5/W6 inventories from its artifacts, every w node of the P1 list passed). It reads the GitHub API with
+# the GITHUB_TOKEN of the run (actions: read, the only permission added, on the two Windows jobs), handed over in the
+# environment of the gates step only and removed by the tool at once. A guard of the workflow, not an authentication
+# of Romain's decision. One qualifying run at a time (concurrency group, never cancelled in progress).
 # Writes: tools, caches, the uv Python and the outputs under RUNNER_TEMP and C:\mos-w7 (private root with a
 # profile-like DACL, as C:\mos-w1 of windows-dev.yml: the product rightly refuses D:\, owned by NETWORK SERVICE);
 # P3 adds Windows Firewall rules (group memory-os-w7-p3) that it removes itself, and changes the audit policy, which it
@@ -22,24 +29,22 @@ name: Windows cell (windows-x86_64-py311)
 
 on:
   push:
-    branches: ["feature/4.3.0"]
-  workflow_dispatch:
-    inputs:
-      qualifying:
-        description: "Produce a QUALIFYING report (only after Romain's Point B)"
-        type: boolean
-        default: false
+    branches: ["feature/4.3.0", "qualify/4.3.0"]
 
 permissions:
   contents: read
+
+# One qualifying run at a time on qualify/4.3.0, never cancelled in progress; trials are not grouped (one group each).
+concurrency:
+  group: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/qualify/4.3.0') && 'windows-cell-qualify-4.3.0' || format('windows-cell-trial-{0}', github.run_id) }}
+  cancel-in-progress: false
 
 env:
   UV_VERSION: "0.13.9"
   CPYTHON: "3.11.18"
   UV_NO_CONFIG: "1"
   PYTHONUTF8: "1"
-  W7_MODE: ${{ (github.event_name == 'workflow_dispatch' && inputs.qualifying) && 'qualifying' || 'trial' }}
-  MEMORY_OS_W7_QUALIFYING_INPUT: ${{ github.event_name == 'workflow_dispatch' && inputs.qualifying }}
+  W7_MODE: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/qualify/4.3.0') && 'qualifying' || 'trial' }}
 
 jobs:
   build:
@@ -96,6 +101,9 @@ jobs:
   windows-gates:
     needs: [build, p8bw-store]
     runs-on: windows-2025
+    permissions:
+      contents: read
+      actions: read      # B-6: the windows-dev.yml run of this commit and its artifacts
     timeout-minutes: 90
     defaults:
       run:
@@ -142,6 +150,8 @@ jobs:
           & $auditpol /get /category:* /r | Out-File -Encoding utf8 C:\mos-w7\audit-policy-before.csv
           if ($LASTEXITCODE -ne 0) { throw "auditpol /get failed ($LASTEXITCODE)" }
       - name: Gates P3, P4, P5W, P6W, P7, P8BW (windows-x86_64-py311)
+        env:
+          MEMORY_OS_W7_GITHUB_TOKEN: ${{ github.token }}
         run: |
           python -I -B tools/qualify413/windows_cell.py --cell windows-x86_64-py311 --dist "$env:RUNNER_TEMP\w7-dist" `
             --cpython "$env:CPYTHON" --gates P3,P4,P5W,P6W,P7,P8BW --p8bw-store "$env:RUNNER_TEMP\w7-p8bw-store" `
@@ -174,6 +184,9 @@ jobs:
   windows-p1:
     needs: build
     runs-on: windows-2025
+    permissions:
+      contents: read
+      actions: read      # B-6: the windows-dev.yml run of this commit and its artifacts
     timeout-minutes: 150
     defaults:
       run:
@@ -209,6 +222,8 @@ jobs:
           name: w7-dist
           path: ${{ runner.temp }}/w7-dist
       - name: Gate P1 (windows-x86_64-py311)
+        env:
+          MEMORY_OS_W7_GITHUB_TOKEN: ${{ github.token }}
         run: |
           python -I -B tools/qualify413/windows_cell.py --cell windows-x86_64-py311 --dist "$env:RUNNER_TEMP\w7-dist" `
             --cpython "$env:CPYTHON" --gates P1 --mode "$env:W7_MODE" --output report

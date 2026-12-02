@@ -29,9 +29,15 @@
 * P8BW a lexical store made on Linux by the PUBLISHED 4.2.0 wheel (``p8bw_create.py``, digest checked), handed over by
        its ``SHA256SUMS``, opened, backed up and restored by the candidate here (D18).
 
-Trial or qualifying: before Romain's Point B every run is a TRIAL (``"trial": true, "qualifying": false``). A
-qualifying report needs ``--mode qualifying`` AND a ``workflow_dispatch`` whose explicit input ``qualifying`` is true
-(``MEMORY_OS_W7_QUALIFYING_INPUT``): otherwise the tool refuses before doing anything (exit code 2, no report).
+Trial or qualifying (4.3.0, B-4 option (b) and B-6 of Point B, D22 extended to ``qualify/4.3.0``): every run is a
+TRIAL (``"trial": true, "qualifying": false``) except a PUSH of the dedicated branch ``qualify/4.3.0``. A qualifying
+report needs ``--mode qualifying`` and the tool checks AGAIN, before doing anything (exit code 2, no output, no
+report): a GitHub Actions ``push`` of ``refs/heads/qualify/4.3.0``, first attempt only (a re-run is not a new
+decision), ``GITHUB_SHA`` = the HEAD checked out = the head of ``feature/4.3.0`` fetched explicitly (equality), and a
+``windows-dev.yml`` run COMPLETED WITH SUCCESS for exactly this ``head_sha`` (its latest run; its W4/W5/W6 steps, their
+exact inventories without any skip read from its artifacts, digests checked, and every ``w`` node of the P1 list
+passed there). This is a guard of the workflow, NOT an authentication of Romain's decision (Codex W7 r1). In a trial
+the same lookups are made and recorded as information only, without any effect on the mode.
 
 The runner is disposable: the firewall rules of P3 are removed by the gate itself; everything else lives under the
 private root ``MEMORY_OS_W7_ROOT`` (``C:\\mos-w7``, made by the workflow with a profile-like DACL) because the product
@@ -40,6 +46,7 @@ rightly refuses ``RUNNER_TEMP`` (``D:\\``, owned by NETWORK SERVICE, possibly Re
 from __future__ import annotations
 
 import argparse
+import ast
 import collections
 import csv
 import hashlib
@@ -80,7 +87,24 @@ CELLS = (CELL,)
 ALL_GATES = ("P1", "P3", "P4", "P5W", "P6W", "P7", "P8BW")
 NEEDS_P4 = ("P5W", "P6W", "P7", "P8BW")
 MODES = ("trial", "qualifying")
-QUALIFYING_INPUT = "MEMORY_OS_W7_QUALIFYING_INPUT"
+QUALIFY_REF = "refs/heads/qualify/4.3.0"      # B-4 (b): the ONLY qualifying trigger is a push of this branch
+FEATURE_BRANCH = "feature/4.3.0"               # the candidate must be its head (equality, fetched explicitly)
+FEATURE_FETCHED = "refs/remotes/qualify-check/feature-4.3.0"
+TOKEN_VARIABLE = "MEMORY_OS_W7_GITHUB_TOKEN"   # the GITHUB_TOKEN (actions: read), removed from the environment at once
+GITHUB_API = "https://api.github.com"
+DEV_WORKFLOW = "windows-dev.yml"
+DEV_WORKFLOW_PATH = ".github/workflows/windows-dev.yml"
+DEV_JOB = "windows-dev"
+# B-6: the steps of windows-dev.yml the w category of the P1 list is sent to: step name prefix, artifact, JUnit file
+# and verdict file (tools/w1/winfs_report.py) inside it, test module.
+DEV_STEPS = {
+    "W4": {"step": "W4 service and stop", "artifact": "windows-dev-w1", "junit": "service.xml",
+           "report": "service-report.json", "module": "test_service_windows_430.py"},
+    "W5": {"step": "W5 clients", "artifact": "windows-dev-w1", "junit": "clients.xml",
+           "report": "clients-report.json", "module": "test_clients_windows_430.py"},
+    "W6": {"step": "W6 bootstrap and install.ps1", "artifact": "windows-dev-w6", "junit": "w6.xml",
+           "report": "w6-report.json", "module": "test_bootstrap_windows_430.py"},
+}
 IMAGE_OS = "win25"                 # D6: the label windows-2025 (never windows-latest); the image version is recorded
 # (run 46916707868: ImageOS "win25-vs2026", ImageVersion 20261123.321.1: the image family is the part before "-")
 UV_VERSION = "0.13.9"
@@ -113,19 +137,305 @@ WINDOWS_KEEP = ("SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT", "SYSTEMDRIVE", "PR
 
 # ---------------------------------------------------------------- mode (pure, tested on every system)
 def qualifying_refusal(mode: str, environ) -> str | None:
-    """Why a run in ``mode`` is refused before anything (None: allowed). A trial is always allowed; a qualifying run
-    only in a GitHub Actions ``workflow_dispatch`` whose explicit input ``qualifying`` is true."""
+    """Why a run in ``mode`` is refused before anything (None: allowed), from the environment alone. A trial is always
+    allowed; a qualifying run only in GitHub Actions, for a ``push`` of ``refs/heads/qualify/4.3.0`` (B-4 (b)), at its
+    first attempt (a re-run is not a new decision of Romain: refused, never downgraded), with a full commit SHA."""
     if mode not in MODES:
         return f"unknown mode {mode!r}"
     if mode == "trial":
         return None
     if environ.get("GITHUB_ACTIONS") != "true":
         return "a qualifying report is produced on a GitHub-hosted runner only"
-    if environ.get("GITHUB_EVENT_NAME") != "workflow_dispatch":
-        return "a qualifying report needs a workflow_dispatch (never a push)"
-    if environ.get(QUALIFYING_INPUT) != "true":
-        return f"a qualifying report needs the explicit input qualifying: true ({QUALIFYING_INPUT})"
+    if environ.get("GITHUB_EVENT_NAME") != "push":
+        return f"a qualifying report needs a push of {QUALIFY_REF} (event {environ.get('GITHUB_EVENT_NAME')!r})"
+    if environ.get("GITHUB_REF") != QUALIFY_REF:
+        return f"a qualifying report needs a push of {QUALIFY_REF} (ref {environ.get('GITHUB_REF')!r})"
+    if environ.get("GITHUB_RUN_ATTEMPT") != "1":
+        return (f"a re-run (attempt {environ.get('GITHUB_RUN_ATTEMPT')!r}) is not a new decision: a qualifying report "
+                "is produced by the first attempt only")
+    if not re.fullmatch(r"[0-9a-f]{40}", environ.get("GITHUB_SHA") or ""):
+        return f"GITHUB_SHA is not a full commit SHA ({environ.get('GITHUB_SHA')!r})"
+    if not re.fullmatch(r"[\w.-]+/[\w.-]+", environ.get("GITHUB_REPOSITORY") or ""):
+        return "GITHUB_REPOSITORY missing"
     return None
+
+
+def candidate_problems(environ, head, feature_head) -> list:
+    """B-4: the commit of the run is the HEAD checked out, and it IS the head of ``feature/4.3.0`` fetched explicitly.
+    Equality rather than ``merge-base --is-ancestor``: the qualified commit is then the candidate of the branch at the
+    moment of the decision, never an older commit of it, nor one made on ``qualify/4.3.0`` alone."""
+    sha = environ.get("GITHUB_SHA")
+    problems = []
+    if not (isinstance(head, str) and re.fullmatch(r"[0-9a-f]{40}", head)):
+        problems.append(f"HEAD of the checkout unreadable ({head!r})")
+    elif head != sha:
+        problems.append(f"HEAD of the checkout {head} is not GITHUB_SHA {sha}")
+    if not (isinstance(feature_head, str) and re.fullmatch(r"[0-9a-f]{40}", feature_head)):
+        problems.append(f"head of {FEATURE_BRANCH} unreadable ({feature_head!r})")
+    elif feature_head != sha:
+        problems.append(f"GITHUB_SHA {sha} is not the head of {FEATURE_BRANCH} ({feature_head})")
+    return problems
+
+
+def git_candidate(git=None) -> dict:
+    """HEAD of the checkout and the head of ``feature/4.3.0``, fetched explicitly from ``origin`` (a public repository:
+    no credential; ``persist-credentials: false``)."""
+    git = git or (lambda *argv: subprocess.run(["git", *argv], cwd=ROOT, capture_output=True, text=True,
+                                               stdin=subprocess.DEVNULL, timeout=180,
+                                               env={**os.environ, "GIT_TERMINAL_PROMPT": "0"}))
+    out = {"feature_branch": FEATURE_BRANCH, "fetched_into": FEATURE_FETCHED}
+    head = git("rev-parse", "--verify", "HEAD^{commit}")
+    out["head"] = head.stdout.strip() if head.returncode == 0 else None
+    fetch = git("fetch", "--no-tags", "--no-recurse-submodules", "--depth=1", "origin",
+                f"+refs/heads/{FEATURE_BRANCH}:{FEATURE_FETCHED}")
+    out["fetch_rc"] = fetch.returncode
+    feature = git("rev-parse", "--verify", f"{FEATURE_FETCHED}^{{commit}}") if fetch.returncode == 0 else None
+    out["feature_head"] = feature.stdout.strip() if feature is not None and feature.returncode == 0 else None
+    return out
+
+
+class GitHubApi:
+    """The few read calls of B-6, with the ``GITHUB_TOKEN`` of the run (``actions: read``). The token is only ever an
+    Authorization header that is NOT carried over a redirect (the artifact zip is served by a storage URL)."""
+
+    def __init__(self, token: str, base: str = GITHUB_API, timeout: float = 120.0):
+        self._token, self.base, self.timeout = token, base.rstrip("/"), timeout
+
+    def _open(self, path: str, accept: str):
+        import urllib.request
+        request = urllib.request.Request(self.base + path, headers={"Accept": accept,
+                                                                    "X-GitHub-Api-Version": "2022-11-28",
+                                                                    "User-Agent": "memory-os-qualify-windows-cell"})
+        request.add_unredirected_header("Authorization", f"Bearer {self._token}")
+        return urllib.request.urlopen(request, timeout=self.timeout)
+
+    def get_json(self, path: str):
+        with self._open(path, "application/vnd.github+json") as response:
+            return json.loads(response.read().decode("utf-8"))
+
+    def get_bytes(self, path: str) -> bytes:
+        with self._open(path, "application/vnd.github+json") as response:
+            return response.read()
+
+
+def junit_cases(data: bytes) -> list:
+    out = []
+    for case in ET.fromstring(data).iter("testcase"):
+        outcome, reason = "passed", ""
+        for tag in ("failure", "error", "skipped"):
+            element = case.find(tag)
+            if element is not None:
+                outcome, reason = tag, (element.get("message") or "")[:300]
+                break
+        out.append({"classname": case.get("classname") or "", "name": case.get("name") or "", "outcome": outcome,
+                    **({"reason": reason} if reason else {})})
+    return out
+
+
+def module_inventory(module: Path) -> list:
+    """The Windows inventory of a test module, as tools/w1/winfs_report.py reads it: its top-level ``test_*``
+    functions minus ``test_posix_*``."""
+    tree = ast.parse(module.read_text(encoding="utf-8"), filename=str(module))
+    return sorted(node.name for node in tree.body if isinstance(node, ast.FunctionDef)
+                  and node.name.startswith("test_") and not node.name.startswith("test_posix_"))
+
+
+def dev_step_problems(key: str, verdict: dict, cases: list, inventory: list) -> list:
+    """One step of windows-dev: its verdict (winfs_report.py) ok, pytest 0, NO skip accepted (``--no-skip``), and its
+    JUnit cases exactly the module's inventory, each run once and passed."""
+    problems = []
+    module = DEV_STEPS[key]["module"][:-3]
+    if not (verdict.get("verdict") == "ok" and verdict.get("pytest_rc") == 0 and not verdict.get("problems")
+            and not verdict.get("missing") and not verdict.get("unexpected") and not verdict.get("declared_skips")):
+        problems.append(f"{key}: verdict not ok ({ {k: verdict.get(k) for k in ('verdict', 'pytest_rc')} })")
+    if verdict.get("skips") != "none accepted":
+        problems.append(f"{key}: the step accepts skips ({verdict.get('skips')!r}): --no-skip required")
+    names = [c["name"] for c in cases]
+    if sorted(names) != sorted(set(names)):
+        problems.append(f"{key}: a case run more than once")
+    if sorted(set(names)) != sorted(inventory):
+        problems.append(f"{key}: cases are not the inventory of {DEV_STEPS[key]['module']} (missing "
+                        f"{sorted(set(inventory) - set(names))[:10]}, unexpected {sorted(set(names) - set(inventory))[:10]})")
+    other = sorted({c["classname"] for c in cases} - {f"v4.tests.{module}"})
+    if other:
+        problems.append(f"{key}: cases of another module {other[:5]}")
+    bad = [f"{c['name']}: {c['outcome']}" for c in cases if c["outcome"] != "passed"]
+    problems += [f"{key}: {b}" for b in bad]
+    if not inventory or not (verdict.get("cases") == verdict.get("passed") == verdict.get("expected") == len(cases)
+                             == len(inventory)):
+        problems.append(f"{key}: counts differ (verdict {verdict.get('expected')}/{verdict.get('cases')}/"
+                        f"{verdict.get('passed')}, JUnit {len(cases)}, inventory {len(inventory)})")
+    return problems
+
+
+def w_nodes(listed, cell=CELL) -> list:
+    return [entry["noeud"] for entry in (listed.get("par_cellule", {}).get(cell, {}).get("deselect") or [])
+            if entry.get("categorie") == "w"]
+
+
+def w_node_evidence(listed, step_cases: dict) -> tuple:
+    """Every ``w`` node of the P1 list (sent to a windows-dev step) run exactly once and passed in that step."""
+    nodes = w_nodes(listed)
+    expected = (listed.get("comptes", {}).get("deselect_cellule_par_categorie") or {}).get("w")
+    problems = [] if nodes and len(nodes) == expected else [f"w nodes: {len(nodes)} listed, comptes say {expected!r}"]
+    by_module = {spec["module"]: key for key, spec in DEV_STEPS.items()}
+    rows = []
+    for node in nodes:
+        path, _, name = node.partition("::")
+        key = by_module.get(path.rsplit("/", 1)[-1]) if path.startswith("tests/") else None
+        if key is None:
+            problems.append(f"{node}: not a node of a W4/W5/W6 module")
+            rows.append({"node": node, "step": None, "outcome": None})
+            continue
+        found = [c for c in step_cases.get(key, []) if c["name"] == name]
+        outcome = found[0]["outcome"] if len(found) == 1 else ("absent" if not found else "run more than once")
+        if outcome != "passed":
+            problems.append(f"{node}: {outcome} in step {key}")
+        rows.append({"node": node, "step": key, "outcome": outcome})
+    return {"expected": expected, "listed": len(nodes), "passed": sum(r["outcome"] == "passed" for r in rows),
+            "nodes": rows}, problems
+
+
+def windows_dev_evidence(api, repository: str, sha: str, listed, tests_root: Path | None = None) -> tuple:
+    """B-6: the windows-dev.yml run of exactly ``sha``. Its LATEST run (the highest id: a later failure of the same
+    commit is never hidden by an earlier success) must be a push of feature/4.3.0, completed, conclusion success; its
+    ``windows-dev`` job and W4/W5/W6 steps success; the artifacts windows-dev-w1 and windows-dev-w6 of THAT run read
+    by id, each once, unexpired, their SHA-256 equal to their digest when GitHub gives one; the verdict and JUnit of
+    each step judged (exact inventory, no skip); every ``w`` node of the P1 list passed. Closed by default: any
+    absence, state or error is a problem. Returns (record, files {name: bytes}, problems)."""
+    tests_root = tests_root or ROOT / "v4/tests"
+    record = {"workflow": DEV_WORKFLOW_PATH, "head_sha": sha, "selection": "latest run of this head_sha (highest id)"}
+    files, problems = {}, []
+
+    def fail(message):
+        problems.append(message)
+        record["problems"], record["verdict"] = problems, "refused"
+        return record, files, problems
+
+    try:
+        listing = api.get_json(f"/repos/{repository}/actions/workflows/{DEV_WORKFLOW}/runs?head_sha={sha}&per_page=100")
+        runs = listing.get("workflow_runs") or []
+        record["runs_seen"] = [{k: r.get(k) for k in ("id", "head_sha", "head_branch", "event", "status",
+                                                       "conclusion", "run_attempt", "path")} for r in runs]
+        if (listing.get("total_count") or 0) > len(runs):
+            return fail(f"{listing.get('total_count')} runs for this commit, {len(runs)} read: not every run judged")
+        other = [r.get("id") for r in runs if r.get("head_sha") != sha or r.get("path") != DEV_WORKFLOW_PATH]
+        if other:
+            record["ignored_other_sha_or_workflow"] = other
+        mine = [r for r in runs if r.get("head_sha") == sha and r.get("path") == DEV_WORKFLOW_PATH]
+        if not mine:
+            return fail(f"no {DEV_WORKFLOW} run for {sha}" + (f" (only other commits: {other})" if other else ""))
+        run = max(mine, key=lambda r: int(r.get("id") or 0))
+        record["run"] = {k: run.get(k) for k in ("id", "run_attempt", "run_number", "status", "conclusion", "event",
+                                                 "head_branch", "head_sha", "created_at", "updated_at", "html_url")}
+        if run.get("status") != "completed":
+            return fail(f"run {run.get('id')} not completed (status {run.get('status')!r})")
+        if run.get("conclusion") != "success":
+            return fail(f"run {run.get('id')} concluded {run.get('conclusion')!r}, not success")
+        if run.get("event") != "push" or run.get("head_branch") != FEATURE_BRANCH:
+            return fail(f"run {run.get('id')}: {run.get('event')!r} of {run.get('head_branch')!r}, "
+                        f"not a push of {FEATURE_BRANCH}")
+        run_id = run["id"]
+        jobs = api.get_json(f"/repos/{repository}/actions/runs/{run_id}/jobs?filter=latest&per_page=100")
+        dev_jobs = [j for j in jobs.get("jobs") or [] if j.get("name") == DEV_JOB]
+        if len(dev_jobs) != 1:
+            return fail(f"{len(dev_jobs)} job(s) {DEV_JOB} in run {run_id}")
+        job = dev_jobs[0]
+        record["job"] = {k: job.get(k) for k in ("id", "run_attempt", "status", "conclusion", "head_sha",
+                                                 "started_at", "completed_at")}
+        if job.get("conclusion") != "success" or job.get("head_sha") != sha:
+            return fail(f"job {DEV_JOB} of run {run_id}: {job.get('conclusion')!r} on {job.get('head_sha')}")
+        steps = {}
+        for key, spec in DEV_STEPS.items():
+            found = [s for s in job.get("steps") or [] if (s.get("name") or "").startswith(spec["step"])]
+            if len(found) != 1 or found[0].get("conclusion") != "success":
+                return fail(f"step {key} ({spec['step']}): {[(s.get('name'), s.get('conclusion')) for s in found]}")
+            steps[key] = {"name": found[0]["name"], "number": found[0].get("number"),
+                          "conclusion": found[0]["conclusion"]}
+        artifacts = api.get_json(f"/repos/{repository}/actions/runs/{run_id}/artifacts?per_page=100")
+        if (artifacts.get("total_count") or 0) > len(artifacts.get("artifacts") or []):
+            return fail("not every artifact of the run listed")
+        record["artifacts"] = {}
+        archives = {}
+        for name in sorted({spec["artifact"] for spec in DEV_STEPS.values()}):
+            found = [a for a in artifacts.get("artifacts") or [] if a.get("name") == name]
+            if len(found) != 1:
+                return fail(f"artifact {name}: {len(found)} in run {run_id}")
+            artifact = found[0]
+            origin = artifact.get("workflow_run") or {}
+            if artifact.get("expired") or origin.get("id") != run_id or origin.get("head_sha") != sha:
+                return fail(f"artifact {name}: expired or not of run {run_id} / {sha} ({origin})")
+            data = api.get_bytes(f"/repos/{repository}/actions/artifacts/{artifact['id']}/zip")
+            measured = "sha256:" + hashlib.sha256(data).hexdigest()
+            digest = artifact.get("digest")
+            record["artifacts"][name] = {"id": artifact["id"], "size_in_bytes": artifact.get("size_in_bytes"),
+                                         "digest": digest, "measured": measured,
+                                         "digest_verified": digest == measured if digest else "no digest given"}
+            if digest and digest != measured:
+                return fail(f"artifact {name}: SHA-256 {measured} is not its digest {digest}")
+            archives[name] = zipfile.ZipFile(io.BytesIO(data))
+        step_cases = {}
+        for key, spec in DEV_STEPS.items():
+            archive = archives[spec["artifact"]]
+            try:
+                junit = archive.read(spec["junit"])
+                verdict_bytes = archive.read(spec["report"])
+            except KeyError as exc:
+                return fail(f"{key}: {exc} missing from {spec['artifact']}")
+            files[f"{key}-{spec['junit']}"], files[f"{key}-{spec['report']}"] = junit, verdict_bytes
+            verdict = json.loads(verdict_bytes.decode("utf-8"))
+            cases = junit_cases(junit)
+            inventory = module_inventory(tests_root / spec["module"])
+            step_problems = dev_step_problems(key, verdict, cases, inventory)
+            problems += step_problems
+            step_cases[key] = cases
+            steps[key].update(artifact=spec["artifact"], junit=spec["junit"], verdict=verdict.get("verdict"),
+                              skips=verdict.get("skips"), pytest_rc=verdict.get("pytest_rc"), inventory=len(inventory),
+                              cases=[f"{c['name']}: {c['outcome']}" for c in cases], problems=step_problems)
+        record["steps"] = steps
+        record["w_nodes"], w_problems = w_node_evidence(listed, step_cases)
+        problems += w_problems
+    except Exception as exc:  # closed by default: an unreadable answer is a refusal, never a pass
+        return fail(f"{type(exc).__name__}: {str(exc)[:500]}")
+    record["problems"], record["verdict"] = problems, ("ok" if not problems else "refused")
+    return record, files, problems
+
+
+def qualification_preflight(mode: str, environ, token, *, git=None, api=None, listed=None,
+                            tests_root: Path | None = None) -> tuple:
+    """B-4 and B-6, before any gate. Qualifying: every problem refuses the run (exit 2, nothing written). Trial: the
+    same lookups, recorded as information only. Returns (record, files, refusal or None)."""
+    record = {"effect": "required (qualifying)" if mode == "qualifying" else "information only (trial): no effect",
+              "guard": "a guard of the workflow, not an authentication of Romain's decision",
+              "observed": {k: environ.get(k) for k in ("GITHUB_EVENT_NAME", "GITHUB_REF", "GITHUB_SHA",
+                                                       "GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT", "GITHUB_REPOSITORY")},
+              "qualify_ref": QUALIFY_REF}
+    files = {}
+    try:
+        candidate = git_candidate(git)
+    except Exception as exc:
+        candidate = {"error": f"{type(exc).__name__}: {str(exc)[:300]}", "head": None, "feature_head": None}
+    candidate["problems"] = candidate_problems(environ, candidate.get("head"), candidate.get("feature_head"))
+    record["candidate"] = candidate
+    if mode == "qualifying" and candidate["problems"]:
+        return record, files, "; ".join(candidate["problems"])
+    sha = environ.get("GITHUB_SHA") or candidate.get("head")
+    base = environ.get("GITHUB_API_URL") or GITHUB_API
+    if listed is None:
+        listed = json.loads((HERE / f"p1_deselection_{CELL}.json").read_text(encoding="utf-8"))
+    if base != GITHUB_API:
+        dev = {"problems": [f"GITHUB_API_URL {base!r} is not {GITHUB_API}"], "verdict": "refused"}
+    elif not token:
+        dev = {"problems": [f"no token ({TOKEN_VARIABLE}): windows-dev not looked up"], "verdict": "refused"}
+    elif not environ.get("GITHUB_REPOSITORY") or not sha:
+        dev = {"problems": ["GITHUB_REPOSITORY or the commit unknown"], "verdict": "refused"}
+    else:
+        dev, files, _ = windows_dev_evidence(api or GitHubApi(token, base), environ["GITHUB_REPOSITORY"], sha,
+                                             listed, tests_root)
+    record["windows_dev"] = dev
+    if mode == "qualifying" and dev.get("problems"):
+        return record, files, "windows-dev: " + "; ".join(dev["problems"])[:3000]
+    return record, files, None
 
 
 def report_header(mode: str) -> dict:
@@ -1142,7 +1452,8 @@ inventory = lc.inventory
 
 # ---------------------------------------------------------------- the run (Windows only)
 class Run:
-    def __init__(self, output: Path, dist: Path, cpython: str, gates, mode: str, p8bw_store: Path | None = None):
+    def __init__(self, output: Path, dist: Path, cpython: str, gates, mode: str, p8bw_store: Path | None = None,
+                 qualification: dict | None = None, qualification_files: dict | None = None):
         self.output = output.resolve()
         self.cpython, self.gates, self.mode = cpython, gates, mode
         base = Path(os.environ.get("MEMORY_OS_W7_ROOT") or r"C:\mos-w7").resolve()
@@ -1154,7 +1465,8 @@ class Run:
         self.report = {"schema_version": 1, "tool": "tools/qualify413/windows_cell.py", "cell": CELL,
                        **report_header(mode), "commit": os.environ.get("GITHUB_SHA"),
                        "run_id": os.environ.get("GITHUB_RUN_ID"), "run_attempt": os.environ.get("GITHUB_RUN_ATTEMPT"),
-                       "event": os.environ.get("GITHUB_EVENT_NAME"), "gates_requested": list(gates),
+                       "event": os.environ.get("GITHUB_EVENT_NAME"), "ref": os.environ.get("GITHUB_REF"),
+                       "gates_requested": list(gates), "qualification": qualification,
                        "runner": {"os": os.environ.get("RUNNER_OS"), "arch": os.environ.get("RUNNER_ARCH"),
                                   "environment": os.environ.get("RUNNER_ENVIRONMENT"),
                                   "image_os": os.environ.get("ImageOS") or os.environ.get("IMAGEOS"),
@@ -1165,6 +1477,13 @@ class Run:
         self.p8bw_store = p8bw_store.resolve() if p8bw_store else None
         self.current = None
         self.secrets = []          # values never to be found in any log of the run (the P5W token)
+        if qualification_files:    # B-6: the windows-dev verdicts and JUnit files judged, kept with their SHA-256
+            evidence = self.output / "windows-dev"
+            evidence.mkdir()
+            for name, data in sorted(qualification_files.items()):
+                (evidence / name).write_bytes(data)
+            qualification["windows_dev"]["files"] = {name: hashlib.sha256(data).hexdigest()
+                                                     for name, data in sorted(qualification_files.items())}
 
     # ------------------------------------------------------------ plumbing
     def check(self, name, ok, detail=None):
@@ -2227,8 +2546,13 @@ class Run:
         return 0 if self.report["ok"] else 1
 
 
-def main(argv=None, environ=None) -> int:
+def on_windows() -> bool:
+    return sys.platform == "win32"
+
+
+def main(argv=None, environ=None, *, git=None, api=None) -> int:
     environ = os.environ if environ is None else environ
+    token = environ.pop(TOKEN_VARIABLE, None)     # B-6: never inherited by any child of the gates, never printed
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--cell", required=True, choices=CELLS)
     parser.add_argument("--dist", type=Path, required=True)
@@ -2242,13 +2566,23 @@ def main(argv=None, environ=None) -> int:
     if refusal:
         print(json.dumps({"ok": False, "refused": refusal, "mode": args.mode}), file=sys.stderr)
         return 2
-    if sys.platform != "win32":
+    if not on_windows():
         print("refused: a Windows runner is required", file=sys.stderr)
         return 2
     gates = tuple(g.strip().upper() for g in args.gates.split(",") if g.strip())
     if not gates or set(gates) - set(ALL_GATES):
         parser.error("unknown gate")
-    return Run(args.output, args.dist, args.cpython, gates, args.mode, args.p8bw_store).run()
+    record, files, refusal = qualification_preflight(args.mode, environ, token, git=git, api=api)
+    del token
+    if refusal:
+        print(json.dumps({"ok": False, "refused": refusal, "mode": args.mode}, default=str), file=sys.stderr)
+        return 2
+    print(json.dumps({"qualification": {"mode": args.mode, "effect": record["effect"],
+                                        "candidate_problems": record["candidate"]["problems"],
+                                        "windows_dev": {k: record["windows_dev"].get(k) for k in ("run", "verdict",
+                                                                                                  "problems")}}},
+                     default=str, indent=1))
+    return Run(args.output, args.dist, args.cpython, gates, args.mode, args.p8bw_store, record, files).run()
 
 
 if __name__ == "__main__":
