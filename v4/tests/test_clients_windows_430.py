@@ -276,8 +276,8 @@ def test_guard_w5r3_detects_divergent_copies():
     bootstrap = (ROOT / "scripts/memory_os_bootstrap.py").read_text(encoding="utf-8")
     mutations = {
         "the r2 defect: the bootstrap re-observes": (bootstrap, bootstrap.replace(
-            '    if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & 0x400:',
-            '    if stat.S_ISLNK(os.lstat(path).st_mode) or getattr(info, "st_file_attributes", 0) & 0x400:', 1)),
+            '    if stat.S_ISLNK(info.st_mode) or (getattr(info, "st_file_attributes", 0) or 0) & 0x400:',
+            '    if stat.S_ISLNK(os.lstat(path).st_mode) or (getattr(info, "st_file_attributes", 0) or 0) & 0x400:', 1)),
         "an error taken for an absence": (bootstrap, bootstrap.replace(
             '    except (OSError, ValueError):\n        return "error"', '    except (OSError, ValueError):\n'
             '        return "absent"', 1)),
@@ -348,7 +348,8 @@ class _Script:
             if answer == "error":
                 raise PermissionError(13, "denied", key)
             mode = {"directory": 0o040755, "reparse": 0o120777, "other": 0o100644}[answer]
-            return os.stat_result((mode, 1, 1, 1, 0, 0, 0, 0, 0, 0))
+            attributes = {"directory": 0x10, "reparse": 0x400, "other": 0x80}[answer]
+            return os.stat_result((mode, 1, 1, 1, 0, 0, 0, 0, 0, 0), {"st_file_attributes": attributes})
         return self.real_lstat(path, *args, **kwargs)
 
     def scandir(self, path=".", *args, **kwargs):
