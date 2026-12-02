@@ -1614,11 +1614,14 @@ def run_anchor(shell, script, *paths) -> tuple:
 
 
 def default_temp() -> Path:
-    """The default %TEMP% of this account: the known folder LocalApplicationData (not the environment) + Temp."""
-    out = subprocess.run(["powershell", "-NoProfile", "-Command", "[Environment]::GetFolderPath('LocalApplicationData')"],
-                         capture_output=True, text=True, check=True, stdin=subprocess.DEVNULL,
-                         env={k: v for k, v in os.environ.items() if k.upper() != "PSMODULEPATH"}).stdout.strip()
-    temp = Path(out) / "Temp"
+    """The default %TEMP% of this account: its profile as Windows records it (ProfileList of its SID in the registry,
+    never the environment, which this test session moves) + AppData\\Local\\Temp. (Run df7f546: the known folder read
+    through a child process followed the moved %USERPROFILE%.)"""
+    import winreg
+    key = "\\".join(["SOFTWARE", "Microsoft", "Windows NT", "CurrentVersion", "ProfileList", my_sid()])
+    with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, key) as handle:
+        profile = winreg.QueryValueEx(handle, "ProfileImagePath")[0]
+    temp = Path(winreg.ExpandEnvironmentStrings(profile)) / "AppData" / "Local" / "Temp"
     assert temp.is_dir(), temp
     return temp
 
