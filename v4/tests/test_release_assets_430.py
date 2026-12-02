@@ -127,13 +127,24 @@ def test_the_install_ps1_checksum_step_reads_the_produced_line(tmp_path):
     text = INSTALL_PS1.read_text(encoding="ascii")
     pattern = "^[0-9a-f]{64}  \\*?[!-~]+$"
     assert f"-cnotmatch '{pattern}'" in text
-    assert "\"$Line\".Substring(66).TrimStart('*') -ceq $Bootstrap" in text
+    # r4 (Codex W6): the name is compared EXACTLY, the binary marker '*' once at most; never trimmed.
+    assert "TrimStart(" not in text and "$Name = \"$Line\".Substring(66)" in text
+    assert "if ($Name -ceq $Bootstrap -or $Name -ceq \"*$Bootstrap\") { $Expected += \"$Line\".Substring(0, 64) }" in text
+
+    def selects(line):            # the same rule as install.ps1
+        return line[66:] in ("memory_os_bootstrap.py", "*memory_os_bootstrap.py")
     assets = tmp_path / "assets"
     assemble(assets)
     sums = ra.check(assets)["sums"]
     for line in sums.splitlines():
         assert re.fullmatch(pattern, line), line
-    assert [line for line in sums.splitlines() if line[66:].lstrip("*") == "memory_os_bootstrap.py"]
+    assert len([line for line in sums.splitlines() if selects(line)]) == 1
+    digest = "a" * 64
+    for name in ("memory_os_bootstrap.py", "*memory_os_bootstrap.py"):
+        assert re.fullmatch(pattern, f"{digest}  {name}") and selects(f"{digest}  {name}"), name
+    for name in ("**memory_os_bootstrap.py", "***memory_os_bootstrap.py", "xmemory_os_bootstrap.py",
+                 "memory_os_bootstrap.py.sig", "*memory_os_bootstrap.pyc", "Memory_os_bootstrap.py"):
+        assert re.fullmatch(pattern, f"{digest}  {name}") and not selects(f"{digest}  {name}"), name
     for bad in (f"{'A' * 64}  memory_os_bootstrap.py", f"{'a' * 64} memory_os_bootstrap.py", f"{'a' * 63}  x",
                 f"{'a' * 64}  m\u00e9moire.py", f"{'a' * 64}  name with space"):
         assert not re.fullmatch(pattern, bad), bad

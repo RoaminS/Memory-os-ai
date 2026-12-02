@@ -326,7 +326,9 @@ function Install-MemoryOsAi {
             if ("$Line" -cnotmatch '^[0-9a-f]{64}  \*?[!-~]+$') {
                 Refuse "$Sums of $ReleaseTag holds a line that is not '<sha256>  <name>' in ASCII; nothing was run"
             }
-            if ("$Line".Substring(66).TrimStart('*') -ceq $Bootstrap) { $Expected += "$Line".Substring(0, 64) }
+            # Codex W6 r4: the name is compared EXACTLY: the bootstrap, with the binary marker '*' once at most.
+            $Name = "$Line".Substring(66)
+            if ($Name -ceq $Bootstrap -or $Name -ceq "*$Bootstrap") { $Expected += "$Line".Substring(0, 64) }
         }
         if ($Expected.Count -ne 1) {
             Refuse "SHA256SUMS of $ReleaseTag has $($Expected.Count) lines for $Bootstrap (exactly one is required); nothing was run"

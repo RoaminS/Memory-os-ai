@@ -411,6 +411,9 @@ def test_guard_install_ps1_is_fail_closed_by_construction():
     assert "exec(compile(b,p,'exec'),m.__dict__)" in stub and stub.count("open(") == 1
     assert "m._OWN.update(path=os.path.abspath(p),size=len(b),sha256=h)" in stub and stub.endswith("sys.exit(m.main())")
     assert "[IO.File]::ReadAllLines" not in body and "$Risky = 0x500D0152" in body
+    # r4: the name in SHA256SUMS is compared EXACTLY (the bootstrap, or with the binary marker '*' once), never trimmed.
+    assert "TrimStart(" not in body and "$Name = \"$Line\".Substring(66)" in body
+    assert "if ($Name -ceq $Bootstrap -or $Name -ceq \"*$Bootstrap\") { $Expected += \"$Line\".Substring(0, 64) }" in body
     risky = int(re.search(r"\$Risky = (0x[0-9A-F]+)", body).group(1), 16)
     for right in (0x2, 0x10, 0x40, 0x100, 0x10000, 0x40000, 0x80000, 0x10000000, 0x40000000):
         assert risky & right, hex(right)              # write data/EA/attributes, delete child, delete, DAC, owner, generic
@@ -1156,12 +1159,13 @@ def test_windows_install_ps1_truncated_never_runs_and_never_exits_zero(tmp_path)
 
 
 def test_windows_install_ps1_refuses_redirects_wrong_or_missing_checksums(tmp_path):
-    """curl.exe strict: a redirect to HTTP is refused (nothing run); a SHA-256 mismatch, no line or two lines for the
-    bootstrap: refused, nothing run; the private directory removed every time."""
+    """curl.exe strict: a redirect to HTTP is refused (nothing run); a SHA-256 mismatch, no line, two lines for the
+    bootstrap, or its name with two binary markers (r4: ``**memory_os_bootstrap.py`` is not its line): refused, nothing
+    run; the private directory removed every time."""
     results = {}
     for shell in shells():
         rows = {}
-        for label in ("redirect", "mismatch", "no line", "two lines"):
+        for label in ("redirect", "mismatch", "no line", "two lines", "two stars"):
             case = tmp_path / f"{shell_name(shell)}-{label.replace(' ', '-')}"
             case.mkdir()
             profile = _profile(case)
@@ -1169,7 +1173,8 @@ def test_windows_install_ps1_refuses_redirects_wrong_or_missing_checksums(tmp_pa
             plain = Server(_probe_release(case), tls=False)
             data = PROBE.encode("utf-8")
             sums = {"mismatch": sums_for(data + b"#"), "no line": sums_for(data, "other.py"),
-                    "two lines": sums_for(data) + sums_for(data)}.get(label)
+                    "two lines": sums_for(data) + sums_for(data),
+                    "two stars": sums_for(data, "**memory_os_bootstrap.py")}.get(label)
             server = Server(_probe_release(case, sums=sums), redirect_to=plain.base)
             try:
                 base = server.base + ("redirect/" if label == "redirect" else "")
@@ -1284,6 +1289,142 @@ def test_windows_install_ps1_without_console_previews_and_in_a_pseudo_console_as
                 assert seen["prompt_seen_s"] is not None and seen["returncode"] == 130, rows[label]
         results[shell_name(shell)] = rows
     measure("install_ps1_console", **results)
+
+
+# r4 (Codex W6, non-blocking): a test bootstrap served AS memory_os_bootstrap.py, verified by its SHA-256 like any
+# bootstrap, that goes through the WHOLE stub: it records, in main(), what the stub seeded in _OWN, how many times main()
+# ran, its module name and argv, then returns W6_STUB_RC (or waits for Ctrl+C when W6_STUB_WAIT is set and then
+# returns 0, so that the 130 is PowerShell's own). Its __main__ block must never run (the stub loads it as a module).
+STUB_BOOTSTRAP = r"""
+import hashlib, json, os, sys, time
+_OWN = {}
+_CALLS = []
+
+
+def _note(record):
+    with open(os.environ["W6_STUB_OUT"], "a", encoding="utf-8") as handle:
+        handle.write(json.dumps(record) + "\n")
+
+
+def main():
+    _CALLS.append(len(_CALLS) + 1)
+    path = os.path.abspath(__file__)
+    with open(path, "rb") as handle:
+        data = handle.read()
+    module = sys.modules.get(__name__)
+    _note({"event": "main", "calls": len(_CALLS), "own": dict(_OWN), "name": __name__, "file": __file__,
+           "argv": sys.argv, "registered": module is not None and module.__dict__ is globals(),
+           "on_disk": {"path": path, "size": len(data), "sha256": hashlib.sha256(data).hexdigest()},
+           "flags": [sys.flags.isolated, sys.flags.no_site, sys.flags.dont_write_bytecode]})
+    if os.environ.get("W6_STUB_WAIT"):
+        print("W6-STUB-WAITING", flush=True)
+        try:
+            deadline = time.monotonic() + 120
+            while time.monotonic() < deadline:
+                time.sleep(0.1)
+        except KeyboardInterrupt:
+            _note({"event": "interrupted"})
+            return 0
+    return int(os.environ.get("W6_STUB_RC", "0"))
+
+
+if __name__ == "__main__":
+    _note({"event": "__main__ block"})
+    sys.exit(main())
+"""
+
+
+def test_windows_r4_the_stub_runs_the_verified_bytes_through_main(tmp_path, release):
+    """Under 5.1 and 7, through the REAL stub of install.ps1 (only $ReleaseBase rewritten): a test bootstrap verified
+    by its SHA-256 is loaded as the module memory_os_bootstrap, its _OWN holds the verified path, size and digest when
+    main() runs, main() runs exactly once (never the __main__ block), argv is the path then the route; its codes 0, 1
+    and 3 come out of install.ps1 unchanged (code 1 with the binary marker '*' in SHA256SUMS); Ctrl+C in a pseudo
+    console → 130 even though the bootstrap then returns 0. Then the REAL filled bootstrap, served as is (no audit
+    wrapper), goes through the stub to its preview without a console: code 3, its own digest, size and path shown."""
+    data = STUB_BOOTSTRAP.encode("utf-8")
+    digest = hashlib.sha256(data).hexdigest()
+    results = {}
+    for shell in shells():
+        rows = {}
+        for label in ("rc 0", "rc 1", "rc 3", "ctrl+c", "real bootstrap"):
+            case = tmp_path / f"{shell_name(shell)}-{label.replace('+', '').replace(' ', '-')}"
+            case.mkdir()
+            profile = _profile(case)
+            dirs, _ = _path_with_python_and_uv(case)
+            out = case / "stub.jsonl"
+            if label == "real bootstrap":
+                served = release.bootstrap.read_bytes()
+                files = {"memory_os_bootstrap.py": served, "SHA256SUMS": sums_for(served)}
+                args = ["--clients", "vscode", "--wheelhouse", str(_wheelhouse())]
+            else:
+                served = data
+                files = {"memory_os_bootstrap.py": data,
+                         "SHA256SUMS": sums_for(data, "*memory_os_bootstrap.py" if label == "rc 1" else
+                                                "memory_os_bootstrap.py")}
+                args = ["--clients", "vscode"]
+            extra = {"W6_STUB_OUT": str(out)}
+            if label.startswith("rc "):
+                extra["W6_STUB_RC"] = label[3:]
+            elif label == "ctrl+c":
+                extra["W6_STUB_WAIT"] = "1"
+            env = _env(profile, path_dirs=dirs, extra=extra)
+            server = Server(files)
+            before = profile_tree(profile["home"])
+            try:
+                script = ps1_copy(case, server.base)
+                if label == "ctrl+c":
+                    seen = conpty_run([shell, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script), *args],
+                                      env=env, cwd=str(case), wait_for="W6-STUB-WAITING", answer=b"\x03")
+                else:
+                    done = run_ps1(shell, script, args, env=env)
+                    seen = {"returncode": done.returncode, "output": done.stdout + done.stderr, "prompt_seen_s": None,
+                            "elapsed_s": done.elapsed}
+            finally:
+                server.close()
+            events = [json.loads(line) for line in out.read_text(encoding="utf-8").splitlines()] if out.exists() else []
+            calls = [e for e in events if e["event"] == "main"]
+            row = {"rc": seen["returncode"], "elapsed_s": seen.get("elapsed_s"), "requests": sorted(server.log),
+                   "events": [e["event"] for e in events], "left": leftovers(profile["temp"]),
+                   "unchanged": profile_tree(profile["home"]) == before}
+            if calls:
+                row.update(own=calls[0]["own"], on_disk=calls[0]["on_disk"], name=calls[0]["name"],
+                           argv=calls[0]["argv"], registered=calls[0]["registered"], flags=calls[0]["flags"])
+            rows[label] = row
+            assert sorted(server.log) == ["/SHA256SUMS", "/memory_os_bootstrap.py"], row
+            assert leftovers(profile["temp"]) == [] and profile_tree(profile["home"]) == before, row
+            flat = seen["output"].replace("\r", "").replace("\n", "")      # a pseudo console may break long lines
+            assert f"memory_os_bootstrap.py verified: SHA-256 {hashlib.sha256(served).hexdigest()}" in flat, row
+            if label == "real bootstrap":
+                text = seen["output"]
+                row["tail"] = [line for line in text.splitlines() if line.strip()][-3:]
+                assert seen["returncode"] == 3 and events == [], row
+                assert "No console to ask the question" in text and "ONE-COMMAND INSTALL" in text, row
+                assert f"bootstrap sha256 : {hashlib.sha256(served).hexdigest()}" in text, row
+                own = re.search(r"- bootstrap \(this script\) \| [^|]* \| (\d+) \| [^|]* \| ([^|]+?) \| already acquired",
+                                text)
+                assert own and int(own.group(1)) == len(served), row
+                row["own_path"] = own.group(2)
+                assert os.path.dirname(os.path.dirname(own.group(2))) == str(profile["temp"]), row
+                assert os.path.basename(own.group(2)) == "memory_os_bootstrap.py", row
+                assert os.path.basename(os.path.dirname(own.group(2))).startswith("memory-os-install-"), row
+                continue
+            assert len(calls) == 1 and calls[0]["calls"] == 1 and "__main__ block" not in row["events"], row
+            path = calls[0]["own"].get("path")
+            assert calls[0]["own"] == {"path": path, "size": len(data), "sha256": digest}, row
+            assert calls[0]["on_disk"] == calls[0]["own"], row          # _OWN is the verified file, as found by main()
+            assert os.path.dirname(os.path.dirname(path)) == str(profile["temp"]), row
+            assert os.path.basename(os.path.dirname(path)).startswith("memory-os-install-"), row
+            assert calls[0]["name"] == "memory_os_bootstrap" and calls[0]["registered"] is True, row
+            assert calls[0]["flags"] == [1, 1, 1], row
+            assert calls[0]["argv"] == [path, "--interactive", "--uv", str(case / "uvbin" / "uv.exe"), "--cpython",
+                                        "3.11", "--clients", "vscode"], row
+            if label == "ctrl+c":
+                row["prompt_seen_s"] = seen["prompt_seen_s"]
+                assert seen["prompt_seen_s"] is not None and seen["returncode"] == 130, (row, seen["output"][-3000:])
+            else:
+                assert seen["returncode"] == int(label[3:]), (row, seen["output"][-3000:])
+        results[shell_name(shell)] = rows
+    measure("install_ps1_stub_positive", bootstrap_sha256=digest, bootstrap_size=len(data), **results)
 
 
 # --------------------------------------------------------------------------------------------- Windows: README
