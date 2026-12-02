@@ -76,7 +76,7 @@ name: Windows development measure (no gate)
 #   HTTPS server (complete, truncated, HTTP redirect, wrong checksum, Store alias, no uv, no console, n, Ctrl+C); the
 #   README command (exact text, URL replaced). The test certificate of that server is self-signed (localhost,
 #   127.0.0.1), trusted through the CurrentUser Root store of the runner (LocalMachine Root as a recorded fallback),
-#   removed by the last step: the published curl.exe flags are never weakened. W6-MEASURE lines in w6/w6-pytest.log;
+#   removed by its own step (if: always(), failing if it stays): the published curl.exe flags are never weakened. W6-MEASURE lines in w6/w6-pytest.log;
 #   under C:\mos-w1, pytest must return 0 and the exact inventory of the module must pass, no skip (--no-skip). This
 #   step decides too; its outputs are uploaded as windows-dev-w6 right after it.
 #
@@ -399,18 +399,22 @@ jobs:
           name: windows-dev-w1
           path: ${{ runner.temp }}/w1-out/
           if-no-files-found: error
-      - name: Remove C:\mos-w1 and the W6 test certificate
+      - name: Remove the W6 test certificate (fails if it stays)
+        if: always()
+        run: |
+          $record = "$env:RUNNER_TEMP\w6-tls-thumbprint.txt"
+          if (-not (Test-Path $record)) { "W6 certificate: none was added"; exit 0 }
+          $thumbprint, $store = (Get-Content $record).Split(" ")
+          $remove = "Remove-Item -LiteralPath 'Cert:\$store\$thumbprint'"
+          $child = Start-Process pwsh -ArgumentList @("-NoProfile", "-NonInteractive", "-EncodedCommand", [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($remove))) -PassThru -NoNewWindow
+          if (-not $child.WaitForExit(60000)) { $child.Kill(); "W6 certificate: removal gave no answer within 60 s" }
+          $present = Test-Path "Cert:\$store\$thumbprint"
+          "W6 certificate $thumbprint in ${store}: still present = $present"
+          if ($present) { throw "W6 certificate $thumbprint is still in $store" }
+      - name: Remove C:\mos-w1
         if: always()
         run: |
           if (Test-Path "C:\mos-w1") { Remove-Item -Recurse -Force "C:\mos-w1" }
-          $record = "$env:RUNNER_TEMP\w6-tls-thumbprint.txt"
-          if (Test-Path $record) {
-            $thumbprint, $store = (Get-Content $record).Split(" ")
-            $remove = "Remove-Item -LiteralPath 'Cert:\$store\$thumbprint'"
-            $child = Start-Process pwsh -ArgumentList @("-NoProfile", "-NonInteractive", "-EncodedCommand", [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($remove))) -PassThru -NoNewWindow
-            if (-not $child.WaitForExit(60000)) { $child.Kill(); "W6 certificate: removal gave no answer within 60 s" }
-            "W6 certificate $thumbprint in ${store}: still present = $(Test-Path "Cert:\$store\$thumbprint")"
-          }
 
   w3-lock:
     runs-on: windows-2025

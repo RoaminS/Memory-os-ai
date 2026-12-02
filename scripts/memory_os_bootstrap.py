@@ -2478,13 +2478,17 @@ class Terminal:
             data = data[os.write(self.descriptor, data):]
 
     def readline(self, limit: int = 1024) -> str:
+        """One TERMINATED line (LF) of at most ``limit`` bytes; an end of input before the end of the line, or a
+        longer line, is no answer (``""``, a no): a prefix is never returned (4.3.0 W6, Codex W6 r1 B2)."""
         data = b""
-        while len(data) < limit:
+        while len(data) <= limit:
             chunk = os.read(self.descriptor, 1)
-            if not chunk or chunk == b"\n":
-                break
+            if not chunk:
+                return ""
+            if chunk == b"\n":
+                return data.decode("utf-8", "replace")
             data += chunk
-        return data.decode("utf-8", "replace")
+        return ""
 
     def close(self) -> None:
         os.close(self.descriptor)
@@ -2552,16 +2556,23 @@ class WindowsConsole:
             text = text[written.value:]
 
     def readline(self, limit: int = 1024) -> str:
+        """One TERMINATED line (CR or LF) of at most ``limit`` characters; an end of input before the end of the
+        line, or a longer line, is no answer (``""``, a no), never its prefix (Codex W6 r1, B2); a read error (Ctrl+C
+        aborts ReadConsoleW) raises OSError, a no for the caller."""
         kernel32, ctypes, wintypes = self.api
         buffer, data = ctypes.create_unicode_buffer(256), ""
-        while len(data) < limit and "\n" not in data and "\r" not in data:
+        while True:
+            ends = [index for index in (data.find("\r"), data.find("\n")) if index >= 0]
+            if ends:
+                return data[:min(ends)] if min(ends) <= limit else ""
+            if len(data) > limit:
+                return ""
             read = wintypes.DWORD(0)
-            if not kernel32.ReadConsoleW(self.handle, buffer, min(256, limit - len(data)), ctypes.byref(read), None):
+            if not kernel32.ReadConsoleW(self.handle, buffer, 256, ctypes.byref(read), None):
                 raise OSError(ctypes.get_last_error(), "ReadConsoleW failed")
             if not read.value:
-                break
+                return ""
             data += buffer[:read.value]
-        return data.replace("\r", "\n").split("\n", 1)[0][:limit]
 
     def close(self) -> None:
         """Nothing to close: the standard handles belong to the process."""
@@ -2588,8 +2599,9 @@ def open_terminal():
 
 
 def confirmed(answer) -> bool:
-    """Only y or yes (any case, surrounding spaces ignored) is a yes; everything else, EOF included, is a no."""
-    return isinstance(answer, str) and answer.strip().lower() in ("y", "yes")
+    """Only y or yes (any case, surrounding spaces ignored) is a yes; everything else, EOF included, is a no. ASCII
+    only (4.3.0 W6, Codex W6 r1): a Unicode space or letter around or in place of y is a no."""
+    return isinstance(answer, str) and answer.isascii() and answer.strip().lower() in ("y", "yes")
 
 
 def read_token_file(path) -> str:
@@ -2836,10 +2848,13 @@ def interactive(options, *, pin=None, run=subprocess.run, environ=None, host=Non
     admin = os.path.join(venv, "Scripts", "memory-os-admin.exe") if WINDOWS else os.path.join(venv, "bin",
                                                                                               "memory-os-admin")
     announced = extras["announced"]
-    by_hand = (f"The venv {venv} is kept (nothing is ever removed). To continue by hand from it: "
-               + follow_up(announced, quickstart_command(venv, profile, clients)) + " (preview). The one-command "
-               "install refuses "
-               f"an existing venv: remove {venv} yourself before running it again, or give --venv.")
+    by_hand = (f"The venv {venv} is kept (nothing is ever removed). The one-command install refuses an existing venv: "
+               f"remove {venv} yourself before running it again, or give --venv. To continue by hand from it (the "
+               "quickstart preview):\n" + follow_up(announced, quickstart_command(venv, profile, clients))) if WINDOWS \
+        else (f"The venv {venv} is kept (nothing is ever removed). To continue by hand from it: "
+              + follow_up(announced, quickstart_command(venv, profile, clients)) + " (preview). The one-command "
+              "install refuses "
+              f"an existing venv: remove {venv} yourself before running it again, or give --venv.")
     if not applied["ok"]:
         return stop("failed", applied["code"] or "apply_failed", applied["error"] or "the venv step failed",
                     kept=by_hand if applied.get("venv_kept") else "Nothing was installed.")
@@ -2871,8 +2886,10 @@ def interactive(options, *, pin=None, run=subprocess.run, environ=None, host=Non
     if code != 0 or result.get("ok") is not True:
         return stop("failed", "quickstart_apply_failed", "quickstart_apply_failed: quickstart --apply did not "
                     f"complete (code {result.get('code')!r}: {result.get('error')!r})",
-                    kept=(f"Its journal is kept; roll back with: {undo}" if undo else
-                          "No journal stamp was reported.") + f" Then inspect with {doctor}.")
+                    kept=((("Its journal is kept; roll back with:\n" + undo) if undo else
+                           "No journal stamp was reported.") + "\nThen inspect with:\n" + doctor) if WINDOWS else
+                    (f"Its journal is kept; roll back with: {undo}" if undo else
+                     "No journal stamp was reported.") + f" Then inspect with {doctor}.")
     if WINDOWS:
         # W6: no service manager on Windows (D11): quickstart --apply has proven the installation with its temporary
         # foreground server (/ready of that very process, doctor, relay) and stopped it; nothing serves now, so no
@@ -2881,8 +2898,7 @@ def interactive(options, *, pin=None, run=subprocess.run, environ=None, host=Non
         report.update(ok=True, stage="complete", code=None, error=None,
                       ready={"ok": None, "code": "not_checked_windows_foreground", "status": None},
                       next={"serve": serve, "doctor": doctor, "undo": undo,
-                            "uninstall": follow_up(announced, [admin, "uninstall"]) + "\n(preview), then the same "
-                                         "with --apply"})
+                            "uninstall": follow_up(announced, [admin, "uninstall"])})
         say("")
         say(f"Memory OS AI is installed (profile {profile}); quickstart --apply proved it with a temporary foreground "
             "server, now stopped. Start the service yourself, in the foreground (Ctrl+C stops it):")
@@ -2891,7 +2907,8 @@ def interactive(options, *, pin=None, run=subprocess.run, environ=None, host=Non
             + ", ".join(item["client"] for item in extras["announced"]["clients"]))
         say("  check (with the service running):\n" + doctor)
         say("  undo:\n" + (undo or "quickstart --undo STAMP --with-service (no stamp was reported)"))
-        say("  remove (your data is never deleted):\n" + report["next"]["uninstall"])
+        say("  remove (your data is never deleted; this shows the plan, then run it again with --apply):\n"
+            + report["next"]["uninstall"])
         try:
             target = os.path.join(again["work_dir"], "interactive-report.json")
             write_new(target, json.dumps(_public(report), indent=1, ensure_ascii=False))

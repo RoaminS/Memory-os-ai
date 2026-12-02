@@ -714,7 +714,8 @@ def test_the_terminal_reads_and_writes_its_own_descriptor():
                 seen += os.read(ours.fileno(), 200)
         assert seen.decode() == bs.CONFIRM_PROMPT                 # exactly the question, nothing else
         os.write(ours.fileno(), b"x" * 2000)
-        assert len(terminal.readline(limit=16)) == 16             # bounded read
+        assert terminal.readline(limit=16) == ""                 # bounded read; a line longer than the limit is
+        # no answer, never its prefix (4.3.0 W6, Codex W6 r1 B2: test_bootstrap_windows_430, the negative cases)
     finally:
         ours.close()
         device.close()

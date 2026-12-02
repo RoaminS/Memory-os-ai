@@ -288,6 +288,61 @@ def test_decision_d15_the_answer_is_read_through_the_proven_handle():
     assert bs.confirmed(bs.WindowsConsole(41, None, _fake_api(_FakeKernel32(reads=("n\r\n",)))).readline()) is False
 
 
+def test_decision_b2_the_console_answers_only_a_terminated_line():
+    """Codex W6 r1 (B2): only a line ended by CR or LF is an answer; an end of input after ``y``, a line longer than
+    the limit (``y`` + 1023 spaces + ``n``), Ctrl+C after a partial line, Ctrl+Z and non-ASCII answers are a no,
+    never the prefix read; the fragmented positive case stays a yes."""
+    def answer(*reads):
+        console = bs.WindowsConsole(41, None, _fake_api(_FakeKernel32(reads=reads)))
+        try:
+            return console.readline()
+        except OSError:
+            return None
+    cases = {
+        "y then end of input": (("y",), ""),
+        "yes then end of input": (("y", "es"), ""),
+        "y + 1023 spaces + n + Enter": (tuple(("y" + " " * 1023 + "n\r\n")[i:i + 256] for i in range(0, 1027, 256)), ""),
+        "y + 1024 spaces, then end": (tuple(("y" + " " * 1024)[i:i + 256] for i in range(0, 1025, 256)), ""),
+        "Ctrl+C after y": (("y", None), None),
+        "Ctrl+Z": (("\x1a\r\n",), "\x1a"),
+        "y Ctrl+Z": (("y\x1a\r\n",), "y\x1a"),
+        "fullwidth y": (("\uff59\r\n",), "\uff59"),
+        "y + ideographic space": (("y\u3000\r\n",), "y\u3000"),
+        "y with a combining accent": (("y\u0301\r\n",), "y\u0301"),
+        "fragmented yes (positive)": (("y", "es\r\n"), "yes"),
+        "1024 characters then Enter (limit)": (tuple(("y" * 1024 + "\r\n")[i:i + 256] for i in range(0, 1026, 256)),
+                                               "y" * 1024),
+    }
+    for label, (reads, expected) in cases.items():
+        got = answer(*reads)
+        assert got == expected, (label, got)
+        assert bs.confirmed(got) is (label == "fragmented yes (positive)"), label
+
+
+def test_decision_b2_the_terminal_answers_only_a_terminated_line():
+    """The same rule on the POSIX path (``/dev/tty``, a pipe stands in for it here): EOF after ``y``, a longer line,
+    a byte sequence that is not UTF-8 or not ASCII: a no; ``yes`` + LF: a yes."""
+    cases = {b"y": "", b"yes": "", b"y" + b" " * 1023 + b"n\n": "", b"y" * 1025 + b"\n": "", b"yes\n": "yes",
+             b"y\xc3\xa9\n": "y\u00e9", b"\xff\n": "\ufffd", b"y" * 1024 + b"\n": "y" * 1024, b"": ""}
+    for data, expected in cases.items():
+        read, write = os.pipe()
+        try:
+            os.write(write, data)
+            os.close(write)
+            write = None
+            got = bs.Terminal(read).readline()
+        finally:
+            os.close(read)
+            if write is not None:
+                os.close(write)
+        assert got == expected, (data[:20], got[:20])
+        assert bs.confirmed(got) is (data == b"yes\n"), data[:20]
+    for text in ("y", "Y", " yes ", "YES\t"):
+        assert bs.confirmed(text)
+    for text in ("\uff59", "y\u3000", "\u3000y", "y\u00a0", "y\u0301", "yes\u200b", "", None, "n", "yy"):
+        assert not bs.confirmed(text), repr(text)
+
+
 def test_guard_conin_is_never_opened_nor_createfile_looked_up():
     """E4: the bootstrap names CONIN$ / CONOUT$ only in its message and docstrings, never as a value it uses, and
     never looks up CreateFile (the only way to open a console device by name)."""
@@ -332,9 +387,14 @@ def test_guard_install_ps1_is_fail_closed_by_construction():
     assert body.index("Remove-Item -LiteralPath 'Env:SSLKEYLOGFILE'") < first_curl
     assert body.index("[Environment]::SetEnvironmentVariable('SSLKEYLOGFILE', [NullString]::Value, 'Process')") < first_curl
     assert "[Environment]::Exit(130)" in body and body.count("$State.Exiting = $true") == 2
-    for before in ("Get-Command -Name 'uv'", "Get-Command -Name 'python', 'python3'", "New-Item -ItemType Directory",
-                   "Set-Acl -LiteralPath $Work", "AreAccessRulesProtected"):
+    for before in ("Get-Command -Name 'uv'", "Get-Command -Name 'python', 'python3'",
+                   "$Made = New-MemoryOsPrivateDirectory $Base $Work", "AreAccessRulesProtected"):
         assert body.index(before) < first_curl, before
+    # B1 (Codex W6 r1): the private directory gets its DACL IN the creation call, never afterwards.
+    assert "Set-Acl" not in body and "New-Item" not in body and "mkdir" not in body.lower()
+    assert "$null = [System.IO.FileSystemAclExtensions]::CreateDirectory($Security, $Path)" in body
+    assert "$null = [System.IO.Directory]::CreateDirectory($Path, $Security)" in body
+    assert body.count("CreateDirectory(") == 2 and "if ($PSVersionTable.PSEdition -eq 'Core') {" in body
     assert "Get-FileHash -LiteralPath (Join-Path $Work $Bootstrap) -Algorithm SHA256" in body
     assert body.index("Get-FileHash") < body.index("& $Python -I -S -B")
     assert "& $Python -I -S -B (Join-Path $Work $Bootstrap) --interactive --uv $Uv @BootArguments" in body
@@ -1184,7 +1244,7 @@ def test_windows_install_ps1_without_console_previews_and_in_a_pseudo_console_as
                 assert seen["prompt_seen_s"] is not None and seen["returncode"] == 3, rows[label]
                 assert "Not confirmed" in seen["output"]
             else:
-                assert seen["prompt_seen_s"] is not None and seen["returncode"] != 0, rows[label]
+                assert seen["prompt_seen_s"] is not None and seen["returncode"] == 130, rows[label]
         results[shell_name(shell)] = rows
     measure("install_ps1_console", **results)
 
@@ -1234,6 +1294,281 @@ def test_windows_the_readme_command_runs_only_a_complete_https_download(tmp_path
                 assert not canary.exists() and plain.log == [], rows[label]
         results[shell_name(shell)] = rows
     measure("readme_command", command=command, **results)
+
+# --------------------------------------------------------------------------------------------- Windows: B1, B2 (r1)
+PRIVATE_BEGIN, PRIVATE_END = "# ---- BEGIN New-MemoryOsPrivateDirectory", "# ---- END New-MemoryOsPrivateDirectory"
+
+
+def read_sddl(path) -> str | None:
+    """Owner and DACL of ``path`` as SDDL (GetNamedSecurityInfoW), or None when it cannot be read."""
+    import ctypes
+    from ctypes import wintypes
+    advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    advapi32.GetNamedSecurityInfoW.restype = wintypes.DWORD
+    advapi32.GetNamedSecurityInfoW.argtypes = [wintypes.LPCWSTR, ctypes.c_int, wintypes.DWORD] + [ctypes.c_void_p] * 5
+    advapi32.ConvertSecurityDescriptorToStringSecurityDescriptorW.argtypes = [
+        ctypes.c_void_p, wintypes.DWORD, wintypes.DWORD, ctypes.POINTER(ctypes.c_void_p), ctypes.POINTER(wintypes.ULONG)]
+    kernel32.LocalFree.argtypes = [ctypes.c_void_p]
+    descriptor, text = ctypes.c_void_p(), ctypes.c_void_p()
+    if advapi32.GetNamedSecurityInfoW(str(path), 1, 0x5, None, None, None, None, ctypes.byref(descriptor)) != 0:
+        return None
+    try:
+        if not advapi32.ConvertSecurityDescriptorToStringSecurityDescriptorW(descriptor, 1, 0x5, ctypes.byref(text),
+                                                                              ctypes.byref(wintypes.ULONG())):
+            return None
+        return ctypes.wstring_at(text.value)
+    finally:
+        kernel32.LocalFree(descriptor)
+        if text.value:
+            kernel32.LocalFree(text)
+
+
+class Observer:
+    """Watches ``root`` as fast as it can and records the FIRST owner/DACL seen of each new ``prefix*`` entry."""
+
+    def __init__(self, root: Path, prefix: str):
+        self.root, self.prefix, self.first, self.stop = root, prefix, {}, threading.Event()
+        self.thread = threading.Thread(target=self.run, daemon=True)
+        self.thread.start()
+
+    def run(self):
+        while not self.stop.is_set():
+            try:
+                names = os.listdir(self.root)
+            except OSError:
+                continue
+            for name in names:
+                if name.startswith(self.prefix) and name not in self.first:
+                    sddl = read_sddl(self.root / name)
+                    if sddl:
+                        self.first[name] = sddl
+
+    def close(self) -> dict:
+        self.stop.set()
+        self.thread.join(10)
+        return dict(self.first)
+
+
+def everyone_temp(base: Path) -> Path:
+    """A TEMP whose inheritable DACL grants Everyone full control: a directory carrying an INHERITED DACL shows WD."""
+    temp = base / "shared-temp"
+    temp.mkdir(parents=True)
+    subprocess.run(["icacls", str(temp), "/grant", "*S-1-1-0:(OI)(CI)(F)"], check=True, capture_output=True)
+    return temp
+
+
+def private_sddl(sddl: str, sid: str) -> bool:
+    dacl = sddl.split("D:", 1)[1] if sddl and "D:" in sddl else ""
+    aces = re.findall(r"\(([^)]*)\)", dacl)
+    owner = sddl.split("G:", 1)[0].split("D:", 1)[0][2:] if sddl.startswith("O:") else None
+    alias = {"LA": sid if sid.endswith("-500") else None}.get(owner, owner)
+    return (alias == sid and dacl.startswith("P") and len(aces) == 1 and aces[0].startswith("A;OICI;FA;;;")
+            and aces[0].split(";")[5] in (sid, "LA" if sid.endswith("-500") else sid) and "WD" not in sddl)
+
+
+def private_function_script(directory: Path) -> Path:
+    """The function New-MemoryOsPrivateDirectory of install.ps1, as written there, in a script that runs it once."""
+    text = INSTALL_PS1.read_text(encoding="ascii")
+    function = text[text.index(PRIVATE_BEGIN):text.index(PRIVATE_END)]
+    script = directory / "private-directory.ps1"
+    script.write_text("Set-StrictMode -Version 2.0\n$ErrorActionPreference = 'Stop'\n" + function
+                      + "$r = New-MemoryOsPrivateDirectory $args[0] $args[1]\n"
+                      + "[Console]::Out.WriteLine('RESULT ' + $r.Created + '|' + $r.Reason)\n", encoding="ascii")
+    return script
+
+
+def junction(link: Path, target: Path) -> None:
+    subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(target)], check=True, capture_output=True)
+
+
+def test_windows_b1_the_private_directory_function_refuses_and_creates(tmp_path):
+    """B1, the function of install.ps1 as written, under 5.1 and 7: a new path → created, owned by this user, DACL
+    protected with one rule from the creation; refused, nothing created or changed: an existing directory, an existing
+    file, a dangling junction at the path, a base that is or traverses a junction."""
+    sid = my_sid()
+    results = {}
+    for shell in shells():
+        case = tmp_path / shell_name(shell)
+        case.mkdir()
+        script = private_function_script(case)
+        base = everyone_temp(case)
+        elsewhere = case / "elsewhere"
+        elsewhere.mkdir()
+        (base / "existing-dir").mkdir()
+        (base / "existing-file").write_text("x")
+        junction(base / "dangling", case / "gone")
+        junction(case / "linked-temp", base)
+        before = {name: read_sddl(base / name) for name in ("existing-dir", "existing-file")}
+
+        def run(base_dir, path):
+            done = subprocess.run([shell, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script),
+                                   str(base_dir), str(path)], capture_output=True, text=True, timeout=120,
+                                  stdin=subprocess.DEVNULL)
+            line = next((l for l in done.stdout.splitlines() if l.startswith("RESULT ")), "RESULT ?|" + done.stderr)
+            return line[len("RESULT "):].split("|", 1)
+        rows = {}
+        rows["new"] = run(base, base / "new-private")
+        rows["new_sddl"] = read_sddl(base / "new-private")
+        rows["existing dir"] = run(base, base / "existing-dir")
+        rows["existing file"] = run(base, base / "existing-file")
+        rows["dangling junction"] = run(base, base / "dangling" )
+        rows["base is a junction"] = run(case / "linked-temp", case / "linked-temp" / "x")
+        rows["base traverses a junction"] = run(case / "linked-temp" / "existing-dir", case / "linked-temp" / "existing-dir" / "y")
+        results[shell_name(shell)] = rows
+        assert rows["new"] == ["True", ""] and private_sddl(rows["new_sddl"], sid), rows
+        for label in ("existing dir", "existing file", "dangling junction"):
+            assert rows[label][0] == "False" and "already exists" in rows[label][1], (label, rows[label])
+        for label in ("base is a junction", "base traverses a junction"):
+            assert rows[label][0] == "False" and "reparse point" in rows[label][1], (label, rows[label])
+        assert not (case / "gone").exists() and not (base / "x").exists() and not (base / "existing-dir" / "y").exists()
+        assert {name: read_sddl(base / name) for name in before} == before
+    measure("b1_private_directory_function", sid=sid, **results)
+
+
+CONTROL = r"""
+$d = Join-Path $env:TEMP 'memory-os-install-control'
+New-Item -ItemType Directory -Path $d | Out-Null
+Start-Sleep -Milliseconds 1500
+$me = [System.Security.Principal.WindowsIdentity]::GetCurrent().User
+$acl = New-Object System.Security.AccessControl.DirectorySecurity
+$acl.SetAccessRuleProtection($true, $false)
+$acl.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule($me, 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow')))
+Set-Acl -LiteralPath $d -AclObject $acl
+"""
+
+
+def test_windows_b1_install_ps1_dir_is_private_from_its_creation(tmp_path):
+    """B1: under a TEMP whose inherited DACL grants Everyone, a watcher reads the DACL of the private directory of
+    install.ps1 the first time it sees it: protected, this user alone, no Everyone, under 5.1 and 7. Control: the old
+    way (New-Item, then Set-Acl) IS seen with the inherited Everyone rule by the same watcher. A TEMP that is a
+    junction: refused before any download."""
+    sid = my_sid()
+    results = {}
+    for shell in shells():
+        case = tmp_path / shell_name(shell)
+        case.mkdir()
+        profile = _profile(case)
+        temp = everyone_temp(case)
+        profile["temp"] = temp
+        dirs, _ = _path_with_python_and_uv(case)
+        server = Server(_probe_release(case))
+        try:
+            script = ps1_copy(case, server.base)
+            env = _env(profile, path_dirs=dirs, extra={"W6_PROBE_OUT": str(case / "probe.json"), "W6_PROBE_RC": "3"})
+            watcher = Observer(temp, "memory-os-install-")
+            done = run_ps1(shell, script, [], env=env)
+            first = watcher.close()
+            control_script = case / "control.ps1"
+            control_script.write_text(CONTROL, encoding="ascii")
+            watcher = Observer(temp, "memory-os-install-control")
+            subprocess.run([shell, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(control_script)], env=env,
+                           capture_output=True, timeout=120, stdin=subprocess.DEVNULL)
+            control = watcher.close()
+            linked = case / "linked-temp"
+            junction(linked, temp)
+            requests_before = len(server.log)
+            refused = run_ps1(shell, script, [], env={**env, "TEMP": str(linked), "TMP": str(linked)}, timeout=180)
+            junction_requests = len(server.log) - requests_before
+        finally:
+            server.close()
+        results[shell_name(shell)] = {"rc": done.returncode, "first_seen": first, "control_first_seen": control,
+                                      "junction_rc": refused.returncode, "junction_requests": junction_requests,
+                                      "junction_stderr": refused.stderr.strip().splitlines()[-1:]}
+        assert done.returncode == 3 and len(first) == 1, results[shell_name(shell)]
+        assert all(private_sddl(sddl, sid) for sddl in first.values()), first
+        assert control and all("WD" in sddl for sddl in control.values()), control      # the watcher discriminates
+        assert refused.returncode == 1 and junction_requests == 0, results[shell_name(shell)]
+        assert "reparse point" in refused.stderr and [p for p in temp.iterdir() if p.name.startswith(
+            "memory-os-install-") and p.name != "memory-os-install-control"] == []
+    measure("b1_install_ps1_private_from_creation", sid=sid, **results)
+
+
+def test_windows_b2_incomplete_answers_in_a_pseudo_console_are_no(tmp_path):
+    """B2 on a real console (pseudo console): y then Ctrl+Z then Enter, y then Ctrl+C, a line longer than the limit,
+    a fullwidth y, an ideographic space after y: never a yes; the plain ``yes`` stays a yes."""
+    profile = _profile(tmp_path)
+    reader = tmp_path / "reader.py"
+    reader.write_text("import importlib.util, sys\n"
+                      f"spec = importlib.util.spec_from_file_location('b', {str(BOOTSTRAP)!r})\n"
+                      "b = importlib.util.module_from_spec(spec); spec.loader.exec_module(b)\n"
+                      "import signal; signal.signal(signal.SIGINT, lambda *a: None)\n"
+                      "c = b.open_console()\n"
+                      "c.write('Answer [y/N] ')\n"
+                      "try:\n    answer = c.readline()\nexcept BaseException as exc:\n    answer = type(exc).__name__\n"
+                      "print('ANSWER=' + ascii(answer) + ' CONFIRMED=' + str(b.confirmed(answer)), flush=True)\n",
+                      encoding="utf-8")
+    cases = {"yes": "yes\r".encode(), "y Ctrl+Z Enter": b"y\x1a\r", "y Ctrl+C": b"y\x03",
+             "y + 1100 spaces + n": b"y" + b" " * 1100 + b"n\r", "fullwidth y": "ｙ\r".encode("utf-8"),
+             "y + ideographic space": "y　\r".encode("utf-8")}
+    results = {}
+    for label, keys in cases.items():
+        seen = conpty_run([sys.executable, "-I", "-B", str(reader)], env=_env(profile), cwd=str(tmp_path),
+                          wait_for="[y/N]", answer=keys, timeout=120)
+        line = next((l for l in seen["output"].splitlines() if l.startswith("ANSWER=")), None)
+        results[label] = {"rc": seen["returncode"], "line": line}
+        assert line is not None, (label, seen["output"][-2000:])
+        assert line.endswith("CONFIRMED=True") is (label == "yes"), (label, line)
+    measure("b2_pseudo_console_answers", **results)
+
+
+# The README command with the private directory created by the creation call (B1), MEASURED here as an option; the
+# README keeps its text until the decision (Codex W6 r1: one readable command for 5.1 and 7, or a decision).
+README_CANDIDATE = (
+    "$u = [Security.Principal.WindowsIdentity]::GetCurrent().User; $s = New-Object Security.AccessControl."
+    "DirectorySecurity; $s.SetOwner($u); $s.SetAccessRuleProtection($true, $false); $s.AddAccessRule((New-Object "
+    "Security.AccessControl.FileSystemAccessRule($u, 'FullControl', 'ContainerInherit,ObjectInherit', 'None', "
+    "'Allow'))); $d = Join-Path $env:TEMP ('memory-os-install-' + [guid]::NewGuid().ToString('N')); if (Test-Path "
+    "-LiteralPath $d) { throw \"$d exists\" }; if ($PSVersionTable.PSEdition -eq 'Core') { $null = "
+    "[IO.FileSystemAclExtensions]::CreateDirectory($s, $d) } else { $null = [IO.Directory]::CreateDirectory($d, $s) }; "
+    "try { $a = Get-Acl -LiteralPath $d; if ($a.GetOwner([Security.Principal.SecurityIdentifier]) -ne $u -or -not "
+    "$a.AreAccessRulesProtected -or @($a.Access).Count -ne 1) { throw \"$d is not private\" }; $f = Join-Path $d "
+    "'install.ps1'; Remove-Item -LiteralPath Env:SSLKEYLOGFILE -ErrorAction SilentlyContinue; curl.exe -q -fsSL "
+    "--proto '=https' --proto-redir '=https' --tlsv1.2 -o $f "
+    "https://github.com/RoaminS/Memory-os-ai/releases/download/v4.3.0/install.ps1; if ($LASTEXITCODE -eq 0) { "
+    "powershell -NoProfile -ExecutionPolicy Bypass -File $f } } finally { Remove-Item -LiteralPath $d -Recurse -Force "
+    "-ErrorAction SilentlyContinue }")
+
+
+def test_windows_readme_candidate_with_a_private_directory_is_measured(tmp_path):
+    """MEASURE of an option (B1 for the README): the candidate one-line command, 5.1 and 7, under a TEMP granting
+    Everyone: its directory seen private from its creation by the watcher; complete → run; cut → not run; redirect
+    to HTTP → not run; directory removed. Its length is recorded (readability is a decision)."""
+    sid = my_sid()
+    url = RELEASE_URL.search(README_CANDIDATE).group(0)
+    results = {"length": len(README_CANDIDATE), "published_length": len(readme_command())}
+    for shell in shells():
+        rows = {}
+        for label in ("complete", "truncated", "redirect"):
+            case = tmp_path / f"{shell_name(shell)}-{label}"
+            case.mkdir()
+            profile = _profile(case)
+            temp = everyone_temp(case)
+            profile["temp"] = temp
+            plain = Server({"install.ps1": CANARY.encode("ascii")}, tls=False)
+            server = Server({"install.ps1": CANARY.encode("ascii") + b"# " + b"x" * 4096 + b"\n"},
+                            redirect_to=plain.base)
+            prefix = {"complete": "", "truncated": "truncated/", "redirect": "redirect/"}[label]
+            text = README_CANDIDATE.replace(url, f"{server.base}{prefix}install.ps1")
+            canary = case / "canary.txt"
+            env = _env(profile, extra={"W6_CANARY": str(canary)})
+            watcher = Observer(temp, "memory-os-install-")
+            try:
+                done = subprocess.run([shell, "-NoProfile", "-NonInteractive", "-EncodedCommand",
+                                       base64.b64encode(text.encode("utf-16-le")).decode("ascii")], env=env,
+                                      stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=180,
+                                      cwd=str(case))
+            finally:
+                first = watcher.close()
+                server.close()
+                plain.close()
+            rows[label] = {"rc": done.returncode, "ran": canary.exists(), "first_seen_private":
+                           [private_sddl(sddl, sid) for sddl in first.values()], "left": leftovers(temp),
+                           "stderr": done.stderr.strip().splitlines()[-1:]}
+            assert leftovers(temp) == [] and first and all(rows[label]["first_seen_private"]), rows[label]
+            assert canary.exists() is (label == "complete") and plain.log == [], rows[label]
+        results[shell_name(shell)] = rows
+    measure("readme_candidate", candidate=README_CANDIDATE, **results)
 
 
 # The branch of the other system is not collected (a skip would block P1/TZ on the cells): see the module docstring.

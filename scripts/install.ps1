@@ -18,9 +18,11 @@
 # WRITES BEFORE THE CONFIRMATION: nothing is written in %USERPROFILE% (outside %TEMP%), in the store or in any client
 # configuration, and no service is installed, before your "y". The only writes before the answer are the two
 # verified files (memory_os_bootstrap.py and SHA256SUMS of this release) in ONE new private directory under %TEMP%
-# (contract D20: %TEMP% is under the profile on Windows): created new (an existing one is refused), its DACL protected
-# and reduced to this user alone, read back and checked, then removed at exit (success, error or Ctrl+C). Python runs
-# with -I -S -B before the answer: no site, .pth or sitecustomize, no bytecode written.
+# (contract D20: %TEMP% is under the profile on Windows): created NEW with its DACL (protected, this user alone) given
+# to the creation call itself, so that it never carries an inherited one; refused if it exists or if %TEMP% traverses
+# a junction or another reparse point; read back and checked; its two files checked as regular files; removed at exit
+# (success, error or Ctrl+C). Python runs with -I -S -B before the answer: no site, .pth or sitecustomize, no bytecode
+# written.
 #
 # What it does, in order:
 #   1. removes SSLKEYLOGFILE from its environment (curl.exe, the bootstrap and uv after "y" never see it: curl writes
@@ -52,6 +54,60 @@ if ($MemoryOsMarker -ne '--memory-os-install-script-complete') {
 }
 Set-StrictMode -Version 2.0
 $ErrorActionPreference = 'Stop'
+
+# ---- BEGIN New-MemoryOsPrivateDirectory (D20; Codex W6 r1, B1). The tests run this function as written here.
+# $Path is created NEW under $Base with its private DACL IN the creation call (a security descriptor handed to
+# CreateDirectory: protected, one rule, this user, full control, inherited by the contents; owner this user), so
+# that no instant exists where it carries an inherited DACL. Refused: a $Base of which a component (from the drive
+# down) is a junction, a link or any other reparse point; a $Path that exists in any form (a dangling junction
+# included); a directory found afterwards that is a reparse point, not empty, not owned by this user or whose DACL
+# is not exactly that one (another principal that created the same name in between). Returns @{Created; Reason}:
+# Created is true only for a directory created by this call and owned by this user (it is then the caller's to
+# remove); Reason is $null when the directory is ready.
+function New-MemoryOsPrivateDirectory([string] $Base, [string] $Path) {
+    $Cursor = $Base
+    while ($Cursor) {
+        $Info = New-Object System.IO.DirectoryInfo $Cursor
+        if ([int]$Info.Attributes -eq -1) { return @{ Created = $false; Reason = "$Cursor does not exist" } }
+        if (($Info.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
+            return @{ Created = $false; Reason = "$Cursor is a junction, a link or another reparse point" }
+        }
+        $Cursor = [IO.Path]::GetDirectoryName($Cursor)
+    }
+    $Info = New-Object System.IO.DirectoryInfo $Path
+    if ([int]$Info.Attributes -ne -1 -or (Test-Path -LiteralPath $Path)) {
+        return @{ Created = $false; Reason = "$Path already exists" }
+    }
+    $Me = [System.Security.Principal.WindowsIdentity]::GetCurrent().User
+    $Security = New-Object System.Security.AccessControl.DirectorySecurity
+    $Security.SetOwner($Me)
+    $Security.SetAccessRuleProtection($true, $false)
+    $Security.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule($Me, 'FullControl',
+        'ContainerInherit,ObjectInherit', 'None', 'Allow')))
+    if ($PSVersionTable.PSEdition -eq 'Core') {
+        $null = [System.IO.FileSystemAclExtensions]::CreateDirectory($Security, $Path)    # PowerShell 7 (.NET)
+    } else {
+        $null = [System.IO.Directory]::CreateDirectory($Path, $Security)                  # Windows PowerShell 5.1
+    }
+    $Check = Get-Acl -LiteralPath $Path
+    $Ours = $Check.GetOwner([System.Security.Principal.SecurityIdentifier]).Value -eq $Me.Value
+    $Rules = @($Check.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier]))
+    $Private = $Ours -and $Check.AreAccessRulesProtected -and $Rules.Count -eq 1 -and
+               $Rules[0].IdentityReference.Value -eq $Me.Value -and $Rules[0].AccessControlType -eq 'Allow' -and
+               -not $Rules[0].IsInherited -and
+               $Rules[0].FileSystemRights -eq [System.Security.AccessControl.FileSystemRights]::FullControl -and
+               $Rules[0].InheritanceFlags -eq 'ContainerInherit, ObjectInherit'
+    $Info = New-Object System.IO.DirectoryInfo $Path
+    if (($Info.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0 -or
+        ($Info.Attributes -band [IO.FileAttributes]::Directory) -eq 0) {
+        return @{ Created = $false; Reason = "$Path is not a real directory" }
+    }
+    if (-not $Private -or @(Get-ChildItem -LiteralPath $Path -Force).Count -ne 0) {
+        return @{ Created = $Ours; Reason = "$Path is not new and private to this user (DACL read back: $($Check.Sddl))" }
+    }
+    return @{ Created = $true; Reason = $null }
+}
+# ---- END New-MemoryOsPrivateDirectory
 
 function Install-MemoryOsAi {
     param([string[]] $Arguments, [string] $Marker)
@@ -142,33 +198,11 @@ function Install-MemoryOsAi {
     $Work = Join-Path $Base ('memory-os-install-' + (($Bytes | ForEach-Object { $_.ToString('x2') }) -join ''))
     $Created = $false
     try {
-        try {
-            New-Item -ItemType Directory -Path $Work -ErrorAction Stop | Out-Null   # refused if it exists
-            $Created = $true
-        } catch {
-            Refuse "cannot create the new directory $Work; nothing downloaded, nothing written"
-        }
-        # D20: the DACL of the private directory is protected (nothing inherited) and holds this user alone.
-        $Me = [System.Security.Principal.WindowsIdentity]::GetCurrent().User
-        $Acl = New-Object System.Security.AccessControl.DirectorySecurity
-        $Acl.SetAccessRuleProtection($true, $false)
-        $Acl.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule($Me, 'FullControl',
-            'ContainerInherit,ObjectInherit', 'None', 'Allow')))
-        $Acl.SetOwner($Me)
-        Set-Acl -LiteralPath $Work -AclObject $Acl
-        $Check = Get-Acl -LiteralPath $Work
-        $Rules = @($Check.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier]))
-        $Private = $Check.AreAccessRulesProtected -and $Rules.Count -eq 1 -and
-                   $Rules[0].IdentityReference.Value -eq $Me.Value -and
-                   $Rules[0].AccessControlType -eq 'Allow' -and
-                   (($Rules[0].FileSystemRights -band [System.Security.AccessControl.FileSystemRights]::FullControl) -eq
-                    [System.Security.AccessControl.FileSystemRights]::FullControl) -and
-                   $Check.GetOwner([System.Security.Principal.SecurityIdentifier]).Value -eq $Me.Value
-        $Attributes = (Get-Item -LiteralPath $Work -Force).Attributes
-        if (-not $Private -or (($Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0)) {
-            Refuse "the directory $Work could not be made private to this user (DACL read back: $($Check.Sddl)); nothing downloaded"
-        }
-        Say "Private temporary directory (this user only; removed at exit): $Work"
+        # D20: the private directory, created NEW with its private DACL in the creation call (see the function).
+        $Made = New-MemoryOsPrivateDirectory $Base $Work
+        $Created = [bool]$Made.Created
+        if ($Made.Reason) { Refuse "no private temporary directory: $($Made.Reason); nothing downloaded, nothing written" }
+        Say "Private temporary directory (this user only from its creation; removed at exit): $Work"
 
         $RouteGiven = $false
         foreach ($Argument in $Arguments) {
@@ -189,6 +223,13 @@ function Install-MemoryOsAi {
             }
         }
 
+        foreach ($Name in @($Bootstrap, $Sums)) {     # what curl.exe wrote: regular files, no reparse point
+            $Info = New-Object System.IO.FileInfo (Join-Path $Work $Name)
+            if ([int]$Info.Attributes -eq -1 -or ($Info.Attributes -band ([IO.FileAttributes]::ReparsePoint -bor
+                                                                         [IO.FileAttributes]::Directory)) -ne 0) {
+                Refuse "$Name in $Work is not a regular file; nothing was run"
+            }
+        }
         $Expected = @()
         foreach ($Line in [IO.File]::ReadAllLines((Join-Path $Work $Sums))) {
             $Fields = @($Line.Trim() -split '\s+')

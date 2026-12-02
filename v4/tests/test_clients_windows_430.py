@@ -652,7 +652,7 @@ PINNED = {
 }
 PINNED_MODULE = {
     "product": "30b63817c0e97f46a18102019bb567f00a3fc3a8255769ec9f1cdb86c6a58b88",
-    "bootstrap": "89caacdd5f08c4319b665540317ebf6b77dd5fe01f664fa765189059307b50a3",
+    "bootstrap": "8b4dade23d6dd977a5af90a9d4f113edacb6eda799f45fc97483fd3472503963",
 }
 PINNED_SKELETON = {
     "product": [
@@ -901,20 +901,20 @@ PINNED_SKELETON = {
         ('def installation_env', "fd17283279561a6a"),
         ('def follow_up', "ded9b2a023035f23"),
         ('def compare_preview', "7166ab7d81ac6945"),
-        ('class Terminal', "508db778c123fe3c"),
+        ('class Terminal', "fc519d475d8d923b"),
         ('assign (STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, FILE_TYPE_CHAR)', "933dfb5329dfc219"),
         ('def _console_api', "aae040b06a195c9e"),
         ('def standard_console', "344e0bcecdca8a68"),
-        ('class WindowsConsole', "76bcd66791e9927f"),
+        ('class WindowsConsole', "ad637e4ad26fc0c6"),
         ('def open_console', "6f17b676aaab32d1"),
         ('def open_terminal', "ba601eee9685f44c"),
-        ('def confirmed', "105599f41e822787"),
+        ('def confirmed', "492a3e4e6fe7f85b"),
         ('def read_token_file', "b24ca8ace5c34635"),
         ('class _NoRedirect', "c27e0e4c771ca38d"),
         ('def check_ready', "1934effedf598702"),
         ('def render_interactive', "9667e592088ef106"),
         ('def _announcement', "756c857967d92059"),
-        ('def interactive', "53b8254c04f78085"),
+        ('def interactive', "1ea657b75b692c87"),
         ('def render', "01940d70e26b9256"),
         ('def parser', "0d551bad79898d01"),
         ('def main', "662a2403f8d3fd41"),
