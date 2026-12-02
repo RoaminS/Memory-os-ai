@@ -87,6 +87,9 @@ P5W_CLIENTS = ("claude-desktop", "vscode", "gemini-cli")
 P5W_CLIENT_FILES = {"claude-desktop": "AppData/Roaming/Claude/claude_desktop_config.json",
                     "vscode": ".copilot/mcp-config.json", "gemini-cli": ".gemini/settings.json"}
 FIREWALL_GROUP = "memory-os-w7-p3"
+# S4 (backup, restore) runs only at the IDLE priority class on Windows, the reading of ``nice -n 15`` of the Linux P6
+# (ops/storage.py: low_priority; run 46917490450: "SQLite S4 requires nice 15, concurrency 1" without it).
+IDLE_PRIORITY_CLASS = 0x40
 NET_PROBE_TARGET = ("1.1.1.1", 443)
 P1_MARKERS = ("posix_only", "windows_only")
 P1_MARK_EXPRESSION = "not slow and not posix_only"     # windows_only items run here
@@ -542,12 +545,16 @@ class Run:
         self.check("the package imported is that of the SOURCES of the checkout; the distribution is not installed; "
                    "no MEMORY_V4_BUILD_COMMIT", lc.p1_probe_ok(probe, env), probe)
         common = [venv / "Scripts/python.exe", "-B", "-m", "pytest", "-c", "pyproject.toml", "-q", "-p",
-                  "no:cacheprovider", "-p", "p1_marker_plugin", "-o", "faulthandler_timeout=60"]
+                  "no:cacheprovider", "-p", "p1_marker_plugin", "-o", "faulthandler_timeout=60",
+                  # A collection error is still ONE error case of the JUnit report (the gate requires 0 error); without
+                  # this option pytest stops the whole run at collection (run 46917490450: 3 Windows collection errors),
+                  # and nothing else is measured.
+                  "--continue-on-collection-errors"]
         ignores = [arg for arg in p1_selection(listed) if arg.startswith("--ignore=")]
         collected_json = work / "markers-collected.json"
         self.step("collect-markers", [*common, "--collect-only", f"--basetemp={work / 'collect-basetemp'}", "v4/tests",
                                       "-m", "not slow", *ignores],
-                  env={**env, "MEMORY_OS_P1_MARKERS_OUT": str(collected_json)}, cwd=ROOT, timeout=900)
+                  env={**env, "MEMORY_OS_P1_MARKERS_OUT": str(collected_json)}, cwd=ROOT, timeout=900, expect=(0, 1, 2))
         collected = json.loads(collected_json.read_text(encoding="utf-8"))
         shutil.copyfile(collected_json, self.output / "p1-markers.json")
         self.report["artifacts"]["p1-markers.json"] = sha256(self.output / "p1-markers.json")
@@ -676,7 +683,9 @@ class Run:
                                            *options], env=env, expect=expect)
                 return self.last_json(out)
 
-            seen = preview("preview-lexical", pinned, "--profile", "lexical", "--python", self.python, expect=(0,))
+            # E1 (W3): windows-x86_64-py311 admits only the standalone CPython of uv (route i, --cpython): route (a)
+            # (--python) is refused whatever its SQLite (standalone_required, run 46917490450), checked below.
+            seen = preview("preview-lexical", pinned, "--profile", "lexical", "--cpython", "3.11", expect=(0,))
             self.check(f"lexical preview accepted, cell {CELL} detected, test pin, wheel of this run",
                        seen.get("ok") is True and seen.get("stage") == "preview" and not seen.get("blocker_codes")
                        and (seen.get("cell") or {}).get("cell_id") == CELL
@@ -686,16 +695,20 @@ class Run:
                        and (seen.get("lock") or {}).get("profile") == "lexical"
                        and (seen.get("no_write_check") or {}).get("identical") is True,
                        {"blocker_codes": seen.get("blocker_codes"), "cell": seen.get("cell"), "error": seen.get("error")})
-            seen = preview("refusal-semantic", pinned, "--profile", "semantic", "--python", self.python, expect=(1,))
+            seen = preview("refusal-route-a", pinned, "--profile", "lexical", "--python", self.python, expect=(1,))
+            self.check("expected refusal: route (a) on this cell, even the CPython of uv itself (E1, standalone_required)",
+                       seen.get("ok") is False and "standalone_required" in (seen.get("blocker_codes") or []),
+                       seen.get("blocker_codes"))
+            seen = preview("refusal-semantic", pinned, "--profile", "semantic", "--cpython", "3.11", expect=(1,))
             self.check("expected refusal: semantic profile on this cell (profile_not_qualified_on_cell)",
                        seen.get("ok") is False and "profile_not_qualified_on_cell" in (seen.get("blocker_codes") or []),
                        seen.get("blocker_codes"))
-            seen = preview("refusal-template-preview", template, "--profile", "lexical", "--python", self.python,
+            seen = preview("refusal-template-preview", template, "--profile", "lexical", "--cpython", "3.11",
                            expect=(1,))
             self.check("expected refusal: unfilled template (release_pin_unfilled)",
                        seen.get("ok") is False and "release_pin_unfilled" in (seen.get("blocker_codes") or []),
                        seen.get("blocker_codes"))
-            seen = preview("refusal-template-apply", template, "--profile", "lexical", "--python", self.python,
+            seen = preview("refusal-template-apply", template, "--profile", "lexical", "--cpython", "3.11",
                            "--apply", expect=(1,))
             self.check("expected refusal: unfilled template, --apply refused before any write",
                        seen.get("ok") is False and seen.get("code") == "preflight_refused"
@@ -818,7 +831,10 @@ class Run:
         venv = self.venv_path
         d = self.R / "p5w"
         d.mkdir()
-        home, store = d / "home", d / "store"
+        # The store under the fresh HOME, judged apart (quickstart refuses a path outside the selected HOME: run
+        # 46917490450; on Linux the store under RUNNER_TEMP is inside the runner's HOME).
+        home = d / "home"
+        store = home / "p5w-store"
         port = free_port()
         admin = venv / "Scripts/memory-os-admin.exe"
         env = self.environment(home, d / "tmp", [venv / "Scripts"], MEMORY_V4_URL=f"http://127.0.0.1:{port}/mcp/",
@@ -840,7 +856,7 @@ class Run:
         token = Path(settings["token_file"])
         clients = ",".join(P5W_CLIENTS)
         created = {rel for key, rel in P5W_CLIENT_FILES.items() if not (home / rel).exists()}
-        before_preview = inventory(home)
+        before_preview = inventory(home, exclude=("p5w-store",))
         rc, out = self.step("quickstart-preview", [admin, "quickstart", "--profile", "lexical", "--clients", clients,
                                                    "--report"], env=env, cwd=d)
         preview = self.last_json(out)
@@ -848,7 +864,8 @@ class Run:
                    and preview.get("writes") == "none" and preview.get("downloads_required_bytes") == 0,
                    {k: preview.get(k) for k in ("blocker_codes", "blockers", "downloads_required_bytes")})
         self.check("the preview wrote nothing (fresh profile inventoried before/after, no store, no token)",
-                   inventory(home) == before_preview and not store.exists() and not token.exists())
+                   inventory(home, exclude=("p5w-store",)) == before_preview and not store.exists()
+                   and not token.exists())
         rc, out = self.step("quickstart-apply", [admin, "quickstart", "--profile", "lexical", "--clients", clients,
                                                  "--apply"], env=env, cwd=d, timeout=900, expect=(0, 1))
         result = self.last_json(out)
@@ -924,14 +941,14 @@ class Run:
                                              "killed_at_the_end")})
         # uninstall without a manager: preview writes nothing, apply removes only its own
         logical_before = store_digest(store)
-        before = inventory(home)
+        before = inventory(home, exclude=("p5w-store",))
         logs = {rel: (home / rel).read_bytes() for rel in before if rel.startswith(".local/state/memory-os/")
                 and "/logs/" in rel and (home / rel).is_file()}
         journals = {rel: (home / rel).read_bytes() for rel in before
                     if rel.startswith(".local/state/memory-os/quickstart/") and rel.endswith(".json")}
         rc, out = self.step("uninstall-preview", [admin, "uninstall"], env=env, cwd=d, expect=(0, 1))
         self.check("uninstall preview wrote nothing (profile, store content)",
-                   inventory(home) == before and store_digest(store) == logical_before)
+                   inventory(home, exclude=("p5w-store",)) == before and store_digest(store) == logical_before)
         rc, out = self.step("uninstall-apply", [admin, "uninstall", "--apply"], env=env, cwd=d, timeout=600,
                             expect=(0, 1))
         result = self.last_json(out)
@@ -939,7 +956,7 @@ class Run:
         self.check("uninstall --apply without a manager (foreground-not-running)", rc == 0 and result.get("ok") is True
                    and (result.get("service") or {}).get("outcome") == "foreground-not-running",
                    {k: result.get(k) for k in ("code", "error", "service")})
-        after = inventory(home)
+        after = inventory(home, exclude=("p5w-store",))
         unexpected = uninstall_unexpected(
             before, after, created=created,
             logs_prefix={rel: (lambda r: (home / r).read_bytes()[:len(logs[r])] == logs[r]) for rel in logs},
@@ -987,7 +1004,7 @@ class Run:
                       + "sys.argv = [sys.argv[1], *sys.argv[2:]]\nrunpy.run_path(sys.argv[0], run_name='__main__')\n")
             rc, out = self.step(f"worker-{label}", [venv / "Scripts/python.exe", "-I", "-B", "-c", runner, worker,
                                                     "--plan", d / "plan.json", "--kind", "lexical-store"],
-                                env=env, cwd=d, timeout=900, expect=(0, 1))
+                                env=env, cwd=d, timeout=900, expect=(0, 1), creationflags=IDLE_PRIORITY_CLASS)
             line = json.loads((d / "lexical-store.json").read_text(encoding="utf-8")) \
                 if (d / "lexical-store.json").is_file() else None
             results[label] = {"rc": rc, "line": line, "tail": out[-1200:]}
@@ -1096,7 +1113,7 @@ class Run:
         out = self.output / "p8bw-check.json"
         self.step("worker-check", [venv / "Scripts/python.exe", "-I", "-B", HERE / "p8bw_worker.py", "check", "--store",
                                    d / "store", "--created", art / "create.json", "--output", out],
-                  env=env, cwd=d, timeout=900, expect=(0, 1))
+                  env=env, cwd=d, timeout=900, expect=(0, 1), creationflags=IDLE_PRIORITY_CLASS)
         check = json.loads(out.read_text(encoding="utf-8"))
         self.report["artifacts"]["p8bw-check.json"] = sha256(out)
         self.note("same", check.get("same"))
