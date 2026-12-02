@@ -208,30 +208,74 @@ def test_decision_the_bootstrap_table_and_paths_are_the_product_ones(tmp_path):
 
 SHARED_WINDOWS = ("install_observation_kind", "windows_folder_decision", "desktop_observations",
                   "desktop_install_kind", "desktop_decision")
-# W5 r4 (Codex W5 r3, blocking 1): the observation primitives, by QUALIFIED name.
-OS_OBSERVING = {"stat", "lstat", "fstat", "scandir", "listdir", "access", "walk", "readlink", "open", "statvfs",
-                "fspath"}
-OS_PATH_PURE = {"isabs", "normpath", "abspath", "normcase", "join", "splitdrive", "basename", "dirname", "split",
-                "splitext"}
-OBSERVING_METHODS = {"exists", "lexists", "is_dir", "is_file", "is_symlink", "is_junction", "is_mount", "stat",
-                     "lstat", "iterdir", "resolve", "read_text", "read_bytes", "open", "glob", "rglob", "samefile",
-                     "owner", "group", "readlink", "walk", "touch", "mkdir", "unlink", "rename",
-                     "write_text", "write_bytes", "chmod", "listdir", "scandir", "access", "isdir", "isfile", "islink",
-                     "getsize", "realpath", "ismount", "absolute", "expanduser", "cwd", "home"}
-ALLOWED_NAMES = {"any", "ord", "sorted", "list", "len", "enumerate", "isinstance", "str", "getattr", "tuple", "set",
-                 "dict", "all", "bool", "int", "next", "iter", "range", "min", "max", "sum", "zip", "repr",
-                 "Path", "PureWindowsPath", "ClientPathError", "_WindowsRefusal"}
-EXPECTED_OBSERVATIONS = {("install_observation_kind", "lstat"): 1, ("desktop_observations", "scandir"): 1}
+# W5 r5 (rule 4, Codex W5 r4): a CLOSED-WORLD guard. In every function reachable from the Windows entry points, each
+# call must resolve to one target of this allow-list; anything else is refused. (a) functions of the module (the
+# shared block, the wrappers), followed, at the call sites of the expected table; (b) os.lstat and os.scandir, only at
+# their expected sites; (c) a small set of PURE callables:
+PURE_BUILTINS = frozenset({"len", "isinstance", "tuple", "frozenset", "str", "int", "list", "sorted", "any", "ord",
+                           "enumerate", "getattr"})
+PURE_METHODS = frozenset({"get", "items", "replace", "split", "casefold", "startswith", "append", "joinpath"})
+PURE_OS_PATH = frozenset({"isabs", "normpath", "abspath", "normcase", "join"})
+PURE_STAT = frozenset({"S_ISDIR", "S_ISLNK"})
+CONSTRUCTORS = frozenset({"Path", "PureWindowsPath", "ClientPathError", "_WindowsRefusal"})
+OBSERVERS = frozenset({"os.lstat", "os.scandir"})
+PURE_FUNCTIONS = ("desktop_install_kind",)     # may call category (c) only
 ENTRIES = {"product": {"functions": ("desktop_decision", "windows_folder_decision", "desktop_package", "windows_folder",
                                      "Client._windows_config_path"),
-                       "dispatch": ("Client.config_path", ("os_kind == WINDOWS_OS",))},
+                       "dispatch": ("Client.config_path", "os_kind == WINDOWS_OS")},
            "bootstrap": {"functions": ("desktop_decision", "windows_folder_decision", "windows_desktop_package",
                                        "windows_folder", "windows_client_path"),
-                         "dispatch": ("client_path", ("os_kind == 'win32'",))}}
+                         "dispatch": ("client_path", "os_kind == 'win32'")}}
+# The EXACT table (caller, callee) -> number of call sites, per side; the rows of the shared block are the same.
+_SHARED_TABLE = {
+    ("desktop_decision", "fn:desktop_install_kind"): 1, ("desktop_decision", "fn:desktop_observations"): 1,
+    ("desktop_decision", "fn:windows_folder_decision"): 1,
+    ("desktop_install_kind", "builtin:enumerate"): 1, ("desktop_install_kind", "builtin:isinstance"): 2,
+    ("desktop_install_kind", "builtin:len"): 1, ("desktop_install_kind", "builtin:sorted"): 1,
+    ("desktop_install_kind", "method:casefold"): 1, ("desktop_install_kind", "method:startswith"): 1,
+    ("desktop_observations", "builtin:sorted"): 1, ("desktop_observations", "fn:install_observation_kind"): 1,
+    ("desktop_observations", "method:append"): 1, ("desktop_observations", "os.path.join"): 1,
+    ("desktop_observations", "os.scandir"): 1,
+    ("install_observation_kind", "builtin:getattr"): 1, ("install_observation_kind", "builtin:isinstance"): 1,
+    ("install_observation_kind", "os.lstat"): 1, ("install_observation_kind", "stat.S_ISDIR"): 1,
+    ("install_observation_kind", "stat.S_ISLNK"): 1,
+    ("windows_folder_decision", "builtin:any"): 1, ("windows_folder_decision", "builtin:len"): 2,
+    ("windows_folder_decision", "builtin:list"): 1, ("windows_folder_decision", "builtin:ord"): 2,
+    ("windows_folder_decision", "builtin:str"): 1, ("windows_folder_decision", "ctor:Path"): 3,
+    ("windows_folder_decision", "fn:install_observation_kind"): 1, ("windows_folder_decision", "method:get"): 1,
+    ("windows_folder_decision", "method:replace"): 1, ("windows_folder_decision", "method:split"): 1,
+    ("windows_folder_decision", "os.path.abspath"): 1, ("windows_folder_decision", "os.path.isabs"): 1,
+    ("windows_folder_decision", "os.path.join"): 1, ("windows_folder_decision", "os.path.normcase"): 2,
+    ("windows_folder_decision", "os.path.normpath"): 2,
+}
+EXPECTED_TABLES = {
+    "product": {
+        ("Client.config_path[windows]", "fn:Client._windows_config_path"): 1,
+        ("Client._windows_config_path", "builtin:tuple"): 1, ("Client._windows_config_path", "ctor:ClientPathError"): 2,
+        ("Client._windows_config_path", "ctor:Path"): 3, ("Client._windows_config_path", "ctor:PureWindowsPath"): 1,
+        ("Client._windows_config_path", "fn:desktop_package"): 1, ("Client._windows_config_path", "fn:windows_folder"): 1,
+        ("Client._windows_config_path", "method:get"): 2, ("Client._windows_config_path", "method:joinpath"): 1,
+        ("desktop_package", "ctor:ClientPathError"): 1, ("desktop_package", "fn:desktop_decision"): 1,
+        ("windows_folder", "ctor:ClientPathError"): 1, ("windows_folder", "ctor:Path"): 1,
+        ("windows_folder", "fn:windows_folder_decision"): 1,
+    },
+    "bootstrap": {
+        ("client_path[windows]", "fn:windows_client_path"): 1,
+        ("windows_client_path", "builtin:str"): 3, ("windows_client_path", "ctor:Path"): 1,
+        ("windows_client_path", "fn:client_override_env"): 1, ("windows_client_path", "fn:windows_desktop_package"): 1,
+        ("windows_client_path", "fn:windows_folder"): 1, ("windows_client_path", "method:get"): 2,
+        ("windows_client_path", "method:split"): 1, ("windows_client_path", "os.path.join"): 1,
+        ("client_override_env", "builtin:tuple"): 3, ("client_override_env", "fn:normalize_os"): 2,
+        ("client_override_env", "method:get"): 2, ("client_override_env", "method:items"): 3,
+        ("normalize_os", "builtin:str"): 1, ("normalize_os", "method:startswith"): 1,
+        ("windows_desktop_package", "ctor:_WindowsRefusal"): 1, ("windows_desktop_package", "fn:desktop_decision"): 1,
+        ("windows_folder", "ctor:_WindowsRefusal"): 1, ("windows_folder", "fn:windows_folder_decision"): 1,
+    },
+}
 
 
 def _definitions(tree):
-    """{name: node} of the module functions and of the methods (``Class.method``)."""
+    """{name: [node]} of the module functions and of the methods (``Class.method``)."""
     found = {}
     for node in tree.body:
         if isinstance(node, ast.FunctionDef):
@@ -243,109 +287,109 @@ def _definitions(tree):
     return found
 
 
-def _dispatch(definitions, name, tests):
-    """The statements of the Windows branch (``if``/``elif`` on one of ``tests``) of function ``name``."""
+def _dispatch(definitions, name, test):
+    """What the guard reads of the dispatching function ``name`` (W5 r5, declared): the TEST of its Windows branch,
+    the BODY of that branch, and the DEFAULT values of its parameters. Not read: the platform prelude
+    (``os_kind = normalize_platform(platform)``; bootstrap: ``normalize_os``), platform detection, not a client
+    file; and the other branches (``darwin``, ``linux``), comparisons that do not run any call on Windows."""
     for function in definitions.get(name, []):
         for node in ast.walk(function):
-            if isinstance(node, ast.If) and ast.unparse(node.test) in tests:
-                return ast.Module(body=node.body, type_ignores=[])
+            if isinstance(node, ast.If) and ast.unparse(node.test) == test:
+                defaults = [d for d in (*function.args.defaults, *function.args.kw_defaults) if d is not None]
+                return ast.Module(body=[ast.Expr(node.test), *node.body, *(ast.Expr(d) for d in defaults)],
+                                  type_ignores=[])
     return None
 
 
-def observation_problems(source: str, side: str) -> list:
-    """W5 r4: every function REACHABLE (call graph computed on the module's AST) from the Windows entry points of
-    ``side`` — the shared decisions, the wrappers and the Windows branch of the client-path dispatch — observes the
-    file system ONLY through exactly one ``os.lstat`` (in ``install_observation_kind``) and exactly one
-    ``os.scandir`` (in ``desktop_observations``). Refused: any other ``os.*`` call (``stat``, ``listdir``,
-    ``access``…), any ``os.path`` call outside the pure ones, any method of the observing kinds (``Path.exists``,
-    ``.stat()``, ``.iterdir()``…), any ``_winfs`` call, ``open``, a call that cannot be resolved (a name neither a
-    module function, nor a method of the class, nor an allowed builtin or constructor), ``os`` used bare (alias,
-    ``getattr(os, …)``), and anywhere in the module ``from os… import`` or ``x = os``/``x = os.<attr>``."""
+def closed_world(source: str, side: str) -> tuple:
+    """``(table, problems)``: the exact (caller, callee) -> call-site counts of the code reachable from the Windows
+    entry points of ``side``, and every call outside the allow-list, every module function used as a value, every
+    decorator, ``os`` used bare, and module-level ``from os… import`` / ``x = os…`` aliases."""
     tree = ast.parse(source)
     definitions = _definitions(tree)
+    imported = {(a.asname or a.name).split(".")[0] for n in tree.body if isinstance(n, (ast.Import, ast.ImportFrom))
+                for a in n.names}
     problems = []
     for node in ast.walk(tree):
-        if isinstance(node, ast.ImportFrom) and (node.module or "").split(".")[0] in ("os", "nt", "posix", "posixpath",
-                                                                                       "ntpath"):
-            problems.append(f"{side}: from {node.module} import …")
-        if isinstance(node, ast.Import) and any(a.name.split(".")[0] in ("os", "nt", "posix") and a.asname not in
-                                                (None, "os") for a in node.names):
-            problems.append(f"{side}: os imported under another name")
-        if isinstance(node, (ast.Assign, ast.AnnAssign, ast.NamedExpr)) and node.value is not None:
-            value = node.value
-            if (isinstance(value, ast.Name) and value.id == "os") or (
-                    isinstance(value, ast.Attribute) and ast.unparse(value).startswith("os.")
-                    and ast.unparse(value) != "os.environ"):
-                problems.append(f"{side}: alias of os ({ast.unparse(node)[:60]})")
+        if isinstance(node, ast.ImportFrom) and (node.module or "").split(".")[0] in ("os", "nt", "posix", "ntpath",
+                                                                                       "posixpath"):
+            problems.append(f"{side}: from {node.module} import")
+        if isinstance(node, (ast.Assign, ast.AnnAssign, ast.NamedExpr)) and isinstance(node.value, ast.Name) \
+                and node.value.id == "os":
+            problems.append(f"{side}: alias of os ({ast.unparse(node)[:50]})")   # any call through it is unresolved
     entries = ENTRIES[side]
-    pending = []
-    for name in entries["functions"]:
-        if len(definitions.get(name, [])) != 1:
-            problems.append(f"{side}: entry {name} defined {len(definitions.get(name, []))} times")
-        pending += [(name, node, name.split(".")[0] if "." in name else None)
-                    for node in definitions.get(name, [])[:1]]
-    dispatch = _dispatch(definitions, *entries["dispatch"])
+    pending = [(name, node, name.split(".")[0] if "." in name else None)
+               for name in entries["functions"] for node in definitions.get(name, [])[:1]]
+    problems += [f"{side}: entry {name} defined {len(definitions.get(name, []))} times"
+                 for name in entries["functions"] if len(definitions.get(name, [])) != 1]
+    dispatch_name, test = entries["dispatch"]
+    dispatch = _dispatch(definitions, dispatch_name, test)
     if dispatch is None:
-        problems.append(f"{side}: the Windows dispatch of {entries['dispatch'][0]} is not found")
+        problems.append(f"{side}: the Windows dispatch of {dispatch_name} is not found")
     else:
-        dispatch_name = entries["dispatch"][0]
-        pending.append((f"{dispatch_name} (Windows branch)", dispatch,
-                        dispatch_name.split(".")[0] if "." in dispatch_name else None))
-    seen, counts = set(), {}
+        pending.append((f"{dispatch_name}[windows]", dispatch, dispatch_name.split(".")[0] if "." in dispatch_name else None))
+    table, seen = {}, set()
     while pending:
         name, node, owner = pending.pop()
         if name in seen:
             continue
         seen.add(name)
+        if isinstance(node, ast.FunctionDef) and node.decorator_list:
+            problems.append(f"{side} {name}: decorated")
         parents = {child: parent for parent in ast.walk(node) for child in ast.iter_child_nodes(parent)}
         for inner in ast.walk(node):
-            if isinstance(inner, ast.Name) and inner.id == "os":
-                parent = parents.get(inner)
-                if not (isinstance(parent, ast.Attribute) and parent.value is inner):
-                    problems.append(f"{side} {name}: os used bare")
+            parent = parents.get(inner)
+            if isinstance(inner, ast.Name) and inner.id == "os" and not (
+                    isinstance(parent, ast.Attribute) and parent.value is inner):
+                problems.append(f"{side} {name}: os used bare")
+            if isinstance(inner, (ast.Name, ast.Attribute)) and not (isinstance(parent, ast.Call)
+                                                                      and parent.func is inner):
+                text = ast.unparse(inner)
+                if (isinstance(inner, ast.Name) and isinstance(inner.ctx, ast.Load) and inner.id in definitions) \
+                        or text in OBSERVERS:
+                    problems.append(f"{side} {name}: function used as a value: {text}")
             if not isinstance(inner, ast.Call):
                 continue
-            func = inner.func
+            func, target = inner.func, None
             if isinstance(func, ast.Name):
                 if func.id in definitions:
+                    target = f"fn:{func.id}"
                     pending.append((func.id, definitions[func.id][0], None))
-                elif func.id == "open" or func.id not in ALLOWED_NAMES:
-                    problems.append(f"{side} {name}: unresolved or observing call {func.id}()")
+                elif func.id in PURE_BUILTINS:
+                    target = f"builtin:{func.id}"
+                    if func.id == "getattr" and (len(inner.args) < 2 or not isinstance(inner.args[1], ast.Constant)
+                                                 or ast.unparse(inner.args[0]).split(".")[0] == "os"):
+                        target = None
+                elif func.id in CONSTRUCTORS:
+                    target = f"ctor:{func.id}"
+            elif isinstance(func, ast.Attribute):
+                receiver = ast.unparse(func.value)
+                root = receiver.split(".")[0].split("(")[0]
+                if receiver == "os" and f"os.{func.attr}" in OBSERVERS:
+                    target = f"os.{func.attr}"
+                elif receiver == "os.path" and func.attr in PURE_OS_PATH:
+                    target = f"os.path.{func.attr}"
+                elif receiver == "stat" and func.attr in PURE_STAT:
+                    target = f"stat.{func.attr}"
+                elif receiver == "self" and owner and f"{owner}.{func.attr}" in definitions:
+                    target = f"fn:{owner}.{func.attr}"
+                    pending.append((f"{owner}.{func.attr}", definitions[f"{owner}.{func.attr}"][0], owner))
+                elif root not in imported and root not in ("os", "self", "stat") and func.attr in PURE_METHODS:
+                    target = f"method:{func.attr}"
+            if target is None:
+                problems.append(f"{side} {name}: unresolved call {ast.unparse(func)}")
                 continue
-            if not isinstance(func, ast.Attribute):
-                problems.append(f"{side} {name}: indirect call {ast.unparse(func)[:40]}")
-                continue
-            receiver = ast.unparse(func.value)
-            if receiver == "os":
-                if func.attr in ("lstat", "scandir"):
-                    counts[(name, func.attr)] = counts.get((name, func.attr), 0) + 1
-                else:
-                    problems.append(f"{side} {name}: os.{func.attr}()")
-            elif receiver == "os.path":
-                if func.attr not in OS_PATH_PURE:
-                    problems.append(f"{side} {name}: os.path.{func.attr}()")
-            elif receiver == "self" and owner:
-                target = f"{owner}.{func.attr}"
-                if target in definitions:
-                    pending.append((target, definitions[target][0], owner))
-                else:
-                    problems.append(f"{side} {name}: self.{func.attr}() unresolved")
-            elif receiver in ("_winfs", "subprocess", "shutil", "pathlib", "glob", "io", "builtins"):
-                problems.append(f"{side} {name}: {receiver}.{func.attr}()")
-            elif receiver == "stat":
-                if func.attr not in ("S_ISLNK", "S_ISDIR", "S_ISREG"):
-                    problems.append(f"{side} {name}: stat.{func.attr}()")
-            elif func.attr in OBSERVING_METHODS:
-                problems.append(f"{side} {name}: .{func.attr}() on {receiver[:40]}")
-    if counts != EXPECTED_OBSERVATIONS:
-        problems.append(f"{side}: observations {sorted(counts.items())} != {sorted(EXPECTED_OBSERVATIONS.items())}")
-    return problems
+            table[(name, target)] = table.get((name, target), 0) + 1
+    for pure in PURE_FUNCTIONS:
+        for (caller, callee) in table:
+            if caller == pure and not callee.startswith(("builtin:", "method:")):
+                problems.append(f"{side} {pure}: impure call to {callee}")
+    return table, problems
 
 
 def shared_guard_problems(product_source: str, bootstrap_source: str) -> list:
-    """W5 r3 + r4: the five shared functions defined once each and with the SAME AST (docstrings included) in the
-    product and the bootstrap; then ``observation_problems`` on each side (qualified calls, exact multiplicities,
-    call graph from the Windows entry points); ``desktop_install_kind`` pure (no ``os``, ``stat`` nor ``Path``)."""
+    """W5 r3-r5: the shared block identical (AST, docstrings included) in both files; the closed world on each side;
+    each side's call-site table EXACTLY equal to its expected table, the rows of the shared block identical."""
     problems = []
     trees = {"product": ast.parse(product_source), "bootstrap": ast.parse(bootstrap_source)}
     defs = {side: _definitions(tree) for side, tree in trees.items()}
@@ -355,11 +399,18 @@ def shared_guard_problems(product_source: str, bootstrap_source: str) -> list:
             problems.append(f"{name}: defined {[len(found) for found in nodes.values()]} times (product, bootstrap)")
         elif ast.dump(nodes["product"][0]) != ast.dump(nodes["bootstrap"][0]):
             problems.append(f"{name}: product and bootstrap differ")
-    pure = (defs["product"].get("desktop_install_kind") or [None])[0]
-    if pure is not None and any(isinstance(n, ast.Name) and n.id in ("os", "stat", "Path") for n in ast.walk(pure)):
-        problems.append("desktop_install_kind: not pure (os, stat or Path named)")
-    problems += observation_problems(product_source, "product")
-    problems += observation_problems(bootstrap_source, "bootstrap")
+    tables = {}
+    for side, source in (("product", product_source), ("bootstrap", bootstrap_source)):
+        tables[side], found = closed_world(source, side)
+        problems += found
+        expected = {**_SHARED_TABLE, **EXPECTED_TABLES[side]}
+        for key in sorted(set(tables[side]) | set(expected)):
+            if tables[side].get(key, 0) != expected.get(key, 0):
+                problems.append(f"{side} call sites {key[0]} -> {key[1]}: {tables[side].get(key, 0)} != "
+                                f"{expected.get(key, 0)}")
+    shared = {side: {k: v for k, v in tables[side].items() if k[0] in SHARED_WINDOWS} for side in tables}
+    if shared["product"] != shared["bootstrap"]:
+        problems.append("shared call sites differ between product and bootstrap")
     return problems
 
 
@@ -379,65 +430,120 @@ def _both(product, bootstrap, old, new):
 
 
 def test_guard_w5r3_detects_divergent_copies():
-    """Synthetic counterexamples, each refused (W5 r3 and, W5 r4, the symmetric, auxiliary, dispatch and alias ones
-    of Codex W5 r3)."""
+    """Synthetic counterexamples, each refused WITH ITS EXPECTED DIAGNOSTIC (W5 r5): the 6 of r3, the 9 of r4 and
+    the 6 of Codex W5 r4 (ctypes, importlib, an unknown method, a second call site, an observer reached from the
+    pure decision, a function passed as a value), all symmetric unless stated."""
     product, bootstrap = _sources()
     lstat_line = '        info = os.lstat(path)\n    except FileNotFoundError:\n        return "absent"\n'
     listing_line = "        with os.scandir(cursor) as entries:\n"
+    observe_line = "        kind = install_observation_kind(cursor)\n        steps.append((part, kind))\n"
     peek = "def _peek(path):\n    return os.path.exists(path)\n\n\ndef desktop_observations(base, parts) -> tuple:"
+    future = "from __future__ import annotations\n"
     mutations = {
-        "the r2 defect: the bootstrap re-observes": (product, bootstrap.replace(
+        "the r2 defect: the bootstrap re-observes": ((product, bootstrap.replace(
             '    if stat.S_ISLNK(info.st_mode) or attributes & 0x400:',
             '    if stat.S_ISLNK(os.lstat(path).st_mode) or attributes & 0x400:', 1)),
-        "an error taken for an absence": (product, bootstrap.replace(
+            ["install_observation_kind: product and bootstrap differ",
+             "bootstrap call sites install_observation_kind -> os.lstat: 2 != 1"]),
+        "an error taken for an absence": ((product, bootstrap.replace(
             '    except (OSError, ValueError):\n        return "error"', '    except (OSError, ValueError):\n'
-            '        return "absent"', 1)),
-        "a listing failure taken for classic": (product.replace('        return steps, "error"',
-                                                                '        return steps, []', 1), bootstrap),
-        "the pure decision observes": (product.replace(
+            '        return "absent"', 1)), ["install_observation_kind: product and bootstrap differ"]),
+        "a listing failure taken for classic": ((product.replace('        return steps, "error"',
+                                                                 '        return steps, []', 1), bootstrap),
+                                                ["desktop_observations: product and bootstrap differ"]),
+        "the pure decision observes": ((product.replace(
             '    for index, (name, kind) in enumerate(steps):',
             '    os.lstat(".")\n    for index, (name, kind) in enumerate(steps):', 1), bootstrap),
-        "a wrapper observes": (product, bootstrap.replace(
+            ["desktop_install_kind: product and bootstrap differ", "product desktop_install_kind: impure call to os.lstat"]),
+        "a wrapper observes": ((product, bootstrap.replace(
             '    refusal = desktop_decision(home, environ, who=who)\n    if refusal is not None:\n'
             '        raise _WindowsRefusal(',
             '    os.lstat(str(home))\n    refusal = desktop_decision(home, environ, who=who)\n'
             '    if refusal is not None:\n        raise _WindowsRefusal(', 1)),
-        "a shared function missing": (product, bootstrap.replace("def desktop_install_kind(", "def _desktop_kind(", 1)),
-        # W5 r4 (Codex W5 r3):
-        "a second lstat added to BOTH copies": _both(product, bootstrap, lstat_line,
-                                                     "        os.lstat(path)\n" + lstat_line),
-        "a second listing added to BOTH copies": _both(product, bootstrap, listing_line,
-                                                       "        os.scandir(cursor).close()\n" + listing_line),
-        "an observation through an auxiliary, in both": _both(*_both(
-            product, bootstrap, "def desktop_observations(base, parts) -> tuple:", peek),
-            "        kind = install_observation_kind(cursor)\n        steps.append((part, kind))",
-            "        kind = install_observation_kind(cursor)\n        _peek(cursor)\n        steps.append((part, kind))"),
-        "os.stat(APPDATA) in the Windows dispatch of config_path": (product.replace(
+            ["bootstrap call sites windows_desktop_package -> os.lstat: 1 != 0"]),
+        "a shared function missing": ((product, bootstrap.replace("def desktop_install_kind(", "def _desktop_kind(", 1)),
+                                      ["desktop_install_kind: defined [1, 0] times",
+                                       "bootstrap desktop_decision: unresolved call desktop_install_kind"]),
+        "a second lstat added to BOTH copies": (_both(product, bootstrap, lstat_line,
+                                                      "        os.lstat(path)\n" + lstat_line),
+                                                ["product call sites install_observation_kind -> os.lstat: 2 != 1",
+                                                 "bootstrap call sites install_observation_kind -> os.lstat: 2 != 1"]),
+        "a second listing added to BOTH copies": (_both(product, bootstrap, listing_line,
+                                                        "        os.scandir(cursor).close()\n" + listing_line),
+                                                  ["product call sites desktop_observations -> os.scandir: 2 != 1",
+                                                   "product desktop_observations: unresolved call os.scandir(cursor).close"]),
+        "an observation through an auxiliary, in both": (_both(*_both(
+            product, bootstrap, "def desktop_observations(base, parts) -> tuple:", peek), observe_line,
+            "        kind = install_observation_kind(cursor)\n        _peek(cursor)\n        steps.append((part, kind))\n"),
+            ["product _peek: unresolved call os.path.exists", "product call sites desktop_observations -> fn:_peek: 1 != 0",
+             "bootstrap _peek: unresolved call os.path.exists"]),
+        "os.stat(APPDATA) in the Windows dispatch of config_path": ((product.replace(
             "        elif os_kind == WINDOWS_OS:\n            return self._windows_config_path(home, environ)",
             "        elif os_kind == WINDOWS_OS:\n            os.stat((environ or os.environ).get('APPDATA', '.'))\n"
             "            return self._windows_config_path(home, environ)", 1), bootstrap),
-        "os.stat in the Windows dispatch of client_path": (product, bootstrap.replace(
+            ["product Client.config_path[windows]: unresolved call os.stat"]),
+        "os.stat in the Windows dispatch of client_path": ((product, bootstrap.replace(
             '    elif os_kind == "win32":\n        return windows_client_path(key, home, environ=environ)',
             '    elif os_kind == "win32":\n        os.stat(environ.get("APPDATA", "."))\n'
             '        return windows_client_path(key, home, environ=environ)', 1)),
-        "alias: from os import lstat": _both(
-            product.replace("from __future__ import annotations\n",
-                            "from __future__ import annotations\nfrom os import lstat as _l\n", 1),
-            bootstrap.replace("from __future__ import annotations\n",
-                              "from __future__ import annotations\nfrom os import lstat as _l\n", 1),
-            lstat_line, lstat_line.replace("os.lstat(path)", "_l(path)")),
-        "alias: o = os": _both(product, bootstrap, listing_line,
-                               "        o = os\n        o.listdir(cursor)\n" + listing_line),
-        "pathlib observation in both": _both(product, bootstrap, "    parts = list(Path(folder).parts[len(base_key):])\n",
-                                             "    parts = list(Path(folder).parts[len(base_key):])\n"
-                                             "    Path(folder).exists()\n"),
-        "a _winfs call in the Windows path of the product": (product.replace(
+            ["bootstrap client_path[windows]: unresolved call os.stat"]),
+        "alias: from os import lstat": (_both(product.replace(future, future + "from os import lstat as _l\n", 1),
+                                              bootstrap.replace(future, future + "from os import lstat as _l\n", 1),
+                                              lstat_line, lstat_line.replace("os.lstat(path)", "_l(path)")),
+                                        ["product: from os import", "product install_observation_kind: unresolved call _l",
+                                         "bootstrap install_observation_kind: unresolved call _l"]),
+        "alias: o = os": (_both(product, bootstrap, listing_line, "        o = os\n        o.listdir(cursor)\n" + listing_line),
+                          ["product: alias of os", "product desktop_observations: os used bare",
+                           "product desktop_observations: unresolved call o.listdir"]),
+        "pathlib observation in both": (_both(product, bootstrap, "    parts = list(Path(folder).parts[len(base_key):])\n",
+                                              "    parts = list(Path(folder).parts[len(base_key):])\n"
+                                              "    Path(folder).exists()\n"),
+                                        ["product windows_folder_decision: unresolved call Path(folder).exists",
+                                         "bootstrap windows_folder_decision: unresolved call Path(folder).exists"]),
+        "a _winfs call in the Windows path of the product": ((product.replace(
             "        folder, relative = WINDOWS_PATHS[self.key]\n",
             "        folder, relative = WINDOWS_PATHS[self.key]\n        _winfs.is_link(home)\n", 1), bootstrap),
+            ["product Client._windows_config_path: unresolved call _winfs.is_link"]),
+        # W5 r5 (Codex W5 r4):
+        "ctypes GetFileAttributesW in both": (_both(product, bootstrap, observe_line,
+                                                    "        ctypes.windll.kernel32.GetFileAttributesW(str(cursor))\n"
+                                                    + observe_line),
+                                              ["product desktop_observations: unresolved call "
+                                               "ctypes.windll.kernel32.GetFileAttributesW",
+                                               "bootstrap desktop_observations: unresolved call "
+                                               "ctypes.windll.kernel32.GetFileAttributesW"]),
+        "importlib.import_module in both": (_both(product, bootstrap, observe_line,
+                                                  "        importlib.import_module('os').stat(cursor)\n" + observe_line),
+                                            ["product desktop_observations: unresolved call "
+                                             "importlib.import_module('os').stat",
+                                             "product desktop_observations: unresolved call importlib.import_module"]),
+        "an unknown method in both": (_both(product, bootstrap, observe_line,
+                                            "        probe.inspect(cursor)\n" + observe_line),
+                                      ["product desktop_observations: unresolved call probe.inspect",
+                                       "bootstrap desktop_observations: unresolved call probe.inspect"]),
+        "a second call site of install_observation_kind in both": (_both(
+            product, bootstrap, observe_line, "        install_observation_kind(cursor)\n" + observe_line),
+            ["product call sites desktop_observations -> fn:install_observation_kind: 2 != 1",
+             "bootstrap call sites desktop_observations -> fn:install_observation_kind: 2 != 1"]),
+        "an observer called from the pure decision, in both": (_both(
+            product, bootstrap, "    for index, (name, kind) in enumerate(steps):\n",
+            "    install_observation_kind(\".\")\n    for index, (name, kind) in enumerate(steps):\n"),
+            ["product desktop_install_kind: impure call to fn:install_observation_kind",
+             "bootstrap desktop_install_kind: impure call to fn:install_observation_kind",
+             "product call sites desktop_install_kind -> fn:install_observation_kind: 1 != 0"]),
+        "a function passed as a value then called, in both": (_both(
+            product, bootstrap, observe_line,
+            "        observe = install_observation_kind\n        kind = observe(cursor)\n        steps.append((part, kind))\n"),
+            ["product desktop_observations: function used as a value: install_observation_kind",
+             "product desktop_observations: unresolved call observe",
+             "bootstrap desktop_observations: function used as a value: install_observation_kind"]),
     }
-    for name, (mutated_product, mutated_bootstrap) in mutations.items():
+    assert len(mutations) == 21
+    for name, ((mutated_product, mutated_bootstrap), diagnostics) in mutations.items():
         assert (mutated_product, mutated_bootstrap) != (product, bootstrap), name
-        assert shared_guard_problems(mutated_product, mutated_bootstrap), name
+        problems = shared_guard_problems(mutated_product, mutated_bootstrap)
+        for expected in diagnostics:
+            assert any(expected in problem for problem in problems), (name, expected, problems)
 
 
 def test_decision_w5r3_desktop_install_kind_table():
@@ -468,11 +574,13 @@ def test_decision_w5r3_desktop_install_kind_table():
 
 
 class StrictFS:
-    """W5 r4 (Codex W5 r3, blocking 2): a STRICT fake file system for the parity runs. ``os.lstat`` and
-    ``os.scandir`` answer from a script (one answer consumed per call, per path); EVERY other observation primitive
-    (``os.stat``, ``os.listdir``, ``os.access``, ``os.readlink``, the observing ``os.path`` functions, the observing
-    ``pathlib.Path`` methods, ``open``), and any ``lstat``/``scandir`` outside the script, is recorded as UNEXPECTED
-    and fails the call. ``trace`` is the exact sequence ``(primitive, normalized path)``."""
+    """W5 r4 (Codex W5 r3, blocking 2): a fake file system for the parity runs. ``os.lstat`` and ``os.scandir``
+    answer from a script (one answer consumed per call, per path); ``os.stat``, ``os.listdir``, ``os.access``,
+    ``os.readlink``, the observing ``os.path`` functions listed below, the observing ``pathlib.Path`` methods listed
+    below and ``builtins.open``, and any ``lstat``/``scandir`` outside the script, are recorded as UNEXPECTED and fail
+    the call. SCOPE (W5 r5, Codex W5 r4): it does NOT divert ``io.open``, ``os.open`` nor native APIs (``ctypes``…):
+    those ways are closed by the closed-world guard (``closed_world``), not by this interception. ``trace`` is the
+    exact sequence ``(primitive, normalized path)``."""
     OS = ("stat", "listdir", "access", "readlink")
     OS_PATH = ("exists", "lexists", "isdir", "isfile", "islink", "ismount", "getsize", "getmtime", "realpath",
                "samefile")
@@ -650,7 +758,8 @@ def test_decision_w5r4_an_added_stat_is_caught_by_parity_and_guard(tmp_path, mon
         "        elif os_kind == WINDOWS_OS:\n            os.stat((environ or os.environ).get('APPDATA', '.'))\n"
         "            return self._windows_config_path(home, environ)", 1)
     assert dispatched != source
-    assert any("os.stat()" in p for p in shared_guard_problems(dispatched, bootstrap_source))
+    assert any("product Client.config_path[windows]: unresolved call os.stat" in p
+               for p in shared_guard_problems(dispatched, bootstrap_source))
 
 
 def test_decision_what_to_paste_on_windows():
