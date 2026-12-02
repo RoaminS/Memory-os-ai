@@ -261,22 +261,117 @@ def residual_by_cause(junit: Path) -> dict:
     return {name: dict(counter) for name, counter in sorted(out.items(), key=lambda item: -sum(item[1].values()))}
 
 
-# ---------------------------------------------------------------- firewall log (pure part, tested)
-def firewall_drops(text: str) -> list:
-    """The outbound dropped packets of a Windows Firewall log (``pfirewall.log`` W3C lines: date time action protocol
-    src-ip dst-ip src-port dst-port ... path [pid])."""
+# ---------------------------------------------------------------- firewall (pure part, tested)
+# The W3C header of pfirewall.log (Windows Firewall): the field names of every line, in order.
+FIREWALL_FIELDS = ("date", "time", "action", "protocol", "src-ip", "dst-ip", "src-port", "dst-port", "size",
+                   "tcpflags", "tcpsyn", "tcpack", "tcpwin", "icmptype", "icmpcode", "info", "path", "pid")
+
+
+def firewall_fields(text: str) -> tuple:
+    """The field names of the LAST ``#Fields:`` header of a firewall log, else the documented ones."""
+    found = [line.split(":", 1)[1].split() for line in text.splitlines() if line.startswith("#Fields:")]
+    return tuple(found[-1]) if found else FIREWALL_FIELDS
+
+
+def firewall_drops(text: str, fields=None) -> list:
+    """The outbound dropped packets of a firewall log (``action`` DROP, ``path`` SEND), each with its process id; a
+    record line that does not have exactly the header's fields is returned as ``malformed`` (never skipped)."""
+    fields = fields or firewall_fields(text)
     drops = []
     for line in text.splitlines():
-        fields = line.split()
-        if len(fields) >= 8 and not line.startswith("#") and fields[2] == "DROP" and "SEND" in fields[8:]:
-            drops.append({"protocol": fields[3], "src": fields[4], "dst": fields[5], "dport": fields[7],
-                          "line": line[:200]})
+        if not line.strip() or line.startswith("#"):
+            continue
+        values = line.split()
+        if len(values) != len(fields):
+            drops.append({"malformed": line[:200]})
+            continue
+        record = dict(zip(fields, values))
+        if record.get("action") == "DROP" and record.get("path") == "SEND":
+            drops.append({"protocol": record.get("protocol"), "src": record.get("src-ip"), "dst": record.get("dst-ip"),
+                          "dport": record.get("dst-port"), "pid": record.get("pid"), "line": line[:200]})
     return drops
+
+
+def firewall_log_verdict(data, *, offset: int, prefix_sha256: str, probe_pid: int, target=NET_PROBE_TARGET) -> dict:
+    """Judge the WHOLE region of the firewall log written since ``offset`` (taken before the previews), as read at
+    one moment: refused when the log is absent, shorter than ``offset``, rewritten before it (``prefix_sha256``),
+    restarted (a header inside the region), not ASCII, or holds a malformed record. The control is the drop of the
+    probe's own process (``probe_pid``) to ``target`` over TCP; EVERY other outbound drop of the region, whenever it
+    was written (a preview's attempt logged late included), is an attempt."""
+    problems, control, others = [], [], []
+    if data is None:
+        return {"problems": ["firewall log absent"], "control": [], "others": []}
+    if len(data) < offset or hashlib.sha256(data[:offset]).hexdigest() != prefix_sha256:
+        problems.append("firewall log truncated, reset or rewritten before the observed region")
+    try:
+        region = data[offset:].decode("ascii")
+        head = data[:offset].decode("ascii")
+    except UnicodeDecodeError:
+        return {"problems": problems + ["firewall log unreadable (not ASCII)"], "control": [], "others": []}
+    if any(line.startswith("#") for line in region.splitlines()):
+        problems.append("firewall log restarted inside the observed region (header found)")
+    for drop in firewall_drops(region, firewall_fields(head) if head else None):
+        if "malformed" in drop:
+            problems.append("malformed firewall log record: " + drop["malformed"])
+        elif (drop["protocol"] == "TCP" and drop["dst"] == target[0] and drop["dport"] == str(target[1])
+              and drop["pid"] == str(probe_pid)):
+            control.append(drop)
+        else:
+            others.append(drop)
+    return {"problems": problems, "control": control, "others": others}
+
+
+def firewall_rule_problems(found, programs) -> list:
+    """The EFFECTIVE state of the rules of the group: exactly one rule per program, enabled, outbound, block, every
+    profile, on exactly that program (paths compared case-insensitively, as Windows does)."""
+    found = [found] if isinstance(found, dict) else list(found or [])
+    problems = []
+    if len(found) != len(programs):
+        problems.append(f"{len(found)} rules for {len(programs)} programs")
+    for program in programs:
+        rules = [r for r in found if isinstance(r, dict) and str(r.get("Program", "")).lower() == str(program).lower()]
+        if len(rules) != 1:
+            problems.append(f"{program}: {len(rules)} rules")
+            continue
+        rule = rules[0]
+        for key, wanted in (("Enabled", "True"), ("Direction", "Outbound"), ("Action", "Block"), ("Profile", "Any")):
+            if str(rule.get(key)) != wanted:
+                problems.append(f"{program}: {key} is {rule.get(key)!r}, not {wanted}")
+    return problems
+
+
+def firewall_profile_problems(profiles, log: Path) -> list:
+    """Every profile enabled and logging its dropped packets to ``log``."""
+    profiles = [profiles] if isinstance(profiles, dict) else list(profiles or [])
+    problems = [] if len(profiles) == 3 else [f"{len(profiles)} firewall profiles, 3 expected"]
+    for profile in profiles:
+        if not (str(profile.get("Enabled")) == "True" and str(profile.get("LogBlocked")) == "True"
+                and str(profile.get("LogFileName", "")).lower() == str(log).lower()):
+            problems.append(f"profile {profile.get('Name')}: {profile}")
+    return problems
+
+
+# ---------------------------------------------------------------- stores (pure part, tested)
+def physical_inventory(root: Path) -> dict:
+    """Every entry under ``root``, by its BYTES: relative path -> kind, size and SHA-256 (a link is named as such)."""
+    out = {}
+    for path in sorted(root.rglob("*")):
+        rel = path.relative_to(root).as_posix()
+        if path.is_symlink() or getattr(path.lstat(), "st_file_attributes", 0) & 0x400:
+            out[rel] = {"kind": "link"}
+        elif path.is_file():
+            out[rel] = {"kind": "file", "size": path.stat().st_size, "sha256": sha256(path)}
+        elif path.is_dir():
+            out[rel] = {"kind": "dir"}
+        else:
+            out[rel] = {"kind": "other"}
+    return out
 
 
 def store_digest(store: Path) -> dict:
     """Identity and logical content of a SQLite store, read from a COPY (the copy may be recovered, never the store):
-    every row of every ordinary table, in rowid order (the definition of ``store_logical`` of 4.1.0, stdlib only)."""
+    every row of every ordinary table, in rowid order (the definition of ``store_logical`` of 4.1.0, stdlib only),
+    plus the schema facts an independent reader sees (tables of ``sqlite_master``, ``user_version``)."""
     with tempfile.TemporaryDirectory(prefix="w7-store-digest-") as scratch:
         for name in ("store.sqlite3", "store.sqlite3-wal", "store.sqlite3-shm"):
             if (store / name).is_file():
@@ -301,10 +396,157 @@ def store_digest(store: Path) -> dict:
             for row in connection.execute("SELECT * FROM store_metadata"):
                 if row and row[0] == "metadata":
                     identity = json.loads(row[1]).get("store_instance_id")
+            master = connection.execute("SELECT count(*) FROM sqlite_master WHERE type='table'").fetchone()[0]
+            version = connection.execute("PRAGMA user_version").fetchone()[0]
             return {"store_instance_id": identity, "logical_sha256": digest.hexdigest(), "tables": tables,
-                    "table_sha256": own}
+                    "table_sha256": own, "master_tables": master, "user_version": version}
         finally:
             connection.close()
+
+
+# D10, live read while another process runs the engine: the ONLY refusals of ``open_readonly`` that a running writer
+# can legitimately cause (its docstring: the writer starting with no side file; an incomplete pair). Never
+# ``writer_lock_missing`` (the lock file exists), ``readonly_open_in_writer_process`` (another process), nor the bail.
+LIVE_READONLY_REFUSALS = ("store_busy_retry", "store_side_files_incomplete")
+SCAN_KEYS = ("backend", "facts_valid", "forgotten_24h", "live_total", "malformed_lines", "truncated_tail")
+
+
+def offline_readonly_problems(before: dict, after: dict, product: dict, offline: dict, expected: dict) -> list:
+    """D10 offline: the bail refuses with the product as it is; the ported open reads the closed store with the
+    schema and data an independent reader sees (``expected``: master_tables, user_version, facts), scan_sqlite agrees,
+    and the store is PHYSICALLY unchanged (every file, by bytes; nothing more, nothing less)."""
+    problems = []
+    if not before or any(entry["kind"] != "file" for entry in before.values()):
+        problems.append(f"store inventory empty or not made of plain files: {before}")
+    if before != after:
+        changed = sorted(set(before) ^ set(after) | {k for k in before if k in after and before[k] != after[k]})
+        problems.append(f"store changed physically: {changed}")
+    if not (product.get("code") == "readonly_open_unqualified_platform" and "read" not in product
+            and not product.get("error")):
+        problems.append(f"the bail did not refuse: {product}")
+    want = {"tables": expected.get("master_tables"), "user_version": expected.get("user_version")}
+    if offline.get("error") or offline.get("refused") or offline.get("read") != want \
+            or not (isinstance(want["tables"], int) and want["tables"] > 0) \
+            or not (isinstance(want["user_version"], int) and want["user_version"] > 0):
+        problems.append(f"offline read {offline.get('read')} / error {offline.get('error') or offline.get('refused')}, "
+                        f"expected {want}")
+    scan = offline.get("scan") or {}
+    if set(scan) != set(SCAN_KEYS) or scan.get("backend") != "sqlite" or scan.get("facts_valid") != expected["facts"] \
+            or scan.get("live_total") != expected["facts"] or scan.get("malformed_lines") != 0 \
+            or scan.get("truncated_tail") is not False or not isinstance(scan.get("forgotten_24h"), int):
+        problems.append(f"scan_sqlite {scan}, expected {expected['facts']} valid facts")
+    return problems
+
+
+def live_readonly_problems(live: dict, expected: dict, *, writer: dict) -> list:
+    """D10 live: the writer really ran the engine during the whole read (alive before and after it, its WAL pair
+    present, its own count of the facts at open and at close, normal exit); the ported open read the store with the
+    expected schema, or refused by a code of the CLOSED list ``LIVE_READONLY_REFUSALS``."""
+    problems = []
+    if not (writer.get("alive_before") is True and writer.get("alive_after") is True):
+        problems.append(f"the writer was not running during the read: {writer}")
+    if not {"store.sqlite3-wal", "store.sqlite3-shm"} <= set(writer.get("files_during") or ()):
+        problems.append(f"no WAL pair while the writer ran: {writer.get('files_during')}")
+    if not ((writer.get("opened") or {}).get("facts") == (writer.get("closed") or {}).get("facts") == expected["facts"]
+            and writer.get("exit") == 0):
+        problems.append(f"the writer's own account is not the expected one: {writer}")
+    want = {"tables": expected.get("master_tables"), "user_version": expected.get("user_version")}
+    if live.get("error") or not (live.get("read") == want or (
+            "read" not in live and live.get("code") in LIVE_READONLY_REFUSALS)):
+        problems.append(f"live read {live}, expected {want} or a refusal in {list(LIVE_READONLY_REFUSALS)}")
+    return problems
+
+
+# ---------------------------------------------------------------- P5W (pure part, tested)
+# The inventory doctor gives inside the Windows apply (run 46925970216): the areas, never a FAIL among them.
+P5W_DOCTOR_AREAS = frozenset({
+    "token", "backup-key", "local-runtime", "sqlite-runtime", "server", "security", "ready", "capabilities",
+    "relay-artifact", "server-runtime", "encoder-runtime", "store-profile", "server-sqlite-runtime", "brief-tokenizer",
+    "mutation-policy", "service", "store", "backup", "storage", "backup_capacity", "relay-journals", "journal_size",
+    *(f"client:{key}" for key in P5W_CLIENTS),
+    *(f"connection:{key}" for key in ("claude-code", "claude-desktop", "codex", "vscode", "cursor", "antigravity",
+                                      "gemini-cli", "grok", "zed", "devin", "windsurf"))})
+
+
+def p5w_apply_problems(result: dict, *, bound: float) -> list:
+    """The Windows apply without a manager: its plan, its temporary foreground child (its own /ready, the relay,
+    the stop by CTRL_BREAK_EVENT with code 0 within the bound, lease free, no process left, port free), the next step,
+    and doctor's whole expected inventory with 0 FAIL (absent or empty is a failure)."""
+    problems = []
+    steps, stop = result.get("steps") or {}, result.get("foreground_stop") or {}
+    if not (result.get("ok") is True and isinstance(result.get("stamp"), str)
+            and (steps.get("service") or {}).get("created") is False
+            and (steps.get("service") or {}).get("mode") == "foreground"):
+        problems.append(f"apply: {({k: result.get(k) for k in ('ok', 'code', 'error', 'stage')})}")
+    responder = result.get("responder") or {}
+    if not (responder.get("same_process") is True and responder.get("identified") is True):
+        problems.append(f"responder: {responder}")
+    if (result.get("relay") or {}).get("connected") is not True:
+        problems.append(f"relay: {result.get('relay')}")
+    wanted = {"event": "CTRL_BREAK_EVENT", "outcome": "stopped", "exit_code": 0, "child_code": 0,
+              "active_processes": 0, "port": "free", "writer_lease": "free"}
+    if {k: stop.get(k) for k in wanted} != wanted or not isinstance(stop.get("seconds"), (int, float)) \
+            or isinstance(stop.get("seconds"), bool) or not 0 <= stop["seconds"] <= bound:
+        problems.append(f"temporary stop: {stop}")
+    if (result.get("next_step") or {}).get("command") != "memory-os-admin serve --profile lexical":
+        problems.append(f"next step: {result.get('next_step')}")
+    doctor = result.get("doctor")
+    if not isinstance(doctor, list) or not doctor or not all(isinstance(c, dict) for c in doctor):
+        problems.append(f"doctor absent or empty: {doctor!r}"[:300])
+    else:
+        areas = [c.get("area") for c in doctor]
+        if sorted(areas) != sorted(P5W_DOCTOR_AREAS):
+            problems.append(f"doctor inventory: missing {sorted(P5W_DOCTOR_AREAS - set(areas))}, extra "
+                            f"{sorted(set(areas) - P5W_DOCTOR_AREAS)}, twice {sorted(a for a in set(areas) if areas.count(a) > 1)}")
+        bad = [c for c in doctor if c.get("status") not in ("PASS", "WARN")]
+        if bad:
+            problems.append(f"doctor not PASS/WARN: {bad}"[:600])
+    return problems
+
+
+def p5w_serve_problems(host: dict, *, commit, version: str, bound: float) -> list:
+    """serve in the background: /ready AUTHENTICATED with this version, this run's commit and the lexical profile;
+    /ready and /health WITHOUT the token refused (401); uninstall refused while it serves; CTRL_BREAK_EVENT ends it
+    with the documented code 0 within the bound, port free, nothing killed."""
+    problems = []
+    payload = host.get("ready_payload") or {}
+    if not (host.get("console_window") is True and host.get("ready") is True and payload.get("ready") is True
+            and payload.get("version") == version and bool(commit) and payload.get("commit") == commit
+            and host.get("ready_profile") == "lexical"):
+        problems.append(f"ready: {({k: host.get(k) for k in ('console_window', 'ready', 'ready_payload', 'ready_profile')})}"
+                        f", expected version {version} and commit {commit}")
+    for key in ("ready_unauthenticated", "health_unauthenticated"):
+        if host.get(key) != 401:
+            problems.append(f"{key} = {host.get(key)!r}, not 401")
+    serving = host.get("uninstall_while_serving") or {}
+    if not (serving.get("rc") == 1 and (serving.get("out") or {}).get("blocker_codes") == ["uninstall_serve_running"]):
+        problems.append(f"uninstall while serving: {serving}"[:400])
+    seconds = host.get("stop_seconds")
+    if not (host.get("exit_code") == 0 and isinstance(seconds, (int, float)) and not isinstance(seconds, bool)
+            and 0 <= seconds <= bound and host.get("port_listening_after_stop") is False
+            and not host.get("killed_at_the_end")):
+        problems.append(f"stop: {({k: host.get(k) for k in ('exit_code', 'stop_seconds', 'port_listening_after_stop', 'killed_at_the_end')})}")
+    return problems
+
+
+# ---------------------------------------------------------------- P4, P8BW readers (pure part, tested)
+def d12_control_problems(bare: dict) -> list:
+    """The D12 control: without the launcher, -I -S fails on EXACTLY the expected import, nothing else."""
+    if bare.get("rc") == 1 and "ModuleNotFoundError: No module named 'win32api'" in (bare.get("err") or ""):
+        return []
+    return [f"the control did not fail on the pywin32 import: {bare}"]
+
+
+P8BW_SAME_KEYS = ("rankings", "facts", "facts_sha256", "store_instance_id", "marker")
+
+
+def p8bw_same_problems(same) -> list:
+    """Both moments (opened, restored), each with exactly the five comparisons, every one true."""
+    if not isinstance(same, dict) or set(same) != {"opened", "restored"}:
+        return [f"comparisons missing: {same!r}"[:300]]
+    return [f"{moment}: {values}" for moment, values in sorted(same.items())
+            if not isinstance(values, dict) or set(values) != set(P8BW_SAME_KEYS)
+            or not all(values[k] is True for k in P8BW_SAME_KEYS)]
 
 
 def revocation_only(old: bytes, new: bytes) -> bool:
@@ -634,15 +876,23 @@ class Run:
                           for i, program in enumerate(programs))
         self.powershell("firewall-on", f"Set-NetFirewallProfile -All -Enabled True -LogBlocked True "
                         f"-LogFileName '{log}' -LogMaxSizeKilobytes 16384; {rules}")
-        rc, out = self.powershell("firewall-rules", f"Get-NetFirewallRule -Group '{FIREWALL_GROUP}' | "
-                                  "Get-NetFirewallApplicationFilter | Select-Object Program | ConvertTo-Json -Compress")
+        # Codex W7 r1 (B1): the EFFECTIVE state of every rule and of every profile, read back, not the request.
+        rc, out = self.powershell("firewall-rules", f"@(Get-NetFirewallRule -Group '{FIREWALL_GROUP}' | ForEach-Object "
+                                  "{ $f = $_ | Get-NetFirewallApplicationFilter; [pscustomobject]@{Name = $_.DisplayName; "
+                                  "Enabled = [string]$_.Enabled; Direction = [string]$_.Direction; Action = "
+                                  "[string]$_.Action; Profile = [string]$_.Profile; Program = $f.Program} }) | "
+                                  "ConvertTo-Json -Compress")
         found = self.last_json(out)
-        found = [found] if isinstance(found, dict) else found
-        self.note("firewall_rules", {"group": FIREWALL_GROUP, "programs": [str(p) for p in programs],
-                                     "applied": [r.get("Program") for r in found], "log": str(log)})
-        self.check("declared outbound block rule on the gate's executables (Windows Firewall enabled, drops logged)",
-                   sorted(str(p).lower() for p in programs) == sorted(str(r.get("Program")).lower() for r in found),
-                   found)
+        rc, out = self.powershell("firewall-profiles", "@(Get-NetFirewallProfile | ForEach-Object { [pscustomobject]@{"
+                                  "Name = $_.Name; Enabled = [string]$_.Enabled; LogBlocked = [string]$_.LogBlocked; "
+                                  "LogFileName = $_.LogFileName} }) | ConvertTo-Json -Compress")
+        profiles = self.last_json(out)
+        self.note("firewall_rules", {"group": FIREWALL_GROUP, "programs": [str(p) for p in programs], "rules": found,
+                                     "profiles": profiles, "log": str(log)})
+        problems = firewall_rule_problems(found, programs) + firewall_profile_problems(profiles, log)
+        self.check("declared outbound block rules, effective state read back: one per program (the gate's CPython and "
+                   "uv.exe only, declared limit), enabled, outbound, block, every profile; every profile enabled and "
+                   "logging its drops to the log judged here", not problems, problems)
         return log
 
     def firewall_off(self):
@@ -651,16 +901,27 @@ class Run:
                         "SilentlyContinue) { exit 1 }")
 
     @staticmethod
-    def log_size(path: Path) -> int:
-        return path.stat().st_size if path.exists() else 0
-
-    @staticmethod
-    def read_log(path: Path, offset: int) -> str:
+    def log_bytes(path: Path):
+        """The whole firewall log at one moment, or None when it does not exist (an unreadable log raises)."""
         if not path.exists():
-            return ""
+            return None
         with open(path, "rb") as stream:
-            stream.seek(offset)
-            return stream.read().decode("ascii", errors="replace")
+            return stream.read()
+
+    def netless_attempt(self, name, env):
+        """One connection attempt to NET_PROBE_TARGET by the gate's CPython (a blocked program); its pid is returned
+        with its code and output, to find ITS drop in the firewall log."""
+        probe = ("import socket\ntry:\n    socket.create_connection(('%s', %d), timeout=5)\n    print('CONNECTED')\n"
+                 "except OSError as exc:\n    print('REFUSED', type(exc).__name__, getattr(exc, 'winerror', None))\n"
+                 % NET_PROBE_TARGET)
+        log = self.output / "logs" / f"P3-{name}.log"
+        with open(log, "wb") as stream:
+            child = subprocess.Popen([str(self.python), "-I", "-c", probe], env=env, stdout=stream,
+                                     stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
+            pid, rc = child.pid, child.wait(timeout=120)
+        self.report["gates"][self.current].setdefault("steps", {})[name] = {"rc": rc, "pid": pid,
+                                                                            "log_sha256": sha256(log)}
+        return pid, rc, log.read_text(encoding="utf-8", errors="replace")
 
     def p3(self):
         d = self.R / "p3"
@@ -700,7 +961,21 @@ class Run:
         programs = [self.python, Path(self.uv)]
         log = self.firewall(programs)
         try:
-            offset = self.log_size(log)
+            # A first refused attempt BEFORE the previews, waited for in the log: the log exists, holds its header and
+            # records drops by pid; the judged region starts after it.
+            pre_pid, pre_rc, _ = self.netless_attempt("netless-pre-probe", env)
+            began, start = time.monotonic(), None
+            while time.monotonic() - began < 120:
+                start = self.log_bytes(log)
+                if start is not None and any(d.get("pid") == str(pre_pid) and d.get("dst") == NET_PROBE_TARGET[0]
+                                             for d in firewall_drops(start.decode("ascii", errors="replace"))):
+                    break
+                start = None
+                time.sleep(2)
+            self.check("the firewall log exists and records a refused attempt by its pid before the previews",
+                       pre_rc == 0 and start is not None, {"pid": pre_pid, "rc": pre_rc,
+                                                           "seconds": round(time.monotonic() - began, 1)})
+            offset, prefix = len(start), hashlib.sha256(start).hexdigest()
             before = inventory(self.R, exclude=("uv-cache",))
 
             def preview(name, script, *options, expect):
@@ -744,28 +1019,29 @@ class Run:
             changed = sorted(set(before) ^ set(after) | {k for k in before if k in after and before[k] != after[k]})
             self.check("no write: inventory of the whole disposable root (HOME and TEMP included) identical",
                        before == after, changed[:50])
-            time.sleep(5)
-            during = firewall_drops(self.read_log(log, offset))
-            middle = self.log_size(log)
-            probe = ("import socket\ntry:\n    socket.create_connection(('%s', %d), timeout=5)\n    print('CONNECTED')\n"
-                     "except OSError as exc:\n    print('REFUSED', type(exc).__name__, getattr(exc, 'winerror', None))\n"
-                     % NET_PROBE_TARGET)
-            rc, out = self.step("netless-probe", [self.python, "-I", "-c", probe], env=env)
-            self.check("under the same rule a connection attempt fails", "REFUSED" in out and "CONNECTED" not in out,
-                       out.strip())
-            began, control = time.monotonic(), []
-            while time.monotonic() - began < 90 and not control:
-                control = [drop for drop in firewall_drops(self.read_log(log, middle))
-                           if drop["dst"] == NET_PROBE_TARGET[0] and drop["dport"] == str(NET_PROBE_TARGET[1])]
-                if not control:
-                    time.sleep(2)
-            during_all = firewall_drops(self.read_log(log, offset)[: middle - offset])
-            self.note("firewall_log", {"drops_during_previews": during_all[:20], "control": control[:3],
+            # Codex W7 r1 (B1): the probe's own process is the control (its pid in the log); the WHOLE region written
+            # since the previews began is judged at each reading until the control appears, so a preview attempt
+            # logged late is an attempt; a log absent, truncated, reset or unreadable refuses.
+            probe_pid, probe_rc, out = self.netless_attempt("netless-probe", env)
+            self.check("under the same rule a connection attempt fails", probe_rc == 0 and "REFUSED" in out
+                       and "CONNECTED" not in out, out.strip())
+            began = time.monotonic()
+            while True:
+                verdict = firewall_log_verdict(self.log_bytes(log), offset=offset, prefix_sha256=prefix,
+                                               probe_pid=probe_pid)
+                if verdict["control"] or verdict["problems"] or time.monotonic() - began > 120:
+                    break
+                time.sleep(2)
+            self.note("firewall_log", {"offset": offset, "probe_pid": probe_pid, "problems": verdict["problems"],
+                                       "control": verdict["control"][:3], "other_drops": verdict["others"][:20],
                                        "control_seconds": round(time.monotonic() - began, 1)})
-            self.check("positive control: the refused attempt is in the firewall log (the log sees attempts)",
-                       bool(control), control)
-            self.check("no outbound connection attempted during the previews and refusals (no dropped SEND logged)",
-                       not during and not during_all, during_all[:20])
+            self.check("the firewall log is whole: present, not truncated, reset nor rewritten, ASCII, every record "
+                       "well formed", not verdict["problems"], verdict["problems"][:10])
+            self.check("positive control: the probe's own refused attempt (its pid, TCP to the target) is logged",
+                       bool(verdict["control"]), verdict["control"])
+            self.check("no other outbound attempt in the WHOLE log region since the previews began, read when the "
+                       "control appeared (a preview attempt logged late included)", not verdict["others"],
+                       verdict["others"][:20])
         finally:
             self.firewall_off()
 
@@ -849,8 +1125,8 @@ class Run:
                    d12facts["flags"] == ["-I", "-S", "-B"] and d12facts["isolated"]["rc"] == 0
                    and inner.get("flags") == [1, 1] and Path(inner.get("pywintypes", "C:/")).is_relative_to(venv),
                    d12facts["isolated"])
-        self.check("D12 control: the same interpreter under -I -S WITHOUT the launcher cannot import pywin32",
-                   d12facts["bare"]["rc"] != 0, d12facts["bare"])
+        self.check("D12 control: the same interpreter under -I -S WITHOUT the launcher fails on the pywin32 import",
+                   not d12_control_problems(d12facts["bare"]), d12facts["bare"])
 
     # ------------------------------------------------------------ P5W
     def p5w(self):
@@ -895,26 +1171,15 @@ class Run:
         rc, out = self.step("quickstart-apply", [admin, "quickstart", "--profile", "lexical", "--clients", clients,
                                                  "--apply"], env=env, cwd=d, timeout=900, expect=(0, 1))
         result = self.last_json(out)
-        steps = result.get("steps") or {}
-        stopped = result.get("foreground_stop") or {}
         self.note("apply", {k: result.get(k) for k in ("ok", "code", "error", "stage", "stamp", "responder",
                                                          "foreground_stop", "next_step", "relay", "elapsed_s")})
-        self.check("quickstart --apply without a service manager (Windows plan, foreground)", rc == 0
-                   and result.get("ok") is True and isinstance(result.get("stamp"), str)
-                   and (steps.get("service") or {}).get("created") is False
-                   and (steps.get("service") or {}).get("mode") == "foreground",
-                   {k: result.get(k) for k in ("code", "error", "stage")})
-        self.check("the temporary foreground child answered /ready itself, the relay connected, then it stopped on "
-                   "CTRL_BREAK_EVENT with code 0 within the bound, port free",
-                   (result.get("responder") or {}).get("same_process") is True
-                   and (result.get("relay") or {}).get("connected") is True and stopped.get("outcome") == "stopped"
-                   and stopped.get("exit_code") == 0 and stopped.get("port") == "free"
-                   and isinstance(stopped.get("seconds"), (int, float)) and stopped["seconds"] <= settings["bound"],
-                   {"responder": result.get("responder"), "relay": result.get("relay"), "stop": stopped})
-        self.check("the next step tells the user to start serve", (result.get("next_step") or {}).get("command")
-                   == "memory-os-admin serve --profile lexical", result.get("next_step"))
-        failing = [c for c in result.get("doctor") or [] if isinstance(c, dict) and c.get("status") == "FAIL"]
-        self.check("doctor inside the apply: 0 FAIL", not failing, failing)
+        # Codex W7 r1 (B3): every field of the temporary stop and doctor's whole expected inventory are judged.
+        problems = p5w_apply_problems(result, bound=settings["bound"]) + ([] if rc == 0 else [f"rc {rc}"])
+        self.note("doctor", [[c.get("area"), c.get("status")] for c in result.get("doctor") or [] if isinstance(c, dict)])
+        self.check("quickstart --apply without a manager: foreground plan; the temporary child answered /ready itself, "
+                   "the relay connected, CTRL_BREAK_EVENT stopped it with code 0 within the bound, lease free, no "
+                   "process left, port free; next step serve; doctor's expected inventory, 0 FAIL", not problems,
+                   problems)
         code = ("import json, sys; from pathlib import Path; "
                 "from memory_os_v4.ops.clients import classify, platform_clients, read_entry; "
                 "home, keys = Path(sys.argv[1]), sys.argv[2].split(','); attested = {}\n"
@@ -944,27 +1209,16 @@ class Run:
         host = json.loads((host_dir / "result.json").read_text(encoding="utf-8"))
         shutil.copyfile(host_dir / "serve.log", self.output / "logs" / "P5W-serve-child.log")
         self.note("serve", {k: v for k, v in host.items() if k != "uninstall_while_serving"})
-        self.check("serve in the background in a console of its own: /ready AUTHENTICATED, this version, lexical",
-                   host.get("console_window") is True and host.get("ready") is True
-                   and (host.get("ready_payload") or {}).get("version") == self.version
-                   and host.get("ready_profile") == "lexical", {k: host.get(k) for k in
-                                                                ("console_window", "ready", "ready_payload",
-                                                                 "ready_profile", "ready_seconds")})
-        self.check("unauthenticated /health refused (401)", host.get("health_unauthenticated") == 401,
-                   host.get("health_unauthenticated"))
         serving = host.get("uninstall_while_serving") or {}
         self.note("uninstall_while_serving", {"rc": serving.get("rc"),
                                               "blocker_codes": (serving.get("out") or {}).get("blocker_codes")})
-        self.check("uninstall refused while serve holds the writer lease (uninstall_serve_running)",
-                   serving.get("rc") == 1 and (serving.get("out") or {}).get("blocker_codes") == ["uninstall_serve_running"],
-                   serving)
-        self.check("CTRL_BREAK_EVENT (never terminate()): documented code 0 (D11) within WAL_WAIT_SECONDS + "
-                   "STOP_MARGIN_SECONDS, port free, nothing killed",
-                   host.get("exit_code") == settings["signal_stop_exit"] == 0 and host.get("stop_seconds") is not None
-                   and host["stop_seconds"] <= settings["bound"] and host.get("port_listening_after_stop") is False
-                   and not host.get("killed_at_the_end"),
-                   {k: host.get(k) for k in ("exit_code", "stop_seconds", "port_listening_after_stop",
-                                             "killed_at_the_end")})
+        # Codex W7 r1 (B3): /ready and /health WITHOUT the token are judged (401), the announced commit is this run's.
+        problems = p5w_serve_problems(host, commit=self.report["commit"], version=self.version,
+                                      bound=settings["bound"])
+        self.check("serve in the background in a console of its own: /ready AUTHENTICATED (this version, this run's "
+                   "commit, lexical), /ready and /health without the token 401, uninstall refused while it serves, "
+                   "CTRL_BREAK_EVENT (never terminate()) code 0 within the bound, port free, nothing killed",
+                   not problems, problems)
         # uninstall without a manager: preview writes nothing, apply removes only its own
         logical_before = store_digest(store)
         before = inventory(home, exclude=("p5w-store",))
@@ -1074,13 +1328,16 @@ class Run:
                  "except Exception as exc:\n"
                  "    out['error'] = f'{type(exc).__name__}: {exc}'\n"
                  "print(json.dumps(out, default=str))\n")
-        holder = ("import sys, time\nfrom pathlib import Path\nfrom memory_os_v4 import Config, MemoryV4\n"
+        holder = ("import json, os, sys, time\nfrom pathlib import Path\nfrom memory_os_v4 import Config, MemoryV4\n"
+                  "def facts(engine):\n"
+                  "    return sum(1 for i in engine.store.items.values() if i.kind == 'fact' and not i.deleted)\n"
                   "with MemoryV4(config=Config.lexical(data_dir=sys.argv[1])) as engine:\n"
                   "    engine.search('ferry', top_k=1, project='qualify-410-lexical', rerank=False)\n"
-                  "    Path(sys.argv[2]).write_text('open')\n"
+                  "    Path(sys.argv[2]).write_text(json.dumps({'pid': os.getpid(), 'facts': facts(engine)}))\n"
                   "    deadline = time.monotonic() + 120\n"
                   "    while not Path(sys.argv[3]).exists() and time.monotonic() < deadline:\n"
-                  "        time.sleep(0.2)\n")
+                  "        time.sleep(0.2)\n"
+                  "    Path(sys.argv[4]).write_text(json.dumps({'facts': facts(engine)}))\n")
         python = venv / "Scripts/python.exe"
 
         def run_probe(mode):
@@ -1088,39 +1345,50 @@ class Run:
                                 env=env, cwd=d, timeout=300)
             return self.last_json(out)
 
-        listing = sorted(p.name for p in store.iterdir())
-        digest = store_digest(store)
+        # Codex W7 r1 (B2): the store judged by its BYTES (every file, nothing more or less), the reads against what an
+        # independent reader (stdlib, on a copy) sees, scan_sqlite against the 12 frozen facts.
+        expected = {**{k: v for k, v in store_digest(store).items() if k in ("master_tables", "user_version")},
+                    "facts": len(module.LEXICAL_FACTS)}
+        before = physical_inventory(store)
         product = run_probe("product")
         offline = run_probe("ported-offline")
-        self.note("readonly", {"product": product, "offline": offline, "listing": listing})
-        self.check("D10: with the product as it is, open_readonly is REFUSED on Windows "
-                   "(readonly_open_unqualified_platform): the bail is in place",
-                   "readonly_open_unqualified_platform" in json.dumps(product) and "read" not in product, product)
-        self.check("ported open_readonly (enabled in the probe process only), offline: the closed store is read, "
-                   "scan_sqlite passes, no byte and no file of the store changed",
-                   "read" in offline and "scan" in offline and not offline.get("error")
-                   and sorted(p.name for p in store.iterdir()) == listing and store_digest(store) == digest, offline)
-        opened, stop = d / "holder-open", d / "holder-stop"
+        after = physical_inventory(store)
+        self.note("readonly", {"product": product, "offline": offline, "expected": expected, "files": before})
+        self.check("D10 offline: open_readonly REFUSED with the product as it is (the bail); the ported open (in the "
+                   "probe process only) reads the closed store with the expected schema, scan_sqlite counts the 12 "
+                   "facts, and no file of the store changed by a byte",
+                   not offline_readonly_problems(before, after, product, offline, expected),
+                   offline_readonly_problems(before, after, product, offline, expected))
+        opened, stop, closed = d / "holder-open.json", d / "holder-stop", d / "holder-closed.json"
         log = open(self.output / "logs" / "P6W-holder.log", "wb")
-        engine = subprocess.Popen([str(python), "-I", "-B", "-c", holder, str(store), str(opened), str(stop)],
-                                  env=env, cwd=d, stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
+        engine = subprocess.Popen([str(python), "-I", "-B", "-c", holder, str(store), str(opened), str(stop),
+                                   str(closed)], env=env, cwd=d, stdout=log, stderr=subprocess.STDOUT,
+                                  stdin=subprocess.DEVNULL)
+        writer = {}
         try:
             began = time.monotonic()
             while not opened.exists() and engine.poll() is None and time.monotonic() - began < 120:
                 time.sleep(0.2)
-            live = run_probe("ported-live") if opened.exists() else {"holder": "never opened", "rc": engine.poll()}
+            time.sleep(0.5)                                  # the open marker is written in full before it is read
+            writer["opened"] = json.loads(opened.read_text(encoding="utf-8")) if opened.exists() else None
+            writer["alive_before"] = engine.poll() is None
+            writer["files_during"] = sorted(p.name for p in store.iterdir())
+            live = run_probe("ported-live") if writer["opened"] else {"error": "the writer never opened"}
+            writer["alive_after"] = engine.poll() is None
         finally:
             stop.write_text("stop")
             try:
-                code = engine.wait(timeout=120)
+                writer["exit"] = engine.wait(timeout=120)
             except subprocess.TimeoutExpired:
                 engine.kill()          # the holder is a test engine of this gate, never a served process
-                code = None
+                writer["exit"] = None
             log.close()
-        self.note("readonly_live", {**live, "holder_exit": code})
-        self.check("ported open_readonly while another process runs the engine: a live read, or a refusal by a named "
-                   "code (store_busy_retry...), never an unexplained error; the engine closes normally",
-                   code == 0 and ("read" in live or (live.get("refused") and not live.get("error"))), live)
+        writer["closed"] = json.loads(closed.read_text(encoding="utf-8")) if closed.exists() else None
+        problems = live_readonly_problems(live, expected, writer=writer)
+        self.note("readonly_live", {"live": live, "writer": writer, "admitted_refusals": list(LIVE_READONLY_REFUSALS)})
+        self.check("D10 live: while another process runs the engine (alive before and after the read, WAL pair present, "
+                   "its own 12 facts at open and close, normal exit), the ported open reads the expected schema or "
+                   "refuses by a code of the closed list", not problems, problems)
 
     # ------------------------------------------------------------ P7
     def p7(self):
@@ -1197,14 +1465,13 @@ class Run:
         check = json.loads(out.read_text(encoding="utf-8"))
         self.report["artifacts"]["p8bw-check.json"] = sha256(out)
         self.note("same", check.get("same"))
-        self.check("the candidate opens the 4.2.0 store: same rankings, facts and identity",
-                   check.get("version") == self.version and all((check.get("same") or {}).get("opened", {"x": 0}).values()),
-                   {"error": check.get("error"), "same": check.get("same")})
-        self.check("backup, restore drill and verified archive by the candidate; the restored store is the same",
+        problems = p8bw_same_problems(check.get("same"))
+        self.check("the candidate opens the 4.2.0 store and its restoration: the five comparisons (rankings, facts, "
+                   "facts digest, identity, marker) true at both moments", check.get("version") == self.version
+                   and not problems, {"error": check.get("error"), "problems": problems})
+        self.check("backup, restore drill and verified archive by the candidate",
                    check.get("ok") is True and (check.get("backup") or {}).get("ok") is True
-                   and (check.get("restore") or {}).get("ok") is True
-                   and all((check.get("same") or {}).get("restored", {"x": 0}).values()),
-                   {"error": check.get("error"), "same": check.get("same")})
+                   and (check.get("restore") or {}).get("ok") is True, {"error": check.get("error")})
 
     # ------------------------------------------------------------ driver
     def run(self) -> int:
