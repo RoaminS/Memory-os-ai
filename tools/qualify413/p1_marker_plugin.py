@@ -11,7 +11,7 @@ import os
 import pytest
 
 PLATFORM_MARKERS = ("posix_only", "windows_only")
-_STATE = {"collected": 0, "markers": {name: {} for name in PLATFORM_MARKERS}, "slow": [], "deselected": []}
+_STATE = {"collected": 0, "markers": {name: {} for name in PLATFORM_MARKERS}, "slow": [], "deselected": [], "ran": set()}
 
 
 def _node(nodeid: str) -> str:
@@ -35,10 +35,15 @@ def pytest_deselected(items):
     _STATE["deselected"].extend(_node(item.nodeid) for item in items)
 
 
+def pytest_runtest_logstart(nodeid, location):
+    _STATE["ran"].add(_node(nodeid))       # one per item run (a JUnit report may hold two cases for one item)
+
+
 def pytest_sessionfinish(session, exitstatus):
     out = os.environ.get("MEMORY_OS_P1_MARKERS_OUT")
     if out:
         with open(out, "w", encoding="utf-8") as handle:
             json.dump({"collected": _STATE["collected"], "markers": _STATE["markers"], "slow": sorted(_STATE["slow"]),
-                       "deselected": sorted(set(_STATE["deselected"])), "exitstatus": int(exitstatus)}, handle,
+                       "deselected": sorted(set(_STATE["deselected"])),
+                       "ran": sorted(_STATE["ran"]), "exitstatus": int(exitstatus)}, handle,
                       indent=1, sort_keys=True)

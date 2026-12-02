@@ -602,14 +602,19 @@ class Run:
                                 "deselected_by_marker": len(deselected & posix_marked),
                                 "deselected_slow": len(deselected & slow - posix_marked),
                                 "deselected_by_list_only": len(deselected - posix_marked - slow),
-                                "junit_cases": verdict["tests"], "collection_errors": broken})
+                                "items_run": len(set(ran.get("ran") or [])), "junit_cases": verdict["tests"],
+                                "collection_errors": broken})
         self.note("tests", verdict["tests"])
         self.note("expected_skips", verdict["expected_skips"])
         self.note("residual_by_file_and_cause", residual_by_cause(junit))
         stray = sorted(node for node in deselected if not deselection_explained(node, posix_marked | slow, listed_nodes))
-        self.check("exact inventory: collected = run + deselected (a collection error is a case without item); every "
-                   "deselection is a posix_only or slow item or a node of the list",
-                   ran.get("collected") == verdict["tests"] - broken + len(deselected) and not stray, stray[:20])
+        executed = set(ran.get("ran") or [])
+        # Items, not JUnit cases: pytest writes a second case for an item whose teardown also errs (run 46923303108).
+        self.check("exact inventory: collected items = items run + items deselected, disjoint; every deselection is a "
+                   "posix_only or slow item or a node of the list",
+                   ran.get("collected") == len(executed) + len(deselected) and not executed & deselected and not stray,
+                   {"collected": ran.get("collected"), "run": len(executed), "deselected": len(deselected),
+                    "both": sorted(executed & deselected)[:10], "stray": stray[:20]})
         self.check("portable lexical suite from the sources on Windows: pytest exit 0, 0 failure, 0 error",
                    rc == 0 and verdict["tests"] and not verdict["n_failures"] and not verdict["n_errors"],
                    {"rc": rc, **{k: verdict[k] for k in ("tests", "n_failures", "n_errors", "failures", "errors")}})
