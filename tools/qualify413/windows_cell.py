@@ -7,10 +7,11 @@
        deselects, each motivated) AND the platform markers (``posix_only`` deselected by ``-m``, each carrying a family
        code motivated in the list, exact inventory per family and file); 0 failure, 0 error, only listed skips.
 * P3   bootstrap: a copy of the template OUTSIDE the checkout receives a TEST pin (wheel of this run, lock of the cell);
-       previews and expected refusals only, under a DECLARED outbound firewall rule (Windows Firewall, rules on the
-       CPython and uv executables of the gate, dropped packets logged): the log of the previews holds no outbound
-       attempt, and a connection attempt under the same rules is refused AND logged (positive control); inventory of
-       the whole P3 root identical before/after.
+       previews and expected refusals only, under DECLARED outbound Block rules (Windows Firewall, on the CPython and
+       uv executables of the gate, whose identity is attested), judged on the Security log: no 5157 of those programs
+       in any reading, two witnesses at unique paths observed in order, the whole record range complete and free of
+       any audit change or capture loss, the audit as posed before and after the witnesses, the previews' Job Object
+       empty before the first witness; inventory of the whole P3 root identical before/after.
 * P4   real install outside the checkout (the README's manual route): package under ``Lib\\site-packages``, no
        PYTHONPATH, no ML, versions = lock, the extra-package control through ``_winfs`` (E8, D13), inventory of the
        38 packages of the lock (``colorama``, ``pywin32`` 312), pywin32 importable under ``-I -S`` through the
@@ -361,34 +362,104 @@ WFP_DIRECTIONS = {"%%14592": "inbound", "%%14593": "outbound"}
 EVENT_NS = "{http://schemas.microsoft.com/win/2004/08/events/event}"
 
 
+# Codex W7 r3 (B1): every event of the judged range counts, not only the 5157. An event that reports a change of the
+# audit policy or a loss of capture fails P3 (Microsoft "Security auditing" event reference, learn.microsoft.com/
+# previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/event-<id>, and the Eventlog
+# provider events 1100-1108 of the Security log). Kept: the events of the subcategories Audit Policy Change and
+# System Integrity that alter or lose capture, the Eventlog service's own reports, and the stop of the firewall that
+# enforces the Block rules. The subcategories whose events are judged are posed by the gate (AUDIT_POSED) and read
+# again before the first witness and after the last one.
+CAPTURE_ALTERATIONS = {
+    1100: "the event logging service has shut down (Eventlog, event-1100)",
+    1101: "audit events have been dropped by the transport (Eventlog, event-1101)",
+    1102: "the audit log was cleared (Eventlog, event-1102)",
+    1104: "the security log is now full (Eventlog, event-1104)",
+    1105: "event log automatic backup (Eventlog, event-1105)",
+    1108: "the event logging service encountered an error (Eventlog, event-1108)",
+    4612: "internal resources for the queuing of audit messages exhausted, some audits lost (System Integrity, event-4612)",
+    4715: "the audit policy (SACL) on an object was changed (Audit Policy Change, event-4715)",
+    4719: "system audit policy was changed (Audit Policy Change, event-4719)",
+    4817: "auditing settings on object were changed (Audit Policy Change, event-4817)",
+    4902: "the per-user audit policy table was created (Audit Policy Change, event-4902)",
+    4904: "an attempt was made to register a security event source (Audit Policy Change, event-4904)",
+    4905: "an attempt was made to unregister a security event source (Audit Policy Change, event-4905)",
+    4906: "the CrashOnAuditFail value has changed (Audit Policy Change, event-4906)",
+    4907: "auditing settings on object were changed (Audit Policy Change, event-4907)",
+    4912: "per user audit policy was changed (Audit Policy Change, event-4912)",
+    5025: "the Windows Firewall service has been stopped (Other System Events, event-5025)",
+    5034: "the Windows Firewall driver was stopped (Other System Events, event-5034)",
+}
+AUDIT_POLICY_CHANGE = "{0CCE922F-69AE-11D9-BED3-505054503030}"   # 4715, 4719, 4817, 4902-4907, 4912
+SYSTEM_INTEGRITY = "{0CCE9212-69AE-11D9-BED3-505054503030}"      # 4612
+# What the gate poses for its window (each kept if already set, added otherwise, restored after).
+AUDIT_POSED = {AUDIT_SUBCATEGORY: ("Failure",), AUDIT_POLICY_CHANGE: ("Success",), SYSTEM_INTEGRITY: ("Success", "Failure")}
+AUDIT_SHORT = {AUDIT_SUBCATEGORY: "wfp-connection", AUDIT_POLICY_CHANGE: "audit-policy-change",
+               SYSTEM_INTEGRITY: "system-integrity"}
+AUDIT_SETTINGS = {"No Auditing": (False, False), "Success": (True, False), "Failure": (False, True),
+                  "Success and Failure": (True, True)}
+
+
+def _wfp_event(element) -> dict:
+    """One 5157 element, strictly (raises on anything else)."""
+    system = element.find(f"{EVENT_NS}System")
+    data = {d.get("Name"): (d.text or "") for d in element.iter(f"{EVENT_NS}Data")}
+    record = int(system.find(f"{EVENT_NS}EventRecordID").text)
+    event_id = int(system.find(f"{EVENT_NS}EventID").text)
+    event = {"id": record, "pid": int(data["ProcessID"]), "app": data["Application"].lower(),
+             "direction": WFP_DIRECTIONS[data["Direction"]], "dst": data["DestAddress"],
+             "dport": int(data["DestPort"]), "protocol": int(data["Protocol"])}
+    ipaddress.ip_address(data["DestAddress"])
+    ipaddress.ip_address(data["SourceAddress"])
+    int(data["SourcePort"])
+    if event_id != WFP_BLOCKED or not event["app"].startswith("\\device\\") or record <= 0:
+        raise ValueError("not a 5157 event of an application")
+    return event
+
+
+def _events_root(xml_text: str):
+    return ET.fromstring("<Events>" + xml_text + "</Events>")
+
+
 def parse_wfp_events(xml_text: str) -> tuple:
     """The 5157 events of a ``wevtutil qe ... /f:xml`` output, STRICTLY: each with an integer record id, the event id
     5157, an integer process id, an application in NT device form, a known direction, IPv4/IPv6 addresses, integer
     ports and protocol. Returns (events, malformed): nothing is silently skipped."""
     events, malformed = [], []
     try:
-        root = ET.fromstring("<Events>" + xml_text + "</Events>")
+        root = _events_root(xml_text)
     except ET.ParseError as exc:
         return [], [f"unparsable event XML: {exc}"]
     for element in root.findall(f"{EVENT_NS}Event"):
-        system = element.find(f"{EVENT_NS}System")
-        data = {d.get("Name"): (d.text or "") for d in element.iter(f"{EVENT_NS}Data")}
         try:
-            record = int(system.find(f"{EVENT_NS}EventRecordID").text)
-            event_id = int(system.find(f"{EVENT_NS}EventID").text)
-            event = {"id": record, "pid": int(data["ProcessID"]), "app": data["Application"].lower(),
-                     "direction": WFP_DIRECTIONS[data["Direction"]], "dst": data["DestAddress"],
-                     "dport": int(data["DestPort"]), "protocol": int(data["Protocol"])}
-            ipaddress.ip_address(data["DestAddress"])
-            ipaddress.ip_address(data["SourceAddress"])
-            int(data["SourcePort"])
-            if event_id != WFP_BLOCKED or not event["app"].startswith("\\device\\") or record <= 0:
-                raise ValueError("not a 5157 event of an application")
+            events.append(_wfp_event(element))
+        except (AttributeError, KeyError, TypeError, ValueError) as exc:
+            malformed.append(f"{type(exc).__name__}: {ET.tostring(element, encoding='unicode')[:300]}")
+    return events, malformed
+
+
+def parse_security_events(xml_text: str) -> tuple:
+    """EVERY event of a range of the Security log (Codex W7 r3): (records, wfp, malformed) where each record is
+    {id, event_id, provider}, the 5157 among them are also parsed strictly into ``wfp``, and an event without an
+    integer record id and event id, or a 5157 that is not strictly one, is malformed."""
+    records, wfp, malformed = [], [], []
+    try:
+        root = _events_root(xml_text)
+    except ET.ParseError as exc:
+        return [], [], [f"unparsable event XML: {exc}"]
+    for element in root.findall(f"{EVENT_NS}Event"):
+        try:
+            system = element.find(f"{EVENT_NS}System")
+            provider = system.find(f"{EVENT_NS}Provider")
+            record = {"id": int(system.find(f"{EVENT_NS}EventRecordID").text),
+                      "event_id": int(system.find(f"{EVENT_NS}EventID").text),
+                      "provider": provider.get("Name") if provider is not None else None}
+            if record["event_id"] == WFP_BLOCKED:
+                wfp.append(_wfp_event(element))
         except (AttributeError, KeyError, TypeError, ValueError) as exc:
             malformed.append(f"{type(exc).__name__}: {ET.tostring(element, encoding='unicode')[:300]}")
             continue
-        events.append(event)
-    return events, malformed
+        records.append(record)
+    return records, wfp, malformed
 
 
 def console_text(data: bytes) -> str:
@@ -400,12 +471,17 @@ def console_text(data: bytes) -> str:
 
 def device_path(path, devices: dict) -> str:
     """``C:\\x\\y.exe`` in the NT device form of the audit (``\\device\\harddiskvolume3\\x\\y.exe``), lower case;
-    ``devices`` maps a drive (``C:``) to its device (QueryDosDevice)."""
+    ``devices`` maps a drive (``C:``) to its device (QueryDosDevice). This is only the EXPECTED form: that it is the
+    file's real path is attested separately (``identity_problems``)."""
     text = str(path)
     drive, rest = text[:2].upper(), text[2:]
     if drive not in devices or not rest.startswith("\\"):
         raise ValueError(f"no device for {text}")
     return (devices[drive] + rest).lower()
+
+
+def file_name(app: str) -> str:
+    return str(app).replace("/", "\\").rsplit("\\", 1)[-1].lower()
 
 
 class AuditLedger:
@@ -442,31 +518,58 @@ class AuditLedger:
         return ids[0] if ids else None
 
     def verdict(self, *, blocked: dict, witnesses: list, target=NET_PROBE_TARGET, complete=None) -> dict:
-        """Judged up to the SECOND witness: every event of a blocked program of the gate in (start, second witness)
-        is an attempt; each witness must be one outbound TCP drop to the target from its unique path, the second
-        after the first; ``complete`` is the proof that no record of the range is missing."""
+        """Codex W7 r3: EVERY event of a blocked program of the gate after ``start``, in ANY reading, is an attempt
+        (no upper bound: an attempt read after the second witness still fails); an event whose application is no
+        known path but whose file name is the one of a watched executable (``python.exe``, ``uv.exe``, ``curl.exe``)
+        is an anomaly, never ``unrelated``; each witness must be one outbound TCP drop to the target from its unique
+        path, the second after the first; ``complete`` is the proof that no record of the judged range is missing."""
         problems = list(self.anomalies)
+        known = set(blocked) | set(witnesses)
+        watched = {file_name(app) for app in known}
+        attempts = [{**e, "program": blocked[e["app"]]} for r, e in sorted(self.events.items()) if e["app"] in blocked]
+        strangers = [e for r, e in sorted(self.events.items()) if e["app"] not in known and file_name(e["app"]) in watched]
+        problems += [f"record {e['id']}: application {e['app']} is no known path but has the name of a watched "
+                     f"executable" for e in strangers]
+        unrelated = sum(1 for e in self.events.values() if e["app"] not in known and file_name(e["app"]) not in watched)
         ids = [self.first(app) for app in witnesses]
         if None in ids or not ids[0] < ids[1]:
             problems.append(f"witnesses not observed in order: {dict(zip(witnesses, ids))}")
-            return {"problems": problems, "attempts": [], "witness_ids": ids, "unrelated": 0}
+            return {"problems": problems, "attempts": attempts, "witness_ids": ids, "unrelated": unrelated,
+                    "strangers": strangers}
         for app, record in zip(witnesses, ids):
             event = self.events[record]
             if not (event["direction"] == "outbound" and event["protocol"] == 6 and event["dst"] == target[0]
                     and event["dport"] == target[1]):
                 problems.append(f"witness {app}: {event}")
         if complete is not True:
-            problems.append(f"the record range ({self.start}, {ids[1]}] is not proven complete: {complete}")
-        window = {r: e for r, e in self.events.items() if self.start < r < ids[1]}
-        attempts = [{**e, "program": blocked[e["app"]]} for r, e in sorted(window.items()) if e["app"] in blocked]
-        unrelated = sum(1 for e in window.values() if e["app"] not in blocked and e["app"] not in witnesses)
-        return {"problems": problems, "attempts": attempts, "witness_ids": ids, "unrelated": unrelated}
+            problems.append(f"the record range from {self.start} is not proven complete: {complete}")
+        return {"problems": problems, "attempts": attempts, "witness_ids": ids, "unrelated": unrelated,
+                "strangers": strangers}
 
 
 def range_complete(start: int, end: int, ids) -> bool:
     """Every record id of (start, end] is present exactly once."""
     ids = list(ids)
     return sorted(ids) == list(range(start + 1, end + 1))
+
+
+def capture_problems(records, malformed, *, start: int, end: int) -> tuple:
+    """Codex W7 r3 (B1): the whole range (start, end] of the Security log, every event id: complete (each record
+    once), no malformed event, and no event of CAPTURE_ALTERATIONS. Returns (problems, summary)."""
+    problems = [f"range: {m}" for m in malformed]
+    ids = [r["id"] for r in records]
+    complete = range_complete(start, end, ids)
+    if not complete:
+        missing = sorted(set(range(start + 1, end + 1)) - set(ids))
+        problems.append(f"the record range ({start}, {end}] is not complete: {len(ids)} records, missing "
+                        f"{missing[:20]}, twice {sorted(i for i in set(ids) if ids.count(i) > 1)[:20]}")
+    alterations = [{**r, "meaning": CAPTURE_ALTERATIONS[r["event_id"]]} for r in records
+                   if r["event_id"] in CAPTURE_ALTERATIONS]
+    problems += [f"record {a['id']}: event {a['event_id']} ({a['meaning']})" for a in alterations]
+    by_id = collections.Counter(r["event_id"] for r in records)
+    return problems, {"start": start, "end": end, "records": len(records), "complete": complete,
+                      "event_ids": dict(sorted(by_id.items())), "alterations": alterations,
+                      "judged_ids": sorted(CAPTURE_ALTERATIONS)}
 
 
 def observe_witness(ledger: AuditLedger, read, app: str, *, max_reads: int, pause) -> int | None:
@@ -507,11 +610,80 @@ def firewall_profile_problems(profiles) -> list:
     return problems + [f"profile {p.get('Name')} not enabled: {p}" for p in profiles if str(p.get("Enabled")) != "True"]
 
 
-def audit_setting(csv_text: str) -> str | None:
+def audit_setting(csv_text: str, subcategory: str = AUDIT_SUBCATEGORY) -> str | None:
     """The inclusion setting of the subcategory in ``auditpol /get /subcategory:<guid> /r`` (CSV)."""
     rows = [row for row in csv.DictReader(io.StringIO(csv_text.strip())) if row.get("Subcategory GUID")]
-    matching = [row for row in rows if row["Subcategory GUID"].upper() == AUDIT_SUBCATEGORY]
+    matching = [row for row in rows if row["Subcategory GUID"].upper() == subcategory.upper()]
     return matching[0].get("Inclusion Setting", "").strip() if len(matching) == 1 else None
+
+
+def audit_posed(previous: dict) -> dict:
+    """The settings the gate poses: each previous setting with the flags of AUDIT_POSED added (none removed)."""
+    posed = {}
+    for guid, required in AUDIT_POSED.items():
+        if previous.get(guid) not in AUDIT_SETTINGS:
+            raise ValueError(f"unknown audit setting of {guid}: {previous.get(guid)!r}")
+        success, failure = AUDIT_SETTINGS[previous[guid]]
+        success, failure = success or "Success" in required, failure or "Failure" in required
+        posed[guid] = next(text for text, flags in AUDIT_SETTINGS.items() if flags == (success, failure))
+    return posed
+
+
+def audit_state_problems(posed: dict, observed: dict, moment: str) -> list:
+    """The audit settings read at ``moment`` must be exactly the ones the gate posed."""
+    return [f"{moment}: {AUDIT_SHORT.get(guid, guid)} is {observed.get(guid)!r}, the gate posed {setting!r}"
+            for guid, setting in posed.items() if observed.get(guid) != setting]
+
+
+def closure_problems(job: dict, processes, *, blocked: dict, launched: int) -> list:
+    """Codex W7 r3 (B1, effective closure), before the first witness: the Job Object that held every preview (and
+    every descendant: no breakaway allowed) has no active process left and held at least the ``launched`` previews;
+    and no process of the whole system runs the image of a blocked program (its native image path), nor carries,
+    unopenable, the file name of one."""
+    problems = []
+    if job.get("active") != 0 or job.get("pids"):
+        problems.append(f"job: {job.get('active')} active processes {job.get('pids')}")
+    if not isinstance(job.get("total"), int) or job["total"] < launched:
+        problems.append(f"job: {job.get('total')} processes in all, at least {launched} previews launched in it")
+    names = {file_name(app) for app in blocked}
+    for proc in processes or ():
+        image = (proc.get("image") or "").lower()
+        if image in blocked:
+            problems.append(f"process {proc.get('pid')} still runs {image}")
+        elif not image and file_name(proc.get("exe") or "") in names:
+            problems.append(f"process {proc.get('pid')} ({proc.get('exe')}) unopenable, with a watched name")
+    if not processes:
+        problems.append("no process inventory")
+    return problems
+
+
+def identity_problems(identities: dict, devices: dict) -> list:
+    """Codex W7 r3 (B3): for each watched executable (the gate's CPython, uv.exe, the two witnesses), the path given
+    to its rule must be its real path: final path by handle (GetFinalPathNameByHandleW, NT form) equal to the audited
+    form, the long path equal to the given one (no 8.3 alias), no reparse point (junction, link) on its components,
+    a drive known to QueryDosDevice; and the image of a process launched from it (QueryFullProcessImageNameW, native
+    form) is that path with the same file identifier (volume + file id)."""
+    problems = []
+    for given, seen in identities.items():
+        try:
+            expected = device_path(given, devices)
+        except ValueError as exc:
+            problems.append(f"{given}: {exc}")
+            continue
+        found, process = seen.get("file") or {}, seen.get("process") or {}
+        if (found.get("final") or "").lower() != expected:
+            problems.append(f"{given}: final path {found.get('final')!r} is not the audited {expected!r}")
+        if (found.get("long") or "").lower() != str(given).lower():
+            problems.append(f"{given}: long path {found.get('long')!r} (8.3 alias or another form)")
+        if found.get("reparse"):
+            problems.append(f"{given}: reparse points (junction or link) on {found['reparse']}")
+        if not found.get("file_id"):
+            problems.append(f"{given}: no file identifier")
+        if (process.get("image") or "").lower() != expected:
+            problems.append(f"{given}: launched image {process.get('image')!r} is not {expected!r}")
+        if process.get("file_id") != found.get("file_id"):
+            problems.append(f"{given}: launched image file id {process.get('file_id')} != {found.get('file_id')}")
+    return problems
 
 
 # ---------------------------------------------------------------- P6W live read by construction (pure part, tested)
@@ -522,6 +694,7 @@ def audit_setting(csv_text: str) -> str | None:
 LIVE_READONLY_REFUSALS = ("store_busy_retry", "store_side_files_incomplete")
 LIVE_READONLY_ATTEMPTS = 20
 LIVE_READONLY_SECONDS = 60.0
+LIVE_PROBE_SECONDS = 300.0         # the bound of one probe, never beyond what remains of LIVE_READONLY_SECONDS
 
 
 def live_retryable(result: dict) -> bool:
@@ -529,22 +702,31 @@ def live_retryable(result: dict) -> bool:
 
 
 def live_attempts(probe, writer_alive, *, clock, pause, max_attempts=LIVE_READONLY_ATTEMPTS,
-                  max_seconds=LIVE_READONLY_SECONDS) -> list:
-    """Probe while the writer runs: each attempt records the writer alive just before and just after it; a
-    closed-list refusal is retried (bounded by ``max_attempts`` and ``max_seconds``); any other outcome ends."""
+                  max_seconds=LIVE_READONLY_SECONDS, probe_seconds=LIVE_PROBE_SECONDS) -> list:
+    """Probe while the writer runs: each attempt records the writer alive just before and just after it, its duration
+    and whether it ENDED within the deadline (Codex W7 r3: ``probe(timeout)`` receives min(what remains, its bound),
+    and the deadline is checked after the probe: a read that ends late never counts); a closed-list refusal is retried
+    (bounded by ``max_attempts`` and ``max_seconds``); any other outcome, or a late end, stops."""
     attempts, began = [], clock()
-    while len(attempts) < max_attempts and clock() - began <= max_seconds:
+    while len(attempts) < max_attempts:
+        remaining = max_seconds - (clock() - began)
+        if remaining <= 0:
+            break
         before = writer_alive()
-        result = probe()
-        attempts.append({"before": before, "result": result, "after": writer_alive()})
-        if not live_retryable(result):
+        opened = clock()
+        result = probe(min(remaining, probe_seconds))
+        ended = clock()
+        attempts.append({"before": before, "result": result, "after": writer_alive(),
+                         "seconds": round(ended - opened, 3), "within": ended - began <= max_seconds})
+        if not live_retryable(result) or not attempts[-1]["within"]:
             break
         pause()
     return attempts
 
 
 def live_readonly_problems(attempts, expected: dict, *, writer: dict) -> list:
-    """True only with a conforming read during the writer's life; refusals alone, up to the bound, fail."""
+    """True only with a conforming read during the writer's life, ended within the deadline; refusals alone, up to the
+    bound, fail."""
     problems = []
     if not {"store.sqlite3-wal", "store.sqlite3-shm"} <= set(writer.get("files_during") or ()):
         problems.append(f"no WAL pair while the writer ran: {writer.get('files_during')}")
@@ -555,7 +737,7 @@ def live_readonly_problems(attempts, expected: dict, *, writer: dict) -> list:
     attempts = list(attempts or [])
     if not 0 < len(attempts) <= LIVE_READONLY_ATTEMPTS:
         problems.append(f"{len(attempts)} live attempts (bound {LIVE_READONLY_ATTEMPTS})")
-    conforming = [a for a in attempts if a.get("before") is True and a.get("after") is True
+    conforming = [a for a in attempts if a.get("before") is True and a.get("after") is True and a.get("within") is True
                   and not a["result"].get("error") and a["result"].get("read") == want]
     for index, attempt in enumerate(attempts):
         if attempt not in conforming and not live_retryable(attempt["result"]):
@@ -713,6 +895,246 @@ def free_port() -> int:
             return port
 
 
+# ---------------------------------------------------------------- Windows primitives of P3 (ctypes, the runner only)
+# Codex W7 r3: the identity of the watched executables (B3) and the effective closure of the previews (B1). Only the
+# Run methods that wrap them call them; the portable tests replace those methods (they never reach ctypes).
+CREATE_SUSPENDED = 0x00000004
+CLOSURE_READS = 40                 # readings of the previews' Job Object, 0.5 s apart, until it has no active process
+
+
+class Win32:
+    FILE_READ_ATTRIBUTES, FILE_SHARE_ALL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS = 0x80, 0x7, 3, 0x02000000
+    VOLUME_NAME_NT, FILE_ID_INFO_CLASS, INVALID_FILE_ATTRIBUTES, FILE_ATTRIBUTE_REPARSE_POINT = 0x2, 18, 0xFFFFFFFF, 0x400
+    PROCESS_TERMINATE, PROCESS_SET_QUOTA, PROCESS_QUERY_LIMITED_INFORMATION = 0x0001, 0x0100, 0x1000
+    THREAD_SUSPEND_RESUME, TH32CS_SNAPPROCESS, TH32CS_SNAPTHREAD, PROCESS_NAME_NATIVE = 0x0002, 0x2, 0x4, 0x1
+    JOB_BASIC_ACCOUNTING, JOB_BASIC_PROCESS_ID_LIST = 1, 3
+
+    def __init__(self):
+        import ctypes
+        from ctypes import wintypes as w
+        self.ctypes, self.w = ctypes, w
+        k = self.k = ctypes.WinDLL("kernel32", use_last_error=True)
+        H, D, B = w.HANDLE, w.DWORD, w.BOOL
+
+        class FileIdInfo(ctypes.Structure):
+            _fields_ = [("VolumeSerialNumber", ctypes.c_ulonglong), ("FileId", ctypes.c_ubyte * 16)]
+
+        class ThreadEntry(ctypes.Structure):
+            _fields_ = [("dwSize", D), ("cntUsage", D), ("th32ThreadID", D), ("th32OwnerProcessID", D),
+                        ("tpBasePri", w.LONG), ("tpDeltaPri", w.LONG), ("dwFlags", D)]
+
+        class ProcessEntry(ctypes.Structure):
+            _fields_ = [("dwSize", D), ("cntUsage", D), ("th32ProcessID", D), ("th32DefaultHeapID", ctypes.c_size_t),
+                        ("th32ModuleID", D), ("cntThreads", D), ("th32ParentProcessID", D), ("pcPriClassBase", w.LONG),
+                        ("dwFlags", D), ("szExeFile", w.WCHAR * 260)]
+
+        class JobAccounting(ctypes.Structure):
+            _fields_ = [("TotalUserTime", w.LARGE_INTEGER), ("TotalKernelTime", w.LARGE_INTEGER),
+                        ("ThisPeriodTotalUserTime", w.LARGE_INTEGER), ("ThisPeriodTotalKernelTime", w.LARGE_INTEGER),
+                        ("TotalPageFaultCount", D), ("TotalProcesses", D), ("ActiveProcesses", D),
+                        ("TotalTerminatedProcesses", D)]
+
+        class JobPids(ctypes.Structure):
+            _fields_ = [("NumberOfAssignedProcesses", D), ("NumberOfProcessIdsInList", D),
+                        ("ProcessIdList", ctypes.c_size_t * 512)]
+
+        self.FileIdInfo, self.ThreadEntry, self.ProcessEntry = FileIdInfo, ThreadEntry, ProcessEntry
+        self.JobAccounting, self.JobPids = JobAccounting, JobPids
+        for name, args, res in (
+                ("CreateFileW", [w.LPCWSTR, D, D, w.LPVOID, D, D, H], H),
+                ("GetFinalPathNameByHandleW", [H, w.LPWSTR, D, D], D),
+                ("GetFileInformationByHandleEx", [H, ctypes.c_int, w.LPVOID, D], B),
+                ("GetLongPathNameW", [w.LPCWSTR, w.LPWSTR, D], D),
+                ("GetFileAttributesW", [w.LPCWSTR], D),
+                ("CloseHandle", [H], B),
+                ("OpenProcess", [D, B, D], H),
+                ("QueryFullProcessImageNameW", [H, D, w.LPWSTR, ctypes.POINTER(D)], B),
+                ("CreateToolhelp32Snapshot", [D, D], H),
+                ("Thread32First", [H, ctypes.POINTER(ThreadEntry)], B),
+                ("Thread32Next", [H, ctypes.POINTER(ThreadEntry)], B),
+                ("Process32FirstW", [H, ctypes.POINTER(ProcessEntry)], B),
+                ("Process32NextW", [H, ctypes.POINTER(ProcessEntry)], B),
+                ("OpenThread", [D, B, D], H),
+                ("ResumeThread", [H], D),
+                ("CreateJobObjectW", [w.LPVOID, w.LPCWSTR], H),
+                ("AssignProcessToJobObject", [H, H], B),
+                ("QueryInformationJobObject", [H, ctypes.c_int, w.LPVOID, D, ctypes.POINTER(D)], B)):
+            function = getattr(k, name)
+            function.argtypes, function.restype = args, res
+        self.invalid = ctypes.c_void_p(-1).value
+
+    def _error(self, what):
+        return OSError(f"{what}: {self.ctypes.WinError(self.ctypes.get_last_error())}")
+
+    def _handle(self, value, what):
+        if value in (None, 0, self.invalid):
+            raise self._error(what)
+        return value
+
+    def _open_file(self, path):
+        return self._handle(self.k.CreateFileW(str(path), self.FILE_READ_ATTRIBUTES, self.FILE_SHARE_ALL, None,
+                                               self.OPEN_EXISTING, self.FILE_FLAG_BACKUP_SEMANTICS, None),
+                            f"CreateFileW({path})")
+
+    def _file_id(self, handle) -> str:
+        info = self.FileIdInfo()
+        if not self.k.GetFileInformationByHandleEx(handle, self.FILE_ID_INFO_CLASS, self.ctypes.byref(info),
+                                                   self.ctypes.sizeof(info)):
+            raise self._error("GetFileInformationByHandleEx(FileIdInfo)")
+        return f"{info.VolumeSerialNumber:016x}:{bytes(info.FileId).hex()}"
+
+    def file_id(self, path) -> str:
+        handle = self._open_file(path)
+        try:
+            return self._file_id(handle)
+        finally:
+            self.k.CloseHandle(handle)
+
+    def file_identity(self, path) -> dict:
+        """The final path by handle (NT form), the file id, the long path, and every component that is a reparse
+        point (junction, symbolic link, mount point)."""
+        text = str(path)
+        handle = self._open_file(text)
+        try:
+            buffer = self.ctypes.create_unicode_buffer(32768)
+            size = self.k.GetFinalPathNameByHandleW(handle, buffer, 32768, self.VOLUME_NAME_NT)
+            if not 0 < size < 32768:
+                raise self._error(f"GetFinalPathNameByHandleW({text})")
+            final, file_id = buffer.value, self._file_id(handle)
+        finally:
+            self.k.CloseHandle(handle)
+        buffer = self.ctypes.create_unicode_buffer(32768)
+        size = self.k.GetLongPathNameW(text, buffer, 32768)
+        if not 0 < size < 32768:
+            raise self._error(f"GetLongPathNameW({text})")
+        reparse, parts = [], text.split("\\")
+        for index in range(2, len(parts) + 1):                 # C:\a, C:\a\b, ... the file itself
+            component = "\\".join(parts[:index])
+            attributes = self.k.GetFileAttributesW(component)
+            if attributes == self.INVALID_FILE_ATTRIBUTES:
+                raise self._error(f"GetFileAttributesW({component})")
+            if attributes & self.FILE_ATTRIBUTE_REPARSE_POINT:
+                reparse.append(component)
+        return {"final": final, "file_id": file_id, "long": buffer.value, "reparse": reparse}
+
+    def process_image(self, pid: int) -> str | None:
+        """The native image path (``\\Device\\HarddiskVolumeN\\...``) of a process, None if it cannot be opened."""
+        handle = self.k.OpenProcess(self.PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+        if handle in (None, 0, self.invalid):
+            return None
+        try:
+            buffer, size = self.ctypes.create_unicode_buffer(32768), self.w.DWORD(32768)
+            if not self.k.QueryFullProcessImageNameW(handle, self.PROCESS_NAME_NATIVE, buffer, self.ctypes.byref(size)):
+                return None
+            return buffer.value
+        finally:
+            self.k.CloseHandle(handle)
+
+    def resume(self, pid: int) -> int:
+        """Resume every thread of a process started suspended (a new process has one): their number."""
+        snapshot = self._handle(self.k.CreateToolhelp32Snapshot(self.TH32CS_SNAPTHREAD, 0), "CreateToolhelp32Snapshot")
+        resumed = 0
+        try:
+            entry = self.ThreadEntry()
+            entry.dwSize = self.ctypes.sizeof(entry)
+            more = self.k.Thread32First(snapshot, self.ctypes.byref(entry))
+            while more:
+                if entry.th32OwnerProcessID == pid:
+                    thread = self._handle(self.k.OpenThread(self.THREAD_SUSPEND_RESUME, False, entry.th32ThreadID),
+                                          "OpenThread")
+                    try:
+                        if self.k.ResumeThread(thread) == 0xFFFFFFFF:
+                            raise self._error("ResumeThread")
+                        resumed += 1
+                    finally:
+                        self.k.CloseHandle(thread)
+                more = self.k.Thread32Next(snapshot, self.ctypes.byref(entry))
+        finally:
+            self.k.CloseHandle(snapshot)
+        if not resumed:
+            raise OSError(f"no thread of process {pid} to resume")
+        return resumed
+
+    def create_job(self):
+        """A Job Object without any limit: no breakaway allowed, so every descendant of a process assigned to it
+        stays in it; nothing is killed when it closes."""
+        return self._handle(self.k.CreateJobObjectW(None, None), "CreateJobObjectW")
+
+    def assign(self, job, pid: int):
+        handle = self._handle(self.k.OpenProcess(self.PROCESS_SET_QUOTA | self.PROCESS_TERMINATE
+                                                 | self.PROCESS_QUERY_LIMITED_INFORMATION, False, pid), "OpenProcess")
+        try:
+            if not self.k.AssignProcessToJobObject(job, handle):
+                raise self._error("AssignProcessToJobObject")
+        finally:
+            self.k.CloseHandle(handle)
+
+    def job_state(self, job) -> dict:
+        accounting, pids = self.JobAccounting(), self.JobPids()
+        for klass, value in ((self.JOB_BASIC_ACCOUNTING, accounting), (self.JOB_BASIC_PROCESS_ID_LIST, pids)):
+            if not self.k.QueryInformationJobObject(job, klass, self.ctypes.byref(value), self.ctypes.sizeof(value),
+                                                    None):
+                raise self._error(f"QueryInformationJobObject({klass})")
+        return {"active": accounting.ActiveProcesses, "total": accounting.TotalProcesses,
+                "terminated": accounting.TotalTerminatedProcesses,
+                "pids": [int(pids.ProcessIdList[i]) for i in range(min(pids.NumberOfProcessIdsInList, 512))]}
+
+    def process_images(self) -> list:
+        """Every process of the system: pid, file name (Toolhelp) and native image path (None if unopenable)."""
+        snapshot = self._handle(self.k.CreateToolhelp32Snapshot(self.TH32CS_SNAPPROCESS, 0), "CreateToolhelp32Snapshot")
+        out = []
+        try:
+            entry = self.ProcessEntry()
+            entry.dwSize = self.ctypes.sizeof(entry)
+            more = self.k.Process32FirstW(snapshot, self.ctypes.byref(entry))
+            while more:
+                image = self.process_image(entry.th32ProcessID)
+                out.append({"pid": entry.th32ProcessID, "exe": entry.szExeFile,
+                            "image": image.lower() if image else None})
+                more = self.k.Process32NextW(snapshot, self.ctypes.byref(entry))
+        finally:
+            self.k.CloseHandle(snapshot)
+        return out
+
+    def spawn(self, argv, *, job=None, **popen):
+        """Start ``argv`` SUSPENDED, assign it to ``job`` (if any) before it runs a single instruction, then resume
+        it: no descendant can escape the job."""
+        process = subprocess.Popen(argv, creationflags=popen.pop("creationflags", 0) | CREATE_SUSPENDED, **popen)
+        try:
+            if job is not None:
+                self.assign(job, process.pid)
+            return process
+        except BaseException:
+            process.kill()               # never started: a suspended child of this gate
+            process.wait()
+            raise
+
+    def launch_identity(self, argv, timeout=120) -> dict:
+        """Launch ``argv`` suspended, read the native image path of the process and the file id of that image, then
+        resume it and wait for it."""
+        process = self.spawn([str(a) for a in argv], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL)
+        try:
+            image = self.process_image(process.pid)
+            file_id = self.file_id("\\\\?\\GLOBALROOT" + image) if image else None
+            resumed = self.resume(process.pid)
+        except BaseException:
+            process.kill()
+            process.wait()
+            raise
+        return {"image": image.lower() if image else None, "file_id": file_id, "resumed_threads": resumed,
+                "rc": process.wait(timeout=timeout)}
+
+
+_WIN32 = []
+
+
+def win32() -> Win32:
+    if not _WIN32:
+        _WIN32.append(Win32())
+    return _WIN32[0]
+
+
 Refused = lc.Refused
 sha256 = lc.sha256
 inventory = lc.inventory
@@ -755,19 +1177,32 @@ class Run:
     def note(self, key, value):
         self.report["gates"][self.current][key] = value
 
-    def step(self, name, argv, *, env=None, cwd=None, timeout=600, expect=(0,), creationflags=0):
+    def step(self, name, argv, *, env=None, cwd=None, timeout=600, expect=(0,), creationflags=0, job=None):
+        """Run one command to its end; with ``job`` (P3), it is started suspended inside that Job Object."""
         log = self.output / "logs" / f"{self.current}-{name}.log"
         argv = [str(part) for part in argv]
         with open(log, "wb") as stream:
-            completed = subprocess.run(argv, env=env, cwd=cwd, stdout=stream, stderr=subprocess.STDOUT,
-                                       stdin=subprocess.DEVNULL, timeout=timeout, creationflags=creationflags)
+            if job is None:
+                returncode = subprocess.run(argv, env=env, cwd=cwd, stdout=stream, stderr=subprocess.STDOUT,
+                                            stdin=subprocess.DEVNULL, timeout=timeout,
+                                            creationflags=creationflags).returncode
+            else:
+                process = win32().spawn(argv, job=job, env=env, cwd=cwd, stdout=stream, stderr=subprocess.STDOUT,
+                                        stdin=subprocess.DEVNULL, creationflags=creationflags)
+                try:
+                    win32().resume(process.pid)
+                    returncode = process.wait(timeout=timeout)
+                except BaseException:
+                    process.kill()       # as subprocess.run does on a timeout: a preview of this gate
+                    process.wait()
+                    raise
         text = log.read_text(encoding="utf-8", errors="replace")
-        self.report["gates"][self.current].setdefault("steps", {})[name] = {"rc": completed.returncode,
+        self.report["gates"][self.current].setdefault("steps", {})[name] = {"rc": returncode,
                                                                             "log_sha256": sha256(log)}
-        if completed.returncode not in expect:
-            raise Refused(f"{self.current}: step {name} exited {completed.returncode} (expected {expect}); "
+        if returncode not in expect:
+            raise Refused(f"{self.current}: step {name} exited {returncode} (expected {expect}); "
                           f"see {log.name}: {text[-1500:]}")
-        return completed.returncode, text
+        return returncode, text
 
     last_json = staticmethod(lc.Run.last_json)
 
@@ -1021,22 +1456,31 @@ class Run:
     def system(self, *parts) -> Path:
         return Path(os.environ.get("SYSTEMROOT", r"C:\Windows")).joinpath("System32", *parts)
 
-    def audit_get(self, name) -> str | None:
-        return audit_setting(self.capture(name, [self.system("auditpol.exe"), "/get",
-                                                 f"/subcategory:{AUDIT_SUBCATEGORY}", "/r"]))
+    def audit_get(self, name, subcategory=AUDIT_SUBCATEGORY) -> str | None:
+        return audit_setting(self.capture(name, [self.system("auditpol.exe"), "/get", f"/subcategory:{subcategory}",
+                                                 "/r"]), subcategory)
 
-    def audit_set(self, name, setting: str):
-        self.capture(name, [self.system("auditpol.exe"), "/set", f"/subcategory:{AUDIT_SUBCATEGORY}",
-                            "/success:" + ("enable" if "Success" in setting else "disable"),
-                            "/failure:" + ("enable" if "Failure" in setting else "disable")])
+    def audit_set(self, name, setting: str, subcategory=AUDIT_SUBCATEGORY):
+        success, failure = AUDIT_SETTINGS[setting]
+        self.capture(name, [self.system("auditpol.exe"), "/set", f"/subcategory:{subcategory}",
+                            "/success:" + ("enable" if success else "disable"),
+                            "/failure:" + ("enable" if failure else "disable")])
 
-    def latest_record(self) -> int:
-        text = self.capture("security-latest", [self.system("wevtutil.exe"), "qe", "Security", "/c:1", "/rd:true",
-                                                "/f:xml"])
+    def audit_states(self, moment) -> dict:
+        """The settings of every subcategory the gate poses (AUDIT_POSED), read now."""
+        return {guid: self.audit_get(f"auditpol-{moment}-{AUDIT_SHORT[guid]}", guid) for guid in AUDIT_POSED}
+
+    def latest_record(self, name="security-latest") -> int:
+        text = self.capture(name, [self.system("wevtutil.exe"), "qe", "Security", "/c:1", "/rd:true", "/f:xml"])
         found = re.findall(r"<EventRecordID>(\d+)</EventRecordID>", text)
         if len(found) != 1:
             raise Refused(f"P3: no latest record in the Security log: {text[:300]}")
         return int(found[0])
+
+    def security_oldest(self, name) -> int | None:
+        info = self.capture(name, [self.system("wevtutil.exe"), "gli", "Security"])
+        oldest = re.search(r"oldestRecordNumber:\s*(\d+)", info)
+        return int(oldest.group(1)) if oldest else None
 
     def audit_read(self, start: int):
         """One reading: the 5157 events after ``start`` (strictly parsed) and the oldest record of the log."""
@@ -1044,15 +1488,14 @@ class Run:
         text = self.capture(f"security-5157-{self.audit_reads}", [
             self.system("wevtutil.exe"), "qe", "Security", "/f:xml",
             f"/q:*[System[(EventID={WFP_BLOCKED}) and (EventRecordID>{start})]]"])
-        info = self.capture(f"security-info-{self.audit_reads}", [self.system("wevtutil.exe"), "gli", "Security"])
-        oldest = re.search(r"oldestRecordNumber:\s*(\d+)", info)
         events, malformed = parse_wfp_events(text)
-        return events, malformed, int(oldest.group(1)) if oldest else None
+        return events, malformed, self.security_oldest(f"security-info-{self.audit_reads}")
 
-    def audit_range_ids(self, start: int, end: int) -> list:
-        text = self.capture("security-range", [self.system("wevtutil.exe"), "qe", "Security", "/f:xml",
-                                               f"/q:*[System[(EventRecordID>{start}) and (EventRecordID<={end})]]"])
-        return [int(x) for x in re.findall(r"<EventRecordID>(\d+)</EventRecordID>", text)]
+    def audit_range(self, start: int, end: int) -> tuple:
+        """EVERY event of (start, end]: (records, 5157 events, malformed) (Codex W7 r3)."""
+        return parse_security_events(self.capture("security-range", [
+            self.system("wevtutil.exe"), "qe", "Security", "/f:xml",
+            f"/q:*[System[(EventRecordID>{start}) and (EventRecordID<={end})]]"]))
 
     @staticmethod
     def dos_devices(paths) -> dict:
@@ -1065,6 +1508,22 @@ class Run:
             out[drive] = buffer.value
         return out
 
+    # The Windows primitives of P3, one method each (the portable tests replace these methods, never ctypes).
+    def file_identity(self, path) -> dict:
+        return win32().file_identity(path)
+
+    def launch_identity(self, argv) -> dict:
+        return win32().launch_identity(argv)
+
+    def job_create(self):
+        return win32().create_job()
+
+    def job_state(self, job) -> dict:
+        return win32().job_state(job)
+
+    def process_images(self) -> list:
+        return win32().process_images()
+
     def witness_attempt(self, name, curl: Path, env) -> dict:
         log = self.output / "logs" / f"P3-{name}.log"
         with open(log, "wb") as stream:
@@ -1074,6 +1533,31 @@ class Run:
         out = log.read_text(encoding="utf-8", errors="replace").strip()
         self.report["gates"][self.current].setdefault("steps", {})[name] = {"rc": done.returncode, "out": out}
         return {"rc": done.returncode, "out": out}
+
+    def p3_cleanup(self, previous: dict) -> list:
+        """Codex W7 r3 (B2): the two restorations are INDEPENDENT (nested finally clauses): the audit settings are
+        restored and read back even if removing the firewall rules raised or timed out, each subcategory even if
+        another one failed; every error is kept and returned."""
+        errors = []
+        try:
+            try:
+                self.firewall_off()
+            except Exception as exc:
+                errors.append(f"firewall_off: {type(exc).__name__}: {exc}"[:1500])
+        finally:
+            for guid, setting in previous.items():
+                try:
+                    self.audit_set(f"auditpol-restore-{AUDIT_SHORT[guid]}", setting, guid)
+                except Exception as exc:
+                    errors.append(f"audit restore {AUDIT_SHORT[guid]}: {type(exc).__name__}: {exc}"[:1500])
+            try:
+                restored = self.audit_states("after")
+                self.note("audit_restored", restored)
+                errors += [f"audit not restored: {AUDIT_SHORT[guid]} is {restored.get(guid)!r} instead of {setting!r}"
+                           for guid, setting in previous.items() if restored.get(guid) != setting]
+            except Exception as exc:
+                errors.append(f"audit read after restore: {type(exc).__name__}: {exc}"[:1500])
+        return errors
 
     def p3(self):
         d = self.R / "p3"
@@ -1110,8 +1594,8 @@ class Run:
         self.check("TEST pin set by fill_pin of the template copy (wheel of this run)", filled["state"] == "test"
                    and filled["wheel_sha256"] == self.report["artifacts"][self.wheel.name]
                    and sha256(template) == sha256(ROOT / "scripts/memory_os_bootstrap.py"), filled)
-        # Codex W7 r2 (B1, rule 4): the barrier is the Security log's sequence (see AuditLedger), the witnesses are
-        # copies of curl.exe at paths made for them only; nothing depends on a delay, a pid or a non-cumulated read.
+        # Codex W7 r2 (B1, rule 4) and r3: the barrier is the Security log's sequence (see AuditLedger), the witnesses
+        # are copies of curl.exe at paths made for them only; nothing depends on a delay, a pid or a non-cumulated read.
         witnesses = []
         for index in (1, 2):
             folder = d / f"witness-{index}-{os.urandom(8).hex()}"
@@ -1122,25 +1606,46 @@ class Run:
         devices = self.dos_devices([*programs, *witnesses])
         blocked = {device_path(p, devices): str(p) for p in programs}
         witness_apps = [device_path(w, devices) for w in witnesses]
-        previous = self.audit_get("auditpol-before")
-        self.note("audit", {"subcategory": AUDIT_SUBCATEGORY, "before": previous, "devices": devices,
+        # B3 (Codex W7 r3): the path of each rule is the executable's real path, and the image of a process launched
+        # from it is that very file (no junction, link or 8.3 alias; same file id).
+        launches = {str(programs[0]): [self.python, "-I", "-B", "-c", "pass"], str(programs[1]): [self.uv, "--version"],
+                    **{str(w): [w, "--version"] for w in witnesses}}
+        identities = {given: {"file": self.file_identity(given), "process": self.launch_identity(argv)}
+                      for given, argv in launches.items()}
+        self.note("identity", identities)
+        problems = identity_problems(identities, devices)
+        self.check("identity of the watched executables (the gate's CPython, uv.exe, both witnesses): final path by "
+                   "handle = the audited path, long path = the given path (no 8.3 alias), no reparse point (junction, "
+                   "link) on any component, drive known to QueryDosDevice; the image of a process launched from each "
+                   "is that path with the same file id", not problems, problems)
+        previous = self.audit_states("before")
+        self.note("audit", {"subcategories": dict(AUDIT_SHORT), "before": previous, "devices": devices,
                             "blocked": blocked, "witnesses": witness_apps})
-        if previous is None:
-            raise Refused("P3: the audit setting of Filtering Platform Connection cannot be read")
+        if any(setting not in AUDIT_SETTINGS for setting in previous.values()):
+            raise Refused(f"P3: the audit settings cannot be read: {previous}")
+        posed = audit_posed(previous)
+        primary = None
         try:
-            self.audit_set("auditpol-enable", previous + " and Failure" if "Failure" not in previous else previous)
-            now = self.audit_get("auditpol-enabled")
-            self.check("WFP failures audited (Filtering Platform Connection, auditpol, restored after the gate)",
-                       now is not None and "Failure" in now, now)
+            for guid, setting in posed.items():
+                if setting != previous[guid]:
+                    self.audit_set(f"auditpol-enable-{AUDIT_SHORT[guid]}", setting, guid)
+            now = self.audit_states("enabled")
+            self.check("audit posed for the gate (Filtering Platform Connection failures: the 5157; Audit Policy Change "
+                       "success: 4719 and its kin; System Integrity: 4612), read back, restored after the gate",
+                       not audit_state_problems(posed, now, "posed"), {"posed": posed, "read": now})
             self.firewall([*programs, *witnesses])
             start = self.latest_record()
             ledger = AuditLedger(start)
             before = inventory(self.R, exclude=("uv-cache", "p3-logs"))
+            # B1 (Codex W7 r3, effective closure): every preview starts SUSPENDED inside one Job Object that allows no
+            # breakaway, so every descendant stays in it; the witnesses wait until it has no active process.
+            job, launched = self.job_create(), []
 
             def preview(name, script, *options, expect):
+                launched.append(name)
                 rc, out = self.step(name, [self.python, "-I", "-B", script, "--uv", self.uv, "--venv",
                                            home / ".memory-os/venv", "--work-dir", home / ".memory-os/work", "--json",
-                                           *options], env=env, expect=expect)
+                                           *options], env=env, expect=expect, job=job)
                 return self.last_json(out)
 
             # E1 (W3): windows-x86_64-py311 admits only the standalone CPython of uv (route i, --cpython): route (a)
@@ -1178,8 +1683,23 @@ class Run:
             changed = sorted(set(before) ^ set(after) | {k for k in before if k in after and before[k] != after[k]})
             self.check("no write: inventory of the whole disposable root (HOME and TEMP included) identical",
                        before == after, changed[:50])
-            # Every preview process has ended (each step waited for it). First witness, observed in the sequence;
-            # only then the second; everything before the second is judged, cumulatively.
+            job_reads = []
+            for _ in range(CLOSURE_READS):
+                job_reads.append(self.job_state(job))
+                if job_reads[-1].get("active") == 0:
+                    break
+                time.sleep(0.5)            # a pace between readings of the job, never a verdict
+            processes = self.process_images()
+            closure = closure_problems(job_reads[-1], processes, blocked=blocked, launched=len(launched))
+            names = {file_name(app) for app in blocked}
+            self.note("closure", {"job": job_reads[-1], "job_reads": len(job_reads), "launched": launched,
+                                  "system_processes": len(processes),
+                                  "same_file_names": [p for p in processes if (p.get("image") or "") in blocked
+                                                      or file_name(p.get("exe") or "") in names],
+                                  "problems": closure})
+            # The audit as posed just before the first witness; first witness, observed in the sequence; only then
+            # the second; the audit read again after it; then the whole range, every event id, to its end.
+            states_before = self.audit_states("before-witness-1")
             read = lambda: self.audit_read(start)          # noqa: E731
             pause = lambda: time.sleep(3)                  # noqa: E731  (a pace between readings, never a verdict)
             attempts = {}
@@ -1187,33 +1707,47 @@ class Run:
             first = observe_witness(ledger, read, witness_apps[0], max_reads=60, pause=pause)
             if first is not None:
                 attempts["witness-2"] = self.witness_attempt("witness-2", witnesses[1], env)
-                second = observe_witness(ledger, read, witness_apps[1], max_reads=60, pause=pause)
-            else:
-                second = None
-            ids = self.audit_range_ids(start, second) if second is not None else []
-            complete = range_complete(start, second, ids) if second is not None else "second witness not observed"
-            events, malformed, oldest = read()                 # a last cumulative reading, after the range
+                observe_witness(ledger, read, witness_apps[1], max_reads=60, pause=pause)
+            states_after = self.audit_states("after-witnesses")
+            events, malformed, oldest = read()                 # a last cumulative reading of the 5157
             ledger.feed(events, malformed, oldest=oldest)
-            verdict = ledger.verdict(blocked=blocked, witnesses=witness_apps, complete=complete)
-            self.note("barrier", {"start": start, "witness_ids": verdict["witness_ids"], "reads": ledger.reads,
-                                  "events": len(ledger.events), "range_records": len(ids), "complete": complete,
-                                  "unrelated_events": verdict["unrelated"], "witness_runs": attempts,
-                                  "problems": verdict["problems"][:20], "attempts": verdict["attempts"][:20]})
+            end = self.latest_record("security-latest-end")
+            records, wfp, range_malformed = self.audit_range(start, end)
+            ledger.feed(wfp, oldest=self.security_oldest("security-info-range"))
+            capture, summary = capture_problems(records, range_malformed, start=start, end=end)
+            capture += audit_state_problems(posed, states_before, "before the first witness")
+            capture += audit_state_problems(posed, states_after, "after the last witness")
+            verdict = ledger.verdict(blocked=blocked, witnesses=witness_apps, complete=summary["complete"])
+            self.note("capture", {**summary, "posed": posed, "before_witness_1": states_before,
+                                  "after_witnesses": states_after, "problems": capture[:20]})
+            self.note("barrier", {"start": start, "end": end, "witness_ids": verdict["witness_ids"],
+                                  "reads": ledger.reads, "events": len(ledger.events), "range_records": len(records),
+                                  "complete": summary["complete"], "unrelated_events": verdict["unrelated"],
+                                  "witness_runs": attempts, "problems": verdict["problems"][:20],
+                                  "attempts": verdict["attempts"][:20]})
             self.check("the witnesses' own connections are refused (curl copies at unique paths)",
                        all(a["rc"] != 0 and a["out"].endswith("000") for a in attempts.values()) and len(attempts) == 2,
                        attempts)
+            self.check("effective closure before the first witness: the previews' Job Object (no breakaway) has no "
+                       "active process and held every preview; no process of the system runs the gate's CPython or "
+                       "uv.exe", not closure, closure)
+            self.check("capture intact from the start to the end of the range: every record present once, no event of "
+                       f"audit change or capture loss ({', '.join(map(str, sorted(CAPTURE_ALTERATIONS)))}); the audit "
+                       "as posed by the gate before the first witness and after the last one", not capture, capture[:20])
             self.check("the barrier holds: both witnesses observed in order in the Security log by their unique "
-                       "paths, outbound TCP to the target; the record range from the start to the second witness is "
-                       "complete; no anomaly in any cumulative reading", not verdict["problems"], verdict["problems"][:20])
-            self.check("no outbound attempt of the gate's CPython or uv.exe in the whole sequence from the start to the "
-                       "second witness", not verdict["attempts"], verdict["attempts"][:20])
+                       "paths, outbound TCP to the target; no 5157 under an unknown path with a watched file name; no "
+                       "anomaly in any cumulative reading", not verdict["problems"], verdict["problems"][:20])
+            self.check("no outbound attempt of the gate's CPython or uv.exe in ANY reading, whatever its record id",
+                       not verdict["attempts"], verdict["attempts"][:20])
+        except BaseException as exc:
+            primary = exc
+            raise
         finally:
-            self.firewall_off()
-            self.audit_set("auditpol-restore", previous)
-            restored = self.audit_get("auditpol-after")
-            self.note("audit_restored", restored)
-            if restored != previous:
-                raise Refused(f"P3: the audit setting was not restored ({restored!r} instead of {previous!r})")
+            errors = self.p3_cleanup(previous)
+            if errors:
+                self.note("cleanup_errors", errors)
+                first = f"{type(primary).__name__}: {primary}; then " if primary is not None else ""
+                raise Refused(f"P3: {first}cleanup failed: " + " | ".join(errors)) from primary
 
     # ------------------------------------------------------------ P4 + D12
     def install(self):
@@ -1510,10 +2044,17 @@ class Run:
                   "    Path(sys.argv[4]).write_text(json.dumps({'facts': facts(engine)}))\n")
         python = venv / "Scripts/python.exe"
 
-        def run_probe(mode, name=None):
+        def run_probe(mode, name=None, timeout=LIVE_PROBE_SECONDS):
             rc, out = self.step(name or f"readonly-{mode}", [python, "-I", "-B", "-c", probe, store / "store.sqlite3",
-                                                             mode], env=env, cwd=d, timeout=300)
+                                                             mode], env=env, cwd=d, timeout=timeout)
             return self.last_json(out)
+
+        def live_probe(timeout):
+            """One live read, bounded by what remains of the deadline (Codex W7 r3); a probe cut by it is an error."""
+            try:
+                return run_probe("ported-live", f"readonly-ported-live-{next(counter)}", timeout=timeout)
+            except subprocess.TimeoutExpired:
+                return {"error": f"TimeoutExpired: the probe did not end within {timeout:.1f} s (the deadline)"}
 
         # Codex W7 r1 (B2): the store judged by its BYTES (every file, nothing more or less), the reads against what an
         # independent reader (stdlib, on a copy) sees, scan_sqlite against the 12 frozen facts.
@@ -1545,8 +2086,7 @@ class Run:
             # Codex W7 r2 (B2, rule 4): a refusal is only a reason to try again, within the declared bound; the
             # writer's life is recorded just before and just after EACH read.
             counter = iter(range(1, LIVE_READONLY_ATTEMPTS + 1))
-            attempts = live_attempts(lambda: run_probe("ported-live", f"readonly-ported-live-{next(counter)}"),
-                                     lambda: engine.poll() is None, clock=time.monotonic,
+            attempts = live_attempts(live_probe, lambda: engine.poll() is None, clock=time.monotonic,
                                      pause=lambda: time.sleep(1)) if writer["opened"] else []
         finally:
             stop.write_text("stop")
@@ -1560,10 +2100,12 @@ class Run:
         problems = live_readonly_problems(attempts, expected, writer=writer)
         self.note("readonly_live", {"attempts": attempts, "writer": writer,
                                     "retried_refusals": list(LIVE_READONLY_REFUSALS),
-                                    "bound": {"attempts": LIVE_READONLY_ATTEMPTS, "seconds": LIVE_READONLY_SECONDS}})
+                                    "bound": {"attempts": LIVE_READONLY_ATTEMPTS, "seconds": LIVE_READONLY_SECONDS,
+                                              "probe_seconds": LIVE_PROBE_SECONDS, "checked": "after each probe"}})
         self.check("D10 live: at least one open_readonly returned the expected schema WHILE another process ran the "
-                   "engine (alive just before and after that read; WAL pair; its own 12 facts at open and close; exit 0); "
-                   "closed-list refusals only retried within the bound, never a success", not problems, problems)
+                   "engine (alive just before and after that read; ended within the deadline, checked after the probe; "
+                   "WAL pair; its own 12 facts at open and close; exit 0); closed-list refusals only retried within the "
+                   "bound, never a success", not problems, problems)
 
     # ------------------------------------------------------------ P7
     def p7(self):

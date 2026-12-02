@@ -307,6 +307,352 @@ def test_b1_the_rules_are_judged_in_the_active_policy():
     assert wc.firewall_profile_problems(profiles[:2])
 
 
+# ---------------------------------------------------------------- P3 r3 (Codex W7 r3): Run.p3 itself, system calls injected
+# The GUIDs are literal here (not read from the tool) so that this file still loads against an older tool (the proof of
+# failure on bfc0caa, W7_mesures.md §10).
+FPC, APC, SI = ("{0CCE9226-69AE-11D9-BED3-505054503030}", "{0CCE922F-69AE-11D9-BED3-505054503030}",
+                "{0CCE9212-69AE-11D9-BED3-505054503030}")
+FAKE_PY, FAKE_UV = r"C:\mos-w7\qual-p3\uv-python\python.exe", r"D:\a\_temp\uvtool\Scripts\uv.EXE"
+FAKE_DEVICES = {"C:": r"\Device\HarddiskVolume3", "D:": r"\Device\HarddiskVolume5"}
+_REAL_DEVICE_PATH = wc.device_path
+
+
+def _fake_device_path(path, devices):
+    """The witnesses live under the test's POSIX tmp_path: mapped to a volume as QueryDosDevice would; every Windows
+    path goes through the tool's own function."""
+    text = str(path)
+    if text.startswith("/"):
+        return ("\\device\\harddiskvolume3" + text.replace("/", "\\")).lower()
+    return _REAL_DEVICE_PATH(text, devices)
+
+
+def _plain_event(record, event_id, provider="Microsoft-Windows-Security-Auditing"):
+    return (f'<Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event"><System><Provider Name="{provider}"/>'
+            f'<EventID>{event_id}</EventID><EventRecordID>{record}</EventRecordID></System></Event>')
+
+
+class FakeWindows:
+    """The system calls of ``Run.p3``, simulated: auditpol (each subcategory), the Security log (record ids, every
+    event id, the queries of wevtutil), the firewall rules (PowerShell), the previews and fill-pin (their JSON), the
+    witnesses (curl), and the r3 primitives (file identities, launched images, the previews' Job Object, the process
+    inventory). ``hooks[name]`` runs right after the step, capture or witness ``name``; ``fail`` names what raises."""
+
+    def __init__(self, run, *, hooks=None, fail=(), real=None, long=None, reparse=None, job=None, processes=None):
+        self.run, self.hooks, self.fail = run, hooks or {}, dict.fromkeys(fail)
+        self.audit = {FPC: "No Auditing", APC: "Success", SI: "Success and Failure"}
+        self.initial = dict(self.audit)
+        self.records, self.next_id, self.rules, self.launched, self.calls = [], 500, [], 0, []
+        self.real, self.long, self.reparse = real or {}, long or {}, reparse or {}
+        self.job, self.processes, self.firewall_off_called = job, processes, False
+        self.append(4624)
+
+    # the Security log
+    def append(self, event_id, app=None, **kw):
+        record = self.next_id
+        self.next_id += 1
+        self.records.append(_event(record, app, **kw) if event_id == 5157 else _plain_event(record, event_id))
+        return record
+
+    def skip(self):
+        self.next_id += 1
+
+    def _id(self, xml):
+        return int(re.search(r"<EventRecordID>(\d+)<", xml).group(1))
+
+    def _query(self, query):
+        wanted = re.search(r"EventID=(\d+)", query)
+        low = int(re.search(r"EventRecordID>(\d+)", query).group(1))
+        high = re.search(r"EventRecordID<=(\d+)", query)
+        return "".join(x for x in self.records if self._id(x) > low and (not high or self._id(x) <= int(high.group(1)))
+                       and (not wanted or f"<EventID>{wanted.group(1)}</EventID>" in x))
+
+    def _hook(self, name):
+        if name in self.hooks:
+            self.hooks[name](self)
+
+    # Run.capture (auditpol, wevtutil)
+    def capture(self, name, argv, *, timeout=300):
+        self.calls.append(name)
+        argv = [str(a) for a in argv]
+        tool = argv[0].replace("\\", "/").rsplit("/", 1)[-1].lower()
+        if name in self.fail or ("audit-set-after-firewall-off" in self.fail and self.firewall_off_called
+                                 and tool == "auditpol.exe" and "/set" in argv):
+            raise wc.Refused(f"P3: {name} exited 1 (injected)")
+        if tool == "auditpol.exe":
+            guid = next(a for a in argv if a.startswith("/subcategory:")).split(":", 1)[1]
+            if "/set" in argv:
+                success, failure = "/success:enable" in argv, "/failure:enable" in argv
+                self.audit[guid] = {(False, False): "No Auditing", (True, False): "Success", (False, True): "Failure",
+                                    (True, True): "Success and Failure"}[(success, failure)]
+                out = "The command was successfully executed.\n"
+            else:
+                out = ("Machine Name,Policy Target,Subcategory,Subcategory GUID,Inclusion Setting,Exclusion Setting\n"
+                       f"RUNNER,System,X,{guid},{self.audit[guid]},\n")
+        elif tool == "wevtutil.exe" and argv[1] == "gli":
+            out = "creationTime: x\nnumberOfLogRecords: 9\noldestRecordNumber: 1\n"
+        elif tool == "wevtutil.exe" and "/c:1" in argv:
+            out = self.records[-1]
+        elif tool == "wevtutil.exe":
+            out = self._query(next(a for a in argv if a.startswith("/q:")))
+        else:
+            raise AssertionError(f"unexpected system tool {argv}")
+        self._hook(name)
+        return out
+
+    # Run.step (fill-pin, PowerShell, previews)
+    def step(self, name, argv, *, env=None, cwd=None, timeout=600, expect=(0,), creationflags=0, job=None):
+        self.calls.append(name)
+        if name == "firewall-off":
+            self.firewall_off_called = True
+        if name in self.fail:
+            raise wc.Refused(f"P3: step {name} exited 1 (injected)")
+        if job is not None:
+            self.launched += 1
+        script = str(argv[-1])
+        digest = self.run.report["artifacts"][self.run.wheel.name]
+        rule = {"Enabled": "True", "Direction": "Outbound", "Action": "Block", "Profile": "Any"}
+        answers = {
+            "fill-pin": {"state": "test", "wheel_sha256": digest},
+            "firewall-active-rules": [{**rule, "Name": "r", "Program": p} for p in self.rules],
+            "firewall-local-rules": [{**rule, "Name": "r", "Program": p} for p in self.rules],
+            "firewall-active-profiles": [{"Name": n, "Enabled": "True"} for n in ("Domain", "Private", "Public")],
+            "preview-lexical": {"ok": True, "stage": "preview", "blocker_codes": [], "cell": {"cell_id": wc.CELL},
+                                "release": {"state": "test", "wheel": {"sha256": digest}}, "lock": {"profile": "lexical"},
+                                "no_write_check": {"identical": True}},
+            "refusal-route-a": {"ok": False, "blocker_codes": ["standalone_required"]},
+            "refusal-semantic": {"ok": False, "blocker_codes": ["profile_not_qualified_on_cell"]},
+            "refusal-template-preview": {"ok": False, "blocker_codes": ["release_pin_unfilled"]},
+            "refusal-template-apply": {"ok": False, "code": "preflight_refused",
+                                       "writes": "none by the bootstrap (refused before any write)"}}
+        if name == "firewall-on":
+            self.rules = re.findall(r"-Program '([^']+)'", script)
+        elif name == "firewall-off":
+            self.rules = []
+        out = json.dumps(answers[name]) if name in answers else ""
+        self._hook(name)
+        return expect[0], out
+
+    # Run.witness_attempt
+    def witness(self, name, curl, env):
+        self.calls.append(name)
+        self.append(5157, _fake_device_path(curl, FAKE_DEVICES), pid=900)
+        self._hook(name)
+        return {"rc": 7, "out": "000"}
+
+    # the r3 primitives
+    def _real(self, given):
+        return self.real.get(str(given), _fake_device_path(given, FAKE_DEVICES))
+
+    def file_identity(self, path):
+        real = self._real(path)
+        return {"final": real, "file_id": f"fid:{real}", "long": self.long.get(str(path), str(path)),
+                "reparse": self.reparse.get(str(path), [])}
+
+    def launch_identity(self, argv):
+        real = self._real(argv[0])
+        return {"image": real, "file_id": f"fid:{real}", "resumed_threads": 1, "rc": 0}
+
+    def job_state(self, job):
+        if self.job is not None:
+            return self.job
+        return {"active": 0, "total": self.launched, "terminated": self.launched, "pids": []}
+
+    def process_images(self):
+        if self.processes is not None:
+            return self.processes
+        return [{"pid": 4, "exe": "System", "image": None},
+                {"pid": 300, "exe": "python.exe", "image": r"\device\harddiskvolume3\hostedtoolcache\python.exe"}]
+
+
+def _p3(tmp_path, monkeypatch, *, python=FAKE_PY, **fake):
+    """Run.p3 itself on a fake Windows: returns (run, fake, error or None)."""
+    system = tmp_path / "Windows"
+    (system / "System32").mkdir(parents=True)
+    (system / "System32/curl.exe").write_bytes(b"curl")
+    monkeypatch.setenv("SYSTEMROOT", str(system))
+    monkeypatch.setenv("MEMORY_OS_W7_ROOT", str(tmp_path / "root"))
+    monkeypatch.setattr(wc, "device_path", _fake_device_path)
+    monkeypatch.setattr(wc.time, "sleep", lambda seconds: None)
+    run = wc.Run(tmp_path / "out", tmp_path / "dist", "3.11.18", ("P3",), "trial")
+    run.current = "P3"
+    run.report["gates"]["P3"] = {"checks": []}
+    run.wheel = tmp_path / "memory_os_ai-4.3.0-py3-none-any.whl"
+    run.wheel.write_bytes(b"wheel")
+    run.report["artifacts"][run.wheel.name] = "ab" * 32
+    run.manifest, run.version, run.python, run.uv = {"artifacts": []}, "4.3.0", Path(python), FAKE_UV
+    windows = FakeWindows(run, **fake)
+    run.step, run.capture, run.witness_attempt = windows.step, windows.capture, windows.witness
+    run.dos_devices = lambda paths: dict(FAKE_DEVICES)
+    run.file_identity, run.launch_identity = windows.file_identity, windows.launch_identity
+    run.job_create, run.job_state, run.process_images = (lambda: "job"), windows.job_state, windows.process_images
+    try:
+        run.p3()
+        error = None
+    except wc.Refused as exc:
+        error = str(exc)
+    return run, windows, error
+
+
+def _restored(run, windows):
+    """The firewall rules removed and every audit subcategory back to its initial setting."""
+    return windows.rules == [] and windows.audit == windows.initial and windows.firewall_off_called
+
+
+PY_DEVICE = _REAL_DEVICE_PATH(FAKE_PY, FAKE_DEVICES)
+
+
+def test_r3_p3_clean_run_passes_and_reports_every_new_control(tmp_path, monkeypatch):
+    run, windows, error = _p3(tmp_path, monkeypatch)
+    gate = run.report["gates"]["P3"]
+    assert error is None and all(c["ok"] for c in gate["checks"]), (error, gate["checks"])
+    assert _restored(run, windows)
+    assert gate["capture"]["alterations"] == [] and gate["capture"]["complete"] is True
+    assert gate["capture"]["before_witness_1"] == gate["capture"]["after_witnesses"] == gate["capture"]["posed"]
+    assert gate["capture"]["posed"][FPC] == "Failure" and gate["audit_restored"] == windows.initial
+    assert gate["closure"]["job"]["active"] == 0 and len(gate["closure"]["launched"]) == 5 == windows.launched
+    assert set(gate["identity"]) == {FAKE_PY, FAKE_UV, *map(str, sorted((run.R / "p3").glob("witness-*/curl.exe")))}
+    assert gate["barrier"]["attempts"] == [] and gate["barrier"]["end"] >= gate["barrier"]["witness_ids"][1]
+
+
+@pytest.mark.parametrize("event_id", [4719, 1101, 1102, 1100, 1104, 1105, 4715, 4817, 4902, 4906, 4907, 4912, 4612])
+def test_r3_p3_an_audit_change_or_a_capture_loss_in_the_range_fails(tmp_path, monkeypatch, event_id):
+    """Codex W7 r3 (1): audit switched off and on again, the log cleared, events dropped by the transport: the record
+    sequence stays continuous, so only the event itself can tell; any of them in the range fails P3."""
+    run, windows, error = _p3(tmp_path, monkeypatch, hooks={"refusal-semantic": lambda w: w.append(event_id)})
+    assert error and "capture intact" in error and f"event {event_id}" in error, error
+    assert _restored(run, windows)
+
+
+def test_r3_p3_an_attempt_read_after_the_second_witness_fails(tmp_path, monkeypatch):
+    """Codex W7 r3 (1): an attempt whose record id is past the second witness, already present in a reading, is an
+    attempt (no exclusion by record id)."""
+    run, windows, error = _p3(tmp_path, monkeypatch, hooks={"witness-2": lambda w: w.append(5157, PY_DEVICE, pid=77)})
+    assert error and "no outbound attempt" in error and FAKE_PY.replace("\\", "\\\\") in error, error
+    assert run.report["gates"]["P3"]["barrier"]["attempts"][0]["id"] > run.report["gates"]["P3"]["barrier"]["witness_ids"][1]
+
+
+@pytest.mark.parametrize("hook", ["witness-2", "refusal-semantic"])
+def test_r3_p3_an_incomplete_range_fails_wherever_the_gap(tmp_path, monkeypatch, hook):
+    """complete is false: a missing record after the second witness (beyond the old range) or before it."""
+    def gap(w):
+        w.skip()
+        w.append(4624)
+    run, windows, error = _p3(tmp_path, monkeypatch, hooks={hook: gap})
+    assert error and "not complete" in error, error
+    assert run.report["gates"]["P3"]["capture"]["complete"] is False
+
+
+@pytest.mark.parametrize("moment, setting", [("refusal-template-apply", "Success and Failure"),
+                                             ("witness-2", "No Auditing")])
+def test_r3_p3_the_audit_changed_between_two_readings_fails(tmp_path, monkeypatch, moment, setting):
+    """The audit read again before the first witness and after the last one must be the one the gate posed, even
+    without any event telling of the change."""
+    def change(w):
+        w.audit[FPC] = setting
+    run, windows, error = _p3(tmp_path, monkeypatch, hooks={moment: change})
+    assert error and "capture intact" in error and "the gate posed 'Failure'" in error, error
+    assert _restored(run, windows)
+
+
+def test_r3_p3_an_unknown_path_with_a_watched_name_is_an_anomaly(tmp_path, monkeypatch):
+    other = r"\device\harddiskvolume3\elsewhere\python.exe"
+    run, windows, error = _p3(tmp_path, monkeypatch, hooks={"refusal-semantic": lambda w: w.append(5157, other)})
+    assert error and "has the name of a watched executable" in error, error
+
+
+@pytest.mark.parametrize("given, real, long, reparse", [
+    (r"C:\mos-w7\QUAL-P~1\uv-python\python.exe", PY_DEVICE, FAKE_PY, []),                         # 8.3 alias
+    (r"C:\mos-w7\link\uv-python\python.exe", PY_DEVICE, r"C:\mos-w7\link\uv-python\python.exe",
+     [r"C:\mos-w7\link"]),                                                                           # junction
+])
+def test_r3_p3_an_executable_under_an_alias_is_refused(tmp_path, monkeypatch, given, real, long, reparse):
+    """Codex W7 r3 (3): the rule on an 8.3 alias or through a junction would not match the audited application path;
+    an attempt logged under the real path must not pass as unrelated: the gate refuses the form itself."""
+    run, windows, error = _p3(tmp_path, monkeypatch, python=given, real={given: real}, long={given: long},
+                              reparse={given: reparse},
+                              hooks={"refusal-semantic": lambda w: w.append(5157, real, pid=78)})
+    assert error and "identity of the watched executables" in error, error
+    assert windows.audit == windows.initial
+
+
+@pytest.mark.parametrize("job, processes", [
+    ({"active": 1, "total": 6, "terminated": 5, "pids": [4242]}, None),                 # a preview's child still alive
+    (None, [{"pid": 4242, "exe": "uv.exe", "image": _REAL_DEVICE_PATH(FAKE_UV, FAKE_DEVICES)}]),   # out of the job
+    (None, [{"pid": 4243, "exe": "python.exe", "image": None}]),                       # unopenable, watched name
+])
+def test_r3_p3_the_closure_must_be_effective_before_the_first_witness(tmp_path, monkeypatch, job, processes):
+    run, windows, error = _p3(tmp_path, monkeypatch, job=job, processes=processes)
+    assert error and "effective closure" in error, error
+    assert _restored(run, windows)
+
+
+@pytest.mark.parametrize("fail, expected", [
+    (["firewall-off"], ["firewall_off"]),
+    (["firewall-off", "audit-set-after-firewall-off"], ["firewall_off", "audit restore"]),
+    (["firewall-off", "refusal-semantic"], ["refusal-semantic", "firewall_off"]),
+])
+def test_r3_p3_the_audit_is_restored_even_if_removing_the_rules_fails(tmp_path, monkeypatch, fail, expected):
+    """Codex W7 r3 (2): firewall_off raising no longer short-circuits the restoration of the audit (restored and read
+    back), and every error is reported (the gate's own, the rules', the audit's)."""
+    run, windows, error = _p3(tmp_path, monkeypatch, fail=fail)
+    assert windows.firewall_off_called and error
+    restores = [c for c in windows.calls if c.startswith("auditpol-restore")]
+    assert restores, "the audit restoration was never attempted"
+    if "audit-set-after-firewall-off" not in fail:
+        assert windows.audit == windows.initial and run.report["gates"]["P3"]["audit_restored"] == windows.initial
+    assert all(e in error for e in expected), error
+
+
+def test_r3_the_capture_judgement_and_the_audit_settings():
+    records, wfp, malformed = wc.parse_security_events(_plain_event(101, 4624) + _event(102, WIT[0])
+                                                       + _plain_event(103, 1102, provider="Microsoft-Windows-Eventlog"))
+    assert [r["event_id"] for r in records] == [4624, 5157, 1102] and len(wfp) == 1 and not malformed
+    problems, summary = wc.capture_problems(records, malformed, start=100, end=103)
+    assert summary["complete"] and [a["id"] for a in summary["alterations"]] == [103] and len(problems) == 1
+    assert wc.capture_problems(records, [], start=100, end=104)[1]["complete"] is False
+    assert wc.parse_security_events(_event(104, "curl.exe"))[2]                        # a 5157 not strictly one
+    assert {1100, 1101, 1102, 1104, 1105, 4612, 4715, 4719, 4817, 4902, 4904, 4905, 4906, 4907,
+            4912} <= set(wc.CAPTURE_ALTERATIONS)
+    assert wc.audit_posed({FPC: "No Auditing", APC: "No Auditing", SI: "Success"}) == {
+        FPC: "Failure", APC: "Success", SI: "Success and Failure"}
+    assert wc.audit_posed({FPC: "Success", APC: "Success and Failure", SI: "Failure"}) == {
+        FPC: "Success and Failure", APC: "Success and Failure", SI: "Success and Failure"}
+    with pytest.raises(ValueError):
+        wc.audit_posed({FPC: None, APC: "Success", SI: "Success"})
+
+
+def test_r3_identity_and_closure_judgements_refuse_every_uncovered_form():
+    given = r"C:\mos-w7\uv-python\python.exe"
+    ok = {"file": {"final": r"\Device\HarddiskVolume3\mos-w7\uv-python\python.exe", "file_id": "1:2", "long": given,
+                   "reparse": []}, "process": {"image": PY, "file_id": "1:2"}}
+    devices = {"C:": r"\Device\HarddiskVolume3"}
+    assert wc.identity_problems({given: ok}, devices) == []
+    for bad in ({"file": {**ok["file"], "final": r"\Device\HarddiskVolume3\other\python.exe"}},
+                {"file": {**ok["file"], "long": r"C:\MOS-W7~1\uv-python\python.exe"}},
+                {"file": {**ok["file"], "reparse": [r"C:\mos-w7"]}},
+                {"process": {**ok["process"], "file_id": "1:3"}},
+                {"process": {**ok["process"], "image": r"\device\harddiskvolume3\x\python.exe"}}):
+        assert wc.identity_problems({given: {**ok, **bad}}, devices), bad
+    assert wc.identity_problems({r"E:\python.exe": ok}, devices)                       # drive unknown to QueryDosDevice
+    job = {"active": 0, "total": 5, "pids": []}
+    assert wc.closure_problems(job, [{"pid": 1, "exe": "x.exe", "image": None}], blocked={PY: "p"}, launched=5) == []
+    assert wc.closure_problems({**job, "total": 4}, [{"pid": 1}], blocked={PY: "p"}, launched=5)
+    assert wc.closure_problems(job, [], blocked={PY: "p"}, launched=5)                 # no inventory: no proof
+
+
+def test_the_workflow_restores_the_audit_policy_whatever_happens():
+    """Codex W7 r3 (2): saved before the gates, restored and verified in an always() step before the root is removed."""
+    text = WORKFLOW.read_text(encoding="utf-8")
+    gates = text.split("\n  windows-gates:\n", 1)[1].split("\n  windows-p1:\n", 1)[0]
+    steps = re.split(r"\n      - ", gates)
+    where = {key: next(i for i, step in enumerate(steps) if marker in step) for key, marker in (
+        ("backup", "/backup /file:C:\\mos-w7\\"), ("gates", "windows_cell.py"),
+        ("restore", "/restore /file:C:\\mos-w7\\"), ("remove", 'Remove-Item -Recurse -Force "C:\\mos-w7"'))}
+    assert where["backup"] < where["gates"] < where["restore"] < where["remove"], where
+    restore = steps[where["restore"]]
+    assert "if: always()" in restore and "Compare-Object" in restore and 'throw "audit policy not restored"' in restore
+
+
 def test_the_store_digest_reads_a_copy_and_names_the_identity(tmp_path):
     store = tmp_path / "store"
     store.mkdir()
@@ -409,8 +755,8 @@ READ = {"read": {"tables": 15, "user_version": 8}}
 BUSY = {"refused": "store_busy_retry: …", "code": "store_busy_retry"}
 
 
-def _attempt(result, before=True, after=True):
-    return {"before": before, "result": result, "after": after}
+def _attempt(result, before=True, after=True, within=True):
+    return {"before": before, "result": result, "after": after, "seconds": 1.0, "within": within}
 
 
 @pytest.mark.parametrize("attempts, writer, ok", [
@@ -431,6 +777,8 @@ def _attempt(result, before=True, after=True):
     ([_attempt(READ)], {**WRITER, "closed": None}, False),
     ([_attempt(READ)], {**WRITER, "exit": 1}, False),
     ([_attempt(BUSY)] * 21 + [_attempt(READ)], WRITER, False),                          # beyond the bound
+    ([_attempt(READ, within=False)], WRITER, False),                                    # ended past the deadline
+    ([_attempt(BUSY), _attempt(READ, within=False)], WRITER, False),
 ])
 def test_b2_live_d10_passes_only_with_a_conforming_read_while_the_writer_lives(attempts, writer, ok):
     assert (wc.live_readonly_problems(attempts, EXPECTED, writer=writer) == []) is ok
@@ -443,12 +791,13 @@ def test_b2_the_live_attempts_retry_only_the_closed_refusals_within_the_bound():
     def probe_of(results):
         results = iter(results)
 
-        def probe():
-            calls.append(1)
+        def probe(timeout):
+            calls.append(timeout)
             return next(results)
         return probe
 
-    attempts = wc.live_attempts(probe_of([BUSY] * 100), lambda: True, clock=lambda: next(clock), pause=lambda: None)
+    attempts = wc.live_attempts(probe_of([BUSY] * 100), lambda: True, clock=lambda: next(clock), pause=lambda: None,
+                                max_seconds=10_000)
     assert len(attempts) == wc.LIVE_READONLY_ATTEMPTS and all(a["result"] == BUSY for a in attempts)
     assert wc.live_readonly_problems(attempts, EXPECTED, writer=WRITER)                  # refusals only: failure
     attempts = wc.live_attempts(probe_of([BUSY, READ, BUSY]), lambda: True, clock=lambda: 0, pause=lambda: None)
@@ -456,9 +805,35 @@ def test_b2_the_live_attempts_retry_only_the_closed_refusals_within_the_bound():
     attempts = wc.live_attempts(probe_of([{"code": "writer_lock_missing", "refused": "x"}, READ]), lambda: True,
                                 clock=lambda: 0, pause=lambda: None)
     assert len(attempts) == 1                                                           # never retried
-    seconds = iter([0, 10, 50, 70, 200])
-    attempts = wc.live_attempts(probe_of([BUSY] * 10), lambda: True, clock=lambda: next(seconds), pause=lambda: None)
-    assert len(attempts) == 2                                                           # the time bound ends it
+
+
+def test_b2_the_live_deadline_is_given_to_the_probe_and_checked_after_it():
+    """Codex W7 r3 (4): the probe receives min(what remains, its bound); a read that ENDS past the deadline does not
+    count; the duration of every attempt is recorded."""
+    def run(results, times):
+        timeouts, results, times = [], iter(results), iter(times)
+
+        def probe(timeout):
+            timeouts.append(timeout)
+            return next(results)
+        attempts = wc.live_attempts(probe, lambda: True, clock=lambda: next(times), pause=lambda: None)
+        return attempts, timeouts
+
+    # began 0; remaining at 0 -> 60; the read opens at 0 and ends at 70: late, it never counts
+    attempts, timeouts = run([READ], [0, 0, 0, 70])
+    assert timeouts == [60.0] and attempts[0]["within"] is False and attempts[0]["seconds"] == 70
+    assert wc.live_readonly_problems(attempts, EXPECTED, writer=WRITER)
+    # a refusal ended at 10, then 45 s remain at 15: the probe is given 45, the read ends at 20, within
+    attempts, timeouts = run([BUSY, READ], [0, 0, 0, 10, 15, 15, 20])
+    assert timeouts == [60.0, 45.0] and [a["within"] for a in attempts] == [True, True]
+    assert wc.live_readonly_problems(attempts, EXPECTED, writer=WRITER) == []
+    # nothing remains after the first refusal: no second probe
+    attempts, timeouts = run([BUSY, READ], [0, 0, 0, 59, 61])
+    assert timeouts == [60.0] and len(attempts) == 1
+    given = []
+    wc.live_attempts(lambda timeout: given.append(timeout) or READ, lambda: True, clock=lambda: 0, pause=lambda: None,
+                     probe_seconds=5)
+    assert given == [5]                                                                 # never beyond its own bound
 
 
 def _apply(**changes):

@@ -15,7 +15,9 @@ name: Windows cell (windows-x86_64-py311)
 # itself (GITHUB_EVENT_NAME and MEMORY_OS_W7_QUALIFYING_INPUT); otherwise it refuses before doing anything.
 # Writes: tools, caches, the uv Python and the outputs under RUNNER_TEMP and C:\mos-w7 (private root with a
 # profile-like DACL, as C:\mos-w1 of windows-dev.yml: the product rightly refuses D:\, owned by NETWORK SERVICE);
-# P3 adds Windows Firewall rules (group memory-os-w7-p3) that it removes itself. Never the production port; no secret;
+# P3 adds Windows Firewall rules (group memory-os-w7-p3) that it removes itself, and changes the audit policy, which it
+# restores itself AND which this workflow saves before the gates (auditpol /backup) and restores and verifies after
+# them in an always() step (Codex W7 r3). Never the production port; no secret;
 # checkout without persisted credentials; actions pinned by SHA (the pins of linux-cells.yml), tools by exact version.
 
 on:
@@ -132,6 +134,13 @@ jobs:
         with:
           name: w7-p8bw-store
           path: ${{ runner.temp }}/w7-p8bw-store
+      - name: Save the audit policy (P3 changes it; restored and verified after the gates whatever happens)
+        run: |
+          $auditpol = "$env:SystemRoot\System32\auditpol.exe"
+          & $auditpol /backup /file:C:\mos-w7\audit-policy-backup.csv
+          if ($LASTEXITCODE -ne 0) { throw "auditpol /backup failed ($LASTEXITCODE)" }
+          & $auditpol /get /category:* /r | Out-File -Encoding utf8 C:\mos-w7\audit-policy-before.csv
+          if ($LASTEXITCODE -ne 0) { throw "auditpol /get failed ($LASTEXITCODE)" }
       - name: Gates P3, P4, P5W, P6W, P7, P8BW (windows-x86_64-py311)
         run: |
           python -I -B tools/qualify413/windows_cell.py --cell windows-x86_64-py311 --dist "$env:RUNNER_TEMP\w7-dist" `
@@ -144,6 +153,18 @@ jobs:
           name: w7-report-gates
           path: report/
           if-no-files-found: error
+      - name: Restore and verify the audit policy saved before the gates
+        if: always()
+        run: |
+          $auditpol = "$env:SystemRoot\System32\auditpol.exe"
+          if (-not (Test-Path C:\mos-w7\audit-policy-backup.csv)) { throw "no audit policy backup to restore" }
+          & $auditpol /restore /file:C:\mos-w7\audit-policy-backup.csv
+          if ($LASTEXITCODE -ne 0) { throw "auditpol /restore failed ($LASTEXITCODE)" }
+          & $auditpol /get /category:* /r | Out-File -Encoding utf8 C:\mos-w7\audit-policy-after.csv
+          if ($LASTEXITCODE -ne 0) { throw "auditpol /get failed ($LASTEXITCODE)" }
+          $diff = Compare-Object (Get-Content C:\mos-w7\audit-policy-before.csv) (Get-Content C:\mos-w7\audit-policy-after.csv)
+          if ($diff) { $diff | Format-Table -AutoSize | Out-String -Width 400 | Write-Host; throw "audit policy not restored" }
+          Write-Host "audit policy restored and verified: $((Get-Content C:\mos-w7\audit-policy-after.csv).Count) lines identical"
       - name: Remove C:\mos-w7 and the P3 firewall rules
         if: always()
         run: |
