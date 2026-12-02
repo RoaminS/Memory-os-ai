@@ -1696,10 +1696,44 @@ if not advapi32.ImpersonateLoggedOnUser(token):
 name = ctypes.create_unicode_buffer(256)
 size = wintypes.DWORD(256)
 advapi32.GetUserNameW(name, ctypes.byref(size))
+kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+kernel32.CreateFileW.restype = wintypes.HANDLE
+kernel32.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD,
+                                 wintypes.DWORD, wintypes.HANDLE]
+kernel32.SetFileInformationByHandle.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD]
+kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+
+
+def delete_handle(path):
+    # The most an account holding FILE_DELETE_CHILD on the parent can ask: DELETE alone (no SYNCHRONIZE: overlapped),
+    # backup semantics for a directory, the reparse point itself.
+    handle = kernel32.CreateFileW(path, 0x00010000, 7, None, 3, 0x02000000 | 0x40000000 | 0x00200000, None)
+    if handle in (None, wintypes.HANDLE(-1).value):
+        raise ctypes.WinError(ctypes.get_last_error())
+    return handle
+
+
+def set_info(handle, kind, buffer):
+    try:
+        if not kernel32.SetFileInformationByHandle(handle, kind, buffer, len(buffer)):
+            raise ctypes.WinError(ctypes.get_last_error())
+    finally:
+        kernel32.CloseHandle(handle)
+
+
 results = []
 for action, path, other in actions:
     try:
-        if action == "rename":
+        if action == "nt_rename":       # FILE_RENAME_INFO: flags, root (NULL), length, name (x64 layout)
+            target = other.encode("utf-16-le")
+            buffer = (ctypes.c_byte * (20 + len(target) + 2))()
+            length = wintypes.DWORD(len(target))
+            ctypes.memmove(ctypes.addressof(buffer) + 16, ctypes.addressof(length), 4)
+            ctypes.memmove(ctypes.addressof(buffer) + 20, target, len(target))
+            set_info(delete_handle(path), 3, buffer)
+        elif action == "nt_delete":     # FILE_DISPOSITION_INFO: DeleteFile = TRUE
+            set_info(delete_handle(path), 4, (ctypes.c_byte * 1)(1))
+        elif action == "rename":
             os.rename(path, other)
         elif action == "rmdir":
             os.rmdir(path)
@@ -1768,9 +1802,12 @@ def test_windows_b1r2_another_account_against_the_anchor(tmp_path):
                               text=True, timeout=120, stdin=subprocess.DEVNULL, env=_env(_profile(case)))
         assert "RESULT True|" in made.stdout, made.stdout + made.stderr
         moved = shared / "taken"
-        control = adversary([["rename", str(created), str(moved)], ["rmdir", str(moved), None]])
+        control = adversary([["rename", str(created), str(moved)], ["nt_rename", str(created), str(moved)],
+                             ["nt_delete", str(moved), None]])
         rows["control"] = control
-        assert [r[2] for r in control["results"]] == ["ok", "ok"], control
+        # Run 5febed1: os.rename (which also asks SYNCHRONIZE) is refused, but a handle asking DELETE alone, granted
+        # through FILE_DELETE_CHILD on the parent, renames then deletes the private directory: the threat is real.
+        assert [r[2] for r in control["results"]][1:] == ["ok", "ok"] and not created.exists(), control
         # (b) the default TEMP, with install.ps1 holding its private directory
         case = tmp_path / f"{shell_name(shell)}-default"
         case.mkdir()
@@ -1790,7 +1827,9 @@ def test_windows_b1r2_another_account_against_the_anchor(tmp_path):
             while not probe_out.exists() and time.monotonic() < deadline and process.poll() is None:
                 time.sleep(0.2)
             here = json.loads(probe_out.read_text(encoding="utf-8"))["here"]
-            attack = adversary([["rename", here, here + "-taken"], ["rmdir", here, None],
+            attack = adversary([["rename", here, here + "-taken"], ["nt_rename", here, here + "-taken"],
+                                ["nt_delete", os.path.join(here, "memory_os_bootstrap.py"), None],
+                                ["nt_delete", here, None], ["rmdir", here, None],
                                 ["remove", os.path.join(here, "memory_os_bootstrap.py"), None],
                                 ["write", os.path.join(here, "planted.py"), None], ["list", here, None],
                                 ["rename", str(default), str(default) + "-taken"]])

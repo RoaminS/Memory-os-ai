@@ -75,7 +75,7 @@ name: Windows development measure (no gate)
 #   --expect-plan refused before any write; install.ps1 under Windows PowerShell 5.1 AND PowerShell 7 against a local
 #   HTTPS server (complete, truncated, HTTP redirect, wrong checksum, Store alias, no uv, no console, n, Ctrl+C); the
 #   README command (exact text, URL replaced). The test certificate of that server is self-signed (localhost,
-#   127.0.0.1), trusted through the CurrentUser Root store of the runner (LocalMachine Root as a recorded fallback),
+#   127.0.0.1), trusted through the LocalMachine Root store of the runner (CurrentUser Root asks for a confirmation),
 #   removed by its own step (if: always(), failing if it stays): the published curl.exe flags are never weakened. W6 r2
 #   (Codex): a second real local account (w6adv, random password never written out) is the adversary of the anchor
 #   tests, removed by its own step (if: always(), failing if it stays). W6-MEASURE lines in w6/w6-pytest.log;
@@ -324,9 +324,10 @@ jobs:
             Tee-Object -FilePath "$out\wheelhouse.log"
           if ($LASTEXITCODE -ne 0) { throw "W6 wheelhouse failed" }
           # The test certificate of the local HTTPS server (install.ps1 and the README command): self-signed for
-          # localhost and 127.0.0.1 (server authentication), trusted by Schannel through the CurrentUser Root store
-          # (in a child process with a deadline, since that store may ask for a confirmation), LocalMachine Root as the
-          # fallback; the store used is recorded. Its key stays under RUNNER_TEMP (never uploaded).
+          # localhost and 127.0.0.1 (server authentication), trusted by Schannel through the LocalMachine Root store of
+          # this ephemeral runner (administrator). Measured: the CurrentUser Root store asks for a confirmation on add
+          # AND on removal (no answer within 60 s; run df7f546: the certificate still ended in it and could not be
+          # removed), so it is not used. Its key stays under RUNNER_TEMP (never uploaded).
           $rsa = [System.Security.Cryptography.RSA]::Create(2048)
           $req = [System.Security.Cryptography.X509Certificates.CertificateRequest]::new("CN=localhost", $rsa,
             [System.Security.Cryptography.HashAlgorithmName]::SHA256, [System.Security.Cryptography.RSASignaturePadding]::Pkcs1)
@@ -344,15 +345,9 @@ jobs:
           [IO.File]::WriteAllBytes("$t\w6-tls-cert.cer", $cert.Export([System.Security.Cryptography.X509Certificates.X509ContentType]::Cert))
           # Recorded BEFORE any import (Codex W6 r2): the cleanup step then looks in every store this step may touch.
           "$($cert.Thumbprint)" | Out-File -Encoding ascii "$t\w6-tls-thumbprint.txt"
-          $add = "`$s = [System.Security.Cryptography.X509Certificates.X509Store]::new('Root', 'CurrentUser'); `$s.Open('ReadWrite'); `$s.Add([System.Security.Cryptography.X509Certificates.X509Certificate2]::new('$t\w6-tls-cert.cer')); `$s.Close()"
-          $child = Start-Process pwsh -ArgumentList @("-NoProfile", "-NonInteractive", "-EncodedCommand", [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($add))) -PassThru -NoNewWindow
           $store = "none"
-          if (-not $child.WaitForExit(60000)) { $child.Kill(); "CurrentUser Root: no answer within 60 s" | Out-File -Append -Encoding utf8 "$out\tls-store.txt" }
-          elseif ($child.ExitCode -eq 0 -and (Test-Path "Cert:\CurrentUser\Root\$($cert.Thumbprint)")) { $store = "CurrentUser\Root" }
-          if ($store -eq "none") {
-            Import-Certificate -FilePath "$t\w6-tls-cert.cer" -CertStoreLocation Cert:\LocalMachine\Root | Out-Null
-            if (Test-Path "Cert:\LocalMachine\Root\$($cert.Thumbprint)") { $store = "LocalMachine\Root" }
-          }
+          Import-Certificate -FilePath "$t\w6-tls-cert.cer" -CertStoreLocation Cert:\LocalMachine\Root | Out-Null
+          if (Test-Path "Cert:\LocalMachine\Root\$($cert.Thumbprint)") { $store = "LocalMachine\Root" }
           "W6-MEASURE {`"measure`": `"tls_store`", `"store`": `"$store`", `"thumbprint`": `"$($cert.Thumbprint)`"}" |
             Tee-Object -Append -FilePath "$out\tls-store.txt"
           if ($store -eq "none") { throw "W6: the test certificate could not be trusted" }
@@ -444,8 +439,10 @@ jobs:
           $record = "$env:RUNNER_TEMP\w6-adversary.txt"
           if (-not (Test-Path $record)) { "W6 adversary: none was made"; exit 0 }
           $name = (Get-Content $record).Trim()
-          if ([ADSI]::Exists("WinNT://$env:COMPUTERNAME/$name,user")) { ([ADSI]"WinNT://$env:COMPUTERNAME,computer").Delete("User", $name) }
-          $present = [ADSI]::Exists("WinNT://$env:COMPUTERNAME/$name,user")
+          & net user $name *> $null
+          if ($LASTEXITCODE -eq 0) { & net user $name /delete *> $null }
+          & net user $name *> $null
+          $present = $LASTEXITCODE -eq 0
           "W6 adversary $name still present = $present"
           if ($present) { throw "W6 adversary account $name is still present" }
       - name: Remove C:\mos-w1
