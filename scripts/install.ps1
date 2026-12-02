@@ -60,8 +60,16 @@ function Install-MemoryOsAi {
         exit 1
     }
     if ($null -eq $Arguments) { $Arguments = @() }
+    # Exiting: set by every deliberate exit; a finally reached without it is an interruption (Ctrl+C).
+    $State = @{ Exiting = $false }
     # curl.exe writes a TLS key log wherever SSLKEYLOGFILE points (-q does not disable it): never, for any child.
-    [Environment]::SetEnvironmentVariable('SSLKEYLOGFILE', $null, 'Process')
+    # ($null passed to a .NET string parameter becomes '' in PowerShell: [NullString]::Value removes the variable.)
+    Remove-Item -LiteralPath 'Env:SSLKEYLOGFILE' -ErrorAction SilentlyContinue
+    [Environment]::SetEnvironmentVariable('SSLKEYLOGFILE', [NullString]::Value, 'Process')
+    if ($null -ne [Environment]::GetEnvironmentVariable('SSLKEYLOGFILE', 'Process')) {
+        [Console]::Error.WriteLine('memory-os-ai install: SSLKEYLOGFILE could not be removed; nothing downloaded, nothing written')
+        exit 1
+    }
 
     $ReleaseTag = 'v4.3.0'
     $ReleaseBase = "https://github.com/RoaminS/Memory-os-ai/releases/download/$ReleaseTag"
@@ -72,6 +80,7 @@ function Install-MemoryOsAi {
 
     function Say([string] $Text) { [Console]::Out.WriteLine($Text) }
     function Refuse([string] $Text) {
+        $State.Exiting = $true
         [Console]::Error.WriteLine("memory-os-ai install: $Text")
         exit 1
     }
@@ -202,13 +211,21 @@ function Install-MemoryOsAi {
         # The answer is read by the bootstrap from its standard input, and only when that handle IS a console.
         & $Python -I -S -B (Join-Path $Work $Bootstrap) --interactive --uv $Uv @BootArguments
         $Status = $LASTEXITCODE
+        $State.Exiting = $true
         exit $Status
+    } catch {
+        Refuse ('unexpected error: ' + $_.Exception.Message + '; nothing more is done (the temporary directory is removed)')
     } finally {
         if ($Created -and (Test-Path -LiteralPath $Work)) {
             Remove-Item -LiteralPath $Work -Recurse -Force -ErrorAction SilentlyContinue
             if (Test-Path -LiteralPath $Work) {
                 [Console]::Error.WriteLine("memory-os-ai install: the temporary directory $Work could not be removed; remove it yourself")
             }
+        }
+        if (-not $State.Exiting) {
+            # Ctrl+C: PowerShell stops the script and would end with code 0 (run 676870e); never 0 here.
+            [Console]::Error.WriteLine('memory-os-ai install: interrupted; the temporary directory is removed')
+            [Environment]::Exit(130)
         }
     }
 }

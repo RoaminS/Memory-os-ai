@@ -329,7 +329,9 @@ def test_guard_install_ps1_is_fail_closed_by_construction():
     assert ps1_tag(text) == "v4.3.0"
     assert "    $ReleaseBase = \"https://github.com/RoaminS/Memory-os-ai/releases/download/$ReleaseTag\"" in lines
     first_curl = body.index("& $Curl")
-    assert body.index("[Environment]::SetEnvironmentVariable('SSLKEYLOGFILE', $null, 'Process')") < first_curl
+    assert body.index("Remove-Item -LiteralPath 'Env:SSLKEYLOGFILE'") < first_curl
+    assert body.index("[Environment]::SetEnvironmentVariable('SSLKEYLOGFILE', [NullString]::Value, 'Process')") < first_curl
+    assert "[Environment]::Exit(130)" in body and body.count("$State.Exiting = $true") == 2
     for before in ("Get-Command -Name 'uv'", "Get-Command -Name 'python', 'python3'", "New-Item -ItemType Directory",
                    "Set-Acl -LiteralPath $Work", "AreAccessRulesProtected"):
         assert body.index(before) < first_curl, before
