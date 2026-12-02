@@ -216,10 +216,14 @@ def claude_app_code(*, run=None, system_dir=_HOST) -> int:
 
 # ---------------------------------------------------------------------------------------------- claude command line
 def fully_qualified(path: str) -> bool:
-    """A fully qualified Windows path: a drive or UNC share AND a root (W5 r2: ``\\npm``, relative to the current
-    drive, and ``C:npm``, relative to the current directory of C:, are refused)."""
+    """A fully qualified Windows path: a drive letter with its root (``C:\\…``), or a UNC share, its root included
+    (``\\\\server\\share`` and ``\\\\server\\share\\…``; W5 r3). Refused: ``\\npm`` (relative to the current drive),
+    ``C:npm`` (relative to the current directory of C:), and anything relative."""
     drive, rest = ntpath.splitdrive(path)
-    return bool(drive) and rest[:1] in ("\\", "/") and (drive.startswith(("\\\\", "//")) or drive[1:] == ":")
+    if drive.startswith(("\\\\", "//")):
+        server_share = drive[2:].replace("/", "\\").split("\\")
+        return len(server_share) == 2 and all(server_share) and (rest == "" or rest[:1] in ("\\", "/"))
+    return len(drive) == 2 and drive[1] == ":" and rest[:1] in ("\\", "/")
 
 
 def _path_dirs(environ) -> list[str]:

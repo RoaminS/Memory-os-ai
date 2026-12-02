@@ -206,6 +206,225 @@ def test_decision_the_bootstrap_table_and_paths_are_the_product_ones(tmp_path):
             assert bs.client_path(key, str(where), os_kind=WINDOWS_OS, environ=environ) == theirs, (key, environ)
 
 
+SHARED_WINDOWS = ("install_observation_kind", "windows_folder_decision", "desktop_observations",
+                  "desktop_install_kind", "desktop_decision")
+OBSERVING = {"lstat", "scandir", "stat", "is_link", "is_reparse", "_is_reparse", "listdir", "exists", "is_dir",
+             "isdir", "islink", "iterdir"}
+
+
+def shared_guard_problems(product_source: str, bootstrap_source: str) -> list:
+    """W5 r3 (rule 4, Codex W5 r2): the MSIX and folder decisions are the SAME code in the product and the bootstrap.
+    Problems: a shared function missing, defined twice, or whose AST (docstring included) differs between the two
+    files; a wrapper (product ``windows_folder``, ``desktop_package``, ``Client._windows_config_path``; bootstrap
+    ``windows_folder``, ``windows_desktop_package``, ``windows_client_path``) that observes the file system itself
+    instead of calling the shared functions; an observation in the pure decision ``desktop_install_kind``; and, in
+    the shared functions, an observation other than ``os.lstat`` (in ``install_observation_kind``) and ``os.scandir``
+    (in ``desktop_observations``)."""
+    problems = []
+    trees = {"product": ast.parse(product_source), "bootstrap": ast.parse(bootstrap_source)}
+
+    def functions(tree):
+        found = {}
+        for node in ast.walk(tree):
+            if isinstance(node, ast.FunctionDef):
+                found.setdefault(node.name, []).append(node)
+        return found
+    defs = {side: functions(tree) for side, tree in trees.items()}
+    for name in SHARED_WINDOWS:
+        nodes = {side: defs[side].get(name, []) for side in trees}
+        if any(len(found) != 1 for found in nodes.values()):
+            problems.append(f"{name}: defined {[len(found) for found in nodes.values()]} times (product, bootstrap)")
+            continue
+        if ast.dump(nodes["product"][0]) != ast.dump(nodes["bootstrap"][0]):
+            problems.append(f"{name}: product and bootstrap differ")
+
+    def observations(node):
+        return sorted({call.func.attr if isinstance(call.func, ast.Attribute) else getattr(call.func, "id", "")
+                       for call in ast.walk(node) if isinstance(call, ast.Call)
+                       and (call.func.attr if isinstance(call.func, ast.Attribute) else getattr(call.func, "id", ""))
+                       in OBSERVING})
+    allowed = {"install_observation_kind": ["lstat"], "desktop_observations": ["scandir"]}
+    for name in SHARED_WINDOWS:
+        for node in defs["product"].get(name, [])[:1]:
+            if observations(node) != allowed.get(name, []):
+                problems.append(f"{name}: observes {observations(node)}")
+    pure = (defs["product"].get("desktop_install_kind") or [None])[0]
+    if pure is not None and any(isinstance(n, ast.Name) and n.id in ("os", "stat", "Path") for n in ast.walk(pure)):
+        problems.append("desktop_install_kind: not pure (os, stat or Path named)")
+    for side, names in (("product", ("windows_folder", "desktop_package", "_windows_config_path")),
+                        ("bootstrap", ("windows_folder", "windows_desktop_package", "windows_client_path"))):
+        for name in names:
+            for node in defs[side].get(name, []):
+                if observations(node):
+                    problems.append(f"{side} {name}: observes {observations(node)} itself")
+    calls = {side: {getattr(c.func, "id", "") for c in ast.walk(tree) if isinstance(c, ast.Call)}
+             for side, tree in trees.items()}
+    for side in trees:
+        if not {"windows_folder_decision", "desktop_decision"} <= calls[side]:
+            problems.append(f"{side}: the shared decisions are not called")
+    return problems
+
+
+def test_guard_w5r3_msix_and_folder_decisions_are_shared_word_for_word():
+    product = (SRC / "memory_os_v4/ops/clients.py").read_text(encoding="utf-8")
+    bootstrap = (ROOT / "scripts/memory_os_bootstrap.py").read_text(encoding="utf-8")
+    assert shared_guard_problems(product, bootstrap) == []
+
+
+def test_guard_w5r3_detects_divergent_copies():
+    product = (SRC / "memory_os_v4/ops/clients.py").read_text(encoding="utf-8")
+    bootstrap = (ROOT / "scripts/memory_os_bootstrap.py").read_text(encoding="utf-8")
+    mutations = {
+        "the r2 defect: the bootstrap re-observes": (bootstrap, bootstrap.replace(
+            '    if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & 0x400:',
+            '    if stat.S_ISLNK(os.lstat(path).st_mode) or getattr(info, "st_file_attributes", 0) & 0x400:', 1)),
+        "an error taken for an absence": (bootstrap, bootstrap.replace(
+            '    except (OSError, ValueError):\n        return "error"', '    except (OSError, ValueError):\n'
+            '        return "absent"', 1)),
+        "a listing failure taken for classic": (product, product.replace(
+            '        return steps, "error"', '        return steps, []', 1)),
+        "the pure decision observes": (product, product.replace(
+            '    for index, (name, kind) in enumerate(steps):',
+            '    os.lstat(".")\n    for index, (name, kind) in enumerate(steps):', 1)),
+        "a wrapper observes": (bootstrap, bootstrap.replace(
+            '    refusal = desktop_decision(home, environ, who=who)\n    if refusal is not None:\n'
+            '        raise _WindowsRefusal(',
+            '    os.lstat(str(home))\n    refusal = desktop_decision(home, environ, who=who)\n'
+            '    if refusal is not None:\n        raise _WindowsRefusal(', 1)),
+        "a shared function missing": (bootstrap, bootstrap.replace("def desktop_install_kind(", "def _desktop_kind(", 1)),
+    }
+    for name, (original, mutated) in mutations.items():
+        assert mutated != original, name
+        if original is product:
+            assert shared_guard_problems(mutated, bootstrap), name
+        else:
+            assert shared_guard_problems(product, mutated), name
+
+
+def test_decision_w5r3_desktop_install_kind_table():
+    kind = clients.desktop_install_kind
+    d, a, r, o, e = "directory", "absent", "reparse", "other", "error"
+    table = [
+        ([("AppData", d), ("Local", d), ("Packages", d)], [], "classic"),
+        ([("AppData", d), ("Local", d), ("Packages", d)], ["Microsoft.X_1"], "classic"),
+        ([("AppData", d), ("Local", d), ("Packages", d)], ["Claude_pzs8sxrjxfjjc"], "msix"),
+        ([("AppData", d), ("Local", d), ("Packages", d)], ["claude_X"], "msix"),
+        ([("AppData", d), ("Local", d), ("Packages", d)], "error", "unknown"),
+        ([("AppData", d), ("Local", d), ("Packages", d)], None, "unknown"),
+        ([("AppData", d), ("Local", d), ("Packages", a)], None, "classic"),
+        ([("AppData", a)], None, "classic"),
+        ([("AppData", d), ("Local", d), ("Packages", a)], [], "unknown"),          # listed after an absence
+        ([("AppData", a), ("Local", d), ("Packages", d)], [], "unknown"),          # present after absent
+        ([("AppData", d), ("Local", d), ("Packages", r)], None, "unknown"),
+        ([("AppData", d), ("Local", r)], None, "unknown"),
+        ([("AppData", d), ("Local", d), ("Packages", o)], None, "unknown"),
+        ([("AppData", d), ("Local", d), ("Packages", e)], None, "unknown"),
+        ([("AppData", e)], None, "unknown"),
+        ([("AppData", d), ("Local", d), ("Packages", "?")], None, "unknown"),
+        ([("AppData", d), ("Local", d)], [], "unknown"),                           # Packages never observed
+        ([], [], "unknown"),
+    ]
+    for steps, listing, expected in table:
+        assert kind(steps, listing)[0] == expected, (steps, listing)
+
+
+class _Script:
+    """Scripted observations: each path gets a queue of answers, consumed one per ``os.lstat`` / ``os.scandir``;
+    a path that is not scripted is observed for real. Counts every consumption."""
+
+    def __init__(self, lstat, scandir):
+        self.lstat_queues = {k: list(v) for k, v in lstat.items()}
+        self.scandir_queues = {k: list(v) for k, v in scandir.items()}
+        self.used = []
+        self.real_lstat, self.real_scandir = os.lstat, os.scandir
+
+    def lstat(self, path, *args, **kwargs):
+        key = os.path.normpath(str(path))
+        if key in self.lstat_queues:
+            self.used.append(("lstat", key))
+            answer = self.lstat_queues[key].pop(0)
+            if answer == "absent":
+                raise FileNotFoundError(2, "absent", key)
+            if answer == "error":
+                raise PermissionError(13, "denied", key)
+            mode = {"directory": 0o040755, "reparse": 0o120777, "other": 0o100644}[answer]
+            return os.stat_result((mode, 1, 1, 1, 0, 0, 0, 0, 0, 0))
+        return self.real_lstat(path, *args, **kwargs)
+
+    def scandir(self, path=".", *args, **kwargs):
+        key = os.path.normpath(str(path))
+        if key in self.scandir_queues:
+            self.used.append(("scandir", key))
+            answer = self.scandir_queues[key].pop(0)
+            if isinstance(answer, BaseException):
+                raise answer
+            entries = [type("Entry", (), {"name": name})() for name in answer]
+
+            class Listing:
+                def __enter__(self):
+                    return iter(entries)
+
+                def __exit__(self, *exc):
+                    return False
+            return Listing()
+        return self.real_scandir(path, *args, **kwargs)
+
+
+def test_decision_w5r3_divergent_successive_observations_same_decisions(tmp_path, monkeypatch):
+    """The SAME sequences of observations (scripted ``os.lstat`` / ``os.scandir``, each answer consumed once) go
+    through the product (``Client.config_path``) and the bootstrap (``client_path``): identical decisions, identical
+    consumption, never a second look at an object already observed. Sequences where the next observation would
+    differ: junction then directory, junction then error, absent then present, directory then a listing that fails."""
+    bs = _bootstrap()
+    home = tmp_path / "home"
+    (home / "AppData" / "Roaming").mkdir(parents=True)
+    (home / "AppData" / "Local").mkdir(parents=True)
+    env = _env(home)
+    appdata, local = os.path.normpath(str(home / "AppData")), os.path.normpath(str(home / "AppData" / "Local"))
+    packages = os.path.join(local, "Packages")
+    gone = FileNotFoundError(2, "gone")
+    cases = {
+        "junction then directory": ({packages: ["reparse", "directory"]}, {packages: [["Claude_x"]]}, "client_desktop_install_unknown"),
+        "junction then error": ({packages: ["reparse", "error"]}, {}, "client_desktop_install_unknown"),
+        "absent then present": ({packages: ["absent", "directory"]}, {packages: [["Claude_x"]]}, None),
+        "directory then listing gone": ({packages: ["directory", "absent"]}, {packages: [gone]}, "client_desktop_install_unknown"),
+        "directory, empty listing": ({packages: ["directory"]}, {packages: [[]]}, None),
+        "directory, Claude_*": ({packages: ["directory"]}, {packages: [["Claude_pzs8sxrjxfjjc"]]}, "client_desktop_msix"),
+        "Packages unobservable": ({packages: ["error"]}, {}, "client_desktop_install_unknown"),
+        "Packages a file": ({packages: ["other"]}, {}, "client_desktop_install_unknown"),
+        "AppData junction then directory": ({appdata: ["directory", "reparse", "directory"]}, {},
+                                            "client_desktop_install_unknown"),
+        "AppData error at the MSIX walk": ({appdata: ["directory", "error"]}, {},
+                                           "client_desktop_install_unknown"),
+        "AppData junction at the APPDATA walk": ({appdata: ["reparse", "directory"]}, {}, "client_folder_outside_home"),
+        "AppData unobservable at the APPDATA walk": ({appdata: ["error"]}, {}, "client_folder_invalid"),
+    }
+    desktop = _client("claude-desktop")
+    for name, (lstat, scandir, expected) in cases.items():
+        outcomes = []
+        for side in ("product", "bootstrap"):
+            script = _Script(lstat, scandir)
+            monkeypatch.setattr(os, "lstat", script.lstat)
+            monkeypatch.setattr(os, "scandir", script.scandir)
+            try:
+                if side == "product":
+                    try:
+                        answer = str(desktop.config_path(home, platform=WINDOWS_OS, environ=env)), None, None
+                    except ClientPathError as exc:
+                        answer = None, exc.code, str(exc)
+                else:
+                    answer = bs.client_path("claude-desktop", str(home), os_kind=WINDOWS_OS, environ=env)
+            finally:
+                monkeypatch.setattr(os, "lstat", script.real_lstat)
+                monkeypatch.setattr(os, "scandir", script.real_scandir)
+            outcomes.append((answer, script.used))
+        assert outcomes[0] == outcomes[1], name
+        (path, code, _), used = outcomes[0]
+        assert code == expected, (name, outcomes[0])
+        assert used.count(("lstat", packages)) <= 1 and used.count(("scandir", packages)) <= 1, (name, used)
+        assert used.count(("lstat", appdata)) <= 2, (name, used)       # once per folder walk (APPDATA, MSIX)
+
+
 def test_decision_what_to_paste_on_windows():
     py = "C:\\Users\\Jo Doe\\venv\\Scripts\\python.exe"
     env = {"MEMORY_V4_URL": "http://127.0.0.1:9/mcp/", "MEMORY_V4_TOKEN_FILE": "C:\\Users\\Jo Doe\\t.token"}
@@ -364,8 +583,13 @@ def test_decision_claude_cli_resolution_follows_pathext_in_absolute_directories(
     files.add("c:rel\\claude.exe")             # W5 r2: relative to the current directory of C:
     assert winproc.resolve_cli("claude", environ=env, isfile=isfile)["path"] == "C:\\A B\\claude.CMD"
     for path, qualified in (("C:\\npm", True), ("\\\\srv\\share\\bin", True), ("C:/x", True), ("\\npm", False),
-                            ("C:npm", False), ("npm", False), ("", False)):
+                            ("C:npm", False), ("npm", False), ("", False), ("\\\\srv\\share", True),
+                            ("//srv/share", True), ("\\\\srv", False), ("\\\\srv\\", False)):
         assert winproc.fully_qualified(path) is qualified, path
+    # W5 r3 (Codex r2): a CLI directly in the root of a UNC share is resolved.
+    share = {"PATH": "\\\\srv\\tools;C:\\bin", "PATHEXT": ".EXE;.CMD"}
+    assert winproc.resolve_cli("claude", environ=share, isfile=lambda p: p.lower() == "\\\\srv\\tools\\claude.exe") == \
+        {"kind": "exe", "path": "\\\\srv\\tools\\claude.EXE"}
 
 
 def test_decision_batch_arguments_cmd_would_interpret_are_refused():
@@ -770,6 +994,26 @@ def test_windows_claude_resolution_is_shutil_which_without_the_current_directory
     assert os.path.normcase(shutil.which("claude", path=path)) == os.path.normcase(mine["path"])
 
 
+def test_windows_claude_resolved_through_a_unc_path(tmp_path, monkeypatch):
+    """W5 r3 (Codex r2): a CLI in a directory reached through a UNC path (the administrative share of this runner,
+    ``\\\\localhost\\C$\\…``) is resolved and run. When the share cannot be reached on the runner, that is measured
+    and the portable decision test stands alone (declared in W5_mesures.md)."""
+    exe = _launcher_exe(tmp_path / "unc-bin" / "claude.exe", FAKE_CLAUDE)
+    drive, rest = os.path.splitdrive(str(exe.parent))
+    unc = f"\\\\localhost\\{drive[0]}$" + rest
+    reachable = os.path.isdir(unc)
+    install = _Install(tmp_path, monkeypatch)
+    monkeypatch.setenv("PATH", unc)
+    resolution = winproc.resolve_cli("claude", environ=os.environ)
+    code = winproc.run_cli(resolution, ["sleep", "0"], env=dict(os.environ), timeout=30) if reachable else None
+    measure("claude_unc", unc=unc, reachable=reachable, resolution=resolution, code=code,
+            fully_qualified=winproc.fully_qualified(unc))
+    assert winproc.fully_qualified(unc)
+    if reachable:
+        assert resolution["kind"] == "exe" and resolution["path"].lower().startswith("\\\\localhost\\") and code == 0
+    del install
+
+
 def test_windows_claude_desktop_msix_refused_nothing_written(tmp_path, monkeypatch):
     install = _Install(tmp_path, monkeypatch)
     (install.home / "AppData" / "Local" / "Packages" / "Claude_pzs8sxrjxfjjc").mkdir(parents=True)
@@ -958,9 +1202,10 @@ def test_windows_paste_command_is_safe_by_construction_in_powershell(tmp_path, m
     client = _client("claude-code")
     canary = tmp_path / "canary.txt"
     assert " " not in str(canary)
-    entry = qs.desired_entry(client, install.python, install.env)
-    safe = clients.windows_snippet(client, install.python, install.env)
-    assert safe.startswith("# PowerShell\n& 'claude' ")
+    safe_env = {**install.env, "MEMORY_V4_OPS_DIR": str(install.home / "OPS~1" / "state")}   # W5 r3: a ~ transmitted
+    entry = qs.desired_entry(client, install.python, safe_env)
+    safe = clients.windows_snippet(client, install.python, safe_env)
+    assert safe.startswith("# PowerShell\n& 'claude' ") and "~" in safe
     bad_env = {**install.env, "MEMORY_V4_OPS_DIR": f"C:\\x&echo.>{canary}"}
     bad = clients.windows_snippet(client, install.python, bad_env)
     assert bad.startswith("# not a command: ") and "& '" not in bad
@@ -978,14 +1223,15 @@ def test_windows_paste_command_is_safe_by_construction_in_powershell(tmp_path, m
         bad_canary, bad_called = canary.exists(), install.log.exists()
         rc_naive = _run_ps1(shell, tmp_path / f"naive-{name}.ps1", naive)
         results[name] = {"safe_rc": rc_safe, "safe_args_exact": calls == [qs.claude_add_args(entry)],
+                         "tilde_received": any(f"MEMORY_V4_OPS_DIR={install.home}\\OPS~1\\state" in c for c in calls),
                          "bad_rc": rc_bad, "bad_canary": bad_canary, "bad_called": bad_called,
                          "naive_rc": rc_naive, "naive_canary": canary.exists()}
         (install.home / ".claude.json").unlink(missing_ok=True)
     measure("paste_powershell", shells=sorted(results), **results)
     for name, values in results.items():
-        assert values["safe_rc"] == 0 and values["safe_args_exact"], (name, values)
+        assert values["safe_rc"] == 0 and values["safe_args_exact"] and values["tilde_received"], (name, values)
         assert values["bad_canary"] is False and values["bad_called"] is False, (name, values)
-    assert results["5.1"]["naive_canary"] is True          # the danger is real: the strict set is what prevents it
+        assert values["naive_canary"] is True, (name, values)   # the danger is real in BOTH shells
 
 
 def test_windows_msix_dangling_junction_refused_product_and_bootstrap(tmp_path, monkeypatch):

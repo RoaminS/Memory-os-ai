@@ -130,7 +130,7 @@ def test_windows_dev_steps_measure_winfs_then_the_suite_and_keep_the_evidence():
     assert steps.index(w4) < steps.index(w5) < steps.index(suite)
     clients = load("winfs_report").inventory(ROOT / "v4/tests/test_clients_windows_430.py", "windows")
     assert all(name.startswith(("test_windows_", "test_decision_", "test_guard_")) for name in clients)
-    assert sum(name.startswith("test_windows_") for name in clients) == 19
+    assert sum(name.startswith("test_windows_") for name in clients) == 20
     cells = load("winfs_report").inventory(ROOT / "v4/tests/test_cell_windows_430.py", "windows")
     assert any(name.startswith("test_windows_e8_") for name in cells) and any(n.startswith("test_windows_e1_") for n in cells)
     inventory = load("winfs_report").inventory(ROOT / "v4/tests/test_store_windows_430.py", "windows")

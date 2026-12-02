@@ -113,85 +113,149 @@ def windows_display(key: str) -> str | None:
     return f"%{folder}%\\{relative}"
 
 
-def _control(text: str) -> bool:
-    return any(ord(ch) < 32 or ord(ch) == 127 for ch in text)
+# ---- W5 r3 (rule 4, Codex W5 r2): the Windows folder and MSIX decisions, SHARED WORD FOR WORD between
+# ``memory_os_v4/ops/clients.py`` and ``scripts/memory_os_bootstrap.py`` (a structural test compares their AST).
+# Each object is observed ONCE (``install_observation_kind``); the decision (``desktop_install_kind``) is pure and
+# reads only those observations; any error or ambiguous result is "unknown", never "classic".
+def install_observation_kind(path) -> str:
+    """ONE ``lstat`` of ``path``, normalized: ``directory``, ``absent`` (``FileNotFoundError`` only), ``reparse`` (a
+    symbolic link, or on Windows any reparse point, junctions included), ``other``, or ``error`` (any other failure)."""
+    try:
+        info = os.lstat(path)
+    except FileNotFoundError:
+        return "absent"
+    except (OSError, ValueError):
+        return "error"
+    if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & 0x400:
+        return "reparse"
+    return "directory" if stat.S_ISDIR(info.st_mode) else "other"
+
+
+def windows_folder_decision(variable, home, environ, *, who, invalid="client_folder_invalid",
+                            outside="client_folder_outside_home", observe=True) -> tuple:
+    """``(folder, base, parts, None, None)`` or ``(None, None, None, code, message)`` for the documented folder
+    ``%variable%`` (APPDATA, LOCALAPPDATA): read from the environment, never guessed; set, absolute, without control
+    characters nor ``..``, under the selected HOME (compared case-insensitively). With ``observe``, each component
+    from HOME to it is observed once: absent stops the walk (created later); a link or junction refuses
+    (``outside``); anything else that is not a directory, or an observation that fails, refuses (``invalid``)."""
+    value = environ.get(variable)
+    if not value:
+        return None, None, None, invalid, f"{who}: %{variable}% is not set; no path guessed, nothing written"
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in value):
+        return None, None, None, invalid, f"{who}: %{variable}% contains control characters; refusing to guess or write"
+    if not os.path.isabs(value):
+        return None, None, None, invalid, (f"{who}: %{variable}% must be an absolute path under the user profile; "
+                                           "refusing to guess or write")
+    if ".." in value.replace("/", "\\").split("\\"):
+        return None, None, None, outside, (f"{who}: %{variable}% contains parent traversal ('..'); refusing to write "
+                                           "outside HOME")
+    folder = os.path.normpath(value)
+    base = os.path.normpath(os.path.abspath(str(home)))
+    folder_key, base_key = Path(os.path.normcase(folder)).parts, Path(os.path.normcase(base)).parts
+    if folder_key[:len(base_key)] != base_key:
+        return None, None, None, outside, (f"{who}: %{variable}% is outside the selected HOME (the user profile); no "
+                                           "path guessed, nothing written")
+    parts = list(Path(folder).parts[len(base_key):])
+    cursor = base
+    for part in parts if observe else ():
+        cursor = os.path.join(cursor, part)
+        kind = install_observation_kind(cursor)
+        if kind == "absent":
+            break
+        if kind == "reparse":
+            return None, None, None, outside, (f"{who}: %{variable}% traverses a link or a junction under HOME; "
+                                               "refusing to write")
+        if kind != "directory":
+            return None, None, None, invalid, (f"{who}: %{variable}% has a component under HOME that is not an "
+                                               f"observable directory ({part}: {kind}); refusing to write")
+    return folder, base, parts, None, None
+
+
+def desktop_observations(base, parts) -> tuple:
+    """``(steps, listing)``: one observation of each component from HOME (excluded) to ``Packages`` (included), in
+    order, stopping at the first that is not a directory; then, only when all were directories, ONE listing of
+    ``Packages`` (its entry names, sorted) or ``"error"``. Nothing is observed twice; nothing in it is opened."""
+    steps, cursor = [], base
+    for part in [*parts, "Packages"]:
+        cursor = os.path.join(cursor, part)
+        kind = install_observation_kind(cursor)
+        steps.append((part, kind))
+        if kind != "directory":
+            return steps, None
+    try:
+        with os.scandir(cursor) as entries:
+            return steps, sorted(entry.name for entry in entries)
+    except (OSError, ValueError):
+        return steps, "error"
+
+
+def desktop_install_kind(steps, listing) -> tuple:
+    """PURE decision on the observations of ``desktop_observations``: ``("classic", detail)``, ``("msix",
+    package)`` or ``("unknown", detail)``. Classic only when (a) the walk stopped on an ``absent`` component, the
+    last step, with no listing, or (b) every component was a directory, the last one ``Packages``, and its listing
+    holds no ``Claude_*`` name. A link, a junction, a non-directory, a failed observation, a failed or missing
+    listing, any inconsistent sequence: unknown."""
+    for index, (name, kind) in enumerate(steps):
+        if kind == "directory":
+            continue
+        if kind == "absent":
+            if index == len(steps) - 1 and listing is None:
+                return "classic", f"{name} does not exist"
+            return "unknown", "inconsistent observations"
+        if kind == "reparse":
+            return "unknown", f"{name} is a link or a junction"
+        if kind == "other":
+            return "unknown", f"{name} is not a directory"
+        return "unknown", f"{name} cannot be observed"
+    if not steps or steps[-1][0] != "Packages" or not isinstance(listing, list):
+        return "unknown", "Packages cannot be listed"
+    found = sorted(name for name in listing if isinstance(name, str)
+                   and name.casefold().startswith(CLAUDE_DESKTOP_PACKAGE_PREFIX))
+    if found:
+        return "msix", found[0]
+    return "classic", "no Claude_* package"
+
+
+def desktop_decision(home, environ, *, who) -> tuple | None:
+    """None when Claude Desktop is a classic install; else ``(code, message)``: ``client_desktop_msix`` or
+    ``client_desktop_install_unknown`` (Q8, decision of Claude, contract §8; existence of entries only)."""
+    _, base, parts, code, message = windows_folder_decision(
+        "LOCALAPPDATA", home, environ, who=who, invalid="client_desktop_install_unknown",
+        outside="client_desktop_install_unknown", observe=False)
+    if code:
+        return code, message
+    kind, detail = desktop_install_kind(*desktop_observations(base, parts))
+    if kind == "classic":
+        return None
+    if kind == "msix":
+        return "client_desktop_msix", (f"{who} is installed as an MSIX package ({detail}): Windows virtualizes its "
+                                       "%APPDATA%\\Claude folder, so a file written there may never be the one the "
+                                       "app reads; automatic configuration refused, nothing written: "
+                                       + CLAUDE_DESKTOP_EDIT_HINT)
+    return "client_desktop_install_unknown", (f"{who}: %LOCALAPPDATA%\\Packages cannot be trusted ({detail}), so an "
+                                              "MSIX install of Claude Desktop cannot be excluded; automatic "
+                                              "configuration refused, nothing written: " + CLAUDE_DESKTOP_EDIT_HINT)
+# ---- end of the shared block (W5 r3)
 
 
 def windows_folder(variable: str, home: Path, environ: Mapping[str, str], *, who: str,
                    invalid: str = "client_folder_invalid", outside: str = "client_folder_outside_home") -> Path:
-    """The documented folder ``%variable%`` (APPDATA, LOCALAPPDATA) for a client file, or ``ClientPathError``.
-
-    Read from the environment, never guessed: it must be set, absolute, without control characters nor ``..``,
-    under the selected HOME (compared case-insensitively, as Windows does), and no component between HOME and it
-    may be a link or a junction (``_winfs.is_link``: any reparse point). Same rules as ``XDG_CONFIG_HOME`` on Linux.
-    """
-    value = environ.get(variable)
-    if not value:
-        raise ClientPathError(f"{who}: %{variable}% is not set; no path guessed, nothing written", code=invalid)
-    if _control(value):
-        raise ClientPathError(f"{who}: %{variable}% contains control characters; refusing to guess or write",
-                              code=invalid)
-    if not os.path.isabs(value):
-        raise ClientPathError(f"{who}: %{variable}% must be an absolute path under the user profile; "
-                              "refusing to guess or write", code=invalid)
-    if ".." in PureWindowsPath(value).parts or ".." in Path(value).parts:
-        raise ClientPathError(f"{who}: %{variable}% contains parent traversal ('..'); refusing to write outside "
-                              "HOME", code=outside)
-    folder = Path(os.path.normpath(value))
-    base = Path(os.path.normpath(str(Path(home).absolute())))
-    folder_key = Path(os.path.normcase(str(folder))).parts
-    base_key = Path(os.path.normcase(str(base))).parts
-    if folder_key[:len(base_key)] != base_key:
-        raise ClientPathError(f"{who}: %{variable}% is outside the selected HOME (the user profile); no path "
-                              "guessed, nothing written", code=outside)
-    cursor = base
-    for part in folder.parts[len(base_key):]:
-        cursor = cursor / part
-        if _winfs.is_link(cursor):
-            raise ClientPathError(f"{who}: %{variable}% traverses a link or a junction under HOME; refusing to "
-                                  "write", code=outside)
-    return folder
+    """The documented folder ``%variable%`` (APPDATA, LOCALAPPDATA) for a client file, or ``ClientPathError``: the
+    shared ``windows_folder_decision`` (W5 r3), its components observed once each."""
+    folder, _, _, code, message = windows_folder_decision(variable, home, environ, who=who, invalid=invalid,
+                                                          outside=outside)
+    if code:
+        raise ClientPathError(message, code=code)
+    return Path(folder)
 
 
 def desktop_package(home: Path, environ: Mapping[str, str], *, who: str = "Claude Desktop (claude-desktop)") -> None:
-    """Q8 (decision of Claude, contract §8): refuse when Claude Desktop is an MSIX package; return when it is not.
-
-    The package is seen by the EXISTENCE of a ``Claude_*`` directory entry in ``%LOCALAPPDATA%\\Packages`` (nothing
-    is opened nor read in it). W5 r2 (Codex r1, blocking 2): ``Packages`` itself is looked at with ``lstat`` first;
-    ONLY ``lstat`` saying "no such name" is the absence of any MSIX package for this user (classic install). A link, a
-    junction or any other reparse point (dangling or not), something that is not a directory, an ``lstat`` or a
-    listing that fails in any other way (a ``FileNotFoundError`` of the listing included, once ``lstat`` saw the
-    name), or an unusable ``%LOCALAPPDATA%``: ``client_desktop_install_unknown``, never "not MSIX".
-    """
-    local = windows_folder("LOCALAPPDATA", home, environ, who=who, invalid="client_desktop_install_unknown",
-                           outside="client_desktop_install_unknown")
-    packages = local / "Packages"
-
-    def unknown(why):
-        return ClientPathError(f"{who}: %LOCALAPPDATA%\\Packages {why}, so an MSIX install of Claude Desktop "
-                               "cannot be excluded; automatic configuration refused, nothing written: "
-                               + CLAUDE_DESKTOP_EDIT_HINT, code="client_desktop_install_unknown")
-    try:
-        info = os.lstat(packages)
-    except FileNotFoundError:
-        return
-    except (OSError, ValueError):
-        raise unknown("cannot be observed") from None
-    if _winfs.is_reparse(info):
-        raise unknown("is a link or a junction")
-    if not stat.S_ISDIR(info.st_mode):
-        raise unknown("is not a directory")
-    try:
-        with os.scandir(packages) as entries:
-            found = sorted(entry.name for entry in entries
-                           if entry.name.casefold().startswith(CLAUDE_DESKTOP_PACKAGE_PREFIX))
-    except (OSError, ValueError):
-        raise unknown("cannot be listed") from None
-    if found:
-        raise ClientPathError(f"{who} is installed as an MSIX package ({found[0]}): Windows virtualizes its "
-                              "%APPDATA%\\Claude folder, so a file written there may never be the one the app reads; "
-                              "automatic configuration refused, nothing written: " + CLAUDE_DESKTOP_EDIT_HINT,
-                              code="client_desktop_msix")
+    """Q8: ``ClientPathError`` when Claude Desktop is an MSIX package or its install cannot be established; returns
+    for a classic install. The shared ``desktop_decision`` (W5 r3): every component from HOME to
+    ``%LOCALAPPDATA%\\Packages`` observed once, one listing, a pure decision on those observations."""
+    refusal = desktop_decision(home, environ, who=who)
+    if refusal is not None:
+        raise ClientPathError(refusal[1], code=refusal[0])
 
 
 class ClientPathError(ValueError):
