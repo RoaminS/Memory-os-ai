@@ -3464,6 +3464,14 @@
      "preuve": "AssertionError: assert 'indeterminate' == 'wired'      - wired   + indeterminate",
      "couverture": "même couverture que la famille posix-interpreter",
      "origine": "W7"
+    },
+    {
+     "noeud": "tests/test_bootstrap_windows_430.py::test_windows_r4_the_stub_runs_the_verified_bytes_through_main",
+     "categorie": "w",
+     "motif": "cas réel Windows de l'étape dédiée : exige l'environnement de l'étape",
+     "preuve": "failed on setup with \"AssertionError: MEMORY_OS_W6_WHEELHOUSE is set by the W6 step of windows-dev.yml\" (essai P1, run 46919811471, 69379ee ; cas ajouté en d81d229, après le run de référence 79108ac)",
+     "couverture": "windows-dev.yml, étape W6 bootstrap and install.ps1 (34/34, --no-skip, run 46916707197, 361f535)",
+     "origine": "W7 (essai P1)"
     }
    ]
   }
@@ -3670,14 +3678,14 @@
  "comptes": {
   "ignore": 59,
   "deselect_commun": 160,
-  "deselect_cellule": 137,
+  "deselect_cellule": 138,
   "deselect_cellule_par_categorie": {
    "g": 25,
    "h": 35,
    "i": 31,
    "j": 1,
    "k": 15,
-   "w": 30
+   "w": 31
   },
   "sauts_prevus": 18,
   "marqueurs_posix_only": 121
