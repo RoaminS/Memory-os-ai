@@ -1786,7 +1786,10 @@ def install_observation_kind(path) -> str:
         return "absent"
     except (OSError, ValueError):
         return "error"
-    if stat.S_ISLNK(info.st_mode) or (getattr(info, "st_file_attributes", 0) or 0) & 0x400:
+    attributes = getattr(info, "st_file_attributes", 0)      # absent off Windows; always an int from a real lstat
+    if not isinstance(attributes, int):
+        return "error"
+    if stat.S_ISLNK(info.st_mode) or attributes & 0x400:
         return "reparse"
     return "directory" if stat.S_ISDIR(info.st_mode) else "other"
 
