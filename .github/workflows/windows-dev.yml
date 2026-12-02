@@ -325,9 +325,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "W6 wheelhouse failed" }
           # The test certificate of the local HTTPS server (install.ps1 and the README command): self-signed for
           # localhost and 127.0.0.1 (server authentication), trusted by Schannel through the LocalMachine Root store of
-          # this ephemeral runner (administrator). Measured: the CurrentUser Root store asks for a confirmation on add
-          # AND on removal (no answer within 60 s; run df7f546: the certificate still ended in it and could not be
-          # removed), so it is not used. Its key stays under RUNNER_TEMP (never uploaded).
+          # this ephemeral runner (administrator). Measured: adding to the CurrentUser Root store asks for a
+          # confirmation (no answer within 60 s), so it is not used. Its key stays under RUNNER_TEMP (never uploaded).
           $rsa = [System.Security.Cryptography.RSA]::Create(2048)
           $req = [System.Security.Cryptography.X509Certificates.CertificateRequest]::new("CN=localhost", $rsa,
             [System.Security.Cryptography.HashAlgorithmName]::SHA256, [System.Security.Cryptography.RSASignaturePadding]::Pkcs1)
@@ -423,7 +422,9 @@ jobs:
           if (-not (Test-Path $record)) { "W6 certificate: none was made"; exit 0 }
           $thumbprint = (Get-Content $record).Trim()
           $left = @()
-          foreach ($store in @("CurrentUser\Root", "LocalMachine\Root")) {     # every store the W6 step may touch
+          # LocalMachine first: the CurrentUser view of Root also lists the machine's roots (run b4f5746 read the
+          # certificate there although it was only ever imported into LocalMachine\Root).
+          foreach ($store in @("LocalMachine\Root", "CurrentUser\Root")) {
             if (-not (Test-Path "Cert:\$store\$thumbprint")) { "W6 certificate $thumbprint in ${store}: absent"; continue }
             $remove = "Remove-Item -LiteralPath 'Cert:\$store\$thumbprint'"
             $child = Start-Process pwsh -ArgumentList @("-NoProfile", "-NonInteractive", "-EncodedCommand", [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($remove))) -PassThru -NoNewWindow

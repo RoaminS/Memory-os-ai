@@ -416,9 +416,12 @@ def test_guard_the_readme_command_is_the_d16_text():
                               "New-Item -ItemType Directory -Path $d -ErrorAction Stop | Out-Null; try { ")
     assert " curl.exe -q -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 -o $f https://" in command
     assert command.index("Remove-Item -LiteralPath Env:SSLKEYLOGFILE") < command.index("curl.exe")
-    assert "if ($LASTEXITCODE -eq 0) { powershell -NoProfile -ExecutionPolicy Bypass -File $f } } finally { " \
+    assert "if ($LASTEXITCODE -eq 0) { powershell -NoProfile -ExecutionPolicy Bypass -File $f } else { throw " \
+           "\"download failed (curl.exe $LASTEXITCODE); nothing was run\" } } finally { " \
            "Remove-Item -LiteralPath $d -Recurse -Force -ErrorAction SilentlyContinue }" in command
-    assert command.count("curl") == 1 and command.count("powershell") == 1
+    assert not re.search(r"(?<![\w-])exit(?![\w-])", command)     # Romain: never 0 on failure; throw keeps the console
+    assert command.count("curl.exe -q") == 1 and command.count("powershell") == 1
+    assert re.findall(r"curl(?:\.exe)?", command) == ["curl.exe", "curl.exe"]      # the call, then its error text
     for forbidden in ("irm", "iex", "Invoke-Expression", "Invoke-RestMethod", "Invoke-WebRequest", "Set-ExecutionPolicy"):
         assert re.search(r"(?<![\w-])" + re.escape(forbidden) + r"(?![\w-])", command, re.I) is None, forbidden
     urls = RELEASE_URL.findall(command)
@@ -685,7 +688,7 @@ def my_sid() -> str:
 
 
 # ---- ConPTY (Q4): a pseudo console whose input we write and whose output we read
-def conpty_run(argv: list, *, env: dict, cwd: str, wait_for: str, answer: bytes, timeout=300) -> dict:
+def conpty_run(argv: list, *, env: dict, cwd: str, wait_for: str, answer: bytes, timeout=300, then=()) -> dict:
     """Start ``argv`` attached to a NEW pseudo console (CreatePseudoConsole), wait until its output shows
     ``wait_for``, write ``answer`` as typed keys, then wait for the exit. Returns the exit code, the output (VT
     sequences removed), whether the prompt was seen and the timings."""
@@ -799,6 +802,13 @@ def conpty_run(argv: list, *, env: dict, cwd: str, wait_for: str, answer: bytes,
         written = wintypes.DWORD(0)
         check(kernel32.WriteFile(in_write, answer, len(answer), ctypes.byref(written), None), "WriteFile")
         answered = round(time.monotonic() - started, 3)
+        for later_wait, later_answer in then:      # further (text to wait for, keys to type) pairs
+            while time.monotonic() - started < timeout and later_wait not in text().replace("\r", "").replace("\n", ""):
+                if kernel32.WaitForSingleObject(process.hProcess, 0) == 0:
+                    break
+                time.sleep(0.2)
+            check(kernel32.WriteFile(in_write, later_answer, len(later_answer), ctypes.byref(written), None),
+                  "WriteFile")
     waited = kernel32.WaitForSingleObject(process.hProcess, int(max(1, timeout - (time.monotonic() - started)) * 1000))
     if waited != 0:
         kernel32.TerminateProcess(process.hProcess, 99)
@@ -1267,6 +1277,17 @@ $out = [Environment]::GetEnvironmentVariable('W6_CANARY', 'Process')
 [IO.File]::WriteAllText($out, ($args -join ' '))
 exit 0
 '''
+CANARY_7 = CANARY.replace("exit 0", "exit 7")    # install.ps1 ending with a code of its own (propagation measured)
+MANUAL_BEGIN, MANUAL_END = "<!-- memory-os-ai:windows-manual -->", "<!-- /memory-os-ai:windows-manual -->"
+
+
+def readme_manual() -> list:
+    text = README.read_text(encoding="utf-8")
+    block = text[text.index(MANUAL_BEGIN) + len(MANUAL_BEGIN):text.index(MANUAL_END)].strip()
+    assert block.startswith("```powershell\n") and block.endswith("\n```"), block
+    lines = block[len("```powershell\n"):-len("\n```")].splitlines()
+    assert len(lines) == 3, lines
+    return lines
 
 
 def test_windows_the_readme_command_runs_only_a_complete_https_download(tmp_path):
@@ -1282,7 +1303,7 @@ def test_windows_the_readme_command_runs_only_a_complete_https_download(tmp_path
             case.mkdir()
             profile = _profile(case)
             plain = Server({"install.ps1": CANARY.encode("ascii")}, tls=False)
-            server = Server({"install.ps1": CANARY.encode("ascii") + b"# " + b"x" * 4096 + b"\n"},
+            server = Server({"install.ps1": CANARY_7.encode("ascii") + b"# " + b"x" * 4096 + b"\n"},
                             redirect_to=plain.base)
             prefix = {"complete": "", "truncated": "truncated/", "redirect": "redirect/"}[label]
             text = command.replace(url, f"{server.base}{prefix}install.ps1")
@@ -1301,11 +1322,100 @@ def test_windows_the_readme_command_runs_only_a_complete_https_download(tmp_path
                            "left": leftovers(profile["temp"]), "stderr": done.stderr.strip().splitlines()[-1:]}
             assert leftovers(profile["temp"]) == [], rows[label]
             if label == "complete":
-                assert canary.exists() and done.returncode == 0, rows[label]
+                assert canary.exists(), rows[label]           # rc: install.ps1's 7, measured (propagation)
             else:
-                assert not canary.exists() and plain.log == [], rows[label]
+                assert not canary.exists() and plain.log == [] and done.returncode != 0, rows[label]
+                assert "download failed (curl.exe" in done.stderr, rows[label]
         results[shell_name(shell)] = rows
     measure("readme_command", command=command, **results)
+
+
+def test_windows_the_readme_command_pasted_in_a_console_keeps_it_open(tmp_path):
+    """Romain's decision (code != 0, never 0, on a failed download): the README line PASTED into an interactive
+    console (a pseudo console running PowerShell 5.1, then 7): a cut or redirected download shows its error, runs
+    nothing, removes the directory and leaves the console open with $LASTEXITCODE = curl.exe's code; a complete one
+    runs install.ps1 and leaves its code (7 here) in $LASTEXITCODE."""
+    command = readme_command()
+    url = RELEASE_URL.search(command).group(0)
+    marker = "Write-Output ('AL' + 'IVE:' + $LASTEXITCODE + ':' + (Test-Path -LiteralPath $d))\r"
+    results = {}
+    for shell in shells():
+        rows = {}
+        for label in ("complete", "truncated", "redirect"):
+            case = tmp_path / f"{shell_name(shell)}-paste-{label}"
+            case.mkdir()
+            profile = _profile(case)
+            plain = Server({"install.ps1": CANARY.encode("ascii")}, tls=False)
+            server = Server({"install.ps1": CANARY_7.encode("ascii") + b"# " + b"x" * 4096 + b"\n"},
+                            redirect_to=plain.base)
+            prefix = {"complete": "", "truncated": "truncated/", "redirect": "redirect/"}[label]
+            text = command.replace(url, f"{server.base}{prefix}install.ps1")
+            canary = case / "canary.txt"
+            try:
+                seen = conpty_run([shell, "-NoProfile", "-NoLogo"], env=_env(profile, extra={"W6_CANARY": str(canary)}),
+                                  cwd=str(case), wait_for="PS ", answer=(text + "\r" + marker).encode("utf-8"),
+                                  then=[("ALIVE:", b"exit\r")], timeout=180)
+            finally:
+                server.close()
+                plain.close()
+            found = re.search(r"ALIVE:(-?\d*):(True|False)", seen["output"].replace("\r", "").replace("\n", ""))
+            rows[label] = {"alive": found.group(0) if found else None, "ran": canary.exists(),
+                           "error_shown": "download failed (curl.exe" in seen["output"].replace("\r", "").replace(
+                               "\n", ""), "left": leftovers(profile["temp"]), "rc": seen["returncode"]}
+            assert found is not None and found.group(2) == "False", (rows[label], seen["output"][-2000:])
+            assert leftovers(profile["temp"]) == [] and plain.log == [], rows[label]
+            if label == "complete":
+                assert canary.exists() and found.group(1) == "7", rows[label]
+            else:
+                assert not canary.exists() and found.group(1) not in ("", "0") and rows[label]["error_shown"], rows[label]
+        results[shell_name(shell)] = rows
+    measure("readme_command_pasted", **results)
+
+
+PYTHON_CANARY = (b"import json, os, sys\nopen(os.environ['W6_CANARY'], 'w').write(json.dumps(sys.argv[1:]))\n"
+                 b"sys.exit(3)\n")
+
+
+def test_windows_the_manual_route_runs_only_a_verified_bootstrap(tmp_path):
+    """Romain's decision: the manual Windows route of the README (exact text; only the release URL replaced), under
+    5.1 and 7: complete with the right SHA-256 → the preview line runs the bootstrap (a canary) with its options;
+    wrong checksum, cut download → stopped with an error, the bootstrap not run."""
+    function, preview, _ = readme_manual()
+    assert "--apply" not in preview and "# preview" in preview
+    url = "https://github.com/RoaminS/Memory-os-ai/releases/latest/download"
+    assert function.count(url) == 1
+    results = {}
+    for shell in shells():
+        rows = {}
+        for label in ("complete", "mismatch", "truncated"):
+            case = tmp_path / f"{shell_name(shell)}-manual-{label}"
+            case.mkdir()
+            profile = _profile(case)
+            dirs, _ = _path_with_python_and_uv(case)
+            sums = sums_for(PYTHON_CANARY + (b"#" if label == "mismatch" else b""))
+            server = Server({"memory_os_bootstrap.py": PYTHON_CANARY, "SHA256SUMS": sums})
+            base = (server.base + ("truncated" if label == "truncated" else "")).rstrip("/")
+            text = function.replace(url, base) + "\n" + preview
+            canary = case / "canary.json"
+            try:
+                done = subprocess.run([shell, "-NoProfile", "-NonInteractive", "-EncodedCommand",
+                                       base64.b64encode(text.encode("utf-16-le")).decode("ascii")],
+                                      env=_env(profile, path_dirs=dirs, extra={"W6_CANARY": str(canary)}),
+                                      stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=180,
+                                      cwd=str(case))
+            finally:
+                server.close()
+            ran = json.loads(canary.read_text()) if canary.exists() else None
+            rows[label] = {"rc": done.returncode, "ran": ran, "requests": server.log,
+                           "stderr": done.stderr.strip().splitlines()[-1:]}
+            if label == "complete":
+                assert ran is not None and ran[0] == "--uv" and ran[1].lower().endswith("uv.exe"), rows[label]
+                assert ran[2:] == ["--profile", "lexical", "--cpython", "3.11"], rows[label]
+            else:
+                assert ran is None and done.returncode != 0, rows[label]
+                assert ("checksum mismatch" if label == "mismatch" else "download of") in done.stderr, rows[label]
+        results[shell_name(shell)] = rows
+    measure("readme_manual_route", **results)
 
 # --------------------------------------------------------------------------------------------- Windows: B1, B2 (r1)
 PRIVATE_BEGIN, PRIVATE_END = "# ---- BEGIN New-MemoryOsPrivateDirectory", "# ---- END New-MemoryOsPrivateDirectory"

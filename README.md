@@ -151,6 +151,19 @@ get && python3.11 memory_os_bootstrap.py --uv "$(command -v uv)" --profile lexic
 downloads succeeded and the checksum matches, never on files left by an earlier attempt. On Ubuntu,
 `sha256sum -c -` replaces `shasum -a 256 -c -`.
 
+**On Windows** (Windows PowerShell 5.1 or PowerShell 7; 4.3.0, in development), the same two steps in a folder of
+your own profile (`%LOCALAPPDATA%\memory-os-bootstrap`), with `curl.exe` and the same strict options as the one
+command, and `Get-FileHash` against the exact line of `SHA256SUMS`; each run starts only if both downloads succeeded
+and the checksum matches (otherwise the function stops the line with an error):
+
+<!-- memory-os-ai:windows-manual -->
+```powershell
+function Get-MemoryOsBootstrap { $R = 'https://github.com/RoaminS/Memory-os-ai/releases/latest/download'; $d = Join-Path $env:LOCALAPPDATA 'memory-os-bootstrap'; $null = New-Item -ItemType Directory -Force -Path $d; Remove-Item -LiteralPath Env:SSLKEYLOGFILE -ErrorAction SilentlyContinue; foreach ($n in 'memory_os_bootstrap.py', 'SHA256SUMS') { $p = Join-Path $d $n; Remove-Item -LiteralPath $p -ErrorAction SilentlyContinue; curl.exe -q -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 -o $p "$R/$n"; if ($LASTEXITCODE -ne 0) { throw "download of $n failed (curl.exe $LASTEXITCODE)" } }; $b = Join-Path $d 'memory_os_bootstrap.py'; $l = @(Get-Content -LiteralPath (Join-Path $d 'SHA256SUMS') | Where-Object { $_ -cmatch '^[0-9a-f]{64}  memory_os_bootstrap\.py$' }); if ($l.Count -ne 1 -or $l[0].Substring(0, 64) -cne (Get-FileHash -LiteralPath $b -Algorithm SHA256).Hash.ToLower()) { throw 'checksum mismatch: nothing was run' }; $b }
+$b = Get-MemoryOsBootstrap; python -I -S -B $b --uv (Get-Command uv.exe).Path --profile lexical --cpython 3.11    # preview
+$b = Get-MemoryOsBootstrap; python -I -S -B $b --uv (Get-Command uv.exe).Path --profile lexical --cpython 3.11 --apply --acquire-cpython
+```
+<!-- /memory-os-ai:windows-manual -->
+
 On Ubuntu 24.04, whose system Python carries a SQLite below the minimum, run the script with `python3` and add
 `--cpython 3.11` (and `--acquire-cpython` with `--apply`): the bootstrap needs only the standard library. Use `--profile semantic` for the recommended profile on macOS with Python 3.11.
 The details, and the manual `pip` route below, follow.
@@ -341,7 +354,7 @@ Store alias of `python` is refused) and `curl.exe`, which Windows ships:
 
 <!-- memory-os-ai:windows-one-command -->
 ```powershell
-$d = Join-Path $env:TEMP ('memory-os-install-' + [guid]::NewGuid().ToString('N')); New-Item -ItemType Directory -Path $d -ErrorAction Stop | Out-Null; try { $f = Join-Path $d 'install.ps1'; Remove-Item -LiteralPath Env:SSLKEYLOGFILE -ErrorAction SilentlyContinue; curl.exe -q -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 -o $f https://github.com/RoaminS/Memory-os-ai/releases/download/v4.3.0/install.ps1; if ($LASTEXITCODE -eq 0) { powershell -NoProfile -ExecutionPolicy Bypass -File $f } } finally { Remove-Item -LiteralPath $d -Recurse -Force -ErrorAction SilentlyContinue }
+$d = Join-Path $env:TEMP ('memory-os-install-' + [guid]::NewGuid().ToString('N')); New-Item -ItemType Directory -Path $d -ErrorAction Stop | Out-Null; try { $f = Join-Path $d 'install.ps1'; Remove-Item -LiteralPath Env:SSLKEYLOGFILE -ErrorAction SilentlyContinue; curl.exe -q -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 -o $f https://github.com/RoaminS/Memory-os-ai/releases/download/v4.3.0/install.ps1; if ($LASTEXITCODE -eq 0) { powershell -NoProfile -ExecutionPolicy Bypass -File $f } else { throw "download failed (curl.exe $LASTEXITCODE); nothing was run" } } finally { Remove-Item -LiteralPath $d -Recurse -Force -ErrorAction SilentlyContinue }
 ```
 <!-- /memory-os-ai:windows-one-command -->
 
@@ -355,7 +368,15 @@ line: its whole body is one block closed on its last line; an empty file does no
 only its final line break is still the whole script). The directory is removed at the end, Ctrl+C included. Never
 `irm … | iex` (Windows PowerShell 5.1 follows an HTTPS→HTTP redirect and runs what it gets) and never
 `Set-ExecutionPolicy` (`-ExecutionPolicy Bypass` applies to that one process). Options for the bootstrap go after
-`-File $f`, for example `-File $f --clients vscode`.
+`-File $f`, for example `-File $f --clients vscode`. A failed download is an error, never a success: the command stops
+with `download failed (curl.exe N)` (`throw`, not `exit`, so that a console where it is pasted stays open; run with
+`powershell -Command` it ends with a non-zero code), and the directory is removed.
+
+**Limit of this one line.** Its directory follows the access list of `%TEMP%`: with the Windows default (your own
+`%LOCALAPPDATA%\Temp`, which no other account can change), nobody else can replace `install.ps1` between its download
+and its run. If your `TEMP` is shared with other accounts, use the manual route instead (**Manual install**, below,
+"On Windows"). Once started, `install.ps1` itself refuses a `%TEMP%` that another account could change (it judges
+`%TEMP%` and each folder above it) before it creates its own private directory.
 
 `install.ps1` (a Release asset listed in `SHA256SUMS`) then does what `install.sh` does: nothing is written in your
 profile, store or client configuration, and no service is installed, before you answer `y`; the only writes before
