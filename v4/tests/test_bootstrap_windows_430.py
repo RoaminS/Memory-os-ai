@@ -1,0 +1,1213 @@
+"""4.3.0, W6: the bootstrap on Windows and ``install.ps1`` (contract 4.3.0 §3 W6, E4, E9, D15, D16, D20, Q4; 4.2.0
+Lot 2 W6, D20).
+
+Three groups, as in ``test_clients_windows_430.py``:
+
+- ``test_windows_*``: measured on ``windows-2025`` by ``.github/workflows/windows-dev.yml`` (step "W6 bootstrap"),
+  each measure printed on a line starting ``W6-MEASURE``; none may be skipped (``--no-skip``):
+  - the bootstrap: ``Scripts\\python.exe`` in every command, the commands shown for PowerShell, the HOME of
+    ``%USERPROFILE%``, the children started with the allow-list plus the Windows variables (and the control: a Python
+    child without ``SYSTEMROOT`` cannot open a socket);
+  - E4/D15 in both directions: standard input NUL, a pipe or a file → preview only, exit 3, nothing written; a console
+    simulated by ``CreatePseudoConsole`` (Q4) → the question is asked and the answer read through the standard input
+    handle; an audit hook proves that no ``CONIN$`` (nor ``CONOUT$``) is ever opened and that no ``CreateFile`` is
+    looked up;
+  - after ``y``, in process, the real uv (offline wheelhouse: the lock of the cell and the wheel of this commit), the
+    real product (quickstart preview compared, ``quickstart --apply --expect-plan`` proving the installation with its
+    temporary foreground server) on a FREE port (never 8765: the bootstrap's port constants and the quickstart
+    environment are moved together for the test); and a false ``--expect-plan`` refused by the product before any
+    write;
+  - ``install.ps1`` under Windows PowerShell 5.1 AND PowerShell 7, served by a local HTTPS server whose test
+    certificate the runner trusts (the workflow adds it to a certificate store; the published flags are never
+    weakened): complete (the verified bootstrap runs with ``--interactive --uv`` and the route, in a private
+    directory whose DACL is read back, removed afterwards), truncated at many points (never runs, never exits 0, no
+    request made), a redirect to HTTP (refused by curl.exe, nothing run), a wrong / missing / repeated checksum, the
+    Microsoft Store alias of python, no uv, no console, the answer ``n`` and Ctrl+C in a pseudo console;
+    ``SSLKEYLOGFILE`` set → absent for the children; the test profile inventoried before and after;
+  - the README command (exact text, only the URL replaced) under 5.1 and 7: complete (run), truncated (rc != 0, not
+    run), redirected to HTTP (not run); its directory removed every time.
+- ``test_posix_*``: none (POSIX keeps ``/dev/tty``; its tests are unchanged).
+- ``test_decision_*`` and ``test_guard_*``: the pure parts and the static guards, on every system.
+
+The tests of the OTHER system are not collected at all (removed at the end of this module), never skipped.
+"""
+from __future__ import annotations
+
+import ast
+import base64
+import hashlib
+import http.server
+import importlib.util
+import io
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import socket
+import ssl
+import subprocess
+import sys
+import threading
+import time
+import types
+
+import pytest
+
+from memory_os_v4.ops import clients
+
+WINDOWS = os.name == "nt"
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[1]
+BOOTSTRAP = ROOT / "scripts" / "memory_os_bootstrap.py"
+INSTALL_PS1 = ROOT / "scripts" / "install.ps1"
+README = ROOT / "README.md"
+CELL = "windows-x86_64-py311"
+MANIFEST = ROOT / "v4/src/memory_os_v4/resources/qualified_runtime_manifest_lexical_windows-x86_64-py311_v1.json"
+MARK = "--memory-os-install-script-complete"
+README_BEGIN, README_END = "<!-- memory-os-ai:windows-one-command -->", "<!-- /memory-os-ai:windows-one-command -->"
+RELEASE_URL = re.compile(r"https://github\.com/RoaminS/Memory-os-ai/releases/download/([^/\s'\"]+)/install\.ps1")
+
+
+def measure(name, **values):
+    print("W6-MEASURE " + json.dumps({"measure": name, **values}, sort_keys=True, default=str), flush=True)
+
+
+def _load_bootstrap(path=BOOTSTRAP, name="w6_bootstrap"):
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+bs = _load_bootstrap()
+
+
+def _load_release_assets():
+    spec = importlib.util.spec_from_file_location("w6_release_assets_430", ROOT / "scripts" / "release_assets_430.py")
+    module = importlib.util.module_from_spec(spec)
+    before, sys.dont_write_bytecode = sys.dont_write_bytecode, True
+    try:
+        spec.loader.exec_module(module)
+    finally:
+        sys.dont_write_bytecode = before
+    return module
+
+
+ra = _load_release_assets()
+
+
+def readme_command() -> str:
+    text = README.read_text(encoding="utf-8")
+    block = text[text.index(README_BEGIN) + len(README_BEGIN):text.index(README_END)].strip()
+    assert block.startswith("```powershell\n") and block.endswith("\n```"), block
+    lines = block[len("```powershell\n"):-len("\n```")].splitlines()
+    assert len(lines) == 1, lines
+    return lines[0]
+
+
+def ps1_tag(text: str) -> str:
+    tags = re.findall(r"^    \$ReleaseTag = '([^'\n]*)'$", text, re.M)
+    assert len(tags) == 1 and text.count("$ReleaseTag =") == 1
+    return tags[0]
+
+
+# --------------------------------------------------------------------------------------------- decisions (pure)
+def test_decision_the_windows_display_is_the_w5_rule_word_for_word():
+    """6a (report of W5): the commands shown on Windows follow the W5 command to paste: the same characters, the same
+    four functions (same AST as ``ops/clients.py``), PowerShell named, otherwise the values only."""
+    assert bs.SAFE_ARGUMENT_CHARS == clients.SAFE_ARGUMENT_CHARS and bs.PASTE_SHELL == clients.PASTE_SHELL
+    product = {node.name: ast.dump(node) for node in ast.parse((ROOT / "v4/src/memory_os_v4/ops/clients.py")
+                                                               .read_text(encoding="utf-8")).body
+               if isinstance(node, ast.FunctionDef)}
+    mine = {node.name: ast.dump(node) for node in ast.parse(BOOTSTRAP.read_text(encoding="utf-8")).body
+            if isinstance(node, ast.FunctionDef)}
+    for name in ("argument_problem", "windows_quote", "windows_paste"):
+        assert mine[name] == product[name], name
+    python = "C:\\Users\\Jo Doe\\.memory-os\\venv\\Scripts\\python.exe"
+    shown = bs.windows_command([python, "-I", "-B", "-m", "memory_os_v4.ops.cli", "quickstart", "--profile", "lexical"])
+    assert shown == ("# PowerShell\n& 'C:\\Users\\Jo Doe\\.memory-os\\venv\\Scripts\\python.exe' '-I' '-B' '-m' "
+                     "'memory_os_v4.ops.cli' 'quickstart' '--profile' 'lexical'")
+    for unsafe in ("C:\\Users\\O'Brien\\x", "C:\\x$(calc)", "a&b", "C:\\dir\\", "", "C:\\Jérôme"):
+        refused = bs.windows_command([python, unsafe])
+        assert refused.startswith("# not a command: an argument holds ") and "& '" not in refused, unsafe
+        assert json.loads(refused.split("\n", 1)[1]) == {"program": python, "arguments": [unsafe]}
+
+
+def test_decision_follow_up_on_windows_sets_the_installation_then_runs(monkeypatch):
+    """6a: ``follow_up`` on Windows: ``$env:NAME = 'value'`` for each variable naming the installation, then the
+    command; a value outside SAFE_ARGUMENT_CHARS gives the values only. POSIX keeps ``env NAME=value …``."""
+    announced = {"service": {"label": "local.memory-os-v4", "url": "http://127.0.0.1:8765/mcp/"},
+                 "store": "C:\\Users\\Jo\\.local\\share\\memory-os\\store",
+                 "token": {"path": "C:\\Users\\Jo\\.config\\memory-os\\http.token"},
+                 "ops_dir": "C:\\Users\\Jo\\.local\\state\\memory-os"}
+    admin = "C:\\Users\\Jo\\.memory-os\\venv\\Scripts\\memory-os-admin.exe"
+    posix = bs.follow_up(announced, [admin, "doctor"]) if not bs.WINDOWS else None
+    monkeypatch.setattr(bs, "WINDOWS", True)
+    shown = bs.follow_up(announced, [admin, "doctor"])
+    assert shown.splitlines() == [
+        "# PowerShell (the $env: lines set these variables for this PowerShell session)",
+        "$env:MEMORY_V4_SERVICE_LABEL = 'local.memory-os-v4'",
+        "$env:MEMORY_V4_URL = 'http://127.0.0.1:8765/mcp/'",
+        "$env:MEMORY_V4_DIR = 'C:\\Users\\Jo\\.local\\share\\memory-os\\store'",
+        "$env:MEMORY_V4_TOKEN_FILE = 'C:\\Users\\Jo\\.config\\memory-os\\http.token'",
+        "$env:MEMORY_V4_OPS_DIR = 'C:\\Users\\Jo\\.local\\state\\memory-os'",
+        "& 'C:\\Users\\Jo\\.memory-os\\venv\\Scripts\\memory-os-admin.exe' 'doctor'"]
+    unsafe = {**announced, "store": "C:\\Users\\O'Brien\\store"}
+    refused = bs.follow_up(unsafe, [admin, "doctor"])
+    assert refused.startswith("# not a command: a value holds ") and "$env:" not in refused
+    values = json.loads(refused.split("\n", 1)[1])
+    assert values["environment"]["MEMORY_V4_DIR"] == "C:\\Users\\O'Brien\\store" and values["arguments"] == ["doctor"]
+    if posix is not None:
+        assert posix.startswith("env MEMORY_V4_SERVICE_LABEL=local.memory-os-v4 ")
+
+
+def test_decision_the_windows_service_is_the_foreground_one(monkeypatch):
+    """W4 (D11) seen by the bootstrap: on Windows the quickstart preview announces no manager and no definition, state
+    and job state ``foreground``; any other state is a difference. POSIX still requires a new (absent) service."""
+    service = {"label": "local.memory-os-v4", "path": None, "manager": None, "state": "foreground",
+               "loaded_state": "foreground", "argv": ["p"], "env": {"A": "1"}}
+    announced = {"service": {"label": "local.memory-os-v4", "definition": None, "manager": None, "port": 8765,
+                             "argv": ["p"], "env": {"A": "1"}}}
+
+    def service_diffs():
+        found = []
+        for diff in bs.compare_preview({"ok": True, "stage": "preview", "writes": "none (preview)", "service": service,
+                                        "port": 8765}, {**_announced_stub(), **announced}, cell_id=CELL):
+            if diff.startswith(("service", "service manager", "service state", "service job state")):
+                found.append(diff)
+        return found
+    monkeypatch.setattr(bs, "WINDOWS", True)
+    assert service_diffs() == []
+    service["state"] = "absent"
+    assert service_diffs() == ["service state 'absent' (a new service was announced)"]
+    service.update(state="foreground", loaded_state="absent", manager="launchd")
+    assert sorted(service_diffs()) == ["service job state 'absent' (no job was announced)",
+                                       "service manager 'launchd' instead of None"]
+    monkeypatch.setattr(bs, "WINDOWS", False)
+    service.update(state="foreground", loaded_state="foreground", manager=None)
+    assert "service state 'foreground' (a new service was announced)" in service_diffs()
+
+
+def _announced_stub() -> dict:
+    return {"profile": "lexical", "clients": [], "token": {"path": "t", "exists": False},
+            "backup_key": {"path": "k", "exists": False}, "resource_downloads_bytes": 0, "python": "p",
+            "backend": "sqlite", "client_env": {}}
+
+
+def test_decision_the_children_get_the_allow_list_plus_the_windows_variables(monkeypatch):
+    """The Windows variables a child cannot run without are added on Windows only, nothing else: no PYTHON*, UV_*,
+    MEMORY_V4_*, SSLKEYLOGFILE, VIRTUAL_ENV or client-relocating variable."""
+    environ = {"PATH": "C:\\Windows\\System32", "SYSTEMROOT": "C:\\Windows", "USERPROFILE": "C:\\Users\\Jo",
+               "APPDATA": "C:\\Users\\Jo\\AppData\\Roaming", "LOCALAPPDATA": "C:\\Users\\Jo\\AppData\\Local",
+               "TEMP": "C:\\Users\\Jo\\AppData\\Local\\Temp", "PATHEXT": ".COM;.EXE;.BAT;.CMD", "COMSPEC": "cmd.exe",
+               "PYTHONPATH": "x", "UV_CACHE_DIR": "x", "MEMORY_V4_DIR": "x", "SSLKEYLOGFILE": "C:\\k.log",
+               "VIRTUAL_ENV": "x", "CLAUDE_CONFIG_DIR": "x", "COPILOT_HOME": "x", "PSModulePath": "x"}
+    windows_keys = set(bs.WINDOWS_ENV_KEEP)
+    assert windows_keys == {"SYSTEMROOT", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "TEMP", "PATHEXT", "COMSPEC"}
+    monkeypatch.setattr(bs, "WINDOWS", True)
+    assert set(bs.child_environment(environ)) == {"PATH", "PYTHONDONTWRITEBYTECODE"} | windows_keys
+    uv_env = bs.uv_environment(environ, offline=True)
+    assert set(uv_env) == {"PATH", "UV_NO_CONFIG", "UV_PYTHON_DOWNLOADS", "UV_NO_PROGRESS", "UV_OFFLINE"} | windows_keys
+    assert set(bs.quickstart_environment(environ)) == set(bs.child_environment(environ))
+    monkeypatch.setattr(bs, "WINDOWS", False)
+    assert set(bs.child_environment(environ)) == {"PATH", "PYTHONDONTWRITEBYTECODE"}
+
+
+class _FakeKernel32:
+    """GetStdHandle / GetFileType / GetConsoleMode / ReadConsoleW / WriteConsoleW of a scripted process."""
+
+    def __init__(self, *, handle=7, file_type=2, mode_ok=True, reads=("y\r\n",)):
+        self.handle, self.file_type, self.mode_ok, self.reads = handle, file_type, mode_ok, list(reads)
+        self.calls, self.written = [], []
+
+    def GetStdHandle(self, which):
+        self.calls.append(("GetStdHandle", which))
+        return self.handle
+
+    def GetFileType(self, handle):
+        self.calls.append(("GetFileType", handle))
+        return self.file_type
+
+    def GetConsoleMode(self, handle, mode):
+        self.calls.append(("GetConsoleMode", handle))
+        return 1 if self.mode_ok else 0
+
+    def ReadConsoleW(self, handle, buffer, count, read, reserved):
+        self.calls.append(("ReadConsoleW", handle, count))
+        if not self.reads:
+            read._obj.value = 0
+            return 1
+        chunk = self.reads.pop(0)
+        if chunk is None:
+            return 0
+        buffer[0:len(chunk)] = chunk
+        read._obj.value = len(chunk)
+        return 1
+
+    def WriteConsoleW(self, handle, text, count, written, reserved):
+        self.calls.append(("WriteConsoleW", handle))
+        self.written.append(text[:count])
+        written._obj.value = count
+        return 1
+
+
+def _fake_api(kernel32):
+    import ctypes
+    wintypes = types.SimpleNamespace(DWORD=ctypes.c_uint32, HANDLE=ctypes.c_void_p)
+    fake_ctypes = types.SimpleNamespace(byref=ctypes.byref, create_unicode_buffer=ctypes.create_unicode_buffer,
+                                        get_last_error=lambda: 995)
+    return kernel32, fake_ctypes, wintypes
+
+
+def test_decision_d15_a_console_is_proven_by_file_type_and_console_mode():
+    """D15: the question needs FILE_TYPE_CHAR AND GetConsoleMode on the standard input handle; NUL (a character
+    device without console mode), a pipe, a disk file, a null or invalid handle: no console. Nothing is opened."""
+    cases = {"console": ({}, True), "NUL": ({"mode_ok": False}, False), "pipe": ({"file_type": 3}, False),
+             "disk file": ({"file_type": 1}, False), "unknown type": ({"file_type": 0}, False),
+             "no handle": ({"handle": None}, False), "invalid handle": ({"handle": 2 ** 64 - 1}, False)}
+    for label, (setup, proven) in cases.items():
+        kernel32 = _FakeKernel32(**setup)
+        console = bs.open_console(_fake_api(kernel32))
+        assert (console is not None) is proven, label
+        assert kernel32.calls[0] == ("GetStdHandle", 0xFFFFFFF6), label
+        names = {call[0] for call in kernel32.calls}
+        assert names <= {"GetStdHandle", "GetFileType", "GetConsoleMode"}, label
+
+
+def test_decision_d15_the_answer_is_read_through_the_proven_handle():
+    kernel32 = _FakeKernel32(handle=41, reads=("y", "es\r\n", "ignored"))
+    console = bs.open_console(_fake_api(kernel32))
+    console.write(bs.CONFIRM_PROMPT)
+    assert console.readline() == "yes" and kernel32.written == [bs.CONFIRM_PROMPT]
+    assert [call for call in kernel32.calls if call[0] == "ReadConsoleW"] == [("ReadConsoleW", 41, 256)] * 2
+    assert bs.WindowsConsole(41, None, _fake_api(_FakeKernel32(reads=()))).readline() == ""      # end of input
+    with pytest.raises(OSError):                                                                  # Ctrl+C aborts
+        bs.WindowsConsole(41, None, _fake_api(_FakeKernel32(reads=(None,)))).readline()
+    assert bs.confirmed(bs.WindowsConsole(41, None, _fake_api(_FakeKernel32(reads=("n\r\n",)))).readline()) is False
+
+
+def test_guard_conin_is_never_opened_nor_createfile_looked_up():
+    """E4: the bootstrap names CONIN$ / CONOUT$ only in its message and docstrings, never as a value it uses, and
+    never looks up CreateFile (the only way to open a console device by name)."""
+    source = BOOTSTRAP.read_text(encoding="utf-8")
+    tree = ast.parse(source)
+    docstrings = {id(node.body[0].value) for node in ast.walk(tree)
+                  if isinstance(node, (ast.Module, ast.FunctionDef, ast.ClassDef)) and node.body
+                  and isinstance(node.body[0], ast.Expr) and isinstance(node.body[0].value, ast.Constant)}
+    message = next(node.value for node in tree.body if isinstance(node, ast.Assign)
+                   and ast.unparse(node.targets[0]) == "WINDOWS_NO_CONSOLE")
+    allowed = {id(item) for item in ast.walk(message)} | docstrings
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in allowed:
+            assert "CONIN$" not in node.value and "CONOUT$" not in node.value, node.value
+    assert "CreateFile" not in source and "/dev/tty" in source
+
+
+# ---- install.ps1 and the README command (static)
+def test_guard_install_ps1_is_fail_closed_by_construction():
+    text = INSTALL_PS1.read_text(encoding="utf-8")
+    lines = text.splitlines()
+    assert text.isascii() and text.endswith("\n") and "\t" not in text
+    code = [line for line in lines if line.strip() and not line.lstrip().startswith("#")]
+    assert lines[0] == "try {" and lines[-1] == ("Install-MemoryOsAi -Arguments $args -Marker '" + MARK + "' } catch { "
+                                                 "[Console]::Error.WriteLine(\"memory-os-ai install: $_\"); exit 1 }")
+    assert lines[-1] == ra.INSTALL_PS1_LAST_LINE and lines[0] == ra.INSTALL_PS1_FIRST_LINE
+    body = "\n".join(code)
+    assert lines.count("try {") == 1 and code[1] == "Set-StrictMode -Version 2.0"   # the guard opened on line 1
+    for forbidden in ("irm", "iex", "Invoke-Expression", "Invoke-RestMethod", "Invoke-WebRequest", "Set-ExecutionPolicy",
+                      "DownloadString", "DownloadFile", "Start-BitsTransfer", "CONIN$", "--insecure", " -k ",
+                      "--ssl-no-revoke", "uv python install", "astral.sh/uv/install"):
+        assert re.search(r"(?<![\w-])" + re.escape(forbidden) + r"(?![\w-])", body, re.I) is None, forbidden
+    assert re.search(r"(?<![\w$.\\-])curl(?![\w.])", body, re.I) is None              # never the alias curl
+    downloads = [line.strip() for line in code if "& $Curl" in line]
+    assert downloads == ["& $Curl -q -fsSL --proto $CurlProto --proto-redir $CurlProto --tlsv1.2 -o (Join-Path $Work "
+                         "$Name) \"$ReleaseBase/$Name\""]
+    assert "    $CurlProto = '=https'" in lines and "$Curl = Join-Path $SystemRoot 'System32\\curl.exe'" in body
+    assert ps1_tag(text) == "v4.3.0"
+    assert "    $ReleaseBase = \"https://github.com/RoaminS/Memory-os-ai/releases/download/$ReleaseTag\"" in lines
+    first_curl = body.index("& $Curl")
+    assert body.index("[Environment]::SetEnvironmentVariable('SSLKEYLOGFILE', $null, 'Process')") < first_curl
+    for before in ("Get-Command -Name 'uv'", "Get-Command -Name 'python', 'python3'", "New-Item -ItemType Directory",
+                   "Set-Acl -LiteralPath $Work", "AreAccessRulesProtected"):
+        assert body.index(before) < first_curl, before
+    assert "Get-FileHash -LiteralPath (Join-Path $Work $Bootstrap) -Algorithm SHA256" in body
+    assert body.index("Get-FileHash") < body.index("& $Python -I -S -B")
+    assert "& $Python -I -S -B (Join-Path $Work $Bootstrap) --interactive --uv $Uv @BootArguments" in body
+    assert "} finally {" in body and "Remove-Item -LiteralPath $Work -Recurse -Force" in body
+    assert "'--cpython', '3.11'" in body and "*\\Microsoft\\WindowsApps\\*" in body
+
+
+def test_guard_the_readme_command_is_the_d16_text():
+    """D16 and the precision of Romain (§6 bis), on the exact text of the README: curl.exe (never the alias), the
+    strict flags, a NEW directory under %TEMP%, SSLKEYLOGFILE removed before curl.exe, -File only when
+    $LASTEXITCODE is 0, the directory removed in a finally (Ctrl+C included); never irm | iex, Set-ExecutionPolicy."""
+    command = readme_command()
+    assert command.startswith("$d = Join-Path $env:TEMP ('memory-os-install-' + [guid]::NewGuid().ToString('N')); "
+                              "New-Item -ItemType Directory -Path $d -ErrorAction Stop | Out-Null; try { ")
+    assert " curl.exe -q -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 -o $f https://" in command
+    assert command.index("Remove-Item -LiteralPath Env:SSLKEYLOGFILE") < command.index("curl.exe")
+    assert "if ($LASTEXITCODE -eq 0) { powershell -NoProfile -ExecutionPolicy Bypass -File $f } } finally { " \
+           "Remove-Item -LiteralPath $d -Recurse -Force -ErrorAction SilentlyContinue }" in command
+    assert command.count("curl") == 1 and command.count("powershell") == 1
+    for forbidden in ("irm", "iex", "Invoke-Expression", "Invoke-RestMethod", "Invoke-WebRequest", "Set-ExecutionPolicy"):
+        assert re.search(r"(?<![\w-])" + re.escape(forbidden) + r"(?![\w-])", command, re.I) is None, forbidden
+    urls = RELEASE_URL.findall(command)
+    assert urls == [ps1_tag(INSTALL_PS1.read_text(encoding="utf-8"))] == ["v4.3.0"]
+
+
+# --------------------------------------------------------------------------------------------- Windows: helpers
+def _system_dirs() -> list:
+    root = os.environ.get("SYSTEMROOT", "C:\\Windows")
+    dirs = [os.path.join(root, "System32"), root, os.path.join(root, "System32", "Wbem"),
+            os.path.join(root, "System32", "WindowsPowerShell", "v1.0")]
+    pwsh = shutil.which("pwsh")
+    return dirs + ([os.path.dirname(pwsh)] if pwsh else [])
+
+
+def _profile(tmp_path: Path, name="Jo Doe") -> dict:
+    home = tmp_path / name
+    temp = tmp_path / "temp"
+    for path in (home / "AppData" / "Roaming", home / "AppData" / "Local", temp):
+        path.mkdir(parents=True, exist_ok=True)
+    return {"home": home, "temp": temp}
+
+
+def _env(profile: dict, *, path_dirs=(), extra=None) -> dict:
+    """A test user's environment: the profile and TEMP moved, PATH rebuilt (the given directories, then Windows'),
+    no PYTHON*, UV_* (but the uv Python directory), MEMORY_V4_*, XDG_*, VIRTUAL_ENV or SSLKEYLOGFILE inherited."""
+    env = {key: value for key, value in os.environ.items()
+           if not key.upper().startswith(("PYTHON", "UV_", "MEMORY_V4_", "XDG_", "VIRTUAL_ENV", "MEMORY_OS_W"))
+           and key.upper() not in ("HOME", "SSLKEYLOGFILE", "PSMODULEPATH")}
+    home = profile["home"]
+    env.update(USERPROFILE=str(home), APPDATA=str(home / "AppData" / "Roaming"),
+               LOCALAPPDATA=str(home / "AppData" / "Local"), TEMP=str(profile["temp"]), TMP=str(profile["temp"]),
+               PATH=";".join([*map(str, path_dirs), *_system_dirs()]))
+    if os.environ.get("UV_PYTHON_INSTALL_DIR"):
+        env["UV_PYTHON_INSTALL_DIR"] = os.environ["UV_PYTHON_INSTALL_DIR"]
+    env.update(extra or {})
+    return env
+
+
+def tree(root: Path) -> list:
+    """Every entry under ``root`` (relative path, kind, size), links never followed."""
+    found = []
+    for directory, names, files in os.walk(root):
+        for name in sorted(names + files):
+            path = Path(directory) / name
+            info = os.lstat(path)
+            found.append((str(path.relative_to(root)), "d" if os.path.isdir(path) else "f",
+                          None if os.path.isdir(path) else info.st_size))
+    return sorted(found)
+
+
+def _required(name: str) -> str:
+    value = os.environ.get(name)
+    assert value, f"{name} is set by the W6 step of windows-dev.yml"
+    return value
+
+
+def _wheelhouse() -> Path:
+    return Path(_required("MEMORY_OS_W6_WHEELHOUSE"))
+
+
+def windows_pin(wheelhouse: Path) -> dict:
+    """A ``test`` release pin of the wheel of this commit and of the lock of windows-x86_64-py311 (its frozen
+    manifest: names, versions, URLs, SHA-256 and sizes), validated by the bootstrap's own ``load_pin``."""
+    manifest = json.loads(MANIFEST.read_text(encoding="utf-8"))
+    wheels = sorted(wheelhouse.glob("memory_os_ai-*-py3-none-any.whl"))
+    assert len(wheels) == 1, wheels
+    wheel = wheels[0]
+    version = wheel.name.split("-")[1]
+    artifacts = [{"name": item["name"], "version": item["version"], "filename": entry["filename"],
+                  "url": entry["url"], "sha256": entry["sha256"], "size": entry["size"]}
+                 for item in manifest["artifacts"] for entry in item["wheels"]
+                 if bs.canonical_name(item["name"]) != bs.PACKAGE]
+    lock = {"constraints": sorted({f"{a['name']}=={a['version']}" for a in artifacts}), "artifacts": artifacts}
+    lock["lock_sha256"] = bs.lock_fingerprint(CELL, "lexical", lock)
+    pin = {"schema_version": 1, "state": "test", "package": bs.PACKAGE, "version": version,
+           "wheel": {"filename": wheel.name, "sha256": bs.sha256_file(wheel), "size": wheel.stat().st_size,
+                     "content_sha256": bs.wheel_content_fingerprint(wheel), "source": "wheelhouse of this commit"},
+           "cells": {CELL: {"lexical": lock}}}
+    checked = bs.load_pin(json.dumps(pin))
+    assert checked["ok"], checked
+    return pin
+
+
+@pytest.fixture(scope="module")
+def release(tmp_path_factory):
+    """The served files: the bootstrap with the test pin filled in (the real script), its SHA256SUMS, and a probe."""
+    root = tmp_path_factory.mktemp("w6-release")
+    pin = windows_pin(_wheelhouse())
+    filled = bs.fill_pin(BOOTSTRAP.read_text(encoding="utf-8"), pin)
+    (root / "memory_os_bootstrap.py").write_bytes(filled.encode("utf-8"))
+    return types.SimpleNamespace(root=root, pin=pin, bootstrap=root / "memory_os_bootstrap.py", text=filled)
+
+
+def sums_for(data: bytes, name="memory_os_bootstrap.py") -> bytes:
+    return f"{hashlib.sha256(data).hexdigest()}  {name}\n".encode("ascii")
+
+
+class Server:
+    """A loopback HTTP(S) server: ``files`` by path; ``/truncated/<name>`` announces the whole length and sends half;
+    ``/redirect/<name>`` answers 302 to ``redirect_to`` + name. Every request path is logged."""
+
+    def __init__(self, files: dict, *, tls=True, redirect_to=None):
+        self.files, self.log, self.redirect_to = dict(files), [], redirect_to
+        server = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_GET(self):
+                server.log.append(self.path)
+                name = self.path.rsplit("/", 1)[-1]
+                if self.path.startswith("/redirect/"):
+                    self.send_response(302)
+                    self.send_header("Location", server.redirect_to + name)
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
+                data = server.files.get(name)
+                if data is None:
+                    self.send_error(404)
+                    return
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                if self.path.startswith("/truncated/"):
+                    self.wfile.write(data[:len(data) // 2])
+                    self.wfile.flush()
+                    self.close_connection = True
+                    self.connection.shutdown(socket.SHUT_RDWR)
+                    return
+                self.wfile.write(data)
+
+        self.httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        if tls:
+            context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            context.load_cert_chain(_required("MEMORY_OS_W6_TLS_CERT"), _required("MEMORY_OS_W6_TLS_KEY"))
+            self.httpd.socket = context.wrap_socket(self.httpd.socket, server_side=True)
+        self.port = self.httpd.server_address[1]
+        self.base = f"{'https' if tls else 'http'}://localhost:{self.port}/"
+        self.thread = threading.Thread(target=self.httpd.serve_forever, daemon=True)
+        self.thread.start()
+
+    def close(self):
+        self.httpd.shutdown()
+        self.httpd.server_close()
+
+
+def shells() -> list:
+    """Windows PowerShell 5.1 and PowerShell 7, both required on the runner."""
+    found = [os.path.join(os.environ.get("SYSTEMROOT", "C:\\Windows"), "System32", "WindowsPowerShell", "v1.0",
+                          "powershell.exe"), shutil.which("pwsh")]
+    assert all(found) and all(os.path.isfile(path) for path in found), found
+    return found
+
+
+def shell_name(shell: str) -> str:
+    return "5.1" if os.path.basename(shell).lower() == "powershell.exe" else "7"
+
+
+def ps1_copy(directory: Path, base: str, text: str | None = None) -> Path:
+    """A copy of install.ps1 whose $ReleaseBase line is the test server (the only line rewritten)."""
+    text = INSTALL_PS1.read_text(encoding="utf-8") if text is None else text
+    line = "    $ReleaseBase = \"https://github.com/RoaminS/Memory-os-ai/releases/download/$ReleaseTag\"\n"
+    assert text.count(line) == 1
+    path = directory / "install.ps1"
+    path.write_bytes(text.replace(line, f"    $ReleaseBase = \"{base.rstrip('/')}\"\n").encode("ascii"))
+    return path
+
+
+def run_ps1(shell: str, script: Path, args, *, env, stdin=subprocess.DEVNULL, timeout=600):
+    started = time.monotonic()
+    done = subprocess.run([shell, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script), *args],
+                          env=env, stdin=stdin, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                          timeout=timeout, cwd=str(script.parent))
+    done.elapsed = round(time.monotonic() - started, 3)
+    return done
+
+
+def leftovers(temp: Path) -> list:
+    return sorted(p.name for p in temp.iterdir() if p.name.startswith("memory-os-install-"))
+
+
+PROBE = r'''
+import ctypes, json, os, subprocess, sys
+from ctypes import wintypes
+here = os.path.dirname(os.path.abspath(__file__))
+kernel32 = ctypes.WinDLL("kernel32")
+kernel32.GetStdHandle.restype, kernel32.GetStdHandle.argtypes = wintypes.HANDLE, [wintypes.DWORD]
+kernel32.GetFileType.restype, kernel32.GetFileType.argtypes = wintypes.DWORD, [wintypes.HANDLE]
+acl = subprocess.run([os.path.join(os.environ["SYSTEMROOT"], "System32", "WindowsPowerShell", "v1.0", "powershell.exe"),
+                      "-NoProfile", "-Command", "$a = Get-Acl -LiteralPath '" + here + "'; $a.Sddl; $a.AreAccessRulesProtected"],
+                     capture_output=True, text=True, stdin=subprocess.DEVNULL,
+                     env={k: v for k, v in os.environ.items() if k.upper() != "PSMODULEPATH"})
+record = {"argv": sys.argv[1:], "executable": sys.executable, "here": here, "listing": sorted(os.listdir(here)),
+          "flags": [sys.flags.isolated, sys.flags.no_site, sys.flags.dont_write_bytecode],
+          "sslkeylogfile": "SSLKEYLOGFILE" in os.environ, "stdin_type": kernel32.GetFileType(kernel32.GetStdHandle(-10 & 0xFFFFFFFF)),
+          "acl": acl.stdout.split(), "acl_rc": acl.returncode}
+with open(os.environ["W6_PROBE_OUT"], "w", encoding="utf-8") as handle:
+    json.dump(record, handle)
+sys.exit(int(os.environ.get("W6_PROBE_RC", "0")))
+'''
+
+# An audit wrapper served AS memory_os_bootstrap.py: it records every file opened and every ctypes function looked up,
+# then runs the real bootstrap (pinned copy) given by W6_REAL_BOOTSTRAP as __main__.
+AUDIT = r'''
+import atexit, json, os, runpy, sys
+record = {"open": [], "dlsym": []}
+out, real = os.environ["W6_AUDIT_OUT"], os.environ["W6_REAL_BOOTSTRAP"]
+def hook(event, args):
+    if event == "open" and args:
+        record["open"].append(str(args[0]))
+    elif event == "ctypes.dlsym" and len(args) > 1:
+        record["dlsym"].append(str(args[1]))
+sys.addaudithook(hook)
+def dump():
+    with open(out, "w", encoding="utf-8") as handle:
+        json.dump(record, handle)
+atexit.register(dump)
+sys.argv = [real, *sys.argv[1:]]
+runpy.run_path(real, run_name="__main__")
+'''
+
+
+def sddl_private(acl: list, sid: str) -> bool:
+    """Owner this user, DACL protected with exactly one ACE: allow full access to this user (inherited by children)."""
+    sddl = acl[0] if acl else ""
+    dacl = sddl.split("D:", 1)[1] if "D:" in sddl else ""
+    aces = re.findall(r"\(([^)]*)\)", dacl)
+    return (sddl.startswith(f"O:{sid}") and dacl.startswith("P") and len(aces) == 1
+            and aces[0].split(";")[0] == "A" and aces[0].split(";")[2] == "FA" and aces[0].split(";")[5] == sid
+            and acl[1:] == ["True"])
+
+
+def my_sid() -> str:
+    out = subprocess.run(["whoami", "/user", "/fo", "csv", "/nh"], capture_output=True, text=True, check=True).stdout
+    return out.strip().split(",")[-1].strip('"')
+
+
+# ---- ConPTY (Q4): a pseudo console whose input we write and whose output we read
+def conpty_run(argv: list, *, env: dict, cwd: str, wait_for: str, answer: bytes, timeout=300) -> dict:
+    """Start ``argv`` attached to a NEW pseudo console (CreatePseudoConsole), wait until its output shows
+    ``wait_for``, write ``answer`` as typed keys, then wait for the exit. Returns the exit code, the output (VT
+    sequences removed), whether the prompt was seen and the timings."""
+    import ctypes
+    from ctypes import wintypes
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+
+    class COORD(ctypes.Structure):
+        _fields_ = [("X", wintypes.SHORT), ("Y", wintypes.SHORT)]
+
+    class STARTUPINFOW(ctypes.Structure):
+        _fields_ = [("cb", wintypes.DWORD), ("lpReserved", wintypes.LPWSTR), ("lpDesktop", wintypes.LPWSTR),
+                    ("lpTitle", wintypes.LPWSTR), ("dwX", wintypes.DWORD), ("dwY", wintypes.DWORD),
+                    ("dwXSize", wintypes.DWORD), ("dwYSize", wintypes.DWORD), ("dwXCountChars", wintypes.DWORD),
+                    ("dwYCountChars", wintypes.DWORD), ("dwFillAttribute", wintypes.DWORD),
+                    ("dwFlags", wintypes.DWORD), ("wShowWindow", wintypes.WORD), ("cbReserved2", wintypes.WORD),
+                    ("lpReserved2", ctypes.c_void_p), ("hStdInput", wintypes.HANDLE),
+                    ("hStdOutput", wintypes.HANDLE), ("hStdError", wintypes.HANDLE)]
+
+    class STARTUPINFOEXW(ctypes.Structure):
+        _fields_ = [("StartupInfo", STARTUPINFOW), ("lpAttributeList", ctypes.c_void_p)]
+
+    class PROCESS_INFORMATION(ctypes.Structure):
+        _fields_ = [("hProcess", wintypes.HANDLE), ("hThread", wintypes.HANDLE), ("dwProcessId", wintypes.DWORD),
+                    ("dwThreadId", wintypes.DWORD)]
+
+    kernel32.CreatePipe.argtypes = [ctypes.POINTER(wintypes.HANDLE), ctypes.POINTER(wintypes.HANDLE), ctypes.c_void_p,
+                                    wintypes.DWORD]
+    kernel32.CreatePseudoConsole.restype = ctypes.c_long
+    kernel32.CreatePseudoConsole.argtypes = [COORD, wintypes.HANDLE, wintypes.HANDLE, wintypes.DWORD,
+                                             ctypes.POINTER(wintypes.HANDLE)]
+    kernel32.ClosePseudoConsole.argtypes = [wintypes.HANDLE]
+    kernel32.InitializeProcThreadAttributeList.argtypes = [ctypes.c_void_p, wintypes.DWORD, wintypes.DWORD,
+                                                           ctypes.POINTER(ctypes.c_size_t)]
+    kernel32.UpdateProcThreadAttribute.argtypes = [ctypes.c_void_p, wintypes.DWORD, ctypes.c_size_t, ctypes.c_void_p,
+                                                   ctypes.c_size_t, ctypes.c_void_p, ctypes.c_void_p]
+    kernel32.CreateProcessW.argtypes = [wintypes.LPCWSTR, wintypes.LPWSTR, ctypes.c_void_p, ctypes.c_void_p,
+                                        wintypes.BOOL, wintypes.DWORD, ctypes.c_void_p, wintypes.LPCWSTR,
+                                        ctypes.c_void_p, ctypes.POINTER(PROCESS_INFORMATION)]
+    kernel32.ReadFile.argtypes = [wintypes.HANDLE, ctypes.c_void_p, wintypes.DWORD, ctypes.POINTER(wintypes.DWORD),
+                                  ctypes.c_void_p]
+    kernel32.WriteFile.argtypes = [wintypes.HANDLE, ctypes.c_void_p, wintypes.DWORD, ctypes.POINTER(wintypes.DWORD),
+                                   ctypes.c_void_p]
+    kernel32.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+    kernel32.WaitForSingleObject.restype = wintypes.DWORD
+    kernel32.GetExitCodeProcess.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    kernel32.TerminateProcess.argtypes = [wintypes.HANDLE, wintypes.UINT]
+
+    def check(ok, what):
+        if not ok:
+            raise OSError(ctypes.get_last_error(), what)
+    in_read, in_write, out_read, out_write = (wintypes.HANDLE() for _ in range(4))
+    check(kernel32.CreatePipe(ctypes.byref(in_read), ctypes.byref(in_write), None, 0), "CreatePipe in")
+    check(kernel32.CreatePipe(ctypes.byref(out_read), ctypes.byref(out_write), None, 0), "CreatePipe out")
+    console = wintypes.HANDLE()
+    result = kernel32.CreatePseudoConsole(COORD(200, 60), in_read, out_write, 0, ctypes.byref(console))
+    if result != 0:
+        raise OSError(result & 0xFFFFFFFF, "CreatePseudoConsole failed")
+    kernel32.CloseHandle(in_read)
+    kernel32.CloseHandle(out_write)
+    size = ctypes.c_size_t(0)
+    kernel32.InitializeProcThreadAttributeList(None, 1, 0, ctypes.byref(size))
+    attributes = ctypes.create_string_buffer(size.value)
+    check(kernel32.InitializeProcThreadAttributeList(attributes, 1, 0, ctypes.byref(size)), "attribute list")
+    check(kernel32.UpdateProcThreadAttribute(attributes, 0, 0x00020016, console, ctypes.sizeof(wintypes.HANDLE),
+                                             None, None), "PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE")
+    info = STARTUPINFOEXW()
+    info.StartupInfo.cb = ctypes.sizeof(STARTUPINFOEXW)
+    info.lpAttributeList = ctypes.cast(attributes, ctypes.c_void_p).value
+    block = "".join(f"{key}={value}\0" for key, value in sorted(env.items(), key=lambda kv: kv[0].upper())) + "\0"
+    environment = (ctypes.c_wchar * len(block))(*block)
+    command = ctypes.create_unicode_buffer(subprocess.list2cmdline(argv))
+    process = PROCESS_INFORMATION()
+    EXTENDED_STARTUPINFO_PRESENT, CREATE_UNICODE_ENVIRONMENT = 0x00080000, 0x00000400
+    check(kernel32.CreateProcessW(None, command, None, None, False,
+                                  EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT, environment, cwd,
+                                  ctypes.byref(info), ctypes.byref(process)), "CreateProcessW")
+    chunks, lock = [], threading.Lock()
+
+    def reader():
+        buffer = ctypes.create_string_buffer(8192)
+        while True:
+            read = wintypes.DWORD(0)
+            if not kernel32.ReadFile(out_read, buffer, 8192, ctypes.byref(read), None) or not read.value:
+                return
+            with lock:
+                chunks.append(buffer.raw[:read.value])
+    thread = threading.Thread(target=reader, daemon=True)
+    thread.start()
+    vt = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(\x07|\x1b\\)|\x1b[@-_]")
+
+    def text():
+        with lock:
+            raw = b"".join(chunks)
+        return vt.sub("", raw.decode("utf-8", "replace"))
+    started, seen, answered = time.monotonic(), None, None
+    while time.monotonic() - started < timeout:
+        if wait_for in text().replace("\r", "").replace("\n", ""):
+            seen = round(time.monotonic() - started, 3)
+            break
+        if kernel32.WaitForSingleObject(process.hProcess, 0) == 0:
+            break
+        time.sleep(0.2)
+    if seen is not None:
+        time.sleep(0.5)
+        written = wintypes.DWORD(0)
+        check(kernel32.WriteFile(in_write, answer, len(answer), ctypes.byref(written), None), "WriteFile")
+        answered = round(time.monotonic() - started, 3)
+    waited = kernel32.WaitForSingleObject(process.hProcess, int(max(1, timeout - (time.monotonic() - started)) * 1000))
+    if waited != 0:
+        kernel32.TerminateProcess(process.hProcess, 99)
+        kernel32.WaitForSingleObject(process.hProcess, 10000)
+    code = wintypes.DWORD(0)
+    kernel32.GetExitCodeProcess(process.hProcess, ctypes.byref(code))
+    time.sleep(0.5)
+    kernel32.ClosePseudoConsole(console)
+    thread.join(10)
+    for handle in (in_write, out_read, process.hProcess, process.hThread):
+        kernel32.CloseHandle(handle)
+    return {"returncode": code.value, "output": text(), "prompt_seen_s": seen, "answered_s": answered,
+            "timed_out": waited != 0, "elapsed_s": round(time.monotonic() - started, 3)}
+
+
+class Answer:
+    """A terminal factory for the in-process cases: answers ``text`` and records the prompt."""
+
+    def __init__(self, text):
+        self.text, self.prompts = text, []
+
+    def __call__(self):
+        return self
+
+    def write(self, text):
+        self.prompts.append(text)
+
+    def readline(self, limit=1024):
+        return self.text
+
+    def close(self):
+        pass
+
+
+def free_port() -> int:
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        return probe.getsockname()[1]
+
+
+# --------------------------------------------------------------------------------------------- Windows: bootstrap
+def test_windows_the_plan_uses_scripts_python_exe_and_powershell_commands(tmp_path, release):
+    """Scripts\\python.exe in every command (never bin/python), the HOME of %USERPROFILE% (HOME, when set, is not
+    used), native paths, uv's own Windows default for its Python directory, and the commands shown for PowerShell."""
+    assert bs.WINDOWS
+    profile = _profile(tmp_path)
+    env = _env(profile, extra={"HOME": str(tmp_path / "msys-home")})
+    env.pop("UV_PYTHON_INSTALL_DIR", None)
+    options = bs.parser().parse_args(["--uv", _required("MEMORY_OS_W6_UV"), "--profile", "lexical", "--cpython",
+                                      "3.11", "--clients", "vscode", "--wheelhouse", str(_wheelhouse())])
+    options.replay, options.host = [], None
+    plan = bs.build_plan(options, pin=bs.load_pin(json.dumps(release.pin)), environ=env)
+    home = str(profile["home"])
+    measure("plan", ok=plan["ok"], blockers=plan["blockers"], venv=plan["venv"], uv_python_dir=plan["uv_python_dir"],
+            commands=plan["commands"], next=plan["next"])
+    assert plan["ok"] and plan["cell"]["cell_id"] == CELL and plan["route"] == "i", plan["blockers"]
+    assert plan["venv"] == os.path.join(home, ".memory-os", "venv")
+    assert plan["uv_python_dir"] == os.path.join(home, "AppData", "Roaming", "uv", "python")
+    python = os.path.join(plan["venv"], "Scripts", "python.exe")
+    assert plan["_argv"]["install"][plan["_argv"]["install"].index("--python") + 1] == python
+    assert plan["_argv"]["quickstart_preview"][0] == python
+    assert not any("bin/python" in " ".join(argv) or "bin\\python" in " ".join(argv) for argv in plan["_argv"].values())
+    for name, shown in plan["commands"].items():
+        assert shown.startswith("# PowerShell\n& '"), (name, shown)
+    assert plan["next"].startswith("# PowerShell\n& '") and plan["next"].endswith("'--apply'")
+
+
+def test_windows_children_get_the_windows_variables_and_need_them(tmp_path):
+    """The allow-list of the children plus WINDOWS_ENV_KEEP, read back by a real child; the control: the same child
+    without SYSTEMROOT cannot open a socket (why SYSTEMROOT is indispensable)."""
+    profile = _profile(tmp_path)
+    env = _env(profile, extra={"PYTHONPATH": "C:\\nowhere", "SSLKEYLOGFILE": str(tmp_path / "keys.log"),
+                               "MEMORY_V4_DIR": "C:\\elsewhere"})
+    child_env = bs.child_environment(env)
+    script = "import json, os, socket; socket.socket().close(); print(json.dumps(sorted(os.environ)))"
+    seen = subprocess.run([sys.executable, "-I", "-S", "-B", "-c", script], env=child_env, capture_output=True,
+                          text=True, timeout=60)
+    without = {key: value for key, value in child_env.items() if key != "SYSTEMROOT"}
+    control = subprocess.run([sys.executable, "-I", "-S", "-B", "-c", script], env=without, capture_output=True,
+                             text=True, timeout=60)
+    keys = {key.upper() for key in json.loads(seen.stdout)} if seen.returncode == 0 else None
+    measure("child_environment", keys=sorted(child_env), seen=sorted(keys or []), rc=seen.returncode,
+            control_without_systemroot_rc=control.returncode, control_error=control.stderr.strip().splitlines()[-1:])
+    assert seen.returncode == 0, seen.stderr
+    assert {"SYSTEMROOT", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "TEMP", "PATHEXT", "COMSPEC", "PATH"} <= keys
+    assert not keys & {"PYTHONPATH", "SSLKEYLOGFILE", "MEMORY_V4_DIR", "HOME", "UV_PYTHON_INSTALL_DIR"}
+    assert control.returncode != 0
+
+
+def _bootstrap_args(*extra):
+    return ["--interactive", "--uv", _required("MEMORY_OS_W6_UV"), "--cpython", "3.11", "--clients", "vscode",
+            "--wheelhouse", str(_wheelhouse()), *extra]
+
+
+def test_windows_without_a_console_it_is_the_preview_only(tmp_path, release):
+    """E4/D15, negative direction: standard input NUL, a pipe, a disk file → the whole preview, no question, exit 3,
+    nothing written (profile and TEMP inventoried); no CONIN$ / CONOUT$ opened, no CreateFile looked up."""
+    profile = _profile(tmp_path)
+    audit = tmp_path / "audit.py"
+    audit.write_text(AUDIT, encoding="utf-8")
+    answers = tmp_path / "answers.txt"
+    answers.write_text("y\n", encoding="utf-8")
+    results = {}
+    for label in ("NUL", "pipe", "file"):
+        out = tmp_path / f"audit-{label}.json"
+        env = _env(profile, extra={"W6_AUDIT_OUT": str(out), "W6_REAL_BOOTSTRAP": str(release.bootstrap)})
+        before = (tree(profile["home"]), tree(profile["temp"]))
+        handle = open(answers, "rb") if label == "file" else None
+        given = {"NUL": {"stdin": subprocess.DEVNULL}, "pipe": {"input": b"y\n"}, "file": {"stdin": handle}}[label]
+        try:
+            done = subprocess.run([sys.executable, "-I", "-S", "-B", str(audit), *_bootstrap_args()], env=env,
+                                  capture_output=True, timeout=600, **given)
+        finally:
+            if handle:
+                handle.close()
+        text = done.stdout.decode("utf-8", "replace")
+        record = json.loads(out.read_text(encoding="utf-8"))
+        opened = [path for path in record["open"] if "CON" in path.upper()]
+        results[label] = {"rc": done.returncode, "no_console": "No console to ask the question" in text,
+                          "prompt": bs.CONFIRM_PROMPT.strip() in text, "console_opens": opened,
+                          "createfile": [name for name in record["dlsym"] if "CreateFile" in name],
+                          "unchanged": (tree(profile["home"]), tree(profile["temp"])) == before}
+        assert done.returncode == bs.EXIT_NOT_CONFIRMED, (label, text[-3000:], done.stderr[-2000:])
+        assert "ONE-COMMAND INSTALL" in text and results[label]["no_console"] and not results[label]["prompt"]
+        assert not [p for p in opened if p.upper().rstrip("\\").endswith(("CONIN$", "CONOUT$"))]
+        assert not results[label]["createfile"] and {"GetFileType", "GetConsoleMode"} <= set(record["dlsym"])
+        assert results[label]["unchanged"], label
+    measure("no_console", **results)
+
+
+def test_windows_a_pseudo_console_is_proven_and_the_question_asked(tmp_path, release):
+    """E4/D15, positive direction (Q4): the bootstrap attached to a pseudo console (CreatePseudoConsole) asks its
+    question and reads the answer through its standard input handle: ``n`` → declined, exit 3, nothing written;
+    and the console reader alone reads ``yes`` typed in a pseudo console. No CONIN$ / CONOUT$ opened."""
+    profile = _profile(tmp_path)
+    audit = tmp_path / "audit.py"
+    audit.write_text(AUDIT, encoding="utf-8")
+    out = tmp_path / "audit.json"
+    env = _env(profile, extra={"W6_AUDIT_OUT": str(out), "W6_REAL_BOOTSTRAP": str(release.bootstrap)})
+    before = (tree(profile["home"]), tree(profile["temp"]))
+    seen = conpty_run([sys.executable, "-I", "-S", "-B", str(audit), *_bootstrap_args()], env=env, cwd=str(tmp_path),
+                      wait_for="[y/N]", answer=b"n\r")
+    record = json.loads(out.read_text(encoding="utf-8"))
+    opened = [path for path in record["open"] if path.upper().rstrip("\\").endswith(("CONIN$", "CONOUT$"))]
+    reader = tmp_path / "reader.py"
+    reader.write_text("import importlib.util, sys\n"
+                      f"spec = importlib.util.spec_from_file_location('b', {str(BOOTSTRAP)!r})\n"
+                      "b = importlib.util.module_from_spec(spec); spec.loader.exec_module(b)\n"
+                      "c = b.open_console()\n"
+                      "print('CONSOLE', type(c).__name__, c is not None and c.output is not None, flush=True)\n"
+                      "c.write('Type yes [y/N] '); answer = c.readline(); print('ANSWER=' + repr(answer), flush=True)\n",
+                      encoding="utf-8")
+    alone = conpty_run([sys.executable, "-I", "-B", str(reader)], env=_env(profile), cwd=str(tmp_path),
+                       wait_for="[y/N]", answer=b"yes\r")
+    measure("pseudo_console", rc=seen["returncode"], prompt_seen_s=seen["prompt_seen_s"], answered_s=seen["answered_s"],
+            timed_out=seen["timed_out"], declined="Not confirmed" in seen["output"], console_opens=opened,
+            dlsym=sorted(set(record["dlsym"])), reader_rc=alone["returncode"],
+            reader=[line for line in alone["output"].splitlines() if line.startswith(("CONSOLE", "ANSWER"))],
+            windows=sys.getwindowsversion().build)
+    assert seen["prompt_seen_s"] is not None, seen["output"][-3000:]
+    assert seen["returncode"] == bs.EXIT_NOT_CONFIRMED and "Not confirmed" in seen["output"], seen["output"][-3000:]
+    assert not opened and not [name for name in record["dlsym"] if "CreateFile" in name]
+    assert {"GetFileType", "GetConsoleMode", "ReadConsoleW"} <= set(record["dlsym"])
+    assert (tree(profile["home"]), tree(profile["temp"])) == before
+    assert "CONSOLE WindowsConsole True" in alone["output"] and "ANSWER='yes'" in alone["output"], alone["output"]
+
+
+def _in_process(tmp_path, release, monkeypatch, *, tamper: bool):
+    """The one-command install in process after ``y``: real uv (offline wheelhouse), real product, on a free port."""
+    profile = _profile(tmp_path)
+    env = _env(profile)
+    port = free_port()
+    url = f"http://127.0.0.1:{port}/mcp/"
+    monkeypatch.setattr(bs, "SERVICE_PORT", port)
+    monkeypatch.setattr(bs, "SERVICE_URL", url)
+    monkeypatch.setattr(bs, "READY_URL", f"http://127.0.0.1:{port}/ready")
+    calls = []
+
+    def run(argv, **kwargs):
+        argv = [str(part) for part in argv]
+        if "memory_os_v4.ops.cli" in argv and "quickstart" in argv:
+            kwargs["env"] = {**(kwargs.get("env") or {}), "MEMORY_V4_URL": url}
+            if tamper and "--expect-plan" in argv:
+                argv[argv.index("--expect-plan") + 1] = "0" * 64
+        calls.append(argv)
+        return subprocess.run(argv, **kwargs)
+    out, answer = io.StringIO(), Answer("y")
+    started = time.monotonic()
+    code = bs.main(_bootstrap_args(), pin=bs.load_pin(json.dumps(release.pin)), run=run, environ=env, out=out,
+                   terminal=answer)
+    return types.SimpleNamespace(code=code, out=out.getvalue(), calls=calls, profile=profile, port=port, answer=answer,
+                                 elapsed=round(time.monotonic() - started, 3))
+
+
+def test_windows_after_y_the_install_completes_on_a_free_port(tmp_path, release, monkeypatch):
+    """After ``y``: venv (Scripts\\python.exe), pinned wheels, product E1 check, the quickstart preview compared
+    (foreground service, native paths), ``quickstart --apply --expect-plan`` proving the installation with its
+    temporary foreground server, no /ready of the bootstrap, the next step ``serve`` shown for PowerShell."""
+    done = _in_process(tmp_path, release, monkeypatch, tamper=False)
+    home = done.profile["home"]
+    steps = [argv[1:3] for argv in done.calls]
+    measure("after_y", rc=done.code, elapsed_s=done.elapsed, port=done.port, prompts=done.answer.prompts,
+            steps=steps, tail=done.out.splitlines()[-24:])
+    assert done.code == 0, done.out[-6000:]
+    assert done.answer.prompts == [bs.CONFIRM_PROMPT]
+    venv_python = str(home / ".memory-os" / "venv" / "Scripts" / "python.exe")
+    assert any(argv[0] == venv_python and "--apply" in argv and "--expect-plan" in argv for argv in done.calls)
+    assert (home / ".copilot" / "mcp-config.json").is_file() and (home / ".config" / "memory-os" / "http.token").is_file()
+    assert "memory-os-admin.exe' 'serve' '--profile' 'lexical'" in done.out and "$env:MEMORY_V4_URL = " in done.out
+    assert f"127.0.0.1:{done.port}" in done.out and ":8765" not in done.out
+
+
+def test_windows_a_false_expect_plan_is_refused_before_any_write(tmp_path, release, monkeypatch):
+    """``--expect-plan`` bound to another plan (tampered on its way to the product): quickstart --apply refuses before
+    any write: no token, no store, no client entry, no journal; only the venv and the work directory exist."""
+    done = _in_process(tmp_path, release, monkeypatch, tamper=True)
+    home = done.profile["home"]
+    written = [entry for entry in tree(home) if not entry[0].startswith((".memory-os", "AppData"))]
+    measure("false_expect_plan", rc=done.code, elapsed_s=done.elapsed, written_outside_venv=written,
+            tail=done.out.splitlines()[-8:])
+    assert done.code == 1 and "quickstart_apply_failed" in done.out, done.out[-6000:]
+    assert written == [] and not (home / ".copilot").exists() and not (home / ".config").exists()
+    assert (home / ".memory-os" / "venv" / "Scripts" / "python.exe").is_file()
+
+
+# --------------------------------------------------------------------------------------------- Windows: install.ps1
+def _probe_release(tmp_path, *, sums=None, bootstrap=None):
+    data = PROBE.encode("utf-8") if bootstrap is None else bootstrap
+    return {"memory_os_bootstrap.py": data, "SHA256SUMS": sums_for(data) if sums is None else sums}
+
+
+def _path_with_python_and_uv(tmp_path, *, uv=True, python=True, alias=False) -> tuple:
+    dirs = []
+    profile_alias = None
+    if alias:
+        profile_alias = tmp_path / "alias"
+        windowsapps = profile_alias / "Microsoft" / "WindowsApps"
+        windowsapps.mkdir(parents=True)
+        (windowsapps / "python.exe").write_bytes(b"")
+        (windowsapps / "python3.exe").write_bytes(b"")
+        dirs.append(windowsapps)
+    if uv:
+        uvdir = tmp_path / "uvbin"
+        uvdir.mkdir(exist_ok=True)
+        shutil.copy2(_required("MEMORY_OS_W6_UV"), uvdir / "uv.exe")
+        dirs.append(uvdir)
+    if python:
+        dirs.append(Path(_required("MEMORY_OS_W6_PYTHON")).parent)
+    return dirs, profile_alias
+
+
+def test_windows_install_ps1_complete_runs_the_verified_bootstrap_in_a_private_directory(tmp_path):
+    """Under 5.1 and 7: the verified bootstrap (a probe here) runs with -I -S -B, --interactive, --uv and the route,
+    from ONE new directory under %TEMP% whose DACL is protected and holds this user alone (read back by the probe),
+    removed afterwards; SSLKEYLOGFILE set before → absent for the child; the profile untouched; two requests only."""
+    sid = my_sid()
+    results = {}
+    for shell in shells():
+        case = tmp_path / shell_name(shell)
+        case.mkdir()
+        profile = _profile(case)
+        dirs, _ = _path_with_python_and_uv(case)
+        server = Server(_probe_release(case))
+        try:
+            script = ps1_copy(case, server.base)
+            probe_out = case / "probe.json"
+            env = _env(profile, path_dirs=dirs, extra={"SSLKEYLOGFILE": str(case / "keys.log"),
+                                                       "W6_PROBE_OUT": str(probe_out), "W6_PROBE_RC": "3"})
+            before = (tree(profile["home"]), leftovers(profile["temp"]))
+            done = run_ps1(shell, script, ["--clients", "vscode"], env=env)
+        finally:
+            server.close()
+        probe = json.loads(probe_out.read_text(encoding="utf-8")) if probe_out.exists() else {}
+        results[shell_name(shell)] = {"rc": done.returncode, "elapsed_s": done.elapsed, "requests": server.log,
+                                      "argv": probe.get("argv"), "flags": probe.get("flags"), "acl": probe.get("acl"),
+                                      "listing": probe.get("listing"), "sslkeylogfile": probe.get("sslkeylogfile"),
+                                      "keylog_written": (case / "keys.log").exists(),
+                                      "left": leftovers(profile["temp"])}
+        assert done.returncode == 3, (done.stdout[-3000:], done.stderr[-3000:])
+        assert probe["argv"] == ["--interactive", "--uv", str(case / "uvbin" / "uv.exe"), "--cpython", "3.11",
+                                 "--clients", "vscode"]
+        assert probe["flags"] == [1, 1, 1] and probe["sslkeylogfile"] is False
+        assert probe["listing"] == ["SHA256SUMS", "memory_os_bootstrap.py"]
+        assert os.path.dirname(probe["here"]) == str(profile["temp"]) and \
+            os.path.basename(probe["here"]).startswith("memory-os-install-")
+        assert sddl_private(probe["acl"], sid), probe["acl"]
+        assert sorted(server.log) == ["/SHA256SUMS", "/memory_os_bootstrap.py"]
+        assert (tree(profile["home"]), leftovers(profile["temp"])) == before and not (case / "keys.log").exists()
+        assert "memory_os_bootstrap.py verified: SHA-256" in done.stdout
+    curl = subprocess.run([os.path.join(os.environ["SYSTEMROOT"], "System32", "curl.exe"), "-V"], capture_output=True,
+                          text=True)
+    measure("install_ps1_complete", sid=sid, curl=curl.stdout.splitlines()[:1], **results)
+
+
+def test_windows_install_ps1_truncated_never_runs_and_never_exits_zero(tmp_path):
+    """A copy cut at many points (inside the body, inside and before the last line): a parse error or the end marker
+    refused; never exit 0, no request to the server, no directory under %TEMP%."""
+    def cuts(text):
+        last = text.rstrip("\n").rfind("\n") + 1
+        guard = text.index(" } catch { ", last)
+        return sorted({1, 3, 4, 6} | {len(text) * k // 12 for k in range(1, 12)}
+                      | {last, last + 5, last + 40, guard, guard + 2, guard + 10, len(text) - 3, len(text) - 2})
+    results = {}
+    for shell in shells():
+        rows = []
+        for index in range(len(cuts(INSTALL_PS1.read_text(encoding="ascii")))):
+            case = tmp_path / f"{shell_name(shell)}-{index}"
+            case.mkdir()
+            profile = _profile(case)
+            dirs, _ = _path_with_python_and_uv(case)
+            server = Server(_probe_release(case))
+            try:
+                script = ps1_copy(case, server.base)
+                data = script.read_bytes()
+                cut = cuts(data.decode("ascii"))[index]
+                script.write_bytes(data[:cut])
+                env = _env(profile, path_dirs=dirs, extra={"W6_PROBE_OUT": str(case / "probe.json")})
+                done = run_ps1(shell, script, [], env=env, timeout=120)
+            finally:
+                server.close()
+            rows.append({"cut": cut, "rc": done.returncode, "requests": len(server.log),
+                         "stderr": done.stderr.strip().splitlines()[:1]})
+            assert done.returncode != 0 and server.log == [] and leftovers(profile["temp"]) == [], rows[-1]
+            assert not (case / "probe.json").exists() and "Memory OS AI" not in done.stdout, rows[-1]
+        results[shell_name(shell)] = rows
+    measure("install_ps1_truncated", size=INSTALL_PS1.stat().st_size, **results)
+
+
+def test_windows_install_ps1_refuses_redirects_wrong_or_missing_checksums(tmp_path):
+    """curl.exe strict: a redirect to HTTP is refused (nothing run); a SHA-256 mismatch, no line or two lines for the
+    bootstrap: refused, nothing run; the private directory removed every time."""
+    results = {}
+    for shell in shells():
+        rows = {}
+        for label in ("redirect", "mismatch", "no line", "two lines"):
+            case = tmp_path / f"{shell_name(shell)}-{label.replace(' ', '-')}"
+            case.mkdir()
+            profile = _profile(case)
+            dirs, _ = _path_with_python_and_uv(case)
+            plain = Server(_probe_release(case), tls=False)
+            data = PROBE.encode("utf-8")
+            sums = {"mismatch": sums_for(data + b"#"), "no line": sums_for(data, "other.py"),
+                    "two lines": sums_for(data) + sums_for(data)}.get(label)
+            server = Server(_probe_release(case, sums=sums), redirect_to=plain.base)
+            try:
+                base = server.base + ("redirect/" if label == "redirect" else "")
+                script = ps1_copy(case, base)
+                env = _env(profile, path_dirs=dirs, extra={"W6_PROBE_OUT": str(case / "probe.json")})
+                done = run_ps1(shell, script, [], env=env, timeout=180)
+            finally:
+                server.close()
+                plain.close()
+            rows[label] = {"rc": done.returncode, "https": server.log, "http": plain.log,
+                           "stderr": done.stderr.strip().splitlines()[-1:]}
+            assert done.returncode == 1 and not (case / "probe.json").exists(), rows[label]
+            assert leftovers(profile["temp"]) == [], rows[label]
+            if label == "redirect":
+                assert plain.log == [] and "download of memory_os_bootstrap.py" in done.stderr, rows[label]
+            else:
+                assert ("checksum mismatch" if label == "mismatch" else "exactly one is required") in done.stderr
+        results[shell_name(shell)] = rows
+    measure("install_ps1_refusals", **results)
+
+
+def test_windows_install_ps1_refuses_the_store_alias_and_a_missing_uv(tmp_path):
+    """The Microsoft Store alias of python (a zero-byte python.exe under ...\\Microsoft\\WindowsApps) is never run:
+    alone, refused before any download; before a real python on PATH, skipped. Without uv: refused before any download
+    or write, with how to install it."""
+    results = {}
+    for shell in shells():
+        rows = {}
+        for label in ("alias only", "alias then python", "no uv"):
+            case = tmp_path / f"{shell_name(shell)}-{label.replace(' ', '-')}"
+            case.mkdir()
+            profile = _profile(case)
+            dirs, alias = _path_with_python_and_uv(case, uv=label != "no uv", python=label != "alias only",
+                                                   alias=label != "no uv")
+            server = Server(_probe_release(case))
+            try:
+                script = ps1_copy(case, server.base)
+                probe_out = case / "probe.json"
+                extra = {"W6_PROBE_OUT": str(probe_out), "W6_PROBE_RC": "3"}
+                if alias:
+                    extra["LOCALAPPDATA"] = str(alias)
+                done = run_ps1(shell, script, [], env=_env(profile, path_dirs=dirs, extra=extra), timeout=180)
+            finally:
+                server.close()
+            probe = json.loads(probe_out.read_text(encoding="utf-8")) if probe_out.exists() else None
+            rows[label] = {"rc": done.returncode, "requests": server.log, "stdout": done.stdout.strip().splitlines()[-3:],
+                           "stderr": done.stderr.strip().splitlines()[-2:],
+                           "python": probe and probe["executable"], "left": leftovers(profile["temp"])}
+            assert leftovers(profile["temp"]) == [], rows[label]
+            if label == "alias only":
+                assert done.returncode == 1 and server.log == [] and probe is None, rows[label]
+                assert "Microsoft Store alias" in done.stdout and "python.exe is required" in done.stderr
+            elif label == "alias then python":
+                assert done.returncode == 3 and probe is not None, rows[label]
+                assert "WindowsApps" not in probe["executable"] and "Refused (never run)" in done.stdout
+            else:
+                assert done.returncode == 1 and server.log == [] and probe is None, rows[label]
+                assert "uv >= 0.13.9 is required, and this script never downloads it" in done.stderr
+        results[shell_name(shell)] = rows
+    measure("install_ps1_alias_uv", **results)
+
+
+def _real_release(tmp_path, release):
+    """The real filled bootstrap behind the audit wrapper, served as memory_os_bootstrap.py with its SHA256SUMS."""
+    data = AUDIT.encode("utf-8")
+    return {"memory_os_bootstrap.py": data, "SHA256SUMS": sums_for(data)}
+
+
+def test_windows_install_ps1_without_console_previews_and_in_a_pseudo_console_asks(tmp_path, release):
+    """The real bootstrap through install.ps1, under 5.1 and 7: without a console, the complete preview and exit 3;
+    in a pseudo console, the question, ``n`` → exit 3; Ctrl+C at the question → not 0; in every case nothing written
+    in the profile, no CONIN$ opened, and the private directory removed."""
+    results = {}
+    for shell in shells():
+        rows = {}
+        for label in ("no console", "n", "ctrl+c"):
+            case = tmp_path / f"{shell_name(shell)}-{label.replace('+', '')}".replace(" ", "-")
+            case.mkdir()
+            profile = _profile(case)
+            dirs, _ = _path_with_python_and_uv(case)
+            server = Server(_real_release(case, release))
+            try:
+                script = ps1_copy(case, server.base)
+                out = case / "audit.json"
+                env = _env(profile, path_dirs=dirs, extra={"W6_AUDIT_OUT": str(out),
+                                                           "W6_REAL_BOOTSTRAP": str(release.bootstrap)})
+                args = ["--clients", "vscode", "--wheelhouse", str(_wheelhouse())]
+                before = tree(profile["home"])
+                if label == "no console":
+                    done = run_ps1(shell, script, args, env=env)
+                    seen = {"returncode": done.returncode, "output": done.stdout, "prompt_seen_s": None}
+                else:
+                    seen = conpty_run([shell, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script), *args],
+                                      env=env, cwd=str(case), wait_for="[y/N]",
+                                      answer=b"n\r" if label == "n" else b"\x03")
+            finally:
+                server.close()
+            record = json.loads(out.read_text(encoding="utf-8")) if out.exists() else {"open": [], "dlsym": []}
+            opened = [p for p in record["open"] if p.upper().rstrip("\\").endswith(("CONIN$", "CONOUT$"))]
+            rows[label] = {"rc": seen["returncode"], "prompt_seen_s": seen["prompt_seen_s"], "console_opens": opened,
+                           "left": leftovers(profile["temp"]), "unchanged": tree(profile["home"]) == before,
+                           "tail": [line for line in seen["output"].splitlines() if line.strip()][-3:]}
+            assert leftovers(profile["temp"]) == [] and tree(profile["home"]) == before and not opened, rows[label]
+            if label == "no console":
+                assert seen["returncode"] == 3 and "No console to ask the question" in seen["output"], rows[label]
+                assert "ONE-COMMAND INSTALL" in seen["output"]
+            elif label == "n":
+                assert seen["prompt_seen_s"] is not None and seen["returncode"] == 3, rows[label]
+                assert "Not confirmed" in seen["output"]
+            else:
+                assert seen["prompt_seen_s"] is not None and seen["returncode"] != 0, rows[label]
+        results[shell_name(shell)] = rows
+    measure("install_ps1_console", **results)
+
+
+# --------------------------------------------------------------------------------------------- Windows: README
+CANARY = r'''
+$out = [Environment]::GetEnvironmentVariable('W6_CANARY', 'Process')
+[IO.File]::WriteAllText($out, ($args -join ' '))
+exit 0
+'''
+
+
+def test_windows_the_readme_command_runs_only_a_complete_https_download(tmp_path):
+    """The exact README command (only its URL replaced by the test server), under 5.1 and 7: complete → run; cut
+    download → curl.exe fails, not run; redirect to HTTP → refused, not run; its directory removed every time."""
+    command = readme_command()
+    url = RELEASE_URL.search(command).group(0)
+    results = {}
+    for shell in shells():
+        rows = {}
+        for label in ("complete", "truncated", "redirect"):
+            case = tmp_path / f"{shell_name(shell)}-{label}"
+            case.mkdir()
+            profile = _profile(case)
+            plain = Server({"install.ps1": CANARY.encode("ascii")}, tls=False)
+            server = Server({"install.ps1": CANARY.encode("ascii") + b"# " + b"x" * 4096 + b"\n"},
+                            redirect_to=plain.base)
+            prefix = {"complete": "", "truncated": "truncated/", "redirect": "redirect/"}[label]
+            text = command.replace(url, f"{server.base}{prefix}install.ps1")
+            assert text.replace(f"{server.base}{prefix}install.ps1", url) == command
+            canary = case / "canary.txt"
+            env = _env(profile, extra={"W6_CANARY": str(canary)})
+            encoded = base64.b64encode(text.encode("utf-16-le")).decode("ascii")
+            try:
+                done = subprocess.run([shell, "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded], env=env,
+                                      stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=180,
+                                      cwd=str(case))
+            finally:
+                server.close()
+                plain.close()
+            rows[label] = {"rc": done.returncode, "ran": canary.exists(), "https": server.log, "http": plain.log,
+                           "left": leftovers(profile["temp"]), "stderr": done.stderr.strip().splitlines()[-1:]}
+            assert leftovers(profile["temp"]) == [], rows[label]
+            if label == "complete":
+                assert canary.exists() and done.returncode == 0, rows[label]
+            else:
+                assert not canary.exists() and plain.log == [], rows[label]
+        results[shell_name(shell)] = rows
+    measure("readme_command", command=command, **results)
+
+
+# The branch of the other system is not collected (a skip would block P1/TZ on the cells): see the module docstring.
+for _other in [name for name in globals() if name.startswith("test_posix_" if WINDOWS else "test_windows_")]:
+    globals().pop(_other)
+globals().pop("_other", None)

@@ -67,6 +67,18 @@ name: Windows development measure (no gate)
 #   W5 r2 (Codex W5 r1): the verdict refuses every skip (--no-skip); the command shown to be pasted (PowerShell, single
 #   quotes, call operator) is run in Windows PowerShell 5.1 and in PowerShell 7 against a fake claude.cmd (canary), and
 #   a dangling junction in place of %LOCALAPPDATA%\Packages is refused (product and bootstrap).
+# - 4.3.0, W6 (step "W6 bootstrap and install.ps1"): the bootstrap tests (v4/tests/test_bootstrap_windows_430.py):
+#   Scripts\python.exe and PowerShell commands, the children's Windows variables (SYSTEMROOT control), E4/D15 in both
+#   directions (stdin NUL, pipe, file: preview only; a pseudo console made by CreatePseudoConsole, Q4: the question
+#   asked and answered), CONIN$ never opened (audit hook), after y in process on a free port (never 8765) with the
+#   real uv (offline wheelhouse: the lock of the cell and the wheel of this commit) and the real product, a false
+#   --expect-plan refused before any write; install.ps1 under Windows PowerShell 5.1 AND PowerShell 7 against a local
+#   HTTPS server (complete, truncated, HTTP redirect, wrong checksum, Store alias, no uv, no console, n, Ctrl+C); the
+#   README command (exact text, URL replaced). The test certificate of that server is self-signed (localhost,
+#   127.0.0.1), trusted through the CurrentUser Root store of the runner (LocalMachine Root as a recorded fallback),
+#   removed by the last step: the published curl.exe flags are never weakened. W6-MEASURE lines in w6/w6-pytest.log;
+#   under C:\mos-w1, pytest must return 0 and the exact inventory of the module must pass, no skip (--no-skip). This
+#   step decides too; its outputs are uploaded as windows-dev-w6 right after it.
 #
 # Trigger: a push of feature/4.3.0 only. Actions pinned by SHA (the pins of linux-cells.yml), tools by exact version.
 # Writes: tools, caches, the uv Python, TEMP/TMP of suite A and the outputs under RUNNER_TEMP. Declared exceptions:
@@ -281,6 +293,89 @@ jobs:
           & $py -I -B tools/w1/winfs_report.py --junit "$env:W1OUT\clients.xml" --output "$env:W1OUT\clients-report.json" --platform windows --pytest-rc "$pytestRc" --tests v4/tests/test_clients_windows_430.py --no-skip
           if ($LASTEXITCODE -ne 0) { throw "W5 clients verdict refused" }
           if ($pytestRc -ne 0) { throw "W5 clients tests: pytest returned $pytestRc" }
+      - name: W6 bootstrap and install.ps1 (every Windows case passes; exact inventory, no skip)
+        timeout-minutes: 45
+        run: |
+          $t = $env:RUNNER_TEMP
+          $py = "$t\w1env\Scripts\python.exe"
+          $out = "$env:W1OUT\w6"
+          New-Item -ItemType Directory -Force $out, "C:\mos-w1\w6", "$t\w6-wheelhouse" | Out-Null
+          # The wheelhouse of the in-process install after y: the wheel of this commit (w3-dist, checked by the W3 step)
+          # and every wheel of the frozen lock of windows-x86_64-py311 (its manifest), fetched by URL, size and SHA-256
+          # checked.
+          Copy-Item (Get-ChildItem "$t\w3-dist\memory_os_ai-*.whl").FullName "$t\w6-wheelhouse\"
+          @'
+          import hashlib, json, os, sys, urllib.request
+          manifest, target = sys.argv[1:3]
+          count = 0
+          for artifact in json.load(open(manifest, encoding="utf-8"))["artifacts"]:
+              for wheel in artifact["wheels"]:
+                  data = urllib.request.urlopen(wheel["url"], timeout=180).read()
+                  if hashlib.sha256(data).hexdigest() != wheel["sha256"] or len(data) != wheel["size"]:
+                      sys.exit("mismatch: " + wheel["filename"])
+                  with open(os.path.join(target, wheel["filename"]), "xb") as handle:
+                      handle.write(data)
+                  count += 1
+          print(count, "wheels checked")
+          '@ | Out-File -Encoding utf8 "$t\w6-wheelhouse.py"
+          & $py -I -B "$t\w6-wheelhouse.py" "v4/src/memory_os_v4/resources/qualified_runtime_manifest_lexical_windows-x86_64-py311_v1.json" "$t\w6-wheelhouse" 2>&1 |
+            Tee-Object -FilePath "$out\wheelhouse.log"
+          if ($LASTEXITCODE -ne 0) { throw "W6 wheelhouse failed" }
+          # The test certificate of the local HTTPS server (install.ps1 and the README command): self-signed for
+          # localhost and 127.0.0.1 (server authentication), trusted by Schannel through the CurrentUser Root store
+          # (in a child process with a deadline, since that store may ask for a confirmation), LocalMachine Root as the
+          # fallback; the store used is recorded. Its key stays under RUNNER_TEMP (never uploaded).
+          $rsa = [System.Security.Cryptography.RSA]::Create(2048)
+          $req = [System.Security.Cryptography.X509Certificates.CertificateRequest]::new("CN=localhost", $rsa,
+            [System.Security.Cryptography.HashAlgorithmName]::SHA256, [System.Security.Cryptography.RSASignaturePadding]::Pkcs1)
+          $san = [System.Security.Cryptography.X509Certificates.SubjectAlternativeNameBuilder]::new()
+          $san.AddDnsName("localhost")
+          $san.AddIpAddress([System.Net.IPAddress]::Loopback)
+          $req.CertificateExtensions.Add($san.Build())
+          $eku = [System.Security.Cryptography.OidCollection]::new()
+          [void]$eku.Add([System.Security.Cryptography.Oid]::new("1.3.6.1.5.5.7.3.1"))
+          $req.CertificateExtensions.Add([System.Security.Cryptography.X509Certificates.X509EnhancedKeyUsageExtension]::new($eku, $false))
+          $req.CertificateExtensions.Add([System.Security.Cryptography.X509Certificates.X509BasicConstraintsExtension]::new($false, $false, 0, $true))
+          $cert = $req.CreateSelfSigned([DateTimeOffset]::UtcNow.AddDays(-1), [DateTimeOffset]::UtcNow.AddDays(2))
+          [IO.File]::WriteAllText("$out\tls-cert.pem", $cert.ExportCertificatePem())
+          [IO.File]::WriteAllText("$t\w6-tls-key.pem", $rsa.ExportPkcs8PrivateKeyPem())
+          [IO.File]::WriteAllBytes("$t\w6-tls-cert.cer", $cert.Export([System.Security.Cryptography.X509Certificates.X509ContentType]::Cert))
+          $add = "`$s = [System.Security.Cryptography.X509Certificates.X509Store]::new('Root', 'CurrentUser'); `$s.Open('ReadWrite'); `$s.Add([System.Security.Cryptography.X509Certificates.X509Certificate2]::new('$t\w6-tls-cert.cer')); `$s.Close()"
+          $child = Start-Process pwsh -ArgumentList @("-NoProfile", "-NonInteractive", "-EncodedCommand", [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($add))) -PassThru -NoNewWindow
+          $store = "none"
+          if (-not $child.WaitForExit(60000)) { $child.Kill(); "CurrentUser Root: no answer within 60 s" | Out-File -Append -Encoding utf8 "$out\tls-store.txt" }
+          elseif ($child.ExitCode -eq 0 -and (Test-Path "Cert:\CurrentUser\Root\$($cert.Thumbprint)")) { $store = "CurrentUser\Root" }
+          if ($store -eq "none") {
+            Import-Certificate -FilePath "$t\w6-tls-cert.cer" -CertStoreLocation Cert:\LocalMachine\Root | Out-Null
+            if (Test-Path "Cert:\LocalMachine\Root\$($cert.Thumbprint)") { $store = "LocalMachine\Root" }
+          }
+          "W6-MEASURE {`"measure`": `"tls_store`", `"store`": `"$store`", `"thumbprint`": `"$($cert.Thumbprint)`"}" |
+            Tee-Object -Append -FilePath "$out\tls-store.txt"
+          if ($store -eq "none") { throw "W6: the test certificate could not be trusted" }
+          "$($cert.Thumbprint) $store" | Out-File -Encoding ascii "$t\w6-tls-thumbprint.txt"
+          & "$env:SystemRoot\System32\curl.exe" -V | Tee-Object -FilePath "$out\curl-version.txt"
+          $PSVersionTable | Out-String | Tee-Object -FilePath "$out\pwsh-version.txt"
+          & powershell -NoProfile -Command '$PSVersionTable | Out-String' | Tee-Object -FilePath "$out\powershell-version.txt"
+          $env:MEMORY_OS_W6_UV = "$t\uvtool\Scripts\uv.exe"
+          $env:MEMORY_OS_W6_WHEELHOUSE = "$t\w6-wheelhouse"
+          $env:MEMORY_OS_W6_PYTHON = "$env:pythonLocation\python.exe"
+          $env:MEMORY_OS_W6_TLS_CERT = "$out\tls-cert.pem"
+          $env:MEMORY_OS_W6_TLS_KEY = "$t\w6-tls-key.pem"
+          $env:PYTHONPATH = "$PWD\v4\src;$PWD\v4"
+          $env:TEMP = $env:TMP = $env:TMPDIR = "C:\mos-w1\w6"
+          & $py -B -m pytest -c pyproject.toml -q -p no:cacheprovider -rs -s "--junitxml=$out\w6.xml" v4/tests/test_bootstrap_windows_430.py 2>&1 |
+            Tee-Object -FilePath "$out\w6-pytest.log"
+          $pytestRc = $LASTEXITCODE
+          "w6-pytest rc=$pytestRc" | Out-File -Append -Encoding utf8 "$env:W1OUT\native-rc.txt"
+          & $py -I -B tools/w1/winfs_report.py --junit "$out\w6.xml" --output "$out\w6-report.json" --platform windows --pytest-rc "$pytestRc" --tests v4/tests/test_bootstrap_windows_430.py --no-skip
+          if ($LASTEXITCODE -ne 0) { throw "W6 verdict refused" }
+          if ($pytestRc -ne 0) { throw "W6 tests: pytest returned $pytestRc" }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: windows-dev-w6
+          path: ${{ runner.temp }}/w1-out/w6/
+          if-no-files-found: error
       - name: Portable suite on Windows, file by file (measure only, never blocking)
         if: ${{ !cancelled() }}
         continue-on-error: true
@@ -304,10 +399,18 @@ jobs:
           name: windows-dev-w1
           path: ${{ runner.temp }}/w1-out/
           if-no-files-found: error
-      - name: Remove C:\mos-w1
+      - name: Remove C:\mos-w1 and the W6 test certificate
         if: always()
         run: |
           if (Test-Path "C:\mos-w1") { Remove-Item -Recurse -Force "C:\mos-w1" }
+          $record = "$env:RUNNER_TEMP\w6-tls-thumbprint.txt"
+          if (Test-Path $record) {
+            $thumbprint, $store = (Get-Content $record).Split(" ")
+            $remove = "Remove-Item -LiteralPath 'Cert:\$store\$thumbprint'"
+            $child = Start-Process pwsh -ArgumentList @("-NoProfile", "-NonInteractive", "-EncodedCommand", [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($remove))) -PassThru -NoNewWindow
+            if (-not $child.WaitForExit(60000)) { $child.Kill(); "W6 certificate: removal gave no answer within 60 s" }
+            "W6 certificate $thumbprint in ${store}: still present = $(Test-Path "Cert:\$store\$thumbprint")"
+          }
 
   w3-lock:
     runs-on: windows-2025

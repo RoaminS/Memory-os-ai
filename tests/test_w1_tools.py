@@ -142,8 +142,20 @@ def test_windows_dev_steps_measure_winfs_then_the_suite_and_keep_the_evidence():
     cleanup = next(s for s in steps if s.startswith("name: Remove C:\\mos-w1"))
     assert "if: always()" in cleanup and 'Remove-Item -Recurse -Force "C:\\mos-w1"' in cleanup
     assert steps.index(cleanup) == len(steps) - 1
-    upload = next(s for s in steps if "upload-artifact" in s)
+    upload = next(s for s in steps if "upload-artifact" in s and "name: windows-dev-w1" in s)
     assert "!cancelled()" in upload and "name: windows-dev-w1" in upload
+    # 4.3.0, W6: the bootstrap and install.ps1 tests, the same verdict on THEIR module with no skip, never
+    # continue-on-error, after the W5 step and before the suites; their outputs uploaded right after them.
+    w6 = next(s for s in steps if s.startswith("name: W6 bootstrap and install.ps1"))
+    assert "continue-on-error" not in w6 and "--tests v4/tests/test_bootstrap_windows_430.py --no-skip" in w6
+    assert "$pytestRc = $LASTEXITCODE" in w6 and 'if ($pytestRc -ne 0) { throw' in w6 and "w6-pytest.log" in w6
+    assert '$env:TEMP = $env:TMP = $env:TMPDIR = "C:\\mos-w1\\w6"' in w6
+    assert steps.index(w5) < steps.index(w6) < steps.index(suite)
+    w6_upload = steps[steps.index(w6) + 1]
+    assert "upload-artifact" in w6_upload and "name: windows-dev-w6" in w6_upload and "!cancelled()" in w6_upload
+    w6_cases = load("winfs_report").inventory(ROOT / "v4/tests/test_bootstrap_windows_430.py", "windows")
+    assert all(name.startswith(("test_windows_", "test_decision_", "test_guard_")) for name in w6_cases)
+    assert sum(name.startswith("test_windows_") for name in w6_cases) == 12
 
 
 def test_w3_lock_job_resolves_the_windows_lock_with_the_frozen_recipe_and_reads_e1_by_execution():

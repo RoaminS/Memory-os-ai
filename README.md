@@ -332,6 +332,41 @@ Where each client is configured, per system (`--clients` name in the first colum
 "Configured" ≠ "connected" ≠ "used": restart the client, check that `memory-os-ai` tools are listed, then save and
 search once.
 
+## Install on Windows (4.3.0, in development: not published yet)
+
+The Windows cell `windows-x86_64-py311` (lexical profile) is being qualified for 4.3.0; until 4.3.0 is published, the
+`v4.3.0` URL below does not exist yet. **One command**, the same text for Windows PowerShell 5.1 and PowerShell 7. It
+needs `uv.exe` ≥ 0.13.9 on your PATH (never downloaded for you), a `python.exe` to run the bootstrap (the Microsoft
+Store alias of `python` is refused) and `curl.exe`, which Windows ships:
+
+<!-- memory-os-ai:windows-one-command -->
+```powershell
+$d = Join-Path $env:TEMP ('memory-os-install-' + [guid]::NewGuid().ToString('N')); New-Item -ItemType Directory -Path $d -ErrorAction Stop | Out-Null; try { $f = Join-Path $d 'install.ps1'; Remove-Item -LiteralPath Env:SSLKEYLOGFILE -ErrorAction SilentlyContinue; curl.exe -q -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 -o $f https://github.com/RoaminS/Memory-os-ai/releases/download/v4.3.0/install.ps1; if ($LASTEXITCODE -eq 0) { powershell -NoProfile -ExecutionPolicy Bypass -File $f } } finally { Remove-Item -LiteralPath $d -Recurse -Force -ErrorAction SilentlyContinue }
+```
+<!-- /memory-os-ai:windows-one-command -->
+
+Why this form: `curl.exe` names the program of Windows (in Windows PowerShell 5.1, `curl` alone is an alias of
+`Invoke-WebRequest`); `-q` makes it ignore any `curlrc`, `--proto`/`--proto-redir` allow HTTPS only, for the request
+and its redirects, `--tlsv1.2` refuses older TLS, `-fsSL` turns an HTTP error into a failure; removing
+`SSLKEYLOGFILE` stops `curl.exe` from writing a TLS key log (it also leaves this PowerShell session without it). The
+file is written into a NEW directory under `%TEMP%` and run with `-File` **only when `curl.exe` returned 0**: a failed,
+truncated or redirected download is never run (and `install.ps1` itself refuses to run when cut anywhere: its whole
+body is one block closed on its last line). The directory is removed at the end, Ctrl+C included. Never
+`irm … | iex` (Windows PowerShell 5.1 follows an HTTPS→HTTP redirect and runs what it gets) and never
+`Set-ExecutionPolicy` (`-ExecutionPolicy Bypass` applies to that one process). Options for the bootstrap go after
+`-File $f`, for example `-File $f --clients vscode`.
+
+`install.ps1` (a Release asset listed in `SHA256SUMS`) then does what `install.sh` does: nothing is written in your
+profile, store or client configuration, and no service is installed, before you answer `y`; the only writes before
+the answer are the verified `memory_os_bootstrap.py` and `SHA256SUMS` of the same release, in ONE new directory under
+`%TEMP%` whose access list it reduces to your account alone and checks, removed at exit. It checks the bootstrap with
+`Get-FileHash` against `SHA256SUMS` and runs it with `--interactive` and the standalone CPython 3.11 of the cell
+(announced with its size, downloaded only after `y`). The question `[y/N]` is asked only in a console (the standard
+input must be a console; nothing else is ever opened to read the answer); without one it stops after the preview.
+There is no service manager on Windows: after `y`, `quickstart --apply` proves the installation with a temporary
+foreground server and stops it; you then start the service yourself, in the foreground, with the `serve` command it
+prints (`memory-os-admin serve --profile lexical`, Ctrl+C stops it).
+
 ## Use it
 
 Use **the same explicit project label in every client.** Paste into your project `AGENTS.md` / `CLAUDE.md`:

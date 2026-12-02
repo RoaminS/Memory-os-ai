@@ -51,6 +51,19 @@ otherwise it stops fail-closed; its ``plan_digest`` is recomputed here and hande
 read from its file, never printed). The confirmation is also the consent to the standalone CPython download of route
 (i) that the preview lists with its source and size. Follow-up commands name the installation explicitly (env).
 
+WINDOWS (4.3.0, W6; what ``install.ps1`` runs): the venv interpreter is ``Scripts\\python.exe`` (never ``bin/python``);
+the HOME of the installation is ``%USERPROFILE%`` (what the product's ``Path.home()`` reads there, never ``HOME``);
+paths are native; every child (uv, probes, quickstart) is started from the same allow-lists plus the Windows variables
+it cannot run without (``WINDOWS_ENV_KEEP``: ``SYSTEMROOT``, ``USERPROFILE``, ``APPDATA``, ``LOCALAPPDATA``, ``TEMP``,
+``PATHEXT``, ``COMSPEC``), nothing else. The question (E4, D15) is asked only when the standard input handle IS a
+console (``GetFileType`` = ``FILE_TYPE_CHAR`` AND ``GetConsoleMode`` succeeds) and is read through that very handle
+(``ReadConsoleW``); ``CONIN$`` is never opened. Otherwise: preview only, as without ``/dev/tty``. There is no service
+manager on Windows (D11, W4): the service is the foreground ``memory-os-admin serve``; ``quickstart --apply`` proves the
+installation with a temporary foreground server and stops it, so no ``/ready`` check follows here and the next step
+printed is ``serve``. Commands to run by hand (``commands``, ``next``, follow-ups) are shown for a NAMED shell,
+PowerShell (``& 'program' 'argument'``), only when every value is within ``SAFE_ARGUMENT_CHARS`` (the W5 rule of
+``ops/clients.py``); otherwise only the values are shown (JSON), never a command.
+
 RELEASE PIN: the block below is rewritten by the release tooling (``fill_pin``) once the wheel is
 built and the locks are frozen. The repository copy is a TEMPLATE: it previews, and refuses to
 apply (``release_pin_unfilled``). Format (JSON, ``schema_version`` 1):
@@ -197,6 +210,12 @@ UV_ENV_KEEP = ("HOME", "PATH", "USER", "LOGNAME", "LANG", "LC_ALL", "TMPDIR", "S
 # its private temporary directory, so that probing --python /usr/bin/python3 writes nothing elsewhere before y.
 CHILD_ENV_KEEP = ("HOME", "PATH", "USER", "LOGNAME", "LANG", "LC_ALL", "LC_CTYPE", "TMPDIR", "XDG_RUNTIME_DIR",
                   "xcrun_db")
+# 4.3.0, W6: this script on Windows (sys.platform win32). The Windows variables a child cannot run without (contract
+# 4.2.0, Lot 2 W6), added to both allow-lists above on Windows only: SYSTEMROOT (DLLs, sockets, random), USERPROFILE
+# (the HOME of the product there), APPDATA and LOCALAPPDATA (the documented client folders, W5), TEMP, PATHEXT
+# (resolution of claude.cmd) and COMSPEC (batch files). Nothing else is inherited.
+WINDOWS = sys.platform == "win32"
+WINDOWS_ENV_KEEP = ("SYSTEMROOT", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "TEMP", "PATHEXT", "COMSPEC")
 DEFAULT_CLIENTS = ("claude-code", "codex")
 CLIENT_OVERRIDE_ENV = {
     "claude-code": ("CLAUDE_CONFIG_DIR",),
@@ -298,6 +317,20 @@ CHECKED_AFTER = ("only once acquired, after y and before anything else is instal
                  "the installed artifact, then the quickstart preview of the venv (compared with this announcement "
                  "and bound to quickstart --apply by its plan digest)")
 EXIT_NOT_CONFIRMED = 3  # nothing written: no terminal, or an answer other than y/yes
+# 4.3.0, W6: Windows texts of the one-command install (no service manager, D11; the question on a PROVEN console, D15).
+WINDOWS_FOREGROUND_NOTICE = ("Windows: no service manager (D11): no background service is installed. quickstart --apply "
+                             "proves this installation with a TEMPORARY foreground server (/ready, doctor, a relay "
+                             "connection, then a stop), so this bootstrap runs no /ready check of its own; afterwards "
+                             "start the service yourself, in the foreground, with the serve command printed at the end "
+                             "(Ctrl+C stops it)")
+WINDOWS_NO_CONSOLE = ("  No console to ask the question (the standard input is not a console: GetFileType and "
+                      "GetConsoleMode; CONIN$ is never opened): this was the preview only; the bootstrap wrote nothing "
+                      "(nothing in HOME, the store or any client configuration; no service).")
+WINDOWS_ASK_AGAIN = "  Run the same command from a PowerShell console (not redirected) to answer it."
+WINDOWS_AFTER_Y = ("  after y          : the plan is computed again and must not change; the venv is created; the "
+                   "quickstart preview run from it must match this announcement exactly (any blocker or difference "
+                   "stops before quickstart --apply); then quickstart --apply --expect-plan <its digest>, which proves "
+                   "the installation with a temporary foreground server (no /ready check by this bootstrap on Windows)")
 ENTRY_SCAN_MAX_BYTES = 16_000_000
 TOKEN_PATTERN = re.compile(r"[A-Za-z0-9_-]{43,256}")
 PREVIEW_WRITES = "none detected on the inventoried destinations (preview)"
@@ -408,6 +441,85 @@ def canonical_name(name: str) -> str:
 def quote(argv) -> str:
     """One command, quoted for a POSIX shell: a path with spaces can be pasted as is."""
     return " ".join(shlex.quote(str(part)) for part in argv)
+
+
+# ---- 4.3.0, W6 (report of W5): a command to run by hand on Windows, with the discipline of the W5 command to paste
+# (``ops/clients.py``: SAFE_ARGUMENT_CHARS, argument_problem, windows_quote and windows_paste, copied here word for word
+# since the bootstrap is standard library only; a test compares them): for a NAMED shell, PowerShell, only when every
+# value is within SAFE_ARGUMENT_CHARS; otherwise the values only (JSON), never a command.
+SAFE_ARGUMENT_CHARS = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 _-.:\\/=~")
+PASTE_SHELL = "PowerShell"
+
+
+def argument_problem(arguments) -> str | None:
+    """Why these arguments cannot be put in a shell command (``SAFE_ARGUMENT_CHARS``), or None."""
+    for argument in arguments:
+        text = str(argument)
+        if not text:
+            return "an empty argument"
+        for ch in text:
+            if ch not in SAFE_ARGUMENT_CHARS:
+                return f"the character {ch!r} (U+{ord(ch):04X})"
+        if text.endswith("\\"):
+            return "a final backslash (Windows PowerShell 5.1 would quote it into an escaped quote)"
+    return None
+
+
+def windows_quote(argument: str) -> str:
+    """One argument as a PowerShell single-quoted string (literal: no expansion; ``'`` doubled)."""
+    return "'" + str(argument).replace("'", "''") + "'"
+
+
+def windows_paste(program: str, arguments) -> str:
+    """W5 r2: what a person runs by hand on Windows, for a NAMED shell (PowerShell), safe by construction.
+
+    When every argument is within ``SAFE_ARGUMENT_CHARS``: the first line names the shell (``# PowerShell``), the
+    second is ``& 'program' 'arg' …`` (call operator, single-quoted literal strings). The arguments then hold nothing
+    that PowerShell expands, nor anything ``cmd.exe`` interprets when ``program`` is a batch file (``claude.cmd``:
+    PowerShell runs it through ``cmd.exe``). Otherwise NO command is shown, only the values (JSON, which no shell
+    runs as a command), with the reason: the person types them into the program themselves."""
+    arguments = [str(a) for a in arguments]
+    problem = argument_problem([program, *arguments])
+    if problem is None:
+        return f"# {PASTE_SHELL}\n& " + " ".join(windows_quote(a) for a in [program, *arguments])
+    return (f"# not a command: an argument holds {problem}, which a shell may interpret; no command is shown. Run "
+            f"{program} yourself with exactly these arguments:\n"
+            + json.dumps({"program": program, "arguments": arguments}, indent=1, ensure_ascii=True))
+
+
+def windows_command(argv) -> str:
+    """``quote`` on Windows: ``windows_paste`` of ``argv`` (program, then its arguments)."""
+    argv = [str(part) for part in argv]
+    return windows_paste(argv[0], argv[1:]) if argv else ""
+
+
+def windows_follow_up(environment: dict, argv) -> str:
+    """``follow_up`` on Windows: PowerShell has no ``env NAME=value command``; the variables that name the
+    installation are set first (``$env:NAME = 'value'``, for this PowerShell session), then the command
+    (``windows_paste`` form). Every name, value and argument must be within ``SAFE_ARGUMENT_CHARS``; otherwise no
+    command is shown, only the values (JSON)."""
+    argv = [str(part) for part in argv]
+    problem = argument_problem([*environment, *environment.values(), *argv])
+    if problem is None:
+        return "\n".join([f"# {PASTE_SHELL} (the $env: lines set these variables for this PowerShell session)",
+                          *[f"$env:{name} = {windows_quote(value)}" for name, value in environment.items()],
+                          "& " + " ".join(windows_quote(a) for a in argv)])
+    return (f"# not a command: a value holds {problem}, which a shell may interpret; no command is shown. Set these "
+            "variables and run the program yourself with exactly these arguments:\n"
+            + json.dumps({"environment": environment, "program": argv[0] if argv else None, "arguments": argv[1:]},
+                         indent=1, ensure_ascii=True))
+
+
+def user_home(environ) -> str:
+    """W6: the HOME of an installation on Windows: ``%USERPROFILE%``, what the product's ``Path.home()`` reads there
+    (``HOME``, which Git Bash or MSYS may set, is never used on Windows)."""
+    return environ.get("USERPROFILE") or os.path.expanduser("~")
+
+
+def native_path(home, subpath: str) -> str:
+    """W6: ``home`` joined with a ``/``-separated relative path, with this system's separator (``~/.config/…`` of
+    ``OpsSettings`` as the product expands it on Windows: ``%USERPROFILE%\\.config\\…``)."""
+    return os.path.join(str(home), *subpath.split("/"))
 
 
 def is_ephemeral(path) -> bool:
@@ -746,6 +858,8 @@ def uv_environment(environ, *, python_downloads: str = "never", offline: bool = 
     both are named, listed in the preview and inventoried.
     """
     env = {key: environ[key] for key in UV_ENV_KEEP if environ.get(key)}
+    if WINDOWS:
+        env.update({key: environ[key] for key in WINDOWS_ENV_KEEP if environ.get(key)})
     env.update(UV_NO_CONFIG="1", UV_PYTHON_DOWNLOADS=python_downloads, UV_NO_PROGRESS="1")
     if offline:
         env["UV_OFFLINE"] = "1"
@@ -759,6 +873,8 @@ def uv_environment(environ, *, python_downloads: str = "never", offline: bool = 
 def child_environment(environ) -> dict:
     """The whole environment of an interpreter started by the bootstrap (allow-list)."""
     env = {key: environ[key] for key in CHILD_ENV_KEEP if environ.get(key)}
+    if WINDOWS:
+        env.update({key: environ[key] for key in WINDOWS_ENV_KEEP if environ.get(key)})
     env["PYTHONDONTWRITEBYTECODE"] = "1"
     return env
 
@@ -832,7 +948,8 @@ def path_problem(path, home) -> str | None:
     directory: a symbolic link anywhere on the way could redirect a write.
     """
     path, home = os.path.abspath(path), os.path.abspath(home)
-    anchor = home if path == home or path.startswith(home.rstrip(os.sep) + os.sep) else os.sep
+    anchor = home if path == home or path.startswith(home.rstrip(os.sep) + os.sep) else (
+        os.path.splitdrive(path)[0] + os.sep if WINDOWS else os.sep)
     current = anchor
     for part in [item for item in os.path.relpath(path, anchor).split(os.sep) if item not in ("", ".")]:
         current = os.path.join(current, part)
@@ -842,6 +959,8 @@ def path_problem(path, home) -> str | None:
             return None  # the rest does not exist yet
         if os.path.islink(current):
             return f"{current} is a symbolic link"
+        if WINDOWS and getattr(status, "st_file_attributes", 0) & 0x400:
+            return f"{current} is a reparse point (a junction or a link)"
         if current != path and not os.path.isdir(current):
             return f"{current} is not a directory"
         if not os.path.isdir(current) and status.st_nlink > 1:
@@ -851,7 +970,10 @@ def path_problem(path, home) -> str | None:
 
 def write_new(path, text: str) -> None:
     """Create ``path`` (0600) and write it; never truncates, follows or shares an existing file."""
-    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    if WINDOWS:  # W6: binary (no CRT newline translation under Python's own) and not inherited (E2)
+        descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_BINARY | os.O_NOINHERIT, 0o600)
+    else:
+        descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
     with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
         status = os.fstat(handle.fileno())
         if status.st_nlink != 1 or not os.path.isfile(path) or os.path.islink(path):
@@ -1159,7 +1281,7 @@ def requirements_text(pin: dict, cell_id: str, profile: str) -> str:
 
 def uv_commands(*, uv, venv, route, base_python, cell_id, requirements, wheelhouse) -> dict:
     """Every uv command of the application, as argument lists (no shell, ``~`` already expanded)."""
-    python = os.path.join(venv, "bin", "python")
+    python = os.path.join(venv, "Scripts", "python.exe") if WINDOWS else os.path.join(venv, "bin", "python")
     request = STANDALONE[cell_id]["request"] if route == "i" else base_python
     commands = {}
     if route == "i":
@@ -1178,8 +1300,8 @@ def uv_commands(*, uv, venv, route, base_python, cell_id, requirements, wheelhou
 
 
 def quickstart_command(venv, profile, clients, *, apply=False, download_approved=True, expect_plan=None) -> list:
-    argv = [os.path.join(venv, "bin", "python"), "-I", "-B", "-m", MODULE + ".ops.cli", "quickstart", "--profile",
-            profile]
+    argv = [os.path.join(venv, "Scripts", "python.exe") if WINDOWS else os.path.join(venv, "bin", "python"), "-I",
+            "-B", "-m", MODULE + ".ops.cli", "quickstart", "--profile", profile]
     if clients:
         argv += ["--clients", clients]
     if not apply:
@@ -1202,11 +1324,13 @@ def build_plan(options, *, pin=None, run=subprocess.run, environ=None, host=None
     def block(code, message):
         codes.append(code)
         blockers.append(message if message.startswith(code) else f"{code}: {message}")
-    home = environ.get("HOME") or os.path.expanduser("~")
+    home = user_home(environ) if WINDOWS else environ.get("HOME") or os.path.expanduser("~")
 
     def expand(path):
         text = str(path)
         if text == "~" or text.startswith("~/"):
+            text = home + text[1:]
+        if WINDOWS and text.startswith("~\\"):
             text = home + text[1:]
         return os.path.abspath(text)
     venv = expand(options.venv or DEFAULT_VENV)
@@ -1217,8 +1341,9 @@ def build_plan(options, *, pin=None, run=subprocess.run, environ=None, host=None
     # The managed Python directory is named explicitly (uv's own default location), only for route (i).
     uv_python_dir = None
     if options.cpython:
-        uv_python_dir = expand(environ.get("UV_PYTHON_INSTALL_DIR") or os.path.join(
-            environ.get("XDG_DATA_HOME") or os.path.join(home, ".local", "share"), "uv", "python"))
+        uv_python_dir = expand(environ.get("UV_PYTHON_INSTALL_DIR") or (os.path.join(  # W6: uv's own Windows default
+            environ.get("APPDATA") or os.path.join(home, "AppData", "Roaming"), "uv", "python") if WINDOWS else
+            os.path.join(environ.get("XDG_DATA_HOME") or os.path.join(home, ".local", "share"), "uv", "python")))
     destinations = [venv, os.path.dirname(venv), work_dir, os.path.dirname(work_dir), uv_cache]
     if uv_python_dir:
         destinations += [uv_python_dir, os.path.dirname(uv_python_dir)]
@@ -1382,7 +1507,9 @@ def build_plan(options, *, pin=None, run=subprocess.run, environ=None, host=None
                        "that option the venv is created only if uv already manages " + standalone["request"])
         notices.append(f"SQLite {STANDALONE_SQLITE_DECLARED} is DECLARED by the build, not attested: it is read back "
                        "from the venv before anything is installed")
-    client_env_overrides = detect_client_env_overrides(environ, options.clients, os_kind=host["os"])
+    # W6: the client tables name Windows "win32" (sys.platform, as ops/clients.py), the host "windows".
+    client_env_overrides = detect_client_env_overrides(environ, options.clients,
+                                                       os_kind="win32" if WINDOWS else host["os"])
     for override in client_env_overrides:
         if override["selected"]:
             block("client_env_override", override["message"])
@@ -1414,12 +1541,14 @@ def build_plan(options, *, pin=None, run=subprocess.run, environ=None, host=None
         # What --apply may fetch from the network: nothing for the wheels when a wheelhouse is given.
         "download_bytes": sum(item["size"] or 0 for item in acquisitions if item["when"].startswith("--apply")
                               and not (wheelhouse and item["object"].startswith("wheel "))),
-        "commands": {name: quote(argv) for name, argv in commands.items()}, "_argv": commands,
+        "commands": {name: windows_command(argv) if WINDOWS else quote(argv) for name, argv in commands.items()},
+        "_argv": commands,
         "no_write_check": {"scope": destinations, "identical": before == after,
                            "limit": "only these destinations are compared before and after (type, size, date, "
                                     "listing); a write elsewhere is not detected here: the proof is the inventory "
                                     "of HOME and the confinement of gate P3 (lot L6)"},
-        "next": (quote([sys.executable, _own("path") or "memory_os_bootstrap.py", *options.replay, "--apply"])
+        "next": ((windows_command if WINDOWS else quote)([sys.executable, _own("path") or "memory_os_bootstrap.py",
+                                                         *options.replay, "--apply"])
                  if not blockers else None),
     }
 
@@ -1470,7 +1599,8 @@ def apply_plan(plan: dict, options, *, pin=None, run=subprocess.run, environ=Non
                       network="none opened by the bootstrap (refused before any uv command)")
         return report
     selected_overrides = [item for item in detect_client_env_overrides(environ, options.clients,
-                                                                        os_kind=plan["system"]["os"])
+                                                                        os_kind="win32" if WINDOWS else
+                                                                        plan["system"]["os"])
                           if item["selected"]]
     if selected_overrides:
         report.update(code="client_env_override",
@@ -1479,10 +1609,10 @@ def apply_plan(plan: dict, options, *, pin=None, run=subprocess.run, environ=Non
                       network="none opened by the bootstrap (refused before any uv command)")
         return report
     argv, venv, work_dir, route = plan["_argv"], plan["venv"], plan["work_dir"], plan["route"]
-    home = environ.get("HOME") or os.path.expanduser("~")
+    home = user_home(environ) if WINDOWS else environ.get("HOME") or os.path.expanduser("~")
     cache_dir, python_dir = plan["uv_cache"], plan["uv_python_dir"]
     child_env = child_environment(environ)
-    python = os.path.join(venv, "bin", "python")
+    python = os.path.join(venv, "Scripts", "python.exe") if WINDOWS else os.path.join(venv, "bin", "python")
     cell_id, profile = plan["cell"]["cell_id"], plan["profile"]
 
     class Refused(Exception):
@@ -1514,7 +1644,12 @@ def apply_plan(plan: dict, options, *, pin=None, run=subprocess.run, environ=Non
                           "overwritten; nothing written") from None
         created = True
         status = os.lstat(work_dir)
-        if os.path.islink(work_dir) or not os.path.isdir(work_dir) or status.st_uid != os.getuid() \
+        if WINDOWS:
+            # W6: no uid nor mode bits on Windows; a real directory (no reparse point) created by this very call, whose
+            # DACL is the one inherited from its parent under %USERPROFILE% (declared: not read here, stdlib only).
+            if not stat.S_ISDIR(status.st_mode) or getattr(status, "st_file_attributes", 0) & 0x400:
+                raise Refused("destination_unsafe", f"{work_dir} is not a real directory (reparse point or other)")
+        elif os.path.islink(work_dir) or not os.path.isdir(work_dir) or status.st_uid != os.getuid() \
                 or status.st_mode & 0o077:
             raise Refused("destination_unsafe", f"{work_dir} is not a private directory of this user")
         report["writes"].append(work_dir)
@@ -1680,7 +1815,8 @@ def apply_plan(plan: dict, options, *, pin=None, run=subprocess.run, environ=Non
             raise Refused("quickstart_returncode", f"the quickstart preview says ok but its process returned {code}; "
                           "it is not trusted")
         report.update(ok=True, stage="complete",
-                      next=quote(quickstart_command(venv, profile, options.clients, apply=True)))
+                      next=(windows_command if WINDOWS else quote)(quickstart_command(venv, profile, options.clients,
+                                                                                     apply=True)))
     except Refused as refusal:
         report.update(code=refusal.code, error=f"{refusal.code}: {refusal}")
     except OSError as exc:
@@ -1942,8 +2078,40 @@ def windows_client_path(key, home, *, environ) -> tuple:
     return os.path.join(base, *relative.split("\\")), None, None
 
 
+def windows_config_file_problem(path, home) -> str | None:
+    """W6: ``config_file_problem`` on Windows (native paths, compared case-insensitively): under HOME, no component
+    from HOME down that is a link or a reparse point (junctions included), a regular file with one link. The owner is
+    not read here (standard library): the quickstart preview run from the venv checks it (``_safe_path``) and must
+    match the announcement before anything is written."""
+    target, base = os.path.abspath(str(path)), os.path.abspath(str(home))
+    try:
+        under = os.path.normcase(os.path.commonpath([target, base])) == os.path.normcase(base)
+    except ValueError:  # another drive
+        under = False
+    if not under or os.path.normcase(target) == os.path.normcase(base):
+        return f"{target} is outside the selected HOME"
+    current = base
+    for part in os.path.relpath(target, base).split(os.sep):
+        current = os.path.join(current, part)
+        try:
+            status = os.lstat(current)
+        except FileNotFoundError:
+            return None
+        except OSError:
+            return f"{current} cannot be inspected"
+        if stat.S_ISLNK(status.st_mode) or getattr(status, "st_file_attributes", 0) & 0x400:
+            return f"{current} is a symbolic link or a reparse point (manual setup required)"
+    if not stat.S_ISREG(status.st_mode):
+        return f"{target} is not a regular file"
+    if status.st_nlink != 1:
+        return f"{target} must have one link"
+    return None
+
+
 def config_file_problem(path, home) -> str | None:
     """Why quickstart's ``_safe_path`` would refuse ``path``, or None (read-only, nothing followed)."""
+    if WINDOWS:
+        return windows_config_file_problem(path, home)
     target, base = PurePosixPath(os.path.abspath(str(path))), PurePosixPath(os.path.abspath(str(home)))
     if not _under(target, base):
         return f"{target} is outside the selected HOME"
@@ -2054,16 +2222,20 @@ def service_definition(home, *, manager_kind, environ) -> tuple:
 
 def store_directory(home) -> str:
     """The store quickstart selects for a new install run from the venv (``settings_for_install``, same rule)."""
+    if WINDOWS:
+        legacy = native_path(home, STORE_SUBPATH)
+        return legacy if os.path.exists(legacy) else native_path(home, NEW_STORE_SUBPATH)
     legacy = str(PurePosixPath(str(home)) / STORE_SUBPATH)
     return legacy if os.path.exists(legacy) else str(PurePosixPath(str(home)) / NEW_STORE_SUBPATH)
 
 
 def interactive_extras(options, *, host, environ, which) -> dict:
     """Everything the one-command install writes beyond the venv, and its own refusals (read-only)."""
-    home = environ.get("HOME") or os.path.expanduser("~")
+    home = user_home(environ) if WINDOWS else environ.get("HOME") or os.path.expanduser("~")
     home = os.path.abspath(home)
     explicit = parse_clients_arg(options.clients, None)
-    clients = detect_clients(home, os_kind=host["os"], environ=environ, which=which, explicit=explicit)
+    clients = detect_clients(home, os_kind="win32" if WINDOWS else host["os"], environ=environ, which=which,
+                             explicit=explicit)
     blockers, notices = list(clients["blockers"]), []
     if options.profile != "lexical":
         blockers.append(("interactive_profile_lexical_only", "interactive_profile_lexical_only: the one-command "
@@ -2075,10 +2247,15 @@ def interactive_extras(options, *, host, environ, which) -> dict:
                          "(user-level configuration file or command-line tool); name them with --clients a,b; "
                          "nothing written"))
     manager = host.get("service_manager") or {}
-    definition, problem = service_definition(home, manager_kind=manager.get("kind"), environ=environ)
+    if WINDOWS:  # W4 (D11): no service manager on Windows by design; the service is the foreground serve
+        definition, problem = None, None
+    else:
+        definition, problem = service_definition(home, manager_kind=manager.get("kind"), environ=environ)
     if problem:
         blockers.append(("service_definition_unavailable", f"service_definition_unavailable: {problem}; nothing "
                          "written"))
+    elif WINDOWS:
+        notices.append(WINDOWS_FOREGROUND_NOTICE)
     elif not manager.get("available"):
         blockers.append(("service_manager_unavailable", f"service_manager_unavailable: {manager.get('kind')} is not "
                          "usable here (presence check); the service cannot be installed; nothing written"))
@@ -2088,8 +2265,8 @@ def interactive_extras(options, *, host, environ, which) -> dict:
             blockers.append(("service_definition_unavailable", f"service_definition_unavailable: {unsafe}; nothing "
                              "written"))
     store = store_directory(home)
-    token = str(PurePosixPath(home) / TOKEN_SUBPATH)
-    backup_key = str(PurePosixPath(home) / BACKUP_KEY_SUBPATH)
+    token = native_path(home, TOKEN_SUBPATH) if WINDOWS else str(PurePosixPath(home) / TOKEN_SUBPATH)
+    backup_key = native_path(home, BACKUP_KEY_SUBPATH) if WINDOWS else str(PurePosixPath(home) / BACKUP_KEY_SUBPATH)
 
     def used(path):
         try:
@@ -2098,10 +2275,11 @@ def interactive_extras(options, *, host, environ, which) -> dict:
         except OSError:
             return True
     existing = [f"{path} (store already used)" for path in dict.fromkeys(
+        [store, native_path(home, STORE_SUBPATH), native_path(home, NEW_STORE_SUBPATH)] if WINDOWS else
         [store, str(PurePosixPath(home) / STORE_SUBPATH), str(PurePosixPath(home) / NEW_STORE_SUBPATH)]) if used(path)]
     if definition and os.path.lexists(definition):
         existing.append(f"{definition} (service definition)")
-    legacy = str(PurePosixPath(home) / STORE_SUBPATH)
+    legacy = native_path(home, STORE_SUBPATH) if WINDOWS else str(PurePosixPath(home) / STORE_SUBPATH)
     if os.path.lexists(legacy):
         # quickstart would select it, and the SQLite engine refuses it even empty (validate_sqlite_target): never
         # touched, never used, refused here before any question instead of after the venv.
@@ -2111,7 +2289,8 @@ def interactive_extras(options, *, host, environ, which) -> dict:
                          "MEMORY_V4_DIR set to a fresh directory; nothing written"))
     else:
         resolved = os.path.realpath(store)
-        for protected in (legacy, str(PurePosixPath(home) / "Memory-os-ai")):
+        for protected in (legacy, native_path(home, "Memory-os-ai") if WINDOWS else str(PurePosixPath(home)
+                                                                                        / "Memory-os-ai")):
             protected = os.path.realpath(protected)
             if resolved == protected or resolved.startswith(protected.rstrip(os.sep) + os.sep):
                 blockers.append(("store_path_forbidden", f"store_path_forbidden: {store} resolves to {resolved}, "
@@ -2142,11 +2321,13 @@ def interactive_extras(options, *, host, environ, which) -> dict:
                        "state": "exists: validated and reused, never printed" if os.path.lexists(backup_key)
                        else "created (0600), never printed: copy it off this machine; memory-os-admin backup-key create "
                        "shows its key id"},
-        "store": store, "ops_dir": str(PurePosixPath(home) / OPS_SUBPATH),
+        "store": store, "ops_dir": native_path(home, OPS_SUBPATH) if WINDOWS else str(PurePosixPath(home) / OPS_SUBPATH),
         "resource_downloads_bytes": 0, "backend": "sqlite", "python": None,
     }
     announced["client_env"] = {"MEMORY_V4_URL": SERVICE_URL, "MEMORY_V4_TOKEN_FILE": token,
                                "MEMORY_V4_OPS_DIR": announced["ops_dir"]}
+    if WINDOWS:
+        announced["service"]["state"] = "foreground (no service manager on Windows: memory-os-admin serve)"
     return {"announced": announced, "blockers": blockers, "notices": notices,
             "clients_arg": ",".join(item["client"] for item in clients["selected"])}
 
@@ -2195,6 +2376,8 @@ def installation_env(announced) -> list:
 
 def follow_up(announced, argv) -> str:
     """A follow-up command (doctor, undo, uninstall, quickstart) bound to the announced installation."""
+    if WINDOWS:
+        return windows_follow_up(dict(word.split("=", 1) for word in installation_env(announced)), argv)
     return quote(["env", *installation_env(announced), *argv])
 
 
@@ -2228,9 +2411,9 @@ def compare_preview(preview, announced, *, cell_id) -> list:
     if service.get("label") != expected["label"] or service.get("path") != expected["definition"]:
         diffs.append(f"service {service.get('label')!r} at {service.get('path')!r} instead of {expected['label']!r} "
                      f"at {expected['definition']!r}")
-    if (service.get("manager") or "launchd") != expected["manager"]:
+    if (service.get("manager") if WINDOWS else (service.get("manager") or "launchd")) != expected["manager"]:
         diffs.append(f"service manager {service.get('manager') or 'launchd'!r} instead of {expected['manager']!r}")
-    if service.get("state") != "absent":
+    if service.get("state") != ("foreground" if WINDOWS else "absent"):
         diffs.append(f"service state {service.get('state')!r} (a new service was announced)")
     if preview.get("port") != expected["port"]:
         diffs.append(f"port {preview.get('port')!r} instead of {expected['port']}")
@@ -2252,7 +2435,7 @@ def compare_preview(preview, announced, *, cell_id) -> list:
         seen_env = service.get("env") if isinstance(service.get("env"), dict) else {}
         keys = sorted(key for key in set(wanted_env) | set(seen_env) if wanted_env.get(key) != seen_env.get(key))
         diffs.append("service environment differs on " + ", ".join(keys))
-    if service.get("loaded_state") != "absent":
+    if service.get("loaded_state") != ("foreground" if WINDOWS else "absent"):
         diffs.append(f"service job state {service.get('loaded_state')!r} (no job was announced)")
     token_state = (preview.get("token") or {}).get("state") if isinstance(preview.get("token"), dict) else None
     if token_state != ("ok" if announced["token"]["exists"] else "absent"):
@@ -2307,8 +2490,97 @@ class Terminal:
         os.close(self.descriptor)
 
 
+# ---- 4.3.0, W6 (E4, D15): the question on Windows. The standard input handle must BE a console: GetFileType gives
+# FILE_TYPE_CHAR (NUL and COM ports too) AND GetConsoleMode succeeds on it (a console only). The answer is read
+# through that very handle (ReadConsoleW); the question is written to the standard output handle when it is a
+# console too (WriteConsoleW), else to sys.stdout. No console device is ever opened by name: never CONIN$.
+STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, FILE_TYPE_CHAR = -10, -11, 0x0002
+
+
+def _console_api():
+    """``kernel32`` with the five console functions typed (``ctypes``, standard library)."""
+    import ctypes
+    from ctypes import wintypes
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.GetStdHandle.restype, kernel32.GetStdHandle.argtypes = wintypes.HANDLE, [wintypes.DWORD]
+    kernel32.GetFileType.restype, kernel32.GetFileType.argtypes = wintypes.DWORD, [wintypes.HANDLE]
+    kernel32.GetConsoleMode.restype = wintypes.BOOL
+    kernel32.GetConsoleMode.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
+    kernel32.ReadConsoleW.restype = wintypes.BOOL
+    kernel32.ReadConsoleW.argtypes = [wintypes.HANDLE, wintypes.LPVOID, wintypes.DWORD,
+                                      ctypes.POINTER(wintypes.DWORD), wintypes.LPVOID]
+    kernel32.WriteConsoleW.restype = wintypes.BOOL
+    kernel32.WriteConsoleW.argtypes = [wintypes.HANDLE, wintypes.LPCWSTR, wintypes.DWORD,
+                                       ctypes.POINTER(wintypes.DWORD), wintypes.LPVOID]
+    return kernel32, ctypes, wintypes
+
+
+def standard_console(which: int, api=None):
+    """The standard handle ``which`` (``STD_INPUT_HANDLE``/``STD_OUTPUT_HANDLE``) when it IS a console, else None:
+    ``GetFileType`` = ``FILE_TYPE_CHAR`` AND ``GetConsoleMode`` succeeds (D15). Opens nothing."""
+    kernel32, ctypes, wintypes = api or _console_api()
+    handle = kernel32.GetStdHandle(which & 0xFFFFFFFF)
+    if not handle or handle == wintypes.HANDLE(-1).value:
+        return None
+    if kernel32.GetFileType(handle) != FILE_TYPE_CHAR:
+        return None
+    mode = wintypes.DWORD(0)
+    if not kernel32.GetConsoleMode(handle, ctypes.byref(mode)):
+        return None
+    return handle
+
+
+class WindowsConsole:
+    """The console PROVEN on the standard input handle (D15): read through that handle, never by opening a device."""
+
+    def __init__(self, handle, output=None, api=None):
+        self.handle, self.output = handle, output
+        self.api = api or _console_api()
+
+    def write(self, text: str) -> None:
+        kernel32, ctypes, wintypes = self.api
+        if self.output is None:
+            sys.stdout.write(text)
+            sys.stdout.flush()
+            return
+        while text:
+            written = wintypes.DWORD(0)
+            if not kernel32.WriteConsoleW(self.output, text, len(text), ctypes.byref(written), None) \
+                    or not written.value:
+                raise OSError(ctypes.get_last_error(), "WriteConsoleW failed")
+            text = text[written.value:]
+
+    def readline(self, limit: int = 1024) -> str:
+        kernel32, ctypes, wintypes = self.api
+        buffer, data = ctypes.create_unicode_buffer(256), ""
+        while len(data) < limit and "\n" not in data and "\r" not in data:
+            read = wintypes.DWORD(0)
+            if not kernel32.ReadConsoleW(self.handle, buffer, min(256, limit - len(data)), ctypes.byref(read), None):
+                raise OSError(ctypes.get_last_error(), "ReadConsoleW failed")
+            if not read.value:
+                break
+            data += buffer[:read.value]
+        return data.replace("\r", "\n").split("\n", 1)[0][:limit]
+
+    def close(self) -> None:
+        """Nothing to close: the standard handles belong to the process."""
+
+
+def open_console(api=None):
+    """``WindowsConsole`` of the standard input handle when it is a console, else None (preview only)."""
+    try:
+        api = api or _console_api()
+        handle = standard_console(STD_INPUT_HANDLE, api)
+        return None if handle is None else WindowsConsole(handle, standard_console(STD_OUTPUT_HANDLE, api), api)
+    except (OSError, AttributeError, ImportError):
+        return None
+
+
 def open_terminal():
     """``/dev/tty`` or None (no controlling terminal: the one-command install stays a preview)."""
+    if WINDOWS:
+        return open_console()
     try:
         return Terminal(os.open("/dev/tty", os.O_RDWR | getattr(os, "O_NOCTTY", 0)))
     except OSError:
@@ -2401,7 +2673,7 @@ def render_interactive(extras: dict) -> str:
     lines += [f"  interpreter      : {announced['python']} (the venv)",
              f"  service          : {service['label']} on {service['url']} ({service['listens']}), manager "
              f"{service['manager']}, definition {service['definition']}",
-             "  service program  : " + quote(service.get("argv") or []),
+             "  service program  : " + (windows_command if WINDOWS else quote)(service.get("argv") or []),
              f"  token            : {token['path']} ({token['state']})",
              f"  backup key       : {announced['backup_key']['path']} ({announced['backup_key']['state']})",
              f"  store            : {announced['store']} (new SQLite store); logs and journals: {announced['ops_dir']}",
@@ -2419,6 +2691,10 @@ def render_interactive(extras: dict) -> str:
               "/ready check",
               "  undo afterwards  : quickstart --undo STAMP --with-service, or uninstall (printed at the end); data "
               "is never deleted"]
+    if WINDOWS:
+        lines = [WINDOWS_AFTER_Y if line.startswith("  after y          :") else
+                 f"  service          : {service['label']} on {service['url']} ({service['listens']}), "
+                 f"{service.get('state')}" if line.startswith("  service          :") else line for line in lines]
     lines += ["  notice: " + notice for notice in extras["notices"]]
     lines += ["  REFUSED: " + message for _, message in extras["blockers"]]
     return "\n".join(lines)
@@ -2462,8 +2738,8 @@ def interactive(options, *, pin=None, run=subprocess.run, environ=None, host=Non
         planned.replay = []
         plan = build_plan(planned, pin=pin, run=run, environ=environ, host=host, clock=clock)
         announced = extras["announced"]
-        home_now = os.path.abspath(environ.get("HOME") or os.path.expanduser("~"))
-        legacy = str(PurePosixPath(home_now) / STORE_SUBPATH)
+        home_now = os.path.abspath(user_home(environ) if WINDOWS else environ.get("HOME") or os.path.expanduser("~"))
+        legacy = native_path(home_now, STORE_SUBPATH) if WINDOWS else str(PurePosixPath(home_now) / STORE_SUBPATH)
         protected = (
             (announced["store"], "destination_in_store", "the store {}, which must stay new and empty"),
             (legacy, "destination_in_legacy_store", "the historical store location {} (even absent: creating it "
@@ -2480,7 +2756,8 @@ def interactive(options, *, pin=None, run=subprocess.run, environ=None, host=Non
                     extras["blockers"].append((code, f"{code}: the {name} {value} is inside " + what.format(base)
                                                + "; choose another --venv/--work-dir/UV_PYTHON_INSTALL_DIR; "
                                                "nothing written"))
-        announced["python"] = os.path.join(plan["venv"], "bin", "python")
+        announced["python"] = os.path.join(plan["venv"], "Scripts", "python.exe") if WINDOWS else \
+            os.path.join(plan["venv"], "bin", "python")
         announced["service"].update(expected_service(python=announced["python"], store=announced["store"],
                                                      ops_dir=announced["ops_dir"], token=announced["token"]["path"]))
         for item in plan["acquisitions"]:
@@ -2519,6 +2796,11 @@ def interactive(options, *, pin=None, run=subprocess.run, environ=None, host=Non
     if not plan["ok"]:
         return stop("refused", "preflight_refused", "preflight_refused: refused before any question; nothing written")
     tty = terminal()
+    if tty is None and WINDOWS:
+        report.update(stage="no-terminal", code="no_terminal")
+        say(WINDOWS_NO_CONSOLE)
+        say(WINDOWS_ASK_AGAIN)
+        return report
     if tty is None:
         report.update(stage="no-terminal", code="no_terminal")
         say("  No terminal (/dev/tty) to ask the question: this was the preview only; the bootstrap wrote nothing "
@@ -2551,7 +2833,8 @@ def interactive(options, *, pin=None, run=subprocess.run, environ=None, host=Non
     applied = apply_plan(again, planned, pin=pin, run=run, environ=environ, clock=clock)
     report.update(apply=_public(applied), steps=list(applied["steps"]), writes=list(applied["writes"]))
     venv, profile, clients = again["venv"], again["profile"], extras["clients_arg"]
-    admin = os.path.join(venv, "bin", "memory-os-admin")
+    admin = os.path.join(venv, "Scripts", "memory-os-admin.exe") if WINDOWS else os.path.join(venv, "bin",
+                                                                                              "memory-os-admin")
     announced = extras["announced"]
     by_hand = (f"The venv {venv} is kept (nothing is ever removed). To continue by hand from it: "
                + follow_up(announced, quickstart_command(venv, profile, clients)) + " (preview). The one-command "
@@ -2590,6 +2873,33 @@ def interactive(options, *, pin=None, run=subprocess.run, environ=None, host=Non
                     f"complete (code {result.get('code')!r}: {result.get('error')!r})",
                     kept=(f"Its journal is kept; roll back with: {undo}" if undo else
                           "No journal stamp was reported.") + f" Then inspect with {doctor}.")
+    if WINDOWS:
+        # W6: no service manager on Windows (D11): quickstart --apply has proven the installation with its temporary
+        # foreground server (/ready of that very process, doctor, relay) and stopped it; nothing serves now, so no
+        # /ready check here. The next step is the foreground serve, bound to the announced installation.
+        serve = follow_up(announced, [admin, "serve", "--profile", profile])
+        report.update(ok=True, stage="complete", code=None, error=None,
+                      ready={"ok": None, "code": "not_checked_windows_foreground", "status": None},
+                      next={"serve": serve, "doctor": doctor, "undo": undo,
+                            "uninstall": follow_up(announced, [admin, "uninstall"]) + "\n(preview), then the same "
+                                         "with --apply"})
+        say("")
+        say(f"Memory OS AI is installed (profile {profile}); quickstart --apply proved it with a temporary foreground "
+            "server, now stopped. Start the service yourself, in the foreground (Ctrl+C stops it):")
+        say(serve)
+        say("  configured clients (restart them, then check that the memory-os-ai tools appear): "
+            + ", ".join(item["client"] for item in extras["announced"]["clients"]))
+        say("  check (with the service running):\n" + doctor)
+        say("  undo:\n" + (undo or "quickstart --undo STAMP --with-service (no stamp was reported)"))
+        say("  remove (your data is never deleted):\n" + report["next"]["uninstall"])
+        try:
+            target = os.path.join(again["work_dir"], "interactive-report.json")
+            write_new(target, json.dumps(_public(report), indent=1, ensure_ascii=False))
+            report["report_path"] = target
+            say("  report: " + target)
+        except OSError:
+            report["report_path"] = None
+        return report
     # ---- authenticated /ready, token read from its file
     token_path = extras["announced"]["token"]["path"]
     say(f"[3/3] authenticated {READY_URL} check...")

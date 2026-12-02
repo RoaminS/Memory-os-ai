@@ -538,9 +538,12 @@ def skeleton_problems(source: str, side: str, expected) -> list:
 
 
 def pin_problems(product_source: str, bootstrap_source: str, pinned=None) -> list:
-    """Every difference with the frozen tables, named: the product module (whole digest, then its ordered skeleton),
-    the bootstrap skeleton, the per-object tables of the perimeter (changed, entered, left), and the five shared
-    functions not identical between the product and the bootstrap."""
+    """Every difference with the frozen tables, named: each WHOLE module, product and bootstrap alike (the digest of
+    its normalized AST, ``PINNED_MODULE``: since W5 r8 the bootstrap is pinned whole too, not only by its skeleton),
+    then its ordered skeleton (``PINNED_SKELETON``: which statement changed), the per-object tables of the perimeter
+    (changed, entered, left), and the five shared functions not identical between the product and the bootstrap. Any
+    change of the normalized AST of either module is reported; a change that leaves it identical (comments, spaces,
+    an equivalent spelling) is not, and ``scripts/install.ps1`` is not pinned here at all."""
     pinned = PINNED if pinned is None else pinned
     problems, tables = [], {}
     for side, source, path in (("product", product_source, "v4/src/memory_os_v4/ops/clients.py"),
@@ -649,7 +652,7 @@ PINNED = {
 }
 PINNED_MODULE = {
     "product": "30b63817c0e97f46a18102019bb567f00a3fc3a8255769ec9f1cdb86c6a58b88",
-    "bootstrap": "15efdef46cfcefe95769cc3512461f3290a9621f8e79e1ef9b1d6133ba317e3b",
+    "bootstrap": "89caacdd5f08c4319b665540317ebf6b77dd5fe01f664fa765189059307b50a3",
 }
 PINNED_SKELETON = {
     "product": [
@@ -717,7 +720,7 @@ PINNED_SKELETON = {
         ('def _jsonc', "aa438a00af982594"),
     ],
     "bootstrap": [
-        ('statement Expr', "c5a8c99df9c879df"),
+        ('statement Expr', "68e5af15a3418c46"),
         ('import from __future__ import annotations', "a93a37fbc054b1d7"),
         ('import import argparse', "356e6775028bc09e"),
         ('import import hashlib', "092cb77ae0770f16"),
@@ -772,6 +775,8 @@ PINNED_SKELETON = {
         ('assign CONSTRAINT', "69a328406e42d0d9"),
         ('assign UV_ENV_KEEP', "1480cded6b4aba52"),
         ('assign CHILD_ENV_KEEP', "be3d741e2817a76e"),
+        ('assign WINDOWS', "8d55eda8cd621464"),
+        ('assign WINDOWS_ENV_KEEP', "b819b0bd25081d0b"),
         ('assign DEFAULT_CLIENTS', "992aae4b7e9377ca"),
         ('assign CLIENT_OVERRIDE_ENV', "085f034c62a8596d"),
         ('assign LINUX_CLIENT_OVERRIDE_ENV', "a68fca808c32a7b8"),
@@ -800,6 +805,10 @@ PINNED_SKELETON = {
         ('assign CHECKED_BEFORE', "edff397ee602e970"),
         ('assign CHECKED_AFTER', "0def90aca3686c8f"),
         ('assign EXIT_NOT_CONFIRMED', "8b5b01dc2e35c1e7"),
+        ('assign WINDOWS_FOREGROUND_NOTICE', "fb3396889da51b71"),
+        ('assign WINDOWS_NO_CONSOLE', "d7498aa74495ea40"),
+        ('assign WINDOWS_ASK_AGAIN', "14907075fd26efaf"),
+        ('assign WINDOWS_AFTER_Y', "4833d00e394686cf"),
         ('assign ENTRY_SCAN_MAX_BYTES', "cd61b1015880d5f3"),
         ('assign TOKEN_PATTERN', "0d774e56a93759f7"),
         ('assign PREVIEW_WRITES', "e8819d3dc0e8dd81"),
@@ -814,6 +823,15 @@ PINNED_SKELETON = {
         ('def sha256_file', "4c43715d8e86a79d"),
         ('def canonical_name', "c5a1a296bf65b4c2"),
         ('def quote', "a89e17b714e946c4"),
+        ('assign SAFE_ARGUMENT_CHARS', "81b6fe99dd8505d2"),
+        ('assign PASTE_SHELL', "8a513972ae2d7374"),
+        ('def argument_problem', "0c16495dff35d470"),
+        ('def windows_quote', "66003e98f4479b16"),
+        ('def windows_paste', "84d8e2edd4261614"),
+        ('def windows_command', "d461342c65871f8a"),
+        ('def windows_follow_up', "140ab4ad1298af71"),
+        ('def user_home', "db9767993da09de4"),
+        ('def native_path', "eee6f66e68dfd01a"),
         ('def is_ephemeral', "22de7fd5c8086d35"),
         ('def lock_fingerprint', "9b7208c14d9f9d6b"),
         ('def _lock_problem', "111f33595ad3f05a"),
@@ -831,15 +849,15 @@ PINNED_SKELETON = {
         ('def match_cell', "9e19a4b48068c1b7"),
         ('def standalone_minors', "6a833c1745120b7b"),
         ('def _run', "872c6e6d9630f3f6"),
-        ('def uv_environment', "bcd501432df52b0a"),
-        ('def child_environment', "dc7237014d261154"),
+        ('def uv_environment', "2d13f688c3961870"),
+        ('def child_environment', "1701d9050150dbc2"),
         ('def quickstart_environment', "81978fc92ec9edf1"),
         ('def parse_clients_arg', "bb36ba379e068bfb"),
         ('def normalize_os', "e6956615547b3c0b"),
         ('def client_override_env', "fe221d1618af2105"),
         ('def detect_client_env_overrides', "570318d2ceb3a0ef"),
-        ('def path_problem', "8798d83179bb7947"),
-        ('def write_new', "da1c6bf117917a90"),
+        ('def path_problem', "6b9598e294076d7a"),
+        ('def write_new', "fb9fa40a5aa28641"),
         ('def check_uv', "8afd37a92e826338"),
         ('def probe_python', "7741fdd4fb2fd2a6"),
         ('def _unfollowed_entry', "1e4af2bdaafb77f2"),
@@ -852,13 +870,13 @@ PINNED_SKELETON = {
         ('def proof_state', "d58e6ebac18a9dca"),
         ('def _inventory', "351e64ac77184b6d"),
         ('def requirements_text', "aac570908171a1db"),
-        ('def uv_commands', "4ddcc37445e7a9b1"),
-        ('def quickstart_command', "1a34557d87ac1f82"),
-        ('def build_plan', "a1a39fb8d1d097cf"),
+        ('def uv_commands', "1495966d31232a0f"),
+        ('def quickstart_command', "5036d243fa86afcc"),
+        ('def build_plan', "9e08d6f0a183a80e"),
         ('def _attestation', "cbb811e6eb86e10b"),
         ('assign _OWN', "a68b7ee7e1255bd8"),
         ('def _own', "85f7a43ba3824401"),
-        ('def apply_plan', "ad0ed1bd1cd3b476"),
+        ('def apply_plan', "ea09d182fb23cf43"),
         ('def _public', "12394d6207da1690"),
         ('def _under', "06f3dd94b117ab12"),
         ('def client_path', "349c31d8aac39b2b"),
@@ -871,26 +889,32 @@ PINNED_SKELETON = {
         ('def windows_folder', "e8a52d5e41239eb0"),
         ('def windows_desktop_package', "c6fd26cf109b21e6"),
         ('def windows_client_path', "391dbd2587858949"),
-        ('def config_file_problem', "a5347ae8552579fe"),
+        ('def windows_config_file_problem', "061c43c71b290284"),
+        ('def config_file_problem', "964d2249c2deb097"),
         ('def mentions_server', "aa4df682669326bd"),
         ('def detect_clients', "04af3a05b4bf9416"),
         ('def service_definition', "fa06cd2ee6427850"),
-        ('def store_directory', "9bee36f7da116b95"),
-        ('def interactive_extras', "f5e539c80c77a638"),
+        ('def store_directory', "ac6afe62fbbda412"),
+        ('def interactive_extras', "7a744ccd005bc9c0"),
         ('def quickstart_plan_digest', "02e3bb072dfc1d9e"),
         ('def expected_service', "d26d91d6b387055c"),
         ('def installation_env', "fd17283279561a6a"),
-        ('def follow_up', "1f8cff96dec7183e"),
-        ('def compare_preview', "8ad571f61960e4fb"),
+        ('def follow_up', "ded9b2a023035f23"),
+        ('def compare_preview', "7166ab7d81ac6945"),
         ('class Terminal', "508db778c123fe3c"),
-        ('def open_terminal', "3fa3ad1b3602c959"),
+        ('assign (STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, FILE_TYPE_CHAR)', "933dfb5329dfc219"),
+        ('def _console_api', "aae040b06a195c9e"),
+        ('def standard_console', "344e0bcecdca8a68"),
+        ('class WindowsConsole', "76bcd66791e9927f"),
+        ('def open_console', "6f17b676aaab32d1"),
+        ('def open_terminal', "ba601eee9685f44c"),
         ('def confirmed', "105599f41e822787"),
         ('def read_token_file', "b24ca8ace5c34635"),
         ('class _NoRedirect', "c27e0e4c771ca38d"),
         ('def check_ready', "1934effedf598702"),
-        ('def render_interactive', "f6f3e490e9ae0ef0"),
+        ('def render_interactive', "9667e592088ef106"),
         ('def _announcement', "756c857967d92059"),
-        ('def interactive', "8c467260abed3b8e"),
+        ('def interactive', "53b8254c04f78085"),
         ('def render', "01940d70e26b9256"),
         ('def parser', "0d551bad79898d01"),
         ('def main', "662a2403f8d3fd41"),
@@ -981,10 +1005,12 @@ def test_guard_w5r7_the_frontier_is_closed():
     body of a bootstrap function outside the perimeter, a ``global`` reassignment in the body of class ``Terminal`` and
     in ``detect_clients`` before its call to ``client_path``.
 
-    Consequence for W6 (bootstrap and install.ps1, %TEMP%, SSLKEYLOGFILE, Windows quoting of commands/next): EVERY
-    change of scripts/memory_os_bootstrap.py (and of ops/clients.py) fails this module until the pin tables
-    (PINNED_MODULE, PINNED_SKELETON, PINNED) are updated BY HAND, reviewed with the diff; a failure lists the objects
-    changed and their new fingerprints. Nothing rewrites the tables automatically."""
+    Consequence for W6 (bootstrap and install.ps1, %TEMP%, SSLKEYLOGFILE, Windows quoting of commands/next): every
+    change of the normalized AST of scripts/memory_os_bootstrap.py (and of ops/clients.py) fails this module until the
+    pin tables (PINNED_MODULE, PINNED_SKELETON, PINNED) are updated BY HAND, reviewed with the diff; a failure lists
+    the objects changed and their new fingerprints. Nothing rewrites the tables automatically. A change that leaves
+    the normalized AST identical (comments, spaces, an equivalent spelling) passes, and scripts/install.ps1 is not
+    pinned by this module (W6 updated the tables by hand: revues/W6_mesures.md)."""
     product, bootstrap = _sources()
     tail = "\n\nif sys.platform == 'win32':\n    CLAUDE_DESKTOP_PACKAGE_PREFIX = 'claude_msix_'\n"
     getattribute = ("    def __getattribute__(self, name):\n        os.stat('.')\n"
@@ -1002,19 +1028,19 @@ def test_guard_w5r7_the_frontier_is_closed():
         "a conditional reassignment of the package prefix": (
             (product + tail, bootstrap + tail),
             ["product module changed", "product module statement n°62: statement If added",
-             "bootstrap module statement n°178: statement If added"]),
+             "bootstrap module statement n°199: statement If added"]),
         "WINDOWS_PATHS.update at module level": (
             (product + "\nWINDOWS_PATHS.update({'codex': ('USERPROFILE', '.codex\\\\config.toml')})\n",
              bootstrap + "\nWINDOWS_CLIENT_TABLE.update({'codex': ('USERPROFILE', '.codex\\\\config.toml')})\n"),
-            ["product module statement n°62: statement Expr added", "bootstrap module statement n°178: statement Expr added"]),
+            ["product module statement n°62: statement Expr added", "bootstrap module statement n°199: statement Expr added"]),
         "an augmented assignment of a constant of the perimeter": (
             (product + "\nCLAUDE_DESKTOP_PACKAGE_PREFIX += 'x'\n", bootstrap + "\nCLAUDE_DESKTOP_PACKAGE_PREFIX += 'x'\n"),
             ["product module statement n°62: augassign CLAUDE_DESKTOP_PACKAGE_PREFIX added",
-             "bootstrap module statement n°178: augassign CLAUDE_DESKTOP_PACKAGE_PREFIX added"]),
+             "bootstrap module statement n°199: augassign CLAUDE_DESKTOP_PACKAGE_PREFIX added"]),
         "a conditional import": (
             (product + "\ntry:\n    import ctypes\nexcept ImportError:\n    pass\n",
              bootstrap + "\ntry:\n    import ctypes\nexcept ImportError:\n    pass\n"),
-            ["product module statement n°62: statement Try added", "bootstrap module statement n°178: statement Try added"]),
+            ["product module statement n°62: statement Try added", "bootstrap module statement n°199: statement Try added"]),
         "a decorator on a bootstrap function outside the perimeter": (
             (product, bootstrap.replace("\ndef canonical_name(name: str) -> str:",
                                         "\n@functools.lru_cache\ndef canonical_name(name: str) -> str:", 1)),

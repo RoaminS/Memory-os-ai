@@ -204,7 +204,10 @@ class Machine:
         (self.tools / "fakeuv.json").write_text(json.dumps(self.config))
 
     def run(self, argv, **kwargs):
-        result = subprocess.run(argv, **kwargs)
+        # 4.3.0, W6: Windows runs no shebang (the fake uv is a Python script without extension): it is run by this
+        # interpreter there, its own argv unchanged; on POSIX the command is run as given.
+        command = [sys.executable, *argv] if os.name == "nt" and argv and argv[0] == str(self.uv) else argv
+        result = subprocess.run(command, **kwargs)
         if self.rewrite and bs.PROBE_SCRIPT in argv and argv[0].endswith(self.rewrite[0]) and result.returncode == 0:
             result = SimpleNamespace(returncode=0, stderr="", stdout=json.dumps(self.rewrite[1](json.loads(result.stdout))))
         return result
