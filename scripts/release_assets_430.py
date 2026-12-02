@@ -16,8 +16,8 @@ The six files of version V (read from the wheel and sdist names, which must agre
 - ``memory-os-ai-V.p9-manifest.json``: the P9 manifest of that wheel;
 - ``install.sh``: the one-command install, whose single ``RELEASE_TAG`` line must be ``RELEASE_TAG="vV"``;
 - ``install.ps1``: the one-command install on Windows, whose single ``$ReleaseTag`` line must be
-  ``$ReleaseTag = 'vV'``, whose first line opens its truncation guard (``try {``) and whose last line completes it
-  (the call of the body, then the ``catch`` block).
+  ``$ReleaseTag = 'vV'``, whose first line opens its truncation guard (the script block ``& {``) and whose last
+  line closes it (the call of the body, the closing brace, then the script's arguments and the end marker).
 
 Two pieces of code are told apart. The bootstrap ASSET is untrusted input: it is read as text, its pin block is cut
 out as text, and it is never imported or run. The bootstrap TEMPLATE of this repository (``memory_os_bootstrap.py``
@@ -54,9 +54,9 @@ SUMS = "SHA256SUMS"
 BOOTSTRAP = "memory_os_bootstrap.py"
 INSTALL = "install.sh"
 INSTALL_PS1 = "install.ps1"
-INSTALL_PS1_FIRST_LINE = "try {"
-INSTALL_PS1_LAST_LINE = ("Install-MemoryOsAi -Arguments $args -Marker '--memory-os-install-script-complete' } catch { "
-                         "[Console]::Error.WriteLine(\"memory-os-ai install: $_\"); exit 1 }")
+INSTALL_PS1_FIRST_LINE = "& {"
+INSTALL_PS1_LAST_LINE = ("Install-MemoryOsAi -Arguments $MemoryOsArguments -Marker $MemoryOsMarker } $args "
+                         "'--memory-os-install-script-complete'")
 TEMPLATE = Path(__file__).resolve().parent / BOOTSTRAP
 TEMPLATE_MODULE = "memory_os_bootstrap_template_430"
 PROVEN = ("PASS", "manifest_matches_artifact_cell_and_lock")
@@ -96,7 +96,8 @@ def release_tag(text: str) -> str:
 
 def release_tag_ps1(text: str) -> str:
     """The single ``$ReleaseTag`` of ``install.ps1``; refused unless there is exactly one assignment and the script
-    is wrapped in its truncation guard (``try {`` first, the call of the body and the ``catch`` block last)."""
+    is wrapped in its truncation guard (``& {`` first; the call of the body, the closing brace and the end marker
+    last)."""
     tags = PS1_TAG_LINE.findall(text)
     if len(tags) != 1 or text.count("$ReleaseTag =") != 1:
         raise AssetError(f"{INSTALL_PS1}: exactly one $ReleaseTag = 'v<version>' line is required, found {len(tags)}")

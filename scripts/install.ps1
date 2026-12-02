@@ -1,4 +1,4 @@
-try {
+& {
 # Memory OS AI: one-command install on Windows (4.3.0, W6; contract 4.3.0 E9, D16, D20; 4.2.0 Lot 2 W6), published as
 # a Release asset next to memory_os_bootstrap.py and SHA256SUMS, which lists it. This copy pins v4.3.0. It is run, in
 # Windows PowerShell 5.1 or PowerShell 7, by the command of the README, never by "irm | iex":
@@ -8,11 +8,12 @@ try {
 #   curl.exe returned 0, then the directory is removed. Options for the bootstrap follow the file name, for example:
 #   ... -File <file> --clients vscode
 #
-# Truncation guard: the whole script is ONE try statement opened on its FIRST line and completed (its catch block) on
-# its LAST line, which is also the line that calls the function holding the body. PowerShell parses a whole script
-# before running any of it: a file cut anywhere after the first line (the last line included) is a parse error, so
-# nothing runs and the exit code is not 0. The body also refuses to run without the end marker that this last line
-# passes.
+# Truncation guard: the whole script is ONE script block, opened by the first characters of the file ("& {") and
+# closed on its LAST line, which also calls the function holding the body and passes the script's arguments, then the
+# end marker, to the block. PowerShell parses a whole script before running any of it: a file cut anywhere before
+# that closing brace is a parse error (nothing runs, exit code 1); cut after it, the end marker is missing or its
+# string is unterminated: the block refuses before anything else (exit code 1), or the file does not parse. (A
+# one-letter command left by a cut would exit 0 in Windows PowerShell 5.1: run 893a386; no prefix of "& {" is one.)
 #
 # WRITES BEFORE THE CONFIRMATION: nothing is written in %USERPROFILE% (outside %TEMP%), in the store or in any client
 # configuration, and no service is installed, before your "y". The only writes before the answer are the two
@@ -44,6 +45,11 @@ try {
 # analysis) outside this script's control. Never Set-ExecutionPolicy. There is no override of the download location
 # or of the protocols: tests rewrite the $ReleaseBase line of a copy.
 
+param([string[]] $MemoryOsArguments, [string] $MemoryOsMarker)
+if ($MemoryOsMarker -ne '--memory-os-install-script-complete') {
+    [Console]::Error.WriteLine('memory-os-ai install: this script is incomplete (truncated download); nothing was run')
+    exit 1
+}
 Set-StrictMode -Version 2.0
 $ErrorActionPreference = 'Stop'
 
@@ -207,4 +213,4 @@ function Install-MemoryOsAi {
     }
 }
 
-Install-MemoryOsAi -Arguments $args -Marker '--memory-os-install-script-complete' } catch { [Console]::Error.WriteLine("memory-os-ai install: $_"); exit 1 }
+Install-MemoryOsAi -Arguments $MemoryOsArguments -Marker $MemoryOsMarker } $args '--memory-os-install-script-complete'

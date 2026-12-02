@@ -311,11 +311,12 @@ def test_guard_install_ps1_is_fail_closed_by_construction():
     lines = text.splitlines()
     assert text.isascii() and text.endswith("\n") and "\t" not in text
     code = [line for line in lines if line.strip() and not line.lstrip().startswith("#")]
-    assert lines[0] == "try {" and lines[-1] == ("Install-MemoryOsAi -Arguments $args -Marker '" + MARK + "' } catch { "
-                                                 "[Console]::Error.WriteLine(\"memory-os-ai install: $_\"); exit 1 }")
+    assert lines[0] == "& {" and lines[-1] == ("Install-MemoryOsAi -Arguments $MemoryOsArguments -Marker "
+                                               "$MemoryOsMarker } $args '" + MARK + "'")
     assert lines[-1] == ra.INSTALL_PS1_LAST_LINE and lines[0] == ra.INSTALL_PS1_FIRST_LINE
     body = "\n".join(code)
-    assert lines.count("try {") == 1 and code[1] == "Set-StrictMode -Version 2.0"   # the guard opened on line 1
+    assert lines.count("& {") == 1 and code[1] == "param([string[]] $MemoryOsArguments, [string] $MemoryOsMarker)"
+    assert code[2] == "if ($MemoryOsMarker -ne '" + MARK + "') {"            # refused before anything else
     for forbidden in ("irm", "iex", "Invoke-Expression", "Invoke-RestMethod", "Invoke-WebRequest", "Set-ExecutionPolicy",
                       "DownloadString", "DownloadFile", "Start-BitsTransfer", "CONIN$", "--insecure", " -k ",
                       "--ssl-no-revoke", "uv python install", "astral.sh/uv/install"):
@@ -388,6 +389,20 @@ def _env(profile: dict, *, path_dirs=(), extra=None) -> dict:
         env["UV_PYTHON_INSTALL_DIR"] = os.environ["UV_PYTHON_INSTALL_DIR"]
     env.update(extra or {})
     return env
+
+
+POWERSHELL_OWN = "AppData\\Local\\Microsoft\\Windows\\PowerShell"
+
+
+def own_cache(entry: str) -> bool:
+    """An entry PowerShell itself creates at start under %LOCALAPPDATA% (``StartupProfileData-NonInteractive`` of
+    Windows PowerShell 5.1, run 893a386) or one of its parent folders: written by the host before any line of the
+    script, outside install.ps1's control (declared limit); reported, not counted as a write of the install."""
+    return entry == POWERSHELL_OWN or entry.startswith(POWERSHELL_OWN + "\\") or POWERSHELL_OWN.startswith(entry + "\\")
+
+
+def profile_tree(home: Path) -> list:
+    return [entry for entry in tree(home) if not own_cache(entry[0])]
 
 
 def tree(root: Path) -> list:
@@ -543,7 +558,11 @@ kernel32 = ctypes.WinDLL("kernel32")
 kernel32.GetStdHandle.restype, kernel32.GetStdHandle.argtypes = wintypes.HANDLE, [wintypes.DWORD]
 kernel32.GetFileType.restype, kernel32.GetFileType.argtypes = wintypes.DWORD, [wintypes.HANDLE]
 acl = subprocess.run([os.path.join(os.environ["SYSTEMROOT"], "System32", "WindowsPowerShell", "v1.0", "powershell.exe"),
-                      "-NoProfile", "-Command", "$a = Get-Acl -LiteralPath '" + here + "'; $a.Sddl; $a.AreAccessRulesProtected"],
+                      "-NoProfile", "-Command", "$a = Get-Acl -LiteralPath '" + here + "'; $a.AreAccessRulesProtected; "
+                      "$a.GetOwner([System.Security.Principal.SecurityIdentifier]).Value; "
+                      "($a.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier]) | ForEach-Object "
+                      "{ $_.IdentityReference.Value + '|' + [int]$_.FileSystemRights + '|' + $_.AccessControlType + '|' + "
+                      "$_.IsInherited + '|' + [int]$_.InheritanceFlags }) -join ';'; $a.Sddl"],
                      capture_output=True, text=True, stdin=subprocess.DEVNULL,
                      env={k: v for k, v in os.environ.items() if k.upper() != "PSMODULEPATH"})
 record = {"argv": sys.argv[1:], "executable": sys.executable, "here": here, "listing": sorted(os.listdir(here)),
@@ -577,13 +596,10 @@ runpy.run_path(real, run_name="__main__")
 
 
 def sddl_private(acl: list, sid: str) -> bool:
-    """Owner this user, DACL protected with exactly one ACE: allow full access to this user (inherited by children)."""
-    sddl = acl[0] if acl else ""
-    dacl = sddl.split("D:", 1)[1] if "D:" in sddl else ""
-    aces = re.findall(r"\(([^)]*)\)", dacl)
-    return (sddl.startswith(f"O:{sid}") and dacl.startswith("P") and len(aces) == 1
-            and aces[0].split(";")[0] == "A" and aces[0].split(";")[2] == "FA" and aces[0].split(";")[5] == sid
-            and acl[1:] == ["True"])
+    """DACL protected, owner this user, exactly one rule: allow full control (2032127) to this user, not inherited,
+    inherited by subfolders and files (ContainerInherit | ObjectInherit = 3). ``acl``: what the probe printed (read by
+    SID, never by the SDDL abbreviations such as LA)."""
+    return len(acl) >= 3 and acl[0] == "True" and acl[1] == sid and acl[2] == f"{sid}|2032127|Allow|False|3"
 
 
 def my_sid() -> str:
@@ -662,6 +678,10 @@ def conpty_run(argv: list, *, env: dict, cwd: str, wait_for: str, answer: bytes,
                                              None, None), "PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE")
     info = STARTUPINFOEXW()
     info.StartupInfo.cb = ctypes.sizeof(STARTUPINFOEXW)
+    # Without STARTF_USESTDHANDLES, CreateProcess hands the child the standard handles of THIS process (redirected to
+    # pipes under pytest: run 893a386, the child never saw the pseudo console). With the flag and three NULL handles,
+    # the console initialization of the child gives it the pseudo console's own input and output.
+    info.StartupInfo.dwFlags = 0x00000100
     info.lpAttributeList = ctypes.cast(attributes, ctypes.c_void_p).value
     block = "".join(f"{key}={value}\0" for key, value in sorted(env.items(), key=lambda kv: kv[0].upper())) + "\0"
     environment = (ctypes.c_wchar * len(block))(*block)
@@ -970,7 +990,7 @@ def test_windows_install_ps1_complete_runs_the_verified_bootstrap_in_a_private_d
             probe_out = case / "probe.json"
             env = _env(profile, path_dirs=dirs, extra={"SSLKEYLOGFILE": str(case / "keys.log"),
                                                        "W6_PROBE_OUT": str(probe_out), "W6_PROBE_RC": "3"})
-            before = (tree(profile["home"]), leftovers(profile["temp"]))
+            before = (profile_tree(profile["home"]), leftovers(profile["temp"]))
             done = run_ps1(shell, script, ["--clients", "vscode"], env=env)
         finally:
             server.close()
@@ -979,7 +999,8 @@ def test_windows_install_ps1_complete_runs_the_verified_bootstrap_in_a_private_d
                                       "argv": probe.get("argv"), "flags": probe.get("flags"), "acl": probe.get("acl"),
                                       "listing": probe.get("listing"), "sslkeylogfile": probe.get("sslkeylogfile"),
                                       "keylog_written": (case / "keys.log").exists(),
-                                      "left": leftovers(profile["temp"])}
+                                      "left": leftovers(profile["temp"]),
+                                      "powershell_own": [e for e in tree(profile["home"]) if own_cache(e[0])]}
         assert done.returncode == 3, (done.stdout[-3000:], done.stderr[-3000:])
         assert probe["argv"] == ["--interactive", "--uv", str(case / "uvbin" / "uv.exe"), "--cpython", "3.11",
                                  "--clients", "vscode"]
@@ -989,7 +1010,8 @@ def test_windows_install_ps1_complete_runs_the_verified_bootstrap_in_a_private_d
             os.path.basename(probe["here"]).startswith("memory-os-install-")
         assert sddl_private(probe["acl"], sid), probe["acl"]
         assert sorted(server.log) == ["/SHA256SUMS", "/memory_os_bootstrap.py"]
-        assert (tree(profile["home"]), leftovers(profile["temp"])) == before and not (case / "keys.log").exists()
+        assert (profile_tree(profile["home"]), leftovers(profile["temp"])) == before
+        assert not (case / "keys.log").exists()
         assert "memory_os_bootstrap.py verified: SHA-256" in done.stdout
     curl = subprocess.run([os.path.join(os.environ["SYSTEMROOT"], "System32", "curl.exe"), "-V"], capture_output=True,
                           text=True)
@@ -1001,9 +1023,10 @@ def test_windows_install_ps1_truncated_never_runs_and_never_exits_zero(tmp_path)
     refused; never exit 0, no request to the server, no directory under %TEMP%."""
     def cuts(text):
         last = text.rstrip("\n").rfind("\n") + 1
-        guard = text.index(" } catch { ", last)
-        return sorted({1, 3, 4, 6} | {len(text) * k // 12 for k in range(1, 12)}
-                      | {last, last + 5, last + 40, guard, guard + 2, guard + 10, len(text) - 3, len(text) - 2})
+        guard = text.index(" } $args '", last)
+        return sorted({1, 2, 3, 6} | {len(text) * k // 12 for k in range(1, 12)}
+                      | {last, last + 5, last + 40, guard, guard + 2, guard + 4, guard + 8, guard + 10, guard + 14,
+                         len(text) - 3, len(text) - 2})
     results = {}
     for shell in shells():
         rows = []
@@ -1132,7 +1155,7 @@ def test_windows_install_ps1_without_console_previews_and_in_a_pseudo_console_as
                 env = _env(profile, path_dirs=dirs, extra={"W6_AUDIT_OUT": str(out),
                                                            "W6_REAL_BOOTSTRAP": str(release.bootstrap)})
                 args = ["--clients", "vscode", "--wheelhouse", str(_wheelhouse())]
-                before = tree(profile["home"])
+                before = profile_tree(profile["home"])
                 if label == "no console":
                     done = run_ps1(shell, script, args, env=env)
                     seen = {"returncode": done.returncode, "output": done.stdout, "prompt_seen_s": None}
@@ -1145,9 +1168,10 @@ def test_windows_install_ps1_without_console_previews_and_in_a_pseudo_console_as
             record = json.loads(out.read_text(encoding="utf-8")) if out.exists() else {"open": [], "dlsym": []}
             opened = [p for p in record["open"] if p.upper().rstrip("\\").endswith(("CONIN$", "CONOUT$"))]
             rows[label] = {"rc": seen["returncode"], "prompt_seen_s": seen["prompt_seen_s"], "console_opens": opened,
-                           "left": leftovers(profile["temp"]), "unchanged": tree(profile["home"]) == before,
+                           "left": leftovers(profile["temp"]), "unchanged": profile_tree(profile["home"]) == before,
+                           "powershell_own": [e[0] for e in tree(profile["home"]) if own_cache(e[0])],
                            "tail": [line for line in seen["output"].splitlines() if line.strip()][-3:]}
-            assert leftovers(profile["temp"]) == [] and tree(profile["home"]) == before and not opened, rows[label]
+            assert leftovers(profile["temp"]) == [] and profile_tree(profile["home"]) == before and not opened, rows[label]
             if label == "no console":
                 assert seen["returncode"] == 3 and "No console to ask the question" in seen["output"], rows[label]
                 assert "ONE-COMMAND INSTALL" in seen["output"]
