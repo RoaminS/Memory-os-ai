@@ -410,7 +410,11 @@ def test_guard_install_ps1_is_fail_closed_by_construction():
     assert '"' not in stub and "b=open(p,'rb').read()" in stub and "d==h or sys.exit(" in stub
     assert "exec(compile(b,p,'exec'),m.__dict__)" in stub and stub.count("open(") == 1
     assert "m._OWN.update(path=os.path.abspath(p),size=len(b),sha256=h)" in stub and stub.endswith("sys.exit(m.main())")
-    assert "[IO.File]::ReadAllLines" not in body and "$Risky = 0x500D0156" in body
+    assert "[IO.File]::ReadAllLines" not in body and "$Risky = 0x500D0152" in body
+    risky = int(re.search(r"\$Risky = (0x[0-9A-F]+)", body).group(1), 16)
+    for right in (0x2, 0x10, 0x40, 0x100, 0x10000, 0x40000, 0x80000, 0x10000000, 0x40000000):
+        assert risky & right, hex(right)              # write data/EA/attributes, delete child, delete, DAC, owner, generic
+    assert not risky & 0x4 and not risky & 0x120089   # FILE_ADD_SUBDIRECTORY and the read rights stay admitted
     assert "RawSecurityDescriptor" in body and "GetAccessRules" not in body.split("function New-MemoryOsPrivateDirectory")[0]
     assert body.index("$Anchor = Test-MemoryOsTempPath $Base $Python") < body.index("$Made = New-MemoryOsPrivateDirectory")
     assert "} finally {" in body and "Remove-Item -LiteralPath $Work -Recurse -Force" in body

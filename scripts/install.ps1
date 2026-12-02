@@ -79,7 +79,7 @@ function Test-MemoryOsTempAnchor([string] $Base) {
     # GENERIC_WRITE, GENERIC_ALL, WRITE_OWNER, WRITE_DAC, DELETE, FILE_WRITE_ATTRIBUTES, FILE_DELETE_CHILD,
     # FILE_WRITE_EA, FILE_WRITE_DATA/ADD_FILE (Codex W6 r3: FILE_GENERIC_WRITE 0x120116 is refused too); never
     # FILE_ADD_SUBDIRECTORY (0x4) alone, which ordinary ancestors grant (C:\ to Authenticated Users).
-    $Risky = 0x500D0156
+    $Risky = 0x500D0152
     $Cursor = $Base
     $First = $true
     while ($Cursor) {
