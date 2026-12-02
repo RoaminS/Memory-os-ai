@@ -350,8 +350,9 @@ Why this form: `curl.exe` names the program of Windows (in Windows PowerShell 5.
 and its redirects, `--tlsv1.2` refuses older TLS, `-fsSL` turns an HTTP error into a failure; removing
 `SSLKEYLOGFILE` stops `curl.exe` from writing a TLS key log (it also leaves this PowerShell session without it). The
 file is written into a NEW directory under `%TEMP%` and run with `-File` **only when `curl.exe` returned 0**: a failed,
-truncated or redirected download is never run (and `install.ps1` itself refuses to run when cut anywhere: its whole
-body is one block closed on its last line). The directory is removed at the end, Ctrl+C included. Never
+truncated or redirected download is never run (and `install.ps1` itself runs nothing when cut before its closing
+line: its whole body is one block closed on its last line; an empty file does nothing and exits 0, and a file that lost
+only its final line break is still the whole script). The directory is removed at the end, Ctrl+C included. Never
 `irm … | iex` (Windows PowerShell 5.1 follows an HTTPS→HTTP redirect and runs what it gets) and never
 `Set-ExecutionPolicy` (`-ExecutionPolicy Bypass` applies to that one process). Options for the bootstrap go after
 `-File $f`, for example `-File $f --clients vscode`.

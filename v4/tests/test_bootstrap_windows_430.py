@@ -1404,7 +1404,7 @@ def test_windows_b1_the_private_directory_function_refuses_and_creates(tmp_path)
         def run(base_dir, path):
             done = subprocess.run([shell, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script),
                                    str(base_dir), str(path)], capture_output=True, text=True, timeout=120,
-                                  stdin=subprocess.DEVNULL)
+                                  stdin=subprocess.DEVNULL, env=_env(_profile(case)))
             line = next((l for l in done.stdout.splitlines() if l.startswith("RESULT ")), "RESULT ?|" + done.stderr)
             return line[len("RESULT "):].split("|", 1)
         rows = {}
@@ -1505,7 +1505,8 @@ def test_windows_b2_incomplete_answers_in_a_pseudo_console_are_no(tmp_path):
     for label, keys in cases.items():
         seen = conpty_run([sys.executable, "-I", "-B", str(reader)], env=_env(profile), cwd=str(tmp_path),
                           wait_for="[y/N]", answer=keys, timeout=120)
-        line = next((l for l in seen["output"].splitlines() if l.startswith("ANSWER=")), None)
+        found = re.search(r"ANSWER=(.*?) CONFIRMED=(True|False)", seen["output"].replace("\r", "").replace("\n", ""))
+        line = found.group(0) if found else None
         results[label] = {"rc": seen["returncode"], "line": line}
         assert line is not None, (label, seen["output"][-2000:])
         assert line.endswith("CONFIRMED=True") is (label == "yes"), (label, line)
