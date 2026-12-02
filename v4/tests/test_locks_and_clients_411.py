@@ -2166,6 +2166,7 @@ def test_vscode_on_linux_with_copilot_home_is_refused_by_quickstart(ubuntu, monk
     assert tree(c.root) == before
 
 
+@pytest.mark.posix_only("posix-interpreter")
 def test_only_tools_star_is_the_strict_relay_form():
     base = {"type": "stdio", "command": "/usr/bin/python3.11", "args": ["-m", "memory_os_v4.ops.relay"],
             "env": {"MEMORY_V4_URL": "u", "MEMORY_V4_TOKEN_FILE": "t"}}

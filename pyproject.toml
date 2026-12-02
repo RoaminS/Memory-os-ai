@@ -160,6 +160,8 @@ pythonpath = ["v4/src", "v4"]
 markers = [
     "slow: loads a real sentence-transformers model",
     "pty: opens a pseudo-terminal (/dev/ptmx); run in CI, deselected by marker under the local confinement profile C1",
+    "posix_only(family): exercises a POSIX-only mechanism or simulates a POSIX host; deselected by the Windows P1 gate (-m 'not posix_only'), family motivated in tools/qualify413/p1_deselection_windows-x86_64-py311.json",
+    "windows_only(family): Windows-only case; family motivated in tools/qualify413/p1_deselection_windows-x86_64-py311.json",
 ]
 asyncio_mode = "auto"
 filterwarnings = [

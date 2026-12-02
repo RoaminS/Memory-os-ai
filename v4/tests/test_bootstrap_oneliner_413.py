@@ -898,6 +898,7 @@ def test_the_standalone_cpython_is_announced_before_the_question_and_fetched_onl
     assert report["apply"]["standalone"]["build_state"] == "attested"
 
 
+@pytest.mark.posix_only("host-sim")
 @pytest.mark.parametrize("host,size,request_key", [
     (UBUNTU, "49500000 bytes (about 49.5 MB)", "cpython-3.11.18-linux-aarch64-gnu"),
     (UBUNTU_X86, "49200000 bytes (about 49.2 MB)", "cpython-3.11.18-linux-x86_64-gnu"),
@@ -1254,6 +1255,7 @@ def test_a_work_directory_inside_the_state_directory_does_not_invalidate_the_dig
     assert qs.plan_digest(prepare(c, profile="lexical")) == accepted
 
 
+@pytest.mark.posix_only("host-sim")
 @pytest.mark.parametrize("setup", ["empty", "file", "dangling link", "with data"])
 def test_an_existing_legacy_store_is_refused_before_the_question_and_never_touched(o, setup):
     legacy = o.home / ".memory-os-v4"
@@ -1274,6 +1276,7 @@ def test_an_existing_legacy_store_is_refused_before_the_question_and_never_touch
     assert "never created there" in text
 
 
+@pytest.mark.posix_only("host-sim")
 def test_a_new_store_resolving_into_the_legacy_one_is_refused(tmp_path):
     one = OneLiner(tmp_path)
     one.touch(".cursor/mcp.json")
@@ -1287,6 +1290,7 @@ def test_a_new_store_resolving_into_the_legacy_one_is_refused(tmp_path):
     assert "store_path_forbidden" in report["plan"]["blocker_codes"]
 
 
+@pytest.mark.posix_only("host-sim")
 @pytest.mark.parametrize("name", ["--work-dir", "--venv"])
 def test_a_work_directory_or_venv_inside_the_store_is_refused(o, name):
     terminal = FakeTerminal("y")
@@ -1315,6 +1319,7 @@ def test_a_store_that_fills_between_preview_and_apply_moves_the_digest(c):
 
 # ---------------------------------------------------------------- round 5 (Codex r4 of the one-liner)
 
+@pytest.mark.posix_only("host-sim")
 @pytest.mark.parametrize("option,relative,code", [
     ("--work-dir", ".memory-os-v4/build", "destination_in_legacy_store"),        # Codex r4 counter-example 2
     ("--venv", ".memory-os-v4/venv", "destination_in_legacy_store"),
@@ -1329,6 +1334,7 @@ def test_no_bootstrap_destination_may_create_the_historical_or_the_new_store(o, 
     assert o.inventory() == before and not (o.home / ".memory-os-v4").exists()
 
 
+@pytest.mark.posix_only("host-sim")
 @pytest.mark.parametrize("relative,code", [
     (".local/share/memory-os/store/python", "destination_in_store"),             # Codex r4 counter-example 1
     (".memory-os-v4/python", "destination_in_legacy_store"),
@@ -1344,6 +1350,7 @@ def test_the_uv_python_directory_may_not_lie_in_a_store(tmp_path, relative, code
     assert one.m.verbs() == ["--version"]                                       # nothing acquired
 
 
+@pytest.mark.posix_only("host-sim")
 def test_a_link_into_the_historical_location_is_refused_too(o):
     (o.home / "build-link").symlink_to(o.home / ".memory-os-v4", target_is_directory=True)  # dangling: absent store
     report, _ = o.run("--work-dir", str(o.home / "build-link" / "w"), terminal=FakeTerminal("y"))

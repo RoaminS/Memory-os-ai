@@ -770,6 +770,7 @@ def test_explicit_foreign_url_frees_the_service_only_where_env_precedence_is_est
     assert uninstaller().service_dependency(ours, settings, home=c.home, **options) == "wired"
 
 
+@pytest.mark.posix_only("posix-interpreter")
 @pytest.mark.parametrize("client,expected", [("vscode", "none"), ("codex", "none"),
                                              ("cursor", "indeterminate"), ("claude-desktop", "indeterminate")])
 def test_explicit_url_against_a_contradictory_inherited_environment(c, monkeypatch, client, expected):

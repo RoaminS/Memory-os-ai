@@ -2230,6 +2230,7 @@ def test_a_value_that_is_not_a_port_is_unknown_and_opens_no_socket(monkeypatch, 
     assert managers.port_state(port) == "unknown" and opened == []
 
 
+@pytest.mark.posix_only("port-probe-sim")
 @pytest.mark.parametrize("code", [errno.ETIMEDOUT, errno.EACCES, errno.EWOULDBLOCK, 0])
 def test_confirmed_stop_is_never_confirmed_on_a_port_that_is_not_free(either, monkeypatch, code):
     """Review counter-example, exactly: the manager attests the absence, the port answers ETIMEDOUT."""
@@ -2541,6 +2542,7 @@ def pgrep_answer(code, stdout="", error=None):
     return run
 
 
+@pytest.mark.posix_only("pgrep-sim")
 @pytest.mark.parametrize("code, stdout, error, expected", [
     (1, "", None, []),                                                        # documented: no process matched
     (0, "4242 python -m memory_os_v4.server\n", None, ["4242 python -m memory_os_v4.server"]),
@@ -2556,6 +2558,7 @@ def test_pgrep_says_no_writer_only_with_its_documented_no_match_code(monkeypatch
     assert REAL_WRITER_PROCESSES() == expected
 
 
+@pytest.mark.posix_only("pgrep-sim")
 def test_pgrep_never_counts_this_process_as_a_writer(monkeypatch):
     monkeypatch.setattr(backup.subprocess, "run", pgrep_answer(0, f"{os.getpid()} python -m pytest\n"))
     assert REAL_WRITER_PROCESSES() == []
@@ -2571,6 +2574,7 @@ def test_no_writer_needs_both_observations_to_succeed_and_be_negative(monkeypatc
     assert backup._no_writer(SimpleNamespace(port=43219)) == expected
 
 
+@pytest.mark.posix_only("pgrep-sim")
 @pytest.mark.parametrize("kind", ["launchd", "systemd-user"])
 @pytest.mark.parametrize("failure", ["pgrep-rc-2", "pgrep-timeout", "port-eacces", "port-timeout"])
 def test_the_wait_of_a_backup_never_ends_on_a_failed_process_or_port_observation(monkeypatch, kind, failure):
@@ -2703,6 +2707,7 @@ def test_backup_takes_no_action_when_the_state_after_the_stop_is_unknown(any_bac
                                         if b.kind == "launchd" else "systemctl --user start test.memory-os.service")
 
 
+@pytest.mark.posix_only("pgrep-sim")
 def test_backup_restart_after_a_confirmed_stop_says_so(any_backup):
     b = any_backup
     b.scripts.set(loaded=True)
@@ -3315,6 +3320,7 @@ def test_uninstall_missing_definition_reprobes_port_after_client_removal(either,
 
 # ---- 5. backup ok vs archive_ok: foreign HTTP 200 after failed restart never gives ok=True ----
 
+@pytest.mark.posix_only("pgrep-sim")
 @pytest.mark.parametrize("failure", ["start-rc-1", "start-rc-0-not-attested"])
 def test_backup_ok_is_false_when_restart_fails_even_if_another_process_answers_http_200(
         any_backup, monkeypatch, failure):
@@ -3669,6 +3675,7 @@ def test_uninstall_journal_says_nothing_about_the_service_before_it_was_observed
 
 # ---- 5. health and doctor read the validity of an archive like the rotation does ----
 
+@pytest.mark.posix_only("pgrep-sim")
 def test_health_and_doctor_count_a_valid_archive_whose_service_was_not_put_back(any_backup):
     """Review round 10, reserve 5: ``archive_ok=True`` (qualified, verified, eligible for the rotation)
     with ``ok=False`` was announced as "no backup" by ``last_good_backup_age`` and by doctor."""
@@ -3852,6 +3859,7 @@ def test_install_control_the_job_process_answers(either):
 
 # ---- 2. an archive is qualified only when no writer is proven over the WHOLE copy ----
 
+@pytest.mark.posix_only("pgrep-sim")
 @pytest.mark.parametrize("running", [True, False])
 @pytest.mark.parametrize("late, said", [("writer", "is alive after the copy"), ("port", "is alive after the copy"),
                                         ("pgrep-fails", "could not be observed after the copy"),
@@ -3885,6 +3893,7 @@ def test_backup_qualifies_nothing_when_a_writer_is_not_excluded_after_the_copy(a
         assert b.start_verb not in b.verbs() and record["service_restored"] is False
 
 
+@pytest.mark.posix_only("pgrep-sim")
 def test_backup_probes_the_writers_before_and_after_the_copy(any_backup, monkeypatch):
     b = any_backup
     events, real_snapshot, real_probe = [], backup.snapshot, backup._no_writer

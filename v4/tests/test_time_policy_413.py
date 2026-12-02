@@ -37,6 +37,7 @@ def memory(tmp_path, monkeypatch):
         yield m
 
 
+@pytest.mark.posix_only("tzset-d17")
 def test_every_entry_point_reads_a_naive_value_in_utc(zone):
     for value, expected in (("2026-11-26", MIDNIGHT_UTC), ("2026-11-26T10:00", TEN_UTC),
                             ("2026-11-26T10:00:00", TEN_UTC), ("2026-11-26 10:00", TEN_UTC)):
@@ -47,6 +48,7 @@ def test_every_entry_point_reads_a_naive_value_in_utc(zone):
     assert parse_absolute_dates("Deployed on 2026-11-26.") == [MIDNIGHT_UTC]
 
 
+@pytest.mark.posix_only("tzset-d17")
 def test_explicit_offsets_are_honoured_in_every_zone(zone):
     assert iso_to_timestamp("2026-11-26T10:00Z") == TEN_UTC
     assert iso_to_timestamp("2026-11-26T11:00+01:00") == TEN_UTC
@@ -82,6 +84,7 @@ def _status(args, first):
     return server.dispatch("memory_request_status", query)
 
 
+@pytest.mark.posix_only("tzset-d17")
 def test_notice_lives_in_the_receipt_replay_status_reorder_restart(tmp_path, monkeypatch, zone):
     config = Config(data_dir=str(tmp_path), store_backend="sqlite_s1", work_state=True, embed_model="hash", hash_dim=16)
     args = {"project": "P", "request_id": "naive-receipt",
@@ -129,12 +132,14 @@ def _anomaly6(memory):
     return [(r.get("ok"), r.get("code")) for r in (explicit, from_text, next_day)]
 
 
+@pytest.mark.posix_only("tzset-d17")
 def test_anomaly6_same_day_correction_has_the_same_outcome_in_every_zone(memory, zone):
     # Both the explicit date and the date found in the text now mean midnight UTC: a replacement dated the
     # same day as its target is refused (not strictly after) in EVERY zone; the next day is accepted.
     assert _anomaly6(memory) == [(False, "invalid_correction_time"), (False, "invalid_correction_time"), (True, None)]
 
 
+@pytest.mark.posix_only("tzset-d17")
 def test_at_time_reads_a_naive_value_in_utc(memory, zone):
     server.dispatch("memory_add_facts", {"project": "P", "facts": [
         {"text": "Synthetic orchid fact valid from ten.", "event_time": "2026-11-26T10:00Z"}]})
@@ -148,6 +153,7 @@ def test_at_time_reads_a_naive_value_in_utc(memory, zone):
     assert ids("2026-11-26T10:30+01:00")[1] == []  # explicit offset honoured: 09:30 UTC
 
 
+@pytest.mark.posix_only("tzset-d17")
 def test_timeline_orders_explicit_and_text_dates_the_same_in_every_zone(memory, zone):
     # Explicit naive 00:30 (UTC) is AFTER the date found in the text (midnight UTC) in every zone; before 4.1.3
     # the explicit value was local, so in Europe/Paris it sorted BEFORE the text date.
@@ -162,6 +168,7 @@ def test_timeline_orders_explicit_and_text_dates_the_same_in_every_zone(memory, 
     assert "time_notices" not in timeline        # this read carries no naive input
 
 
+@pytest.mark.posix_only("tzset-d17")
 def test_naive_valid_until_bounds_at_time_in_every_zone(memory, zone):
     server.dispatch("memory_add_facts", {"project": "P", "facts": [
         {"text": "Synthetic quokka window fact.", "valid_from": "2026-11-25", "valid_until": "2026-11-26T12:00"}]})
@@ -171,6 +178,7 @@ def test_naive_valid_until_bounds_at_time_in_every_zone(memory, zone):
     assert hits("2026-11-26T11:30Z") == 1 and hits("2026-11-26T12:30Z") == 0, zone
 
 
+@pytest.mark.posix_only("tzset-d17")
 def test_v3_migration_reads_naive_timestamps_in_utc_in_every_zone(tmp_path, zone, monkeypatch):
     import json as _json
     monkeypatch.setenv("MEMORY_WORKSPACE", str(tmp_path))   # the v3 log must resolve under the workspace
@@ -183,6 +191,7 @@ def test_v3_migration_reads_naive_timestamps_in_utc_in_every_zone(tmp_path, zone
         assert episode.event_time == TEN_UTC, zone
 
 
+@pytest.mark.posix_only("tzset-d17")
 def test_every_date_from_text_format_goes_through_the_single_converter(zone):
     assert parse_absolute_dates("on 26/11/2026") == [MIDNIGHT_UTC]
     assert parse_absolute_dates("on 26 November 2026") == [MIDNIGHT_UTC]
