@@ -446,6 +446,7 @@ jobs:
           $present = $LASTEXITCODE -eq 0
           "W6 adversary $name still present = $present"
           if ($present) { throw "W6 adversary account $name is still present" }
+          exit 0   # the runner ends a pwsh step with $LASTEXITCODE: here the 2 of "net user" for an absent account
       - name: Remove C:\mos-w1
         if: always()
         run: |
