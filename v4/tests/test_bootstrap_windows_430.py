@@ -394,7 +394,7 @@ def test_guard_install_ps1_is_fail_closed_by_construction():
         assert body.index(before) < first_curl, before
     # B1 r2 (rule 4): the anchor is judged before anything is created, and the cleanup knows a creation at once.
     assert body.index("$Anchor = Test-MemoryOsTempAnchor $Base") < body.index("$Made = New-MemoryOsPrivateDirectory")
-    assert "AceFlags]::InheritOnly" in body
+    assert "if (([int]$Ace.AceFlags -band 0x08) -ne 0) { continue }" in body
     assert body.index("$Progress.Created = $true") > body.index("::CreateDirectory($Path, $Security)")
     assert "if ($Progress.Created -and (Test-Path -LiteralPath $Work)) {" in body
     # B1 (Codex W6 r1): the private directory gets its DACL IN the creation call, never afterwards.

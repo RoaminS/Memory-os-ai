@@ -100,7 +100,7 @@ function Test-MemoryOsTempAnchor([string] $Base) {
                       $Ace.AceQualifier -eq [System.Security.AccessControl.AceQualifier]::AccessDenied)
             if (-not $Plain) { return "$Cursor holds an access entry of an unsupported type ($($Ace.AceType)); it is not analysed" }
             if ($Ace.AceQualifier -ne [System.Security.AccessControl.AceQualifier]::AccessAllowed) { continue }
-            if (($Ace.AceFlags -band [System.Security.AccessControl.AceFlags]::InheritOnly) -ne 0) { continue }
+            if (([int]$Ace.AceFlags -band 0x08) -ne 0) { continue }        # INHERIT_ONLY_ACE (a byte flag: no enum -band in 5.1)
             $Sid = $Ace.SecurityIdentifier.Value
             if ($Sid -eq 'S-1-3-0' -or $Sid -eq 'S-1-3-1') { continue }    # CREATOR OWNER / GROUP: children only
             if ($Sid -eq 'S-1-3-4') { $Sid = $Owner }                       # OWNER RIGHTS: the owner itself
