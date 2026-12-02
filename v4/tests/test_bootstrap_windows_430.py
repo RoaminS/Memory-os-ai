@@ -393,14 +393,17 @@ def _env(profile: dict, *, path_dirs=(), extra=None) -> dict:
     return env
 
 
-POWERSHELL_OWN = "AppData\\Local\\Microsoft\\Windows\\PowerShell"
+# The folders where the PowerShell hosts write their startup profile data (Windows PowerShell 5.1, run 893a386;
+# PowerShell 7, run 11cc39d).
+POWERSHELL_OWN = ("AppData\\Local\\Microsoft\\Windows\\PowerShell", "AppData\\Local\\Microsoft\\PowerShell")
 
 
 def own_cache(entry: str) -> bool:
-    """An entry PowerShell itself creates at start under %LOCALAPPDATA% (``StartupProfileData-NonInteractive`` of
-    Windows PowerShell 5.1, run 893a386) or one of its parent folders: written by the host before any line of the
-    script, outside install.ps1's control (declared limit); reported, not counted as a write of the install."""
-    return entry == POWERSHELL_OWN or entry.startswith(POWERSHELL_OWN + "\\") or POWERSHELL_OWN.startswith(entry + "\\")
+    """An entry a PowerShell host itself creates at start under %LOCALAPPDATA% (``StartupProfileData-NonInteractive``)
+    or one of its parent folders: written by the host before any line of the script, outside install.ps1's control
+    (declared limit); reported apart, not counted as a write of the install."""
+    return any(entry == own or (entry.startswith(own + "\\") and entry[len(own) + 1:].startswith("StartupProfileData-"))
+               or own.startswith(entry + "\\") for own in POWERSHELL_OWN)
 
 
 def profile_tree(home: Path) -> list:
