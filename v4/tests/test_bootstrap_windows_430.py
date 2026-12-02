@@ -1421,6 +1421,8 @@ def test_windows_r4_the_stub_runs_the_verified_bytes_through_main(tmp_path, rele
             if label == "ctrl+c":
                 row["prompt_seen_s"] = seen["prompt_seen_s"]
                 assert seen["prompt_seen_s"] is not None and seen["returncode"] == 130, (row, seen["output"][-3000:])
+                # Codex W6 r5 (non-blocking): the interruption is received by main() itself, which then returns.
+                assert row["events"] == ["main", "interrupted"], row
             else:
                 assert seen["returncode"] == int(label[3:]), (row, seen["output"][-3000:])
         results[shell_name(shell)] = rows
