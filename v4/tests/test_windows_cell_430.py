@@ -150,6 +150,14 @@ def test_a_deselection_is_explained_by_its_marker_or_by_a_list_prefix_as_pytest_
     assert not wc.deselection_explained("tests/test_c.py::test_h", set(), listed)
 
 
+def test_a_collection_error_is_a_case_without_item(tmp_path):
+    junit = tmp_path / "j.xml"
+    junit.write_text('<testsuites><testsuite><testcase classname="" name="v4.tests.test_x"><error message="collection '
+                     'failure"/></testcase><testcase classname="v4.tests.test_y" name="test_a"><failure/></testcase>'
+                     '<testcase classname="v4.tests.test_y" name="test_b"/></testsuite></testsuites>')
+    assert wc.collection_errors(junit) == 1
+
+
 # ---------------------------------------------------------------- P3 firewall log, P5W judgement, store digest
 def test_the_firewall_log_reader_keeps_outbound_drops_only():
     text = "\n".join([

@@ -236,10 +236,16 @@ def marker_problems(collected: dict, listed) -> tuple:
     return problems, counts
 
 
-def deselection_explained(node: str, posix_marked, listed_nodes) -> bool:
-    """A deselected item is explained by its ``posix_only`` marker or by a node of the list, which pytest's
-    ``--deselect`` matches as a PREFIX of the node id (so does this check)."""
-    return node in posix_marked or any(node.startswith(entry) for entry in listed_nodes)
+def deselection_explained(node: str, marked, listed_nodes) -> bool:
+    """A deselected item is explained by its marker (``posix_only``, or ``slow`` as on every P1 gate) or by a node of
+    the list, which pytest's ``--deselect`` matches as a PREFIX of the node id (so does this check)."""
+    return node in marked or any(node.startswith(entry) for entry in listed_nodes)
+
+
+def collection_errors(junit: Path) -> int:
+    """Cases of a JUnit report that are a module's collection error (no item behind them)."""
+    return sum(1 for case in ET.parse(junit).getroot().iter("testcase")
+               if not case.get("classname") and (case.find("error") is not None or case.find("failure") is not None))
 
 
 def residual_by_cause(junit: Path) -> dict:
@@ -492,8 +498,11 @@ class Run:
                    self.report["lock"])
 
     def venv(self, name) -> Path:
+        """``python -m venv`` of the gate's CPython (as P4): its ``home`` is that installation itself. ``uv venv``
+        records uv's minor-version link instead (run 46919811471: base_prefix ``cpython-3.11-…``, a reparse point
+        the product rightly refuses to attest)."""
         path = self.R / name
-        self.step(f"venv-{name}", [self.uv, "venv", "--python", self.python, path], env=self.uv_env)
+        self.step(f"venv-{name}", [self.python, "-I", "-m", "venv", "--without-pip", path])
         return path
 
     def uv_install(self, venv: Path, name, *requirements, hashes=False, extra=()):
@@ -533,9 +542,12 @@ class Run:
                    not problems, problems[:20])
         work = self.R / "p1"
         home, tmp = work / "home", work / "tmp"
-        git = shutil.which("git")            # as /usr/bin/git on the Linux cells (git only: Git's cmd directory)
-        git_dirs = [Path(git).parent] if git and Path(git).parent.name.lower() == "cmd" else []   # never Git's bash
-        env = self.environment(home, tmp, [venv / "Scripts", *git_dirs], **lc.P1_VARIABLES,
+        # The system tools of the image, as /usr/bin on the Linux cells: git (Git's cmd directory only, never its
+        # bash) and PowerShell 7 (5.1 is in System32); run 46919811471: git and pwsh missing.
+        programs = Path(os.environ.get("PROGRAMFILES", r"C:\Program Files"))
+        tools = [d for d in (programs / "Git/cmd", programs / "PowerShell/7") if d.is_dir()]
+        self.note("system_tools", [str(d) for d in tools])
+        env = self.environment(home, tmp, [venv / "Scripts", *tools], **lc.P1_VARIABLES,
                                PYTHONPATH=os.pathsep.join(str(ROOT / p) for p in ("v4/src", "v4", "tools/qualify413")))
         for name, argv in (("lint-correctness", ["tests", "v4/src", "v4/tests", "v4/bench", "scripts", "--select", "E9,F"]),
                            ("lint-default", ["tests", "scripts"])):
@@ -582,18 +594,22 @@ class Run:
         ran = json.loads(run_json.read_text(encoding="utf-8"))
         verdict = lc.judge_p1_junit(junit, listed.get("sauts_prevus", []))
         posix_marked = set((ran.get("markers") or {}).get("posix_only") or {})
+        slow = set(ran.get("slow") or [])
+        broken = collection_errors(junit)
         listed_nodes = {e["noeud"] for e in listed.get("lexicale", {}).get("deselect", []) + own.get("deselect", [])}
         deselected = set(ran.get("deselected") or [])
         self.note("inventory", {"collected": ran.get("collected"), "deselected": len(deselected),
                                 "deselected_by_marker": len(deselected & posix_marked),
-                                "deselected_by_list_only": len(deselected - posix_marked),
-                                "junit_cases": verdict["tests"]})
+                                "deselected_slow": len(deselected & slow - posix_marked),
+                                "deselected_by_list_only": len(deselected - posix_marked - slow),
+                                "junit_cases": verdict["tests"], "collection_errors": broken})
         self.note("tests", verdict["tests"])
         self.note("expected_skips", verdict["expected_skips"])
         self.note("residual_by_file_and_cause", residual_by_cause(junit))
-        stray = sorted(node for node in deselected if not deselection_explained(node, posix_marked, listed_nodes))
-        self.check("exact inventory: collected = run + deselected; every deselection is a posix_only item or a node of "
-                   "the list", ran.get("collected") == verdict["tests"] + len(deselected) and not stray, stray[:20])
+        stray = sorted(node for node in deselected if not deselection_explained(node, posix_marked | slow, listed_nodes))
+        self.check("exact inventory: collected = run + deselected (a collection error is a case without item); every "
+                   "deselection is a posix_only or slow item or a node of the list",
+                   ran.get("collected") == verdict["tests"] - broken + len(deselected) and not stray, stray[:20])
         self.check("portable lexical suite from the sources on Windows: pytest exit 0, 0 failure, 0 error",
                    rc == 0 and verdict["tests"] and not verdict["n_failures"] and not verdict["n_errors"],
                    {"rc": rc, **{k: verdict[k] for k in ("tests", "n_failures", "n_errors", "failures", "errors")}})
