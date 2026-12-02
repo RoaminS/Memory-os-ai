@@ -76,7 +76,9 @@ name: Windows development measure (no gate)
 #   HTTPS server (complete, truncated, HTTP redirect, wrong checksum, Store alias, no uv, no console, n, Ctrl+C); the
 #   README command (exact text, URL replaced). The test certificate of that server is self-signed (localhost,
 #   127.0.0.1), trusted through the CurrentUser Root store of the runner (LocalMachine Root as a recorded fallback),
-#   removed by its own step (if: always(), failing if it stays): the published curl.exe flags are never weakened. W6-MEASURE lines in w6/w6-pytest.log;
+#   removed by its own step (if: always(), failing if it stays): the published curl.exe flags are never weakened. W6 r2
+#   (Codex): a second real local account (w6adv, random password never written out) is the adversary of the anchor
+#   tests, removed by its own step (if: always(), failing if it stays). W6-MEASURE lines in w6/w6-pytest.log;
 #   under C:\mos-w1, pytest must return 0 and the exact inventory of the module must pass, no skip (--no-skip). This
 #   step decides too; its outputs are uploaded as windows-dev-w6 right after it.
 #
@@ -340,6 +342,8 @@ jobs:
           [IO.File]::WriteAllText("$out\tls-cert.pem", $cert.ExportCertificatePem())
           [IO.File]::WriteAllText("$t\w6-tls-key.pem", $rsa.ExportPkcs8PrivateKeyPem())
           [IO.File]::WriteAllBytes("$t\w6-tls-cert.cer", $cert.Export([System.Security.Cryptography.X509Certificates.X509ContentType]::Cert))
+          # Recorded BEFORE any import (Codex W6 r2): the cleanup step then looks in every store this step may touch.
+          "$($cert.Thumbprint)" | Out-File -Encoding ascii "$t\w6-tls-thumbprint.txt"
           $add = "`$s = [System.Security.Cryptography.X509Certificates.X509Store]::new('Root', 'CurrentUser'); `$s.Open('ReadWrite'); `$s.Add([System.Security.Cryptography.X509Certificates.X509Certificate2]::new('$t\w6-tls-cert.cer')); `$s.Close()"
           $child = Start-Process pwsh -ArgumentList @("-NoProfile", "-NonInteractive", "-EncodedCommand", [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($add))) -PassThru -NoNewWindow
           $store = "none"
@@ -352,7 +356,25 @@ jobs:
           "W6-MEASURE {`"measure`": `"tls_store`", `"store`": `"$store`", `"thumbprint`": `"$($cert.Thumbprint)`"}" |
             Tee-Object -Append -FilePath "$out\tls-store.txt"
           if ($store -eq "none") { throw "W6: the test certificate could not be trusted" }
-          "$($cert.Thumbprint) $store" | Out-File -Encoding ascii "$t\w6-tls-thumbprint.txt"
+          # The adversary of the B1 r2 tests: ANOTHER real local account, created here with a random password that is
+          # never written out (masked; handed to the tests through their environment only, and by them to a child on
+          # its standard input), removed by its own step (if: always()). Its name is recorded before its creation.
+          $bytes = New-Object byte[] 24
+          [System.Security.Cryptography.RandomNumberGenerator]::Fill($bytes)
+          $advPassword = [Convert]::ToBase64String($bytes) + "aA1!"
+          "::add-mask::$advPassword"
+          "w6adv" | Out-File -Encoding ascii "$t\w6-adversary.txt"
+          $computer = [ADSI]"WinNT://$env:COMPUTERNAME,computer"
+          $account = $computer.Create("User", "w6adv")
+          $account.SetPassword($advPassword)
+          $account.SetInfo()
+          $usersGroup = (New-Object System.Security.Principal.SecurityIdentifier "S-1-5-32-545").Translate([System.Security.Principal.NTAccount]).Value.Split("\")[-1]
+          try { ([ADSI]"WinNT://$env:COMPUTERNAME/$usersGroup,group").Add("WinNT://$env:COMPUTERNAME/w6adv,user") } catch { "w6adv: $($_.Exception.Message.Trim())" }
+          $env:MEMORY_OS_W6_ADVERSARY_SID = (New-Object System.Security.Principal.NTAccount "w6adv").Translate([System.Security.Principal.SecurityIdentifier]).Value
+          $env:MEMORY_OS_W6_ADVERSARY = "w6adv"
+          $env:MEMORY_OS_W6_ADVERSARY_PASSWORD = $advPassword
+          "W6-MEASURE {`"measure`": `"adversary`", `"account`": `"w6adv`", `"sid`": `"$env:MEMORY_OS_W6_ADVERSARY_SID`"}" |
+            Tee-Object -Append -FilePath "$out\adversary.txt"
           & "$env:SystemRoot\System32\curl.exe" -V | Tee-Object -FilePath "$out\curl-version.txt"
           $PSVersionTable | Out-String | Tee-Object -FilePath "$out\pwsh-version.txt"
           & powershell -NoProfile -Command '$PSVersionTable | Out-String' | Tee-Object -FilePath "$out\powershell-version.txt"
@@ -403,14 +425,29 @@ jobs:
         if: always()
         run: |
           $record = "$env:RUNNER_TEMP\w6-tls-thumbprint.txt"
-          if (-not (Test-Path $record)) { "W6 certificate: none was added"; exit 0 }
-          $thumbprint, $store = (Get-Content $record).Split(" ")
-          $remove = "Remove-Item -LiteralPath 'Cert:\$store\$thumbprint'"
-          $child = Start-Process pwsh -ArgumentList @("-NoProfile", "-NonInteractive", "-EncodedCommand", [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($remove))) -PassThru -NoNewWindow
-          if (-not $child.WaitForExit(60000)) { $child.Kill(); "W6 certificate: removal gave no answer within 60 s" }
-          $present = Test-Path "Cert:\$store\$thumbprint"
-          "W6 certificate $thumbprint in ${store}: still present = $present"
-          if ($present) { throw "W6 certificate $thumbprint is still in $store" }
+          if (-not (Test-Path $record)) { "W6 certificate: none was made"; exit 0 }
+          $thumbprint = (Get-Content $record).Trim()
+          $left = @()
+          foreach ($store in @("CurrentUser\Root", "LocalMachine\Root")) {     # every store the W6 step may touch
+            if (-not (Test-Path "Cert:\$store\$thumbprint")) { "W6 certificate $thumbprint in ${store}: absent"; continue }
+            $remove = "Remove-Item -LiteralPath 'Cert:\$store\$thumbprint'"
+            $child = Start-Process pwsh -ArgumentList @("-NoProfile", "-NonInteractive", "-EncodedCommand", [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($remove))) -PassThru -NoNewWindow
+            if (-not $child.WaitForExit(60000)) { $child.Kill(); "W6 certificate: removal from $store gave no answer within 60 s" }
+            $present = Test-Path "Cert:\$store\$thumbprint"
+            "W6 certificate $thumbprint in ${store}: removed, still present = $present"
+            if ($present) { $left += $store }
+          }
+          if ($left) { throw "W6 certificate $thumbprint is still in $($left -join ', ')" }
+      - name: Remove the W6 adversary account (fails if it stays)
+        if: always()
+        run: |
+          $record = "$env:RUNNER_TEMP\w6-adversary.txt"
+          if (-not (Test-Path $record)) { "W6 adversary: none was made"; exit 0 }
+          $name = (Get-Content $record).Trim()
+          if ([ADSI]::Exists("WinNT://$env:COMPUTERNAME/$name,user")) { ([ADSI]"WinNT://$env:COMPUTERNAME,computer").Delete("User", $name) }
+          $present = [ADSI]::Exists("WinNT://$env:COMPUTERNAME/$name,user")
+          "W6 adversary $name still present = $present"
+          if ($present) { throw "W6 adversary account $name is still present" }
       - name: Remove C:\mos-w1
         if: always()
         run: |

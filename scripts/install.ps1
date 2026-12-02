@@ -56,6 +56,53 @@ Set-StrictMode -Version 2.0
 $ErrorActionPreference = 'Stop'
 
 # ---- BEGIN New-MemoryOsPrivateDirectory (D20; Codex W6 r1, B1). The tests run this function as written here.
+# Codex W6 r2 (B1, rule 4: by construction): the ANCHOR first. A private directory is only as stable as the folders
+# above it: whoever may delete or rename %TEMP% or one of its ancestors, or a child of %TEMP%, could take the new
+# directory away after any check and put another one in its place. Test-MemoryOsTempAnchor refuses, before anything
+# is created, a %TEMP% for which an account other than this user, SYSTEM (S-1-5-18), the Administrators
+# (S-1-5-32-544) or, on its ancestors only, TrustedInstaller (the Windows servicing identity, owner of C:\) holds
+# one of the rights that allow it: on %TEMP% and on each ancestor, DELETE, FILE_DELETE_CHILD, WRITE_DAC, WRITE_OWNER,
+# GENERIC_ALL or GENERIC_WRITE in an Allow entry that applies to that folder (explicit or inherited; an inherit-only
+# entry applies to its children, not to it; CREATOR OWNER and CREATOR GROUP are only templates for children; OWNER
+# RIGHTS stands for the owner); and an owner outside those accounts (the owner may always rewrite the DACL). Deny
+# entries are never counted in favour of safety. Then nobody but those accounts can remove, rename or replace %TEMP%,
+# its ancestors, or the private directory created in it (its own DACL: this user alone), until the end of the run.
+# Returns $null, or the reason (the folder, the account, the rights).
+function Test-MemoryOsTempAnchor([string] $Base) {
+    $Me = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    $Strict = @($Me, 'S-1-5-18', 'S-1-5-32-544')
+    $Installer = 'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464'
+    $Risky = 0x500D0040   # GENERIC_WRITE, GENERIC_ALL, WRITE_OWNER, WRITE_DAC, DELETE, FILE_DELETE_CHILD
+    $Cursor = $Base
+    $First = $true
+    while ($Cursor) {
+        $Trusted = if ($First) { $Strict } else { $Strict + @($Installer) }
+        try {
+            $Acl = Get-Acl -LiteralPath $Cursor
+        } catch {
+            return "the access list of $Cursor cannot be read"
+        }
+        $Owner = $Acl.GetOwner([System.Security.Principal.SecurityIdentifier]).Value
+        if ($Trusted -notcontains $Owner) { return "$Cursor is owned by $Owner, who may rewrite its access list" }
+        foreach ($Rule in @($Acl.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier]))) {
+            if ($Rule.AccessControlType -ne 'Allow') { continue }
+            if (($Rule.PropagationFlags -band [System.Security.AccessControl.PropagationFlags]::InheritOnly) -ne 0) { continue }
+            $Sid = $Rule.IdentityReference.Value
+            if ($Sid -eq 'S-1-3-0' -or $Sid -eq 'S-1-3-1') { continue }    # CREATOR OWNER / GROUP: children only
+            if ($Sid -eq 'S-1-3-4') { $Sid = $Owner }                       # OWNER RIGHTS: the owner itself
+            if ($Trusted -contains $Sid) { continue }
+            $Rights = [int]$Rule.FileSystemRights
+            if (($Rights -band $Risky) -ne 0) {
+                return ("$Cursor grants $Sid the rights 0x" + $Rights.ToString('X8') + " ($($Rule.FileSystemRights)), " +
+                        'enough to delete, rename or replace it or what it holds')
+            }
+        }
+        $Cursor = [IO.Path]::GetDirectoryName($Cursor)
+        $First = $false
+    }
+    return $null
+}
+
 # $Path is created NEW under $Base with its private DACL IN the creation call (a security descriptor handed to
 # CreateDirectory: protected, one rule, this user, full control, inherited by the contents; owner this user), so
 # that no instant exists where it carries an inherited DACL. Refused: a $Base of which a component (from the drive
@@ -63,8 +110,9 @@ $ErrorActionPreference = 'Stop'
 # included); a directory found afterwards that is a reparse point, not empty, not owned by this user or whose DACL
 # is not exactly that one (another principal that created the same name in between). Returns @{Created; Reason}:
 # Created is true only for a directory created by this call and owned by this user (it is then the caller's to
-# remove); Reason is $null when the directory is ready.
-function New-MemoryOsPrivateDirectory([string] $Base, [string] $Path) {
+# remove); Reason is $null when the directory is ready. $Progress.Created is set as soon as the creation call has
+# returned (Codex W6 r2): an interruption before this function returns still leaves the caller able to remove it.
+function New-MemoryOsPrivateDirectory([string] $Base, [string] $Path, [hashtable] $Progress) {
     $Cursor = $Base
     while ($Cursor) {
         $Info = New-Object System.IO.DirectoryInfo $Cursor
@@ -89,6 +137,7 @@ function New-MemoryOsPrivateDirectory([string] $Base, [string] $Path) {
     } else {
         $null = [System.IO.Directory]::CreateDirectory($Path, $Security)                  # Windows PowerShell 5.1
     }
+    $Progress.Created = $true
     $Check = Get-Acl -LiteralPath $Path
     $Ours = $Check.GetOwner([System.Security.Principal.SecurityIdentifier]).Value -eq $Me.Value
     $Rules = @($Check.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier]))
@@ -100,9 +149,11 @@ function New-MemoryOsPrivateDirectory([string] $Base, [string] $Path) {
     $Info = New-Object System.IO.DirectoryInfo $Path
     if (($Info.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0 -or
         ($Info.Attributes -band [IO.FileAttributes]::Directory) -eq 0) {
+        $Progress.Created = $false
         return @{ Created = $false; Reason = "$Path is not a real directory" }
     }
     if (-not $Private -or @(Get-ChildItem -LiteralPath $Path -Force).Count -ne 0) {
+        $Progress.Created = $Ours
         return @{ Created = $Ours; Reason = "$Path is not new and private to this user (DACL read back: $($Check.Sddl))" }
     }
     return @{ Created = $true; Reason = $null }
@@ -191,16 +242,21 @@ function Install-MemoryOsAi {
     if (-not $Base -or -not [IO.Path]::IsPathRooted($Base) -or -not (Test-Path -LiteralPath $Base -PathType Container)) {
         Refuse 'TEMP is not an existing absolute directory; nothing downloaded, nothing written'
     }
+    $Anchor = Test-MemoryOsTempAnchor $Base
+    if ($Anchor) {
+        Refuse ("TEMP ($Base) is not a safe anchor for the private directory: $Anchor. Set TEMP to a folder that only " +
+                'you (and SYSTEM and the Administrators) can change, for example your own %LOCALAPPDATA%\Temp, then ' +
+                'run the command again; nothing downloaded, nothing written')
+    }
     $Bytes = New-Object byte[] 16
     $Random = [System.Security.Cryptography.RandomNumberGenerator]::Create()
     $Random.GetBytes($Bytes)
     $Random.Dispose()
     $Work = Join-Path $Base ('memory-os-install-' + (($Bytes | ForEach-Object { $_.ToString('x2') }) -join ''))
-    $Created = $false
+    $Progress = @{ Created = $false }
     try {
         # D20: the private directory, created NEW with its private DACL in the creation call (see the function).
-        $Made = New-MemoryOsPrivateDirectory $Base $Work
-        $Created = [bool]$Made.Created
+        $Made = New-MemoryOsPrivateDirectory $Base $Work $Progress
         if ($Made.Reason) { Refuse "no private temporary directory: $($Made.Reason); nothing downloaded, nothing written" }
         Say "Private temporary directory (this user only from its creation; removed at exit): $Work"
 
@@ -257,7 +313,7 @@ function Install-MemoryOsAi {
     } catch {
         Refuse ('unexpected error: ' + $_.Exception.Message + '; nothing more is done (the temporary directory is removed)')
     } finally {
-        if ($Created -and (Test-Path -LiteralPath $Work)) {
+        if ($Progress.Created -and (Test-Path -LiteralPath $Work)) {
             Remove-Item -LiteralPath $Work -Recurse -Force -ErrorAction SilentlyContinue
             if (Test-Path -LiteralPath $Work) {
                 [Console]::Error.WriteLine("memory-os-ai install: the temporary directory $Work could not be removed; remove it yourself")

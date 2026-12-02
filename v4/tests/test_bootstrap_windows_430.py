@@ -388,8 +388,13 @@ def test_guard_install_ps1_is_fail_closed_by_construction():
     assert body.index("[Environment]::SetEnvironmentVariable('SSLKEYLOGFILE', [NullString]::Value, 'Process')") < first_curl
     assert "[Environment]::Exit(130)" in body and body.count("$State.Exiting = $true") == 2
     for before in ("Get-Command -Name 'uv'", "Get-Command -Name 'python', 'python3'",
-                   "$Made = New-MemoryOsPrivateDirectory $Base $Work", "AreAccessRulesProtected"):
+                   "$Made = New-MemoryOsPrivateDirectory $Base $Work $Progress", "AreAccessRulesProtected"):
         assert body.index(before) < first_curl, before
+    # B1 r2 (rule 4): the anchor is judged before anything is created, and the cleanup knows a creation at once.
+    assert body.index("$Anchor = Test-MemoryOsTempAnchor $Base") < body.index("$Made = New-MemoryOsPrivateDirectory")
+    assert "$Risky = 0x500D0040" in body and "PropagationFlags]::InheritOnly" in body
+    assert body.index("$Progress.Created = $true") > body.index("::CreateDirectory($Path, $Security)")
+    assert "if ($Progress.Created -and (Test-Path -LiteralPath $Work)) {" in body
     # B1 (Codex W6 r1): the private directory gets its DACL IN the creation call, never afterwards.
     assert "Set-Acl" not in body and "New-Item" not in body and "mkdir" not in body.lower()
     assert "$null = [System.IO.FileSystemAclExtensions]::CreateDirectory($Security, $Path)" in body
@@ -634,8 +639,15 @@ record = {"argv": sys.argv[1:], "executable": sys.executable, "here": here, "lis
           "flags": [sys.flags.isolated, sys.flags.no_site, sys.flags.dont_write_bytecode],
           "sslkeylogfile": "SSLKEYLOGFILE" in os.environ, "stdin_type": kernel32.GetFileType(kernel32.GetStdHandle(-10 & 0xFFFFFFFF)),
           "acl": acl.stdout.split(), "acl_rc": acl.returncode}
-with open(os.environ["W6_PROBE_OUT"], "w", encoding="utf-8") as handle:
+with open(os.environ["W6_PROBE_OUT"] + ".tmp", "w", encoding="utf-8") as handle:
     json.dump(record, handle)
+os.replace(os.environ["W6_PROBE_OUT"] + ".tmp", os.environ["W6_PROBE_OUT"])
+hold = os.environ.get("W6_PROBE_HOLD")
+if hold:
+    import time
+    deadline = time.monotonic() + 180
+    while not os.path.exists(hold) and time.monotonic() < deadline:
+        time.sleep(0.1)
 sys.exit(int(os.environ.get("W6_PROBE_RC", "0")))
 '''
 
@@ -1350,11 +1362,13 @@ class Observer:
         return dict(self.first)
 
 
-def everyone_temp(base: Path) -> Path:
-    """A TEMP whose inheritable DACL grants Everyone full control: a directory carrying an INHERITED DACL shows WD."""
-    temp = base / "shared-temp"
+def everyone_temp(base: Path, rights: str = "F", sid: str = "S-1-1-0", name: str = "shared-temp") -> Path:
+    """A TEMP whose inheritable DACL grants ``sid`` (Everyone by default) ``rights``: a directory carrying an INHERITED
+    DACL shows that entry (WD for Everyone). Full control (F) makes it an unsafe anchor (Codex W6 r2); read and
+    execute (RX) keeps it safe while still showing an inherited entry."""
+    temp = base / name
     temp.mkdir(parents=True)
-    subprocess.run(["icacls", str(temp), "/grant", "*S-1-1-0:(OI)(CI)(F)"], check=True, capture_output=True)
+    subprocess.run(["icacls", str(temp), "/grant", f"*{sid}:(OI)(CI)({rights})"], check=True, capture_output=True)
     return temp
 
 
@@ -1373,7 +1387,7 @@ def private_function_script(directory: Path) -> Path:
     function = text[text.index(PRIVATE_BEGIN):text.index(PRIVATE_END)]
     script = directory / "private-directory.ps1"
     script.write_text("Set-StrictMode -Version 2.0\n$ErrorActionPreference = 'Stop'\n" + function
-                      + "$r = New-MemoryOsPrivateDirectory $args[0] $args[1]\n"
+                      + "$r = New-MemoryOsPrivateDirectory $args[0] $args[1] @{ Created = $false }\n"
                       + "[Console]::Out.WriteLine('RESULT ' + $r.Created + '|' + $r.Reason)\n", encoding="ascii")
     return script
 
@@ -1439,17 +1453,17 @@ Set-Acl -LiteralPath $d -AclObject $acl
 
 
 def test_windows_b1_install_ps1_dir_is_private_from_its_creation(tmp_path):
-    """B1: under a TEMP whose inherited DACL grants Everyone, a watcher reads the DACL of the private directory of
-    install.ps1 the first time it sees it: protected, this user alone, no Everyone, under 5.1 and 7. Control: the old
-    way (New-Item, then Set-Acl) IS seen with the inherited Everyone rule by the same watcher. A TEMP that is a
-    junction: refused before any download."""
+    """B1: under a TEMP whose inherited DACL grants Everyone READ (a safe anchor, r2), a watcher reads the DACL of the
+    private directory of install.ps1 the first time it sees it: protected, this user alone, no Everyone, under 5.1
+    and 7. Control: the old way (New-Item, then Set-Acl) IS seen with the inherited Everyone rule by the same watcher.
+    A TEMP that is a junction: refused before any download."""
     sid = my_sid()
     results = {}
     for shell in shells():
         case = tmp_path / shell_name(shell)
         case.mkdir()
         profile = _profile(case)
-        temp = everyone_temp(case)
+        temp = everyone_temp(case, rights="RX")
         profile["temp"] = temp
         dirs, _ = _path_with_python_and_uv(case)
         server = Server(_probe_release(case))
@@ -1479,7 +1493,8 @@ def test_windows_b1_install_ps1_dir_is_private_from_its_creation(tmp_path):
         assert all(private_sddl(sddl, sid) for sddl in first.values()), first
         assert control and all("WD" in sddl for sddl in control.values()), control      # the watcher discriminates
         assert refused.returncode == 1 and junction_requests == 0, results[shell_name(shell)]
-        assert "reparse point" in refused.stderr and [p for p in temp.iterdir() if p.name.startswith(
+        assert ("reparse point" in refused.stderr or "not a safe anchor" in refused.stderr) and [
+            p for p in temp.iterdir() if p.name.startswith(
             "memory-os-install-") and p.name != "memory-os-install-control"] == []
     measure("b1_install_ps1_private_from_creation", sid=sid, **results)
 
@@ -1570,6 +1585,224 @@ def test_windows_readme_candidate_with_a_private_directory_is_measured(tmp_path)
             assert canary.exists() is (label == "complete") and plain.log == [], rows[label]
         results[shell_name(shell)] = rows
     measure("readme_candidate", candidate=README_CANDIDATE, **results)
+
+
+# --------------------------------------------------------------------------------------------- Windows: B1 r2 (anchor)
+def anchor_script(directory: Path) -> Path:
+    """Test-MemoryOsTempAnchor of install.ps1, as written there, in a script that judges each argument; then, for the
+    measure, the owner and the access list (SDDL) of each folder of the first argument's chain."""
+    text = INSTALL_PS1.read_text(encoding="ascii")
+    functions = text[text.index(PRIVATE_BEGIN):text.index(PRIVATE_END)]
+    script = directory / "anchor.ps1"
+    script.write_text("Set-StrictMode -Version 2.0\n$ErrorActionPreference = 'Stop'\n" + functions
+                      + "foreach ($p in $args) { $r = Test-MemoryOsTempAnchor $p; "
+                        "[Console]::Out.WriteLine('ANCHOR ' + $p + '|' + $r) }\n"
+                      + "$c = $args[0]; while ($c) { [Console]::Out.WriteLine('CHAIN ' + $c + '|' + "
+                        "(Get-Acl -LiteralPath $c).Sddl); $c = [IO.Path]::GetDirectoryName($c) }\n", encoding="ascii")
+    return script
+
+
+def run_anchor(shell, script, *paths) -> tuple:
+    done = subprocess.run([shell, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script), *map(str, paths)],
+                          capture_output=True, text=True, timeout=120, stdin=subprocess.DEVNULL,
+                          env=_env(_profile(script.parent / "anchor-profile")))
+    verdicts = dict(line[len("ANCHOR "):].split("|", 1) for line in done.stdout.splitlines()
+                    if line.startswith("ANCHOR "))
+    chain = [line[len("CHAIN "):].split("|", 1) for line in done.stdout.splitlines() if line.startswith("CHAIN ")]
+    assert done.returncode == 0 and len(verdicts) == len(paths), done.stderr
+    return verdicts, chain
+
+
+def default_temp() -> Path:
+    """The default %TEMP% of this account: the known folder LocalApplicationData (not the environment) + Temp."""
+    out = subprocess.run(["powershell", "-NoProfile", "-Command", "[Environment]::GetFolderPath('LocalApplicationData')"],
+                         capture_output=True, text=True, check=True, stdin=subprocess.DEVNULL,
+                         env={k: v for k, v in os.environ.items() if k.upper() != "PSMODULEPATH"}).stdout.strip()
+    temp = Path(out) / "Temp"
+    assert temp.is_dir(), temp
+    return temp
+
+
+def test_windows_b1r2_the_anchor_rule(tmp_path):
+    """The anchor rule of install.ps1, as written, under 5.1 and 7: the default %TEMP% (LocalApplicationData\\Temp) and
+    its chain pass (measured, access list of each folder recorded); refused: Everyone full control, Everyone modify
+    (DELETE), Everyone delete-child only (DC), a parent granting Everyone delete-child, Everyone full control next to a
+    Deny for Everyone; accepted: Everyone read and execute, an inherit-only full control for Everyone (children only:
+    the private directory protects its own DACL), CREATOR OWNER full control."""
+    default = default_temp()
+    results = {"default": str(default)}
+    for shell in shells():
+        case = tmp_path / shell_name(shell)
+        case.mkdir()
+        script = anchor_script(case)
+        temps = {
+            "everyone F": everyone_temp(case, "F", name="t-f"),
+            "everyone M": everyone_temp(case, "M", name="t-m"),
+            "everyone DC": everyone_temp(case, "DC", name="t-dc"),
+            "everyone RX": everyone_temp(case, "RX", name="t-rx"),
+        }
+        inherit_only = case / "t-io"
+        inherit_only.mkdir()
+        subprocess.run(["icacls", str(inherit_only), "/grant", "*S-1-1-0:(OI)(CI)(IO)(F)"], check=True,
+                       capture_output=True)
+        temps["everyone inherit-only F"] = inherit_only
+        creator = case / "t-co"
+        creator.mkdir()
+        subprocess.run(["icacls", str(creator), "/grant", "*S-1-3-0:(OI)(CI)(F)"], check=True, capture_output=True)
+        temps["creator owner F"] = creator
+        parent = everyone_temp(case, "DC", name="p-dc")
+        (parent / "temp").mkdir()
+        subprocess.run(["icacls", str(parent / "temp"), "/inheritance:r", "/grant", f"*{my_sid()}:(OI)(CI)(F)"],
+                       check=True, capture_output=True)                          # the child alone grants nothing
+        temps["parent grants delete-child"] = parent / "temp"
+        denied = everyone_temp(case, "F", name="t-deny")
+        subprocess.run(["icacls", str(denied), "/deny", "*S-1-1-0:(DE)"], check=True, capture_output=True)
+        temps["everyone F with a Deny"] = denied
+        verdicts, chain = run_anchor(shell, script, default, *temps.values())
+        by_label = {label: verdicts[str(path)] for label, path in temps.items()}
+        results[shell_name(shell)] = {"default": verdicts[str(default)], "default_chain": chain, **by_label}
+        assert verdicts[str(default)] == "", (verdicts[str(default)], chain)
+        for label in ("everyone F", "everyone M", "everyone DC", "parent grants delete-child", "everyone F with a Deny"):
+            assert by_label[label] and "S-1-1-0" in by_label[label], (label, by_label[label])
+        assert by_label["parent grants delete-child"].startswith(str(parent) + " grants S-1-1-0")
+        for label in ("everyone RX", "everyone inherit-only F", "creator owner F"):
+            assert by_label[label] == "", (label, by_label[label])
+    measure("b1r2_anchor_rule", **results)
+
+
+ADVERSARY = r"""
+import ctypes, json, os, sys
+from ctypes import wintypes
+user = sys.stdin.readline().rstrip("\n")
+password = sys.stdin.readline().rstrip("\n")
+actions = json.loads(sys.argv[1])
+advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
+token = wintypes.HANDLE()
+logon = None
+for kind in (2, 3):  # LOGON32_LOGON_INTERACTIVE, then NETWORK
+    if advapi32.LogonUserW(user, ".", password, kind, 0, ctypes.byref(token)):
+        logon = kind
+        break
+del password
+if logon is None:
+    print(json.dumps({"logon": None, "error": ctypes.get_last_error()}))
+    sys.exit(2)
+if not advapi32.ImpersonateLoggedOnUser(token):
+    print(json.dumps({"logon": logon, "impersonate_error": ctypes.get_last_error()}))
+    sys.exit(2)
+name = ctypes.create_unicode_buffer(256)
+size = wintypes.DWORD(256)
+advapi32.GetUserNameW(name, ctypes.byref(size))
+results = []
+for action, path, other in actions:
+    try:
+        if action == "rename":
+            os.rename(path, other)
+        elif action == "rmdir":
+            os.rmdir(path)
+        elif action == "remove":
+            os.remove(path)
+        elif action == "write":
+            open(path, "x").close()
+        elif action == "list":
+            os.listdir(path)
+        results.append([action, path, "ok"])
+    except OSError as exc:
+        results.append([action, path, f"{type(exc).__name__} winerror {getattr(exc, 'winerror', None)}"])
+advapi32.RevertToSelf()
+print(json.dumps({"logon": logon, "as": name.value, "results": results}))
+"""
+
+
+def adversary(actions) -> dict:
+    """Run ``actions`` as ANOTHER real account (the local user the W6 step creates), by impersonation in a child
+    Python: its name and password come from the environment of this test and reach the child on its standard input
+    only (never an argument, never printed)."""
+    user, password = _required("MEMORY_OS_W6_ADVERSARY"), _required("MEMORY_OS_W6_ADVERSARY_PASSWORD")
+    done = subprocess.run([sys.executable, "-I", "-c", ADVERSARY, json.dumps(actions)], input=f"{user}\n{password}\n",
+                          capture_output=True, text=True, timeout=120,
+                          env={k: v for k, v in os.environ.items() if not k.upper().startswith("MEMORY_OS_W6_ADV")})
+    report = json.loads(done.stdout.strip().splitlines()[-1])
+    assert report.get("as", "").lower() == user.lower(), report
+    return report
+
+
+def test_windows_b1r2_another_account_against_the_anchor(tmp_path):
+    """The adversary is ANOTHER real account (local user created by the W6 step). (a) A %TEMP% granting Everyone, or
+    that account, full control: install.ps1 refuses before any request, under 5.1 and 7; control: in such a TEMP the
+    account DOES rename and remove a private directory made by the function of install.ps1 (the threat is real).
+    (b) The default %TEMP%: while install.ps1 holds its private directory (the probe waits), the account fails to
+    rename or remove it, to remove or write the files in it, and to rename %TEMP% itself."""
+    sid = _required("MEMORY_OS_W6_ADVERSARY_SID")
+    default = default_temp()
+    results = {}
+    for shell in shells():
+        rows = {}
+        for label, grant in (("everyone F", "S-1-1-0"), ("adversary F", sid)):
+            case = tmp_path / f"{shell_name(shell)}-{label.replace(' ', '-')}"
+            case.mkdir()
+            profile = _profile(case)
+            profile["temp"] = everyone_temp(case, "F", sid=grant)
+            dirs, _ = _path_with_python_and_uv(case)
+            server = Server(_probe_release(case))
+            try:
+                script = ps1_copy(case, server.base)
+                done = run_ps1(shell, script, [], env=_env(profile, path_dirs=dirs,
+                                                          extra={"W6_PROBE_OUT": str(case / "probe.json")}))
+            finally:
+                server.close()
+            rows[label] = {"rc": done.returncode, "requests": server.log, "left": leftovers(profile["temp"]),
+                           "stderr": done.stderr.strip().splitlines()[-1:]}
+            assert done.returncode == 1 and server.log == [] and leftovers(profile["temp"]) == [], rows[label]
+            assert "not a safe anchor" in done.stderr and not (case / "probe.json").exists(), rows[label]
+        # control: the threat in such a TEMP
+        case = tmp_path / f"{shell_name(shell)}-control"
+        case.mkdir()
+        shared = everyone_temp(case, "F", sid=sid)
+        created = shared / "memory-os-install-control"
+        made = subprocess.run([shell, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
+                               str(private_function_script(case)), str(shared), str(created)], capture_output=True,
+                              text=True, timeout=120, stdin=subprocess.DEVNULL, env=_env(_profile(case)))
+        assert "RESULT True|" in made.stdout, made.stdout + made.stderr
+        moved = shared / "taken"
+        control = adversary([["rename", str(created), str(moved)], ["rmdir", str(moved), None]])
+        rows["control"] = control
+        assert [r[2] for r in control["results"]] == ["ok", "ok"], control
+        # (b) the default TEMP, with install.ps1 holding its private directory
+        case = tmp_path / f"{shell_name(shell)}-default"
+        case.mkdir()
+        profile = _profile(case)
+        profile["temp"] = default
+        dirs, _ = _path_with_python_and_uv(case)
+        server = Server(_probe_release(case))
+        probe_out, hold = case / "probe.json", case / "go"
+        try:
+            script = ps1_copy(case, server.base)
+            env = _env(profile, path_dirs=dirs, extra={"W6_PROBE_OUT": str(probe_out), "W6_PROBE_RC": "3",
+                                                       "W6_PROBE_HOLD": str(hold)})
+            process = subprocess.Popen([shell, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script)],
+                                       env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                       stderr=subprocess.PIPE, text=True, cwd=str(case))
+            deadline = time.monotonic() + 120
+            while not probe_out.exists() and time.monotonic() < deadline and process.poll() is None:
+                time.sleep(0.2)
+            here = json.loads(probe_out.read_text(encoding="utf-8"))["here"]
+            attack = adversary([["rename", here, here + "-taken"], ["rmdir", here, None],
+                                ["remove", os.path.join(here, "memory_os_bootstrap.py"), None],
+                                ["write", os.path.join(here, "planted.py"), None], ["list", here, None],
+                                ["rename", str(default), str(default) + "-taken"]])
+            still = sorted(os.listdir(here))
+            hold.write_text("go")
+            out, err = process.communicate(timeout=180)
+        finally:
+            server.close()
+        rows["default"] = {"here": here, "attack": attack, "listing_after_attack": still, "rc": process.returncode,
+                           "removed": not os.path.exists(here)}
+        assert all(r[2] != "ok" for r in attack["results"]), attack
+        assert still == ["SHA256SUMS", "memory_os_bootstrap.py"] and process.returncode == 3, rows["default"]
+        assert not os.path.exists(here) and default.is_dir()
+        results[shell_name(shell)] = rows
+    measure("b1r2_another_account", sid=sid, default=str(default), **results)
 
 
 # The branch of the other system is not collected (a skip would block P1/TZ on the cells): see the module docstring.
