@@ -16,11 +16,12 @@
 # one-letter command left by a cut would exit 0 in Windows PowerShell 5.1: run 893a386; no prefix of "& {" is one.)
 #
 # WRITES BEFORE THE CONFIRMATION: nothing is written in %USERPROFILE% (outside %TEMP%), in the store or in any client
-# configuration, and no service is installed, before your "y". The only writes before the answer are the two
-# verified files (memory_os_bootstrap.py and SHA256SUMS of this release) in ONE new private directory under %TEMP%
+# configuration, and no service is installed, before your "y". The only write before the answer is the verified
+# bootstrap (memory_os_bootstrap.py of this release; its SHA256SUMS is read into memory) in ONE new private directory
+# under %TEMP%
 # (contract D20: %TEMP% is under the profile on Windows): created NEW with its DACL (protected, this user alone) given
 # to the creation call itself, so that it never carries an inherited one; refused if it exists or if %TEMP% traverses
-# a junction or another reparse point; read back and checked; its two files checked as regular files; removed at exit
+# a junction or another reparse point; read back and checked; the bootstrap checked as a regular file; removed at exit
 # (success, error or Ctrl+C). Python runs with -I -S -B before the answer: no site, .pth or sitecustomize, no bytecode
 # written.
 #
@@ -34,11 +35,14 @@
 #      reparse point) is refused and never run;
 #   3. chooses route (i), the standalone CPython 3.11 named for the cell windows-x86_64-py311, unless --python or
 #      --cpython is given (the bootstrap announces it with its source and size; downloaded only after "y");
-#   4. creates the private directory, downloads memory_os_bootstrap.py and SHA256SUMS of THIS release (the tag
-#      below, never "latest") into it with curl.exe (HTTPS only, redirects included, TLS 1.2 minimum, no curlrc);
-#   5. refuses on any download failure, a missing or repeated checksum line, or a SHA-256 mismatch (Get-FileHash):
-#      the bootstrap is then never run;
-#   6. runs the verified bootstrap with --interactive and --uv <uv.exe>. The bootstrap shows the complete preview and
+#   4. refuses a %TEMP% that another account could change (Test-MemoryOsTempPath, Test-MemoryOsTempAnchor), creates
+#      the private directory, downloads memory_os_bootstrap.py of THIS release (the tag below, never "latest") into
+#      it and its SHA256SUMS into memory, with curl.exe (HTTPS only, redirects included, TLS 1.2 minimum, no curlrc);
+#   5. refuses on any download failure, a malformed, missing or repeated checksum line, or a SHA-256 mismatch
+#      (Get-FileHash): the bootstrap is then never run;
+#   6. runs the verified BYTES of the bootstrap (a stub reads the file once, checks its SHA-256 against the digest
+#      held in memory, and runs those very bytes; a file replaced in between is refused) with --interactive and
+#      --uv <uv.exe>. The bootstrap shows the complete preview and
 #      asks ONE question, [y/N], only when its standard input IS a console (GetFileType and GetConsoleMode; CONIN$ is
 #      never opened); without a console it stops after the preview.
 #
@@ -72,33 +76,66 @@ function Test-MemoryOsTempAnchor([string] $Base) {
     $Me = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
     $Strict = @($Me, 'S-1-5-18', 'S-1-5-32-544')
     $Installer = 'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464'
-    $Risky = 0x500D0040   # GENERIC_WRITE, GENERIC_ALL, WRITE_OWNER, WRITE_DAC, DELETE, FILE_DELETE_CHILD
+    # GENERIC_WRITE, GENERIC_ALL, WRITE_OWNER, WRITE_DAC, DELETE, FILE_WRITE_ATTRIBUTES, FILE_DELETE_CHILD,
+    # FILE_WRITE_EA, FILE_WRITE_DATA/ADD_FILE (Codex W6 r3: FILE_GENERIC_WRITE 0x120116 is refused too); never
+    # FILE_ADD_SUBDIRECTORY (0x4) alone, which ordinary ancestors grant (C:\ to Authenticated Users).
+    $Risky = 0x500D0156
     $Cursor = $Base
     $First = $true
     while ($Cursor) {
         $Trusted = if ($First) { $Strict } else { $Strict + @($Installer) }
         try {
-            $Acl = Get-Acl -LiteralPath $Cursor
+            # The RAW descriptor (Codex W6 r3): GetAccessRules leaves callback (conditional) entries out; every entry
+            # of the DACL is read here, and one that is not a plain Allow or Deny is refused, never ignored.
+            $Raw = [System.Security.AccessControl.RawSecurityDescriptor]::new((Get-Acl -LiteralPath $Cursor).GetSecurityDescriptorBinaryForm(), 0)
         } catch {
             return "the access list of $Cursor cannot be read"
         }
-        $Owner = $Acl.GetOwner([System.Security.Principal.SecurityIdentifier]).Value
+        $Owner = if ($Raw.Owner) { $Raw.Owner.Value } else { '(none)' }
         if ($Trusted -notcontains $Owner) { return "$Cursor is owned by $Owner, who may rewrite its access list" }
-        foreach ($Rule in @($Acl.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier]))) {
-            if ($Rule.AccessControlType -ne 'Allow') { continue }
-            if (($Rule.PropagationFlags -band [System.Security.AccessControl.PropagationFlags]::InheritOnly) -ne 0) { continue }
-            $Sid = $Rule.IdentityReference.Value
+        if ($null -eq $Raw.DiscretionaryAcl) { return "$Cursor has no access list (a null DACL grants everything to everyone)" }
+        foreach ($Ace in @($Raw.DiscretionaryAcl)) {
+            $Plain = ($Ace -is [System.Security.AccessControl.CommonAce]) -and -not $Ace.IsCallback -and
+                     ($Ace.AceQualifier -eq [System.Security.AccessControl.AceQualifier]::AccessAllowed -or
+                      $Ace.AceQualifier -eq [System.Security.AccessControl.AceQualifier]::AccessDenied)
+            if (-not $Plain) { return "$Cursor holds an access entry of an unsupported type ($($Ace.AceType)); it is not analysed" }
+            if ($Ace.AceQualifier -ne [System.Security.AccessControl.AceQualifier]::AccessAllowed) { continue }
+            if (($Ace.AceFlags -band [System.Security.AccessControl.AceFlags]::InheritOnly) -ne 0) { continue }
+            $Sid = $Ace.SecurityIdentifier.Value
             if ($Sid -eq 'S-1-3-0' -or $Sid -eq 'S-1-3-1') { continue }    # CREATOR OWNER / GROUP: children only
             if ($Sid -eq 'S-1-3-4') { $Sid = $Owner }                       # OWNER RIGHTS: the owner itself
             if ($Trusted -contains $Sid) { continue }
-            $Rights = [int]$Rule.FileSystemRights
+            $Rights = [int]$Ace.AccessMask
             if (($Rights -band $Risky) -ne 0) {
-                return ("$Cursor grants $Sid the rights 0x" + $Rights.ToString('X8') + " ($($Rule.FileSystemRights)), " +
-                        'enough to delete, rename or replace it or what it holds')
+                return ("$Cursor grants $Sid the rights 0x" + $Rights.ToString('X8') + ', enough to delete, rename, ' +
+                        'replace or change it or what it holds')
             }
         }
         $Cursor = [IO.Path]::GetDirectoryName($Cursor)
         $First = $false
+    }
+    return $null
+}
+
+# Codex W6 r3 (fail-closed): the anchor rule judges the LOGICAL chain of %TEMP%. A UNC path, a drive that is not a
+# local fixed one (network), a drive made by subst, or a %TEMP% whose final path (GetFinalPathNameByHandle, read by
+# os.path.realpath of the Python found above, which writes nothing: -I -S -B) differs from its logical path in long
+# form (GetLongPathNameW: 8.3 names are not a difference) hides folders the rule would not see: refused, by name.
+function Test-MemoryOsTempPath([string] $Base, [string] $Python) {
+    if ($Base.StartsWith('\\')) { return "$Base is a network (UNC) path" }
+    $Root = [IO.Path]::GetPathRoot($Base)
+    $Drive = New-Object System.IO.DriveInfo $Root
+    if ($Drive.DriveType -ne [IO.DriveType]::Fixed) { return "$Base is on a $($Drive.DriveType) drive, not a local fixed one" }
+    $Letter = $Root.Substring(0, 2)
+    foreach ($Line in @(& (Join-Path $env:SystemRoot 'System32\subst.exe') 2>$null)) {
+        if ("$Line" -like "$Letter\*") { return "$Letter is a drive made by subst ($Line)" }
+    }
+    # The comparison is made in Python (normcase), and only ASCII comes back: a non-ASCII profile path is no issue.
+    $Code = 'import ctypes,os,sys;b=ctypes.create_unicode_buffer(32768);n=ctypes.windll.kernel32.GetLongPathNameW(sys.argv[1],b,32768);f=os.path.realpath(sys.argv[1]);s=chr(92);f=f[4:] if f.startswith(s+s+''?''+s) else f;c=os.path.normcase;print(''same'' if n and c(f.rstrip(s))==c(b.value.rstrip(s)) else ''differs ''+ascii(f))'
+    $Seen = @(& $Python -I -S -B -c $Code $Base)
+    if ($LASTEXITCODE -ne 0 -or $Seen.Count -ne 1) { return "the final path of $Base cannot be read" }
+    if ("$($Seen[0])" -cne 'same') {
+        return "$Base $($Seen[0]) (a junction, a link, a mounted folder or a substituted drive on its way)"
     }
     return $null
 }
@@ -193,8 +230,8 @@ function Install-MemoryOsAi {
     }
 
     Say "Memory OS AI $ReleaseTag on Windows: one-command install. Nothing is written in your profile, store or client"
-    Say "configuration, and no service is installed, before your answer to its single question; the only writes before"
-    Say "it are the verified bootstrap and SHA256SUMS of this release, in one new private directory under %TEMP%"
+    Say "configuration, and no service is installed, before your answer to its single question; the only write before"
+    Say "it is the verified bootstrap of this release, in one new private directory under %TEMP%"
     Say "(the only thing created there), removed at exit."
 
     $SystemRoot = [Environment]::GetEnvironmentVariable('SystemRoot', 'Process')
@@ -242,7 +279,8 @@ function Install-MemoryOsAi {
     if (-not $Base -or -not [IO.Path]::IsPathRooted($Base) -or -not (Test-Path -LiteralPath $Base -PathType Container)) {
         Refuse 'TEMP is not an existing absolute directory; nothing downloaded, nothing written'
     }
-    $Anchor = Test-MemoryOsTempAnchor $Base
+    $Anchor = Test-MemoryOsTempPath $Base $Python
+    if (-not $Anchor) { $Anchor = Test-MemoryOsTempAnchor $Base }
     if ($Anchor) {
         Refuse ("TEMP ($Base) is not a safe anchor for the private directory: $Anchor. Set TEMP to a folder that only " +
                 'you (and SYSTEM and the Administrators) can change, for example your own %LOCALAPPDATA%\Temp, then ' +
@@ -272,41 +310,47 @@ function Install-MemoryOsAi {
             Say 'Route: the standalone CPython 3.11 named for windows-x86_64-py311 (announced with its size; downloaded only after y).'
         }
 
-        foreach ($Name in @($Bootstrap, $Sums)) {
-            & $Curl -q -fsSL --proto $CurlProto --proto-redir $CurlProto --tlsv1.2 -o (Join-Path $Work $Name) "$ReleaseBase/$Name"
-            if ($LASTEXITCODE -ne 0) {
-                Refuse "download of $Name from $ReleaseBase failed (curl.exe returned $LASTEXITCODE); nothing was run (the temporary directory is removed)"
-            }
+        $BootPath = Join-Path $Work $Bootstrap
+        & $Curl -q -fsSL --proto $CurlProto --proto-redir $CurlProto --tlsv1.2 -o $BootPath "$ReleaseBase/$Bootstrap"
+        if ($LASTEXITCODE -ne 0) {
+            Refuse "download of $Bootstrap from $ReleaseBase failed (curl.exe returned $LASTEXITCODE); nothing was run (the temporary directory is removed)"
         }
-
-        foreach ($Name in @($Bootstrap, $Sums)) {     # what curl.exe wrote: regular files, no reparse point
-            $Info = New-Object System.IO.FileInfo (Join-Path $Work $Name)
-            if ([int]$Info.Attributes -eq -1 -or ($Info.Attributes -band ([IO.FileAttributes]::ReparsePoint -bor
-                                                                         [IO.FileAttributes]::Directory)) -ne 0) {
-                Refuse "$Name in $Work is not a regular file; nothing was run"
-            }
+        # SHA256SUMS is read into MEMORY (curl.exe -o -), never from a file: the expected digest cannot be swapped.
+        # Every line must be ASCII "<64 lowercase hex>  <name>" (sha256sum format), else refused.
+        $SumLines = @(& $Curl -q -fsSL --proto $CurlProto --proto-redir $CurlProto --tlsv1.2 -o - "$ReleaseBase/$Sums")
+        if ($LASTEXITCODE -ne 0) {
+            Refuse "download of $Sums from $ReleaseBase failed (curl.exe returned $LASTEXITCODE); nothing was run (the temporary directory is removed)"
         }
         $Expected = @()
-        foreach ($Line in [IO.File]::ReadAllLines((Join-Path $Work $Sums))) {
-            $Fields = @($Line.Trim() -split '\s+')
-            if ($Fields.Count -eq 2 -and ($Fields[1] -ceq $Bootstrap -or $Fields[1] -ceq "*$Bootstrap")) {
-                $Expected += $Fields[0]
+        foreach ($Line in $SumLines) {
+            if ("$Line" -cnotmatch '^[0-9a-f]{64}  \*?[!-~]+$') {
+                Refuse "$Sums of $ReleaseTag holds a line that is not '<sha256>  <name>' in ASCII; nothing was run"
             }
+            if ("$Line".Substring(66).TrimStart('*') -ceq $Bootstrap) { $Expected += "$Line".Substring(0, 64) }
         }
         if ($Expected.Count -ne 1) {
             Refuse "SHA256SUMS of $ReleaseTag has $($Expected.Count) lines for $Bootstrap (exactly one is required); nothing was run"
         }
-        if ($Expected[0] -cnotmatch '^[0-9a-f]{64}$') {
-            Refuse "SHA256SUMS holds no valid SHA-256 for $Bootstrap; nothing was run"
+        $Info = New-Object System.IO.FileInfo $BootPath      # what curl.exe wrote: a regular file, no reparse point
+        if ([int]$Info.Attributes -eq -1 -or ($Info.Attributes -band ([IO.FileAttributes]::ReparsePoint -bor
+                                                                     [IO.FileAttributes]::Directory)) -ne 0) {
+            Refuse "$Bootstrap in $Work is not a regular file; nothing was run"
         }
-        $Actual = (Get-FileHash -LiteralPath (Join-Path $Work $Bootstrap) -Algorithm SHA256).Hash.ToLowerInvariant()
+        $Actual = (Get-FileHash -LiteralPath $BootPath -Algorithm SHA256).Hash.ToLowerInvariant()
         if ($Actual -cne $Expected[0]) {
             Refuse "checksum mismatch for $Bootstrap (SHA256SUMS of ${ReleaseTag}: $($Expected[0]), downloaded: $Actual); nothing was run"
         }
         Say "$Bootstrap verified: SHA-256 $Actual (SHA256SUMS of $ReleaseTag)."
 
+        # Codex W6 r3 (rule 4: integrity by construction): what runs is EXACTLY the bytes that were verified. A stub
+        # (no double quote: Windows PowerShell 5.1 would drop it from a native argument) opens the bootstrap ONCE,
+        # reads its bytes, compares their SHA-256 with the digest of SHA256SUMS held in memory, refuses (code 1, named)
+        # on any difference, else compiles and runs THOSE bytes as the module memory_os_bootstrap (sys.argv rebuilt:
+        # the path, then the arguments), seeds its own path, size and digest (_OWN: never read again from the path)
+        # and calls its main(). A file or folder replaced after the checks can only give that refusal.
         # The answer is read by the bootstrap from its standard input, and only when that handle IS a console.
-        & $Python -I -S -B (Join-Path $Work $Bootstrap) --interactive --uv $Uv @BootArguments
+        $Stub = 'import hashlib,os,sys,types;p,h=sys.argv[1],sys.argv[2];b=open(p,''rb'').read();d=hashlib.sha256(b).hexdigest();d==h or sys.exit(''memory-os-ai install: ''+p+'' is not the verified bootstrap any more (SHA-256 ''+d+'', verified ''+h+''); nothing was run'');sys.argv=[p]+sys.argv[3:];m=types.ModuleType(''memory_os_bootstrap'');m.__file__=p;sys.modules[m.__name__]=m;exec(compile(b,p,''exec''),m.__dict__);m._OWN.update(path=os.path.abspath(p),size=len(b),sha256=h);sys.exit(m.main())'
+        & $Python -I -S -B -c $Stub $BootPath $Expected[0] --interactive --uv $Uv @BootArguments
         $Status = $LASTEXITCODE
         $State.Exiting = $true
         exit $Status

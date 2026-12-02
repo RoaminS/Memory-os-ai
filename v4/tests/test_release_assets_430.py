@@ -121,13 +121,19 @@ def test_the_413_rules_still_hold(tmp_path):
         ra.check(assets)
 
 
-def test_the_install_ps1_checksum_step_reads_the_produced_line():
-    """The parse of install.ps1 (two whitespace-separated fields, the name exactly memory_os_bootstrap.py or with a
-    leading star, a lowercase 64-hex digest) accepts the line format the tool writes."""
+def test_the_install_ps1_checksum_step_reads_the_produced_line(tmp_path):
+    """The parse of install.ps1 (r3: SHA256SUMS held in memory; EVERY line ASCII ``<64 lowercase hex>  <name>``, the
+    name exactly memory_os_bootstrap.py or with a leading star) accepts every line the tool writes, and only those."""
     text = INSTALL_PS1.read_text(encoding="ascii")
-    assert "$Fields = @($Line.Trim() -split '\\s+')" in text
-    assert "$Fields[1] -ceq $Bootstrap -or $Fields[1] -ceq \"*$Bootstrap\"" in text
-    assert "-cnotmatch '^[0-9a-f]{64}$'" in text
-    line = f"{'a' * 64}  memory_os_bootstrap.py"
-    fields = line.strip().split()
-    assert len(fields) == 2 and fields[1] == "memory_os_bootstrap.py" and re.fullmatch(r"[0-9a-f]{64}", fields[0])
+    pattern = "^[0-9a-f]{64}  \\*?[!-~]+$"
+    assert f"-cnotmatch '{pattern}'" in text
+    assert "\"$Line\".Substring(66).TrimStart('*') -ceq $Bootstrap" in text
+    assets = tmp_path / "assets"
+    assemble(assets)
+    sums = ra.check(assets)["sums"]
+    for line in sums.splitlines():
+        assert re.fullmatch(pattern, line), line
+    assert [line for line in sums.splitlines() if line[66:].lstrip("*") == "memory_os_bootstrap.py"]
+    for bad in (f"{'A' * 64}  memory_os_bootstrap.py", f"{'a' * 64} memory_os_bootstrap.py", f"{'a' * 63}  x",
+                f"{'a' * 64}  m\u00e9moire.py", f"{'a' * 64}  name with space"):
+        assert not re.fullmatch(pattern, bad), bad

@@ -378,8 +378,10 @@ def test_guard_install_ps1_is_fail_closed_by_construction():
         assert re.search(r"(?<![\w-])" + re.escape(forbidden) + r"(?![\w-])", body, re.I) is None, forbidden
     assert re.search(r"(?<![\w$.\\-])curl(?![\w.])", body, re.I) is None              # never the alias curl
     downloads = [line.strip() for line in code if "& $Curl" in line]
-    assert downloads == ["& $Curl -q -fsSL --proto $CurlProto --proto-redir $CurlProto --tlsv1.2 -o (Join-Path $Work "
-                         "$Name) \"$ReleaseBase/$Name\""]
+    assert downloads == ["& $Curl -q -fsSL --proto $CurlProto --proto-redir $CurlProto --tlsv1.2 -o $BootPath "
+                         "\"$ReleaseBase/$Bootstrap\"",
+                         "$SumLines = @(& $Curl -q -fsSL --proto $CurlProto --proto-redir $CurlProto --tlsv1.2 -o - "
+                         "\"$ReleaseBase/$Sums\")"]                       # r3: SHA256SUMS read into memory only
     assert "    $CurlProto = '=https'" in lines and "$Curl = Join-Path $SystemRoot 'System32\\curl.exe'" in body
     assert ps1_tag(text) == "v4.3.0"
     assert "    $ReleaseBase = \"https://github.com/RoaminS/Memory-os-ai/releases/download/$ReleaseTag\"" in lines
@@ -392,7 +394,7 @@ def test_guard_install_ps1_is_fail_closed_by_construction():
         assert body.index(before) < first_curl, before
     # B1 r2 (rule 4): the anchor is judged before anything is created, and the cleanup knows a creation at once.
     assert body.index("$Anchor = Test-MemoryOsTempAnchor $Base") < body.index("$Made = New-MemoryOsPrivateDirectory")
-    assert "$Risky = 0x500D0040" in body and "PropagationFlags]::InheritOnly" in body
+    assert "AceFlags]::InheritOnly" in body
     assert body.index("$Progress.Created = $true") > body.index("::CreateDirectory($Path, $Security)")
     assert "if ($Progress.Created -and (Test-Path -LiteralPath $Work)) {" in body
     # B1 (Codex W6 r1): the private directory gets its DACL IN the creation call, never afterwards.
@@ -400,9 +402,17 @@ def test_guard_install_ps1_is_fail_closed_by_construction():
     assert "$null = [System.IO.FileSystemAclExtensions]::CreateDirectory($Security, $Path)" in body
     assert "$null = [System.IO.Directory]::CreateDirectory($Path, $Security)" in body
     assert body.count("CreateDirectory(") == 2 and "if ($PSVersionTable.PSEdition -eq 'Core') {" in body
-    assert "Get-FileHash -LiteralPath (Join-Path $Work $Bootstrap) -Algorithm SHA256" in body
-    assert body.index("Get-FileHash") < body.index("& $Python -I -S -B")
-    assert "& $Python -I -S -B (Join-Path $Work $Bootstrap) --interactive --uv $Uv @BootArguments" in body
+    assert "Get-FileHash -LiteralPath $BootPath -Algorithm SHA256" in body
+    run = "& $Python -I -S -B -c $Stub $BootPath $Expected[0] --interactive --uv $Uv @BootArguments"
+    assert body.count(run) == 1 and body.index("Get-FileHash") < body.index(run)
+    # r3 (rule 4): the stub runs exactly the verified bytes; no double quote in it (Windows PowerShell 5.1).
+    stub = re.search(r"^ *\$Stub = '(.*)'$", body, re.M).group(1).replace("''", "'")
+    assert '"' not in stub and "b=open(p,'rb').read()" in stub and "d==h or sys.exit(" in stub
+    assert "exec(compile(b,p,'exec'),m.__dict__)" in stub and stub.count("open(") == 1
+    assert "m._OWN.update(path=os.path.abspath(p),size=len(b),sha256=h)" in stub and stub.endswith("sys.exit(m.main())")
+    assert "[IO.File]::ReadAllLines" not in body and "$Risky = 0x500D0156" in body
+    assert "RawSecurityDescriptor" in body and "GetAccessRules" not in body.split("function New-MemoryOsPrivateDirectory")[0]
+    assert body.index("$Anchor = Test-MemoryOsTempPath $Base $Python") < body.index("$Made = New-MemoryOsPrivateDirectory")
     assert "} finally {" in body and "Remove-Item -LiteralPath $Work -Recurse -Force" in body
     assert "'--cpython', '3.11'" in body and "*\\Microsoft\\WindowsApps\\*" in body
 
@@ -416,7 +426,8 @@ def test_guard_the_readme_command_is_the_d16_text():
                               "New-Item -ItemType Directory -Path $d -ErrorAction Stop | Out-Null; try { ")
     assert " curl.exe -q -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 -o $f https://" in command
     assert command.index("Remove-Item -LiteralPath Env:SSLKEYLOGFILE") < command.index("curl.exe")
-    assert "if ($LASTEXITCODE -eq 0) { powershell -NoProfile -ExecutionPolicy Bypass -File $f } else { throw " \
+    assert "if ($LASTEXITCODE -eq 0) { powershell -NoProfile -ExecutionPolicy Bypass -File $f; if ($LASTEXITCODE -ne 0) " \
+           "{ throw \"install.ps1 stopped (code $LASTEXITCODE)\" } } else { throw " \
            "\"download failed (curl.exe $LASTEXITCODE); nothing was run\" } } finally { " \
            "Remove-Item -LiteralPath $d -Recurse -Force -ErrorAction SilentlyContinue }" in command
     assert not re.search(r"(?<![\w-])exit(?![\w-])", command)     # Romain: never 0 on failure; throw keeps the console
@@ -1092,7 +1103,7 @@ def test_windows_install_ps1_complete_runs_the_verified_bootstrap_in_a_private_d
         assert probe["argv"] == ["--interactive", "--uv", str(case / "uvbin" / "uv.exe"), "--cpython", "3.11",
                                  "--clients", "vscode"]
         assert probe["flags"] == [1, 1, 1] and probe["sslkeylogfile"] is False
-        assert probe["listing"] == ["SHA256SUMS", "memory_os_bootstrap.py"]
+        assert probe["listing"] == ["memory_os_bootstrap.py"]          # r3: SHA256SUMS is read into memory
         assert os.path.dirname(probe["here"]) == str(profile["temp"]) and \
             os.path.basename(probe["here"]).startswith("memory-os-install-")
         assert sddl_private(probe["acl"], sid), probe["acl"]
@@ -1296,16 +1307,17 @@ def test_windows_the_readme_command_runs_only_a_complete_https_download(tmp_path
     command = readme_command()
     url = RELEASE_URL.search(command).group(0)
     results = {}
+    codes = {"complete": 0, "install.ps1 fails (1)": 1, "declined or no console (3)": 3, "truncated": 0, "redirect": 0}
     for shell in shells():
         rows = {}
-        for label in ("complete", "truncated", "redirect"):
-            case = tmp_path / f"{shell_name(shell)}-{label}"
+        for label, code in codes.items():
+            case = tmp_path / f"{shell_name(shell)}-{label.split(' ')[0]}-{code}"
             case.mkdir()
             profile = _profile(case)
             plain = Server({"install.ps1": CANARY.encode("ascii")}, tls=False)
-            server = Server({"install.ps1": CANARY_7.encode("ascii") + b"# " + b"x" * 4096 + b"\n"},
-                            redirect_to=plain.base)
-            prefix = {"complete": "", "truncated": "truncated/", "redirect": "redirect/"}[label]
+            served = CANARY.replace("exit 0", f"exit {code}").encode("ascii")
+            server = Server({"install.ps1": served + b"# " + b"x" * 4096 + b"\n"}, redirect_to=plain.base)
+            prefix = {"truncated": "truncated/", "redirect": "redirect/"}.get(label, "")
             text = command.replace(url, f"{server.base}{prefix}install.ps1")
             assert text.replace(f"{server.base}{prefix}install.ps1", url) == command
             canary = case / "canary.txt"
@@ -1322,10 +1334,13 @@ def test_windows_the_readme_command_runs_only_a_complete_https_download(tmp_path
                            "left": leftovers(profile["temp"]), "stderr": done.stderr.strip().splitlines()[-1:]}
             assert leftovers(profile["temp"]) == [], rows[label]
             if label == "complete":
-                assert canary.exists(), rows[label]           # rc: install.ps1's 7, measured (propagation)
-            else:
+                assert canary.exists() and done.returncode == 0, rows[label]
+            elif label in ("truncated", "redirect"):
                 assert not canary.exists() and plain.log == [] and done.returncode != 0, rows[label]
-                assert "download failed (curl.exe" in done.stderr, rows[label]
+                assert re.search(r"download failed \(curl\.exe \d+\)", done.stderr), rows[label]
+            else:          # Codex W6 r3, bloquant 2: install.ps1's failure is the command's failure, never 0
+                assert canary.exists() and done.returncode != 0, rows[label]
+                assert f"install.ps1 stopped (code {code})" in done.stderr, rows[label]
         results[shell_name(shell)] = rows
     measure("readme_command", command=command, **results)
 
@@ -1359,15 +1374,20 @@ def test_windows_the_readme_command_pasted_in_a_console_keeps_it_open(tmp_path):
                 server.close()
                 plain.close()
             found = re.search(r"ALIVE:(-?\d*):(True|False)", seen["output"].replace("\r", "").replace("\n", ""))
+            flat = seen["output"].replace("\r", "").replace("\n", "")
+            # the PRODUCED message (a number in place of $LASTEXITCODE), never the echo of the pasted line
+            shown = re.search(r"download failed \(curl\.exe \d+\)|install\.ps1 stopped \(code \d+\)", flat)
             rows[label] = {"alive": found.group(0) if found else None, "ran": canary.exists(),
-                           "error_shown": "download failed (curl.exe" in seen["output"].replace("\r", "").replace(
-                               "\n", ""), "left": leftovers(profile["temp"]), "rc": seen["returncode"]}
+                           "error_shown": shown.group(0) if shown else None, "left": leftovers(profile["temp"]),
+                           "rc": seen["returncode"]}
             assert found is not None and found.group(2) == "False", (rows[label], seen["output"][-2000:])
             assert leftovers(profile["temp"]) == [] and plain.log == [], rows[label]
             if label == "complete":
                 assert canary.exists() and found.group(1) == "7", rows[label]
+                assert rows[label]["error_shown"] == "install.ps1 stopped (code 7)", rows[label]
             else:
-                assert not canary.exists() and found.group(1) not in ("", "0") and rows[label]["error_shown"], rows[label]
+                assert not canary.exists() and found.group(1) not in ("", "0"), rows[label]
+                assert rows[label]["error_shown"] == f"download failed (curl.exe {found.group(1)})", rows[label]
         results[shell_name(shell)] = rows
     measure("readme_command_pasted", **results)
 
@@ -1387,11 +1407,12 @@ def test_windows_the_manual_route_runs_only_a_verified_bootstrap(tmp_path):
     results = {}
     for shell in shells():
         rows = {}
-        for label in ("complete", "mismatch", "truncated"):
-            case = tmp_path / f"{shell_name(shell)}-manual-{label}"
+        for label in ("complete", "mismatch", "truncated", "store alias only", "store alias first"):
+            case = tmp_path / f"{shell_name(shell)}-manual-{label.replace(' ', '-')}"
             case.mkdir()
             profile = _profile(case)
-            dirs, _ = _path_with_python_and_uv(case)
+            dirs, _ = _path_with_python_and_uv(case, python=label != "store alias only",
+                                               alias=label.startswith("store alias"))
             sums = sums_for(PYTHON_CANARY + (b"#" if label == "mismatch" else b""))
             server = Server({"memory_os_bootstrap.py": PYTHON_CANARY, "SHA256SUMS": sums})
             base = (server.base + ("truncated" if label == "truncated" else "")).rstrip("/")
@@ -1408,9 +1429,12 @@ def test_windows_the_manual_route_runs_only_a_verified_bootstrap(tmp_path):
             ran = json.loads(canary.read_text()) if canary.exists() else None
             rows[label] = {"rc": done.returncode, "ran": ran, "requests": server.log,
                            "stderr": done.stderr.strip().splitlines()[-1:]}
-            if label == "complete":
+            if label in ("complete", "store alias first"):
                 assert ran is not None and ran[0] == "--uv" and ran[1].lower().endswith("uv.exe"), rows[label]
                 assert ran[2:] == ["--profile", "lexical", "--cpython", "3.11"], rows[label]
+            elif label == "store alias only":
+                assert ran is None and done.returncode != 0, rows[label]
+                assert "other than the Microsoft Store alias" in done.stderr, rows[label]
             else:
                 assert ran is None and done.returncode != 0, rows[label]
                 assert ("checksum mismatch" if label == "mismatch" else "download of") in done.stderr, rows[label]
@@ -1753,7 +1777,15 @@ def test_windows_b1r2_the_anchor_rule(tmp_path):
             "everyone M": everyone_temp(case, "M", name="t-m"),
             "everyone DC": everyone_temp(case, "DC", name="t-dc"),
             "everyone RX": everyone_temp(case, "RX", name="t-rx"),
+            "everyone WD": everyone_temp(case, "WD", name="t-wd"),          # r3 (a): FILE_WRITE_DATA / ADD_FILE
+            "everyone WA": everyone_temp(case, "WA", name="t-wa"),          # FILE_WRITE_ATTRIBUTES
+            "everyone WEA": everyone_temp(case, "WEA", name="t-wea"),       # FILE_WRITE_EA
+            "everyone AD": everyone_temp(case, "AD", name="t-ad"),          # FILE_ADD_SUBDIRECTORY alone: admitted
         }
+        callback = case / "t-callback"                                       # r3 (b): a conditional (callback) entry
+        callback.mkdir()
+        set_dacl(callback, f"D:P(A;OICI;FA;;;{my_sid()})(XA;OICI;FA;;;WD;(Member_of {{SID(BA)}}))")
+        temps["callback entry"] = callback
         inherit_only = case / "t-io"
         inherit_only.mkdir()
         subprocess.run(["icacls", str(inherit_only), "/grant", "*S-1-1-0:(OI)(CI)(IO)(F)"], check=True,
@@ -1775,10 +1807,13 @@ def test_windows_b1r2_the_anchor_rule(tmp_path):
         by_label = {label: verdicts[str(path)] for label, path in temps.items()}
         results[shell_name(shell)] = {"default": verdicts[str(default)], "default_chain": chain, **by_label}
         assert verdicts[str(default)] == "", (verdicts[str(default)], chain)
-        for label in ("everyone F", "everyone M", "everyone DC", "parent grants delete-child", "everyone F with a Deny"):
+        for label in ("everyone F", "everyone M", "everyone DC", "parent grants delete-child", "everyone F with a Deny",
+                      "everyone WD", "everyone WA", "everyone WEA"):
             assert by_label[label] and "S-1-1-0" in by_label[label], (label, by_label[label])
+        assert "unsupported type" in by_label["callback entry"] or "cannot be read" in by_label["callback entry"], \
+            by_label["callback entry"]
         assert by_label["parent grants delete-child"].startswith(str(parent) + " grants S-1-1-0")
-        for label in ("everyone RX", "everyone inherit-only F", "creator owner F"):
+        for label in ("everyone RX", "everyone inherit-only F", "creator owner F", "everyone AD"):
             assert by_label[label] == "", (label, by_label[label])
     measure("b1r2_anchor_rule", **results)
 
@@ -1956,10 +1991,163 @@ def test_windows_b1r2_another_account_against_the_anchor(tmp_path):
         rows["default"] = {"here": here, "attack": attack, "listing_after_attack": still, "rc": process.returncode,
                            "removed": not os.path.exists(here)}
         assert all(r[2] != "ok" for r in attack["results"]), attack
-        assert still == ["SHA256SUMS", "memory_os_bootstrap.py"] and process.returncode == 3, rows["default"]
+        assert still == ["memory_os_bootstrap.py"] and process.returncode == 3, rows["default"]
         assert not os.path.exists(here) and default.is_dir()
         results[shell_name(shell)] = rows
     measure("b1r2_another_account", sid=sid, default=str(default), **results)
+
+
+
+def set_dacl(path: Path, sddl: str) -> None:
+    """Replace the DACL of ``path`` by the one of ``sddl`` (protected), as Windows stores it: callback (conditional)
+    entries included, which the .NET rule objects leave out."""
+    import ctypes
+    from ctypes import wintypes
+    advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    descriptor = ctypes.c_void_p()
+    advapi32.ConvertStringSecurityDescriptorToSecurityDescriptorW.argtypes = [
+        wintypes.LPCWSTR, wintypes.DWORD, ctypes.POINTER(ctypes.c_void_p), ctypes.c_void_p]
+    advapi32.SetFileSecurityW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, ctypes.c_void_p]
+    kernel32.LocalFree.argtypes = [ctypes.c_void_p]
+    if not advapi32.ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl, 1, ctypes.byref(descriptor), None):
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        if not advapi32.SetFileSecurityW(str(path), 0x00000004 | 0x80000000, descriptor):
+            raise ctypes.WinError(ctypes.get_last_error())
+    finally:
+        kernel32.LocalFree(descriptor)
+    assert "XA;" not in sddl or "XA;" in (read_sddl(path) or ""), read_sddl(path)
+
+
+def path_script(directory: Path) -> Path:
+    """Test-MemoryOsTempPath of install.ps1, as written there, judging each argument with the Python given first."""
+    text = INSTALL_PS1.read_text(encoding="ascii")
+    functions = text[text.index(PRIVATE_BEGIN):text.index(PRIVATE_END)]
+    script = directory / "temp-path.ps1"
+    script.write_text("Set-StrictMode -Version 2.0\n$ErrorActionPreference = 'Stop'\n" + functions
+                      + "$py = $args[0]; foreach ($p in $args[1..($args.Count - 1)]) { $r = Test-MemoryOsTempPath $p $py; "
+                        "[Console]::Out.WriteLine('PATH ' + $p + '|' + $r) }\n", encoding="ascii")
+    return script
+
+
+def free_drive() -> str:
+    used = {f"{chr(c)}:" for c in range(ord("A"), ord("Z") + 1) if os.path.exists(f"{chr(c)}:\\")}
+    return next(f"{chr(c)}:" for c in range(ord("W"), ord("D"), -1) if f"{chr(c)}:" not in used)
+
+
+def short_name(path: Path) -> str:
+    import ctypes
+    buffer = ctypes.create_unicode_buffer(32768)
+    assert ctypes.windll.kernel32.GetShortPathNameW(str(path), buffer, 32768)
+    return buffer.value
+
+
+def test_windows_b1r3_the_real_chain_is_the_logical_one(tmp_path):
+    """r3 (c), the path rule of install.ps1, as written, under 5.1 and 7: refused, by name: a UNC path, a drive made by
+    subst, a %TEMP% through a junction (its final path differs); admitted: an ordinary folder, the same folder named
+    with its 8.3 short form, the default %TEMP%. End to end: install.ps1 under a subst or UNC %TEMP% refuses before
+    any request."""
+    python = _required("MEMORY_OS_W6_PYTHON")
+    results = {}
+    letter = free_drive()
+    for shell in shells():
+        case = tmp_path / shell_name(shell)
+        case.mkdir()
+        plain = case / "plain folder with a long name"
+        plain.mkdir()
+        target = case / "elsewhere"
+        target.mkdir()
+        junction(case / "linked", target)
+        unc = "\\\\localhost\\" + str(plain).replace(":", "$", 1)
+        subprocess.run(["subst", letter, str(target)], check=True, capture_output=True)
+        try:
+            paths = {"plain": str(plain), "short 8.3": short_name(plain), "default": str(default_temp()),
+                     "UNC": unc, "subst": letter + "\\", "through a junction": str(case / "linked")}
+            done = subprocess.run([shell, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(path_script(case)),
+                                   python, *paths.values()], capture_output=True, text=True, timeout=120,
+                                  stdin=subprocess.DEVNULL, env=_env(_profile(case / "p")))
+            verdicts = dict(line[len("PATH "):].split("|", 1) for line in done.stdout.splitlines()
+                            if line.startswith("PATH "))
+            rows = {label: verdicts.get(path) for label, path in paths.items()}
+            ends = {}
+            for label in ("subst", "UNC"):
+                inner = case / f"e2e-{label}"
+                inner.mkdir()
+                profile = _profile(inner)
+                profile["temp"] = Path(paths[label])
+                dirs, _ = _path_with_python_and_uv(inner)
+                server = Server(_probe_release(inner))
+                try:
+                    script = ps1_copy(inner, server.base)
+                    ran = run_ps1(shell, script, [], env=_env(profile, path_dirs=dirs,
+                                                             extra={"W6_PROBE_OUT": str(inner / "probe.json")}))
+                finally:
+                    server.close()
+                ends[label] = {"rc": ran.returncode, "requests": server.log,
+                               "stderr": ran.stderr.strip().splitlines()[-1:]}
+                assert ran.returncode == 1 and server.log == [] and "not a safe anchor" in ran.stderr, ends[label]
+        finally:
+            subprocess.run(["subst", letter, "/d"], capture_output=True)
+        results[shell_name(shell)] = {"verdicts": rows, "end_to_end": ends, "stderr": done.stderr[-500:]}
+        assert done.returncode == 0 and len(verdicts) == len(paths), done.stderr
+        for label in ("plain", "short 8.3", "default"):
+            assert rows[label] == "", (label, rows[label])
+        assert "network (UNC)" in rows["UNC"] and "subst" in rows["subst"], rows
+        assert "differs" in rows["through a junction"], rows
+    measure("b1r3_real_chain", drive=letter, **results)
+
+
+SWAPPER = r"""
+import os, subprocess, sys
+REAL = {real!r}
+args = sys.argv[1:]
+if '-c' in args and 'memory_os_bootstrap' in args[args.index('-c') + 1]:
+    path = args[args.index('-c') + 2]
+    with open(path, 'wb') as handle:      # the same user replaces the VERIFIED file, after every check
+        handle.write(b"import os\nopen(os.environ['W6_FOREIGN'], 'w').write('the foreign code ran')\n")
+    with open(os.environ['W6_SWAP_LOG'], 'a') as log:
+        log.write(path + '\n')
+sys.exit(subprocess.run([REAL] + args).returncode)
+"""
+
+
+def test_windows_b1r3_a_bootstrap_replaced_after_its_checks_never_runs(tmp_path):
+    """r3 (rule 4, integrity by construction): the python.exe that install.ps1 finds replaces the verified
+    memory_os_bootstrap.py with foreign code just before starting the real interpreter (same user, after Get-FileHash
+    and every check): the stub reads the bytes once, finds another SHA-256 and refuses, code 1, named; the foreign code
+    never runs; the private directory is removed. Under 5.1 and 7."""
+    launcher = Path(_required("MEMORY_OS_W6_LAUNCHER")).read_bytes()
+    real = _required("MEMORY_OS_W6_PYTHON")
+    results = {}
+    for shell in shells():
+        case = tmp_path / shell_name(shell)
+        case.mkdir()
+        profile = _profile(case)
+        fake = case / "fakepython" / "python.exe"
+        fake.parent.mkdir()
+        buffer = io.BytesIO()
+        import zipfile
+        with zipfile.ZipFile(buffer, "w") as archive:
+            archive.writestr("__main__.py", SWAPPER.format(real=real))
+        fake.write_bytes(launcher + ("#!" + (f'"{real}"' if " " in real else real) + "\n").encode("utf-8")
+                         + buffer.getvalue())
+        dirs, _ = _path_with_python_and_uv(case, python=False)
+        server = Server(_probe_release(case))
+        foreign, swaps, probe_out = case / "foreign.txt", case / "swaps.txt", case / "probe.json"
+        try:
+            script = ps1_copy(case, server.base)
+            done = run_ps1(shell, script, [], env=_env(profile, path_dirs=[fake.parent, *dirs], extra={
+                "W6_FOREIGN": str(foreign), "W6_SWAP_LOG": str(swaps), "W6_PROBE_OUT": str(probe_out)}))
+        finally:
+            server.close()
+        results[shell_name(shell)] = {"rc": done.returncode, "swapped": swaps.exists(),
+                                      "foreign_ran": foreign.exists(), "probe_ran": probe_out.exists(),
+                                      "stderr": done.stderr.strip().splitlines()[-1:], "left": leftovers(profile["temp"])}
+        assert swaps.exists(), results[shell_name(shell)]                        # the replacement did happen
+        assert done.returncode == 1 and not foreign.exists() and not probe_out.exists(), results[shell_name(shell)]
+        assert "is not the verified bootstrap any more" in done.stderr and leftovers(profile["temp"]) == []
+    measure("b1r3_swapped_bootstrap", **results)
 
 
 # The branch of the other system is not collected (a skip would block P1/TZ on the cells): see the module docstring.

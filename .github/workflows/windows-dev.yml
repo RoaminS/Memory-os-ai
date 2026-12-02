@@ -375,6 +375,9 @@ jobs:
           $env:MEMORY_OS_W6_UV = "$t\uvtool\Scripts\uv.exe"
           $env:MEMORY_OS_W6_WHEELHOUSE = "$t\w6-wheelhouse"
           $env:MEMORY_OS_W6_PYTHON = "$env:pythonLocation\python.exe"
+          # r3: the python.exe of the replacement test is built from distlib's console launcher, as in the W5 step.
+          $env:MEMORY_OS_W6_LAUNCHER = (& "$env:pythonLocation\python.exe" -I -c "import os, pip._vendor.distlib as d; print(os.path.join(os.path.dirname(d.__file__), 't64.exe'))").Trim()
+          if (-not (Test-Path $env:MEMORY_OS_W6_LAUNCHER)) { throw "distlib launcher not found: $env:MEMORY_OS_W6_LAUNCHER" }
           $env:MEMORY_OS_W6_TLS_CERT = "$out\tls-cert.pem"
           $env:MEMORY_OS_W6_TLS_KEY = "$t\w6-tls-key.pem"
           $env:PYTHONPATH = "$PWD\v4\src;$PWD\v4"
@@ -438,15 +441,19 @@ jobs:
         if: always()
         run: |
           $record = "$env:RUNNER_TEMP\w6-adversary.txt"
-          if (-not (Test-Path $record)) { "W6 adversary: none was made"; exit 0 }
+          if (-not (Test-Path $record)) { "W6 adversary: none was made"; return }
           $name = (Get-Content $record).Trim()
-          & net user $name *> $null
-          if ($LASTEXITCODE -eq 0) { & net user $name /delete *> $null }
-          & net user $name *> $null
-          $present = $LASTEXITCODE -eq 0
-          "W6 adversary $name still present = $present"
+          # Codex W6 r3: absence proven by a SUCCESSFUL enumeration of the local accounts (any error of the query fails
+          # this step); never inferred from a failing lookup.
+          function LocalAccounts { @(Get-CimInstance -ClassName Win32_UserAccount -Filter "LocalAccount=True" -ErrorAction Stop | ForEach-Object { $_.Name }) }
+          $before = LocalAccounts
+          if ($before.Count -eq 0) { throw "W6 adversary: the enumeration of local accounts returned nothing" }
+          if ($before -contains $name) { ([ADSI]"WinNT://$env:COMPUTERNAME,computer").Delete("User", $name) }
+          $after = LocalAccounts
+          if ($after.Count -eq 0) { throw "W6 adversary: the enumeration of local accounts returned nothing" }
+          $present = $after -contains $name
+          "W6 adversary $name : listed before = $($before -contains $name), still present = $present ($($after.Count) local accounts enumerated)"
           if ($present) { throw "W6 adversary account $name is still present" }
-          exit 0   # the runner ends a pwsh step with $LASTEXITCODE: here the 2 of "net user" for an absent account
       - name: Remove C:\mos-w1
         if: always()
         run: |
