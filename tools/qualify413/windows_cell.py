@@ -77,7 +77,8 @@ ALL_GATES = ("P1", "P3", "P4", "P5W", "P6W", "P7", "P8BW")
 NEEDS_P4 = ("P5W", "P6W", "P7", "P8BW")
 MODES = ("trial", "qualifying")
 QUALIFYING_INPUT = "MEMORY_OS_W7_QUALIFYING_INPUT"
-IMAGE_OS = ("win25", "win2025")    # D6: the label windows-2025 (never windows-latest); the image version is recorded
+IMAGE_OS = "win25"                 # D6: the label windows-2025 (never windows-latest); the image version is recorded
+# (run 46916707868: ImageOS "win25-vs2026", ImageVersion 20261123.321.1: the image family is the part before "-")
 UV_VERSION = "0.13.9"
 MIN_SQLITE = (3, 51, 3)            # E1
 LOCK_PACKAGES = 38                 # E8/D13 (D19 of 4.2.0)
@@ -122,6 +123,11 @@ def qualifying_refusal(mode: str, environ) -> str | None:
 
 def report_header(mode: str) -> dict:
     return {"mode": mode, "qualifying": mode == "qualifying", "trial": mode != "qualifying"}
+
+
+def image_family(image_os) -> str | None:
+    """``ImageOS`` of a hosted runner without its tool-set suffix (``win25-vs2026`` -> ``win25``)."""
+    return image_os.split("-", 1)[0] if isinstance(image_os, str) and image_os else None
 
 
 # ---------------------------------------------------------------- P1 list and markers (pure, tested)
@@ -433,7 +439,8 @@ class Run:
         build = sys.getwindowsversion().build
         runner["build"] = build
         self.check("D6: hosted windows-2025 image (ImageOS win25, Windows Server 2025 build 26100); its version recorded",
-                   runner["image_os"] in IMAGE_OS and 26100 <= build < 26200 and bool(runner["image_version"]), runner)
+                   image_family(runner["image_os"]) == IMAGE_OS and 26100 <= build < 26200
+                   and bool(runner["image_version"]), runner)
         sums = (self.dist / "SHA256SUMS").read_text(encoding="utf-8").split("\n")
         declared = {line.split()[1]: line.split()[0] for line in sums if line.strip()}
         wheels = sorted(self.dist.glob("memory_os_ai-*-py3-none-any.whl"))

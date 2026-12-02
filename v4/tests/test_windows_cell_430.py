@@ -70,6 +70,11 @@ def test_the_workflow_never_asks_for_a_qualifying_report_unless_dispatched_with_
     assert "github.event_name == 'workflow_dispatch' && inputs.qualifying" in text
 
 
+def test_the_d6_image_family_is_the_label_windows_2025_whatever_its_tool_set():
+    assert wc.image_family("win25-vs2026") == wc.IMAGE_OS == wc.image_family("win25")
+    assert wc.image_family("win22") != wc.IMAGE_OS and wc.image_family(None) is None and wc.image_family("") is None
+
+
 # ---------------------------------------------------------------- the P1 list and the markers
 def test_the_windows_p1_list_is_usable_and_every_entry_and_family_is_motivated():
     listed = json.loads(LIST.read_text(encoding="utf-8"))
