@@ -165,54 +165,127 @@ def test_a_collection_error_is_a_case_without_item(tmp_path):
 
 
 # ---------------------------------------------------------------- P3 firewall log, P5W judgement, store digest
-HEADER = ("#Version: 1.5\n#Software: Microsoft Windows Firewall\n#Time Format: Local\n#Fields: date time action "
-          "protocol src-ip dst-ip src-port dst-port size tcpflags tcpsyn tcpack tcpwin icmptype icmpcode info path pid\n")
+START = 100
+WIT = [r"\device\harddiskvolume3\mos-w7\p3\witness-1-ab\curl.exe", r"\device\harddiskvolume3\mos-w7\p3\witness-2-cd\curl.exe"]
+PY = r"\device\harddiskvolume3\mos-w7\uv-python\python.exe"
+UV = r"\device\harddiskvolume2\a\_temp\uvtool\scripts\uv.exe"
+BLOCKED = {PY: r"C:\mos-w7\uv-python\python.exe", UV: r"D:\a\_temp\uvtool\Scripts\uv.EXE"}
 
 
-def _drop(pid, dst="1.1.1.1", port=443, action="DROP", path="SEND", protocol="TCP"):
-    return f"2026-12-02 10:00:01 {action} {protocol} 10.1.0.4 {dst} 49752 {port} 0 - 0 0 0 - - - {path} {pid}\n"
+def _event(record, app, pid=500, dst="1.1.1.1", port=443, direction="%%14593", protocol=6, event_id=5157):
+    return (f'<Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event"><System><EventID>{event_id}</EventID>'
+            f'<EventRecordID>{record}</EventRecordID></System><EventData><Data Name="ProcessID">{pid}</Data>'
+            f'<Data Name="Application">{app}</Data><Data Name="Direction">{direction}</Data>'
+            f'<Data Name="SourceAddress">10.1.0.4</Data><Data Name="SourcePort">49752</Data>'
+            f'<Data Name="DestAddress">{dst}</Data><Data Name="DestPort">{port}</Data>'
+            f'<Data Name="Protocol">{protocol}</Data></EventData></Event>')
 
 
-def test_the_firewall_log_reader_keeps_outbound_drops_with_their_pid():
-    text = HEADER + _drop(4242) + _drop(4, dst="10.1.0.4", port=137, path="RECEIVE", protocol="UDP") + \
-        _drop(900, action="ALLOW") + "short line\n"
-    drops = wc.firewall_drops(text)
-    assert [(d["dst"], d["dport"], d["pid"]) for d in drops if "malformed" not in d] == [("1.1.1.1", "443", "4242")]
-    assert [d["malformed"] for d in drops if "malformed" in d] == ["short line"]
+def _events(*xml):
+    events, malformed = wc.parse_wfp_events("".join(xml))
+    assert malformed == []
+    return events
 
 
-def _verdict(head, region, pid=4242, **kw):
-    data = (head + region).encode("ascii") if isinstance(region, str) else head.encode() + region
-    return wc.firewall_log_verdict(data, offset=len(head), probe_pid=pid,
-                                   prefix_sha256=kw.get("prefix") or __import__("hashlib").sha256(head.encode()).hexdigest())
+def test_b1_the_audit_events_are_parsed_strictly():
+    good = _event(101, WIT[0])
+    assert wc.parse_wfp_events(good)[0][0] == {"id": 101, "pid": 500, "app": WIT[0], "direction": "outbound",
+                                               "dst": "1.1.1.1", "dport": 443, "protocol": 6}
+    for bad in (good.replace("<Data Name=\"DestPort\">443</Data>", "<Data Name=\"DestPort\">https</Data>"),
+                good.replace(">1.1.1.1<", ">1.1.1<"), good.replace("%%14593", "%%99"),
+                good.replace("<EventID>5157</EventID>", "<EventID>5156</EventID>"),
+                good.replace(WIT[0], "curl.exe"), good.replace('<Data Name="ProcessID">500</Data>', ""),
+                good.replace("<EventRecordID>101</EventRecordID>", "<EventRecordID>x</EventRecordID>"), "<Event"):
+        events, malformed = wc.parse_wfp_events(bad)
+        assert events == [] and malformed, bad
 
 
-def test_b1_every_drop_of_the_region_is_judged_even_one_logged_after_the_previews_ended():
-    """Codex W7 r1 (B1): a preview attempt logged LATE (after the previews, even after the control) is an attempt;
-    the control is the probe's own pid only."""
-    head = HEADER + _drop(111)                       # the pre-control, before the judged region
-    clean = _verdict(head, _drop(4242))
-    assert clean == {"problems": [], "control": clean["control"], "others": []} and len(clean["control"]) == 1
-    late = _verdict(head, _drop(4242) + _drop(5150, dst="20.1.1.1"))          # a preview drop written after the control
-    assert late["control"] and [d["pid"] for d in late["others"]] == ["5150"]
-    early = _verdict(head, _drop(5150, dst="20.1.1.1") + _drop(4242))
-    assert [d["pid"] for d in early["others"]] == ["5150"]
-    other_pid = _verdict(head, _drop(5150))                                     # same target, another process
-    assert other_pid["control"] == [] and len(other_pid["others"]) == 1
+def _orchestrate(reads, *, complete=True):
+    """Successive readings of the Security log, as P3 does them: until witness 1, then until witness 2, then a
+    last reading; each element of ``reads`` is one snapshot (events, oldest)."""
+    ledger, snapshots = wc.AuditLedger(START), iter(reads)
+
+    def read():
+        events, oldest = next(snapshots)
+        return events, [], oldest
+
+    first = wc.observe_witness(ledger, read, WIT[0], max_reads=5, pause=lambda: None)
+    if first is not None:
+        wc.observe_witness(ledger, read, WIT[1], max_reads=5, pause=lambda: None)
+    events, malformed, oldest = read()
+    ledger.feed(events, malformed, oldest=oldest)
+    return ledger.verdict(blocked=BLOCKED, witnesses=WIT, complete=complete)
 
 
-@pytest.mark.parametrize("data, offset_head, expected", [
-    (None, HEADER, "absent"),
-    (HEADER[:10].encode(), HEADER, "truncated"),
-    (("#Version: 9\n" + HEADER[12:]).encode(), HEADER, "truncated"),          # same length, rewritten before
-    ((HEADER + HEADER + _drop(4242)).encode(), HEADER, "restarted"),
-    ((HEADER + "2026-12-02 10:00:01 DROP \xe9\n").encode("latin-1"), HEADER, "unreadable"),
-    ((HEADER + "2026-12-02 10:00:01 DROP TCP 1 2\n" + _drop(4242)).encode(), HEADER, "malformed"),
+def test_b1_a_clean_sequence_passes():
+    w1, w2 = _events(_event(110, WIT[0])), _events(_event(110, WIT[0]), _event(120, WIT[1], pid=501))
+    verdict = _orchestrate([([], 1), (w1, 1), (w2, 1), (w2, 1)])
+    assert verdict["problems"] == [] and verdict["attempts"] == [] and verdict["witness_ids"] == [110, 120]
+
+
+def test_b1_an_attempt_written_between_two_readings_after_the_first_witness_is_seen():
+    """Codex W7 r2: the old reader stopped at the control; an attempt written between two readings AFTER it (but
+    before the second witness in the sequence) is now judged."""
+    w1 = _events(_event(110, WIT[0]))
+    late = _events(_event(110, WIT[0]), _event(115, UV, pid=777), _event(120, WIT[1]))
+    verdict = _orchestrate([(w1, 1), (late, 1), (late, 1)])
+    assert [a["program"] for a in verdict["attempts"]] == [BLOCKED[UV]]
+
+
+def test_b1_a_reused_pid_never_makes_an_attempt_a_witness():
+    """The preview's attempt with the very pid of the witness stays an attempt: identity is the unique path."""
+    seq = _events(_event(105, PY, pid=500), _event(110, WIT[0], pid=500), _event(120, WIT[1], pid=500))
+    verdict = _orchestrate([(seq, 1), (seq, 1), (seq, 1)])
+    assert [a["id"] for a in verdict["attempts"]] == [105] and verdict["witness_ids"] == [110, 120]
+
+
+def test_b1_a_region_rewritten_with_the_same_prefix_is_an_anomaly_that_stays():
+    """An event seen once that later disappears or changes is an anomaly, kept even if the log comes back."""
+    with_attempt = _events(_event(105, PY), _event(110, WIT[0]))
+    rewritten = _events(_event(110, WIT[0]), _event(120, WIT[1]))
+    full = _events(_event(105, PY), _event(110, WIT[0]), _event(120, WIT[1]))
+    verdict = _orchestrate([(with_attempt, 1), (rewritten, 1), (full, 1)])
+    assert any("105 seen before is gone" in p for p in verdict["problems"]) and verdict["attempts"]
+    changed = _events(_event(105, PY, port=80), _event(110, WIT[0]), _event(120, WIT[1]))
+    verdict = _orchestrate([(with_attempt, 1), (changed, 1), (changed, 1)])
+    assert any("105 changed" in p for p in verdict["problems"])
+
+
+@pytest.mark.parametrize("reads, complete, expected", [
+    ([([], 1)] * 11, True, "witnesses not observed"),                                         # no witness at all
+    ([(_events(_event(120, WIT[1]), _event(130, WIT[0])), 1)] * 3, True, "witnesses not observed"),   # wrong order
+    ([(_events(_event(110, WIT[0]), _event(120, WIT[1])), 150)] * 3, True, "cleared or wrapped"),
+    ([(_events(_event(110, WIT[0]), _event(120, WIT[1])), None)] * 3, True, "cleared or wrapped"),
+    ([(_events(_event(110, WIT[0]), _event(120, WIT[1])), 1)] * 3, False, "not proven complete"),
+    ([(_events(_event(110, WIT[0], port=80), _event(120, WIT[1])), 1)] * 3, True, "witness"),
 ])
-def test_b1_an_absent_truncated_reset_or_unreadable_log_refuses(data, offset_head, expected):
-    verdict = wc.firewall_log_verdict(data, offset=len(offset_head), probe_pid=4242,
-                                      prefix_sha256=__import__("hashlib").sha256(offset_head.encode()).hexdigest())
-    assert any(expected in problem for problem in verdict["problems"]), verdict
+def test_b1_no_barrier_no_pass(reads, complete, expected):
+    verdict = _orchestrate(reads, complete=complete)
+    assert any(expected in p for p in verdict["problems"]), verdict
+
+
+def test_b1_the_range_must_be_complete_and_the_device_form_exact():
+    assert wc.range_complete(100, 103, [101, 102, 103]) and not wc.range_complete(100, 103, [101, 103])
+    assert not wc.range_complete(100, 103, [101, 102, 102, 103])
+    devices = {"C:": r"\Device\HarddiskVolume3", "D:": r"\Device\HarddiskVolume2"}
+    assert wc.device_path(r"C:\mos-w7\uv-python\python.exe", devices) == PY
+    assert wc.device_path(r"D:\a\_temp\uvtool\Scripts\uv.EXE", devices) == UV
+    with pytest.raises(ValueError):
+        wc.device_path(r"E:\x.exe", devices)
+
+
+def test_b1_system_tool_output_in_utf16_or_utf8():
+    assert wc.console_text("<EventRecordID>7</EventRecordID>".encode("utf-16-le")) == "<EventRecordID>7</EventRecordID>"
+    assert wc.console_text(b"\xff\xfe" + "ok".encode("utf-16-le")) == "ok"
+    assert wc.console_text("ok é".encode()) == "ok é"
+
+
+def test_b1_the_audit_setting_is_read_from_auditpol_csv():
+    csv_text = ("Machine Name,Policy Target,Subcategory,Subcategory GUID,Inclusion Setting,Exclusion Setting\n"
+                "RUNNER,System,Filtering Platform Connection,{0CCE9226-69AE-11D9-BED3-505054503030},No Auditing,\n")
+    assert wc.audit_setting(csv_text) == "No Auditing"
+    assert wc.audit_setting(csv_text.replace("No Auditing", "Failure")) == "Failure"
+    assert wc.audit_setting(csv_text.replace("0CCE9226", "0CCE9225")) is None
 
 
 def _rule(program, **kw):
@@ -220,21 +293,18 @@ def _rule(program, **kw):
             "Program": program, **kw}
 
 
-def test_b1_the_effective_state_of_each_rule_is_judged():
+def test_b1_the_rules_are_judged_in_the_active_policy():
     programs = [r"C:\mos-w7\py\python.exe", r"D:\a\uv.EXE"]
     good = [_rule(programs[0]), _rule(programs[1].lower())]
-    assert wc.firewall_rule_problems(good, programs) == []
+    assert wc.firewall_rule_problems(good, good, programs) == []
+    assert wc.firewall_rule_problems([good[0]], good, programs)            # present locally, absent from ActiveStore
     for bad in ({"Enabled": "False"}, {"Direction": "Inbound"}, {"Action": "Allow"}, {"Profile": "Public"}):
-        assert wc.firewall_rule_problems([_rule(programs[0], **bad), _rule(programs[1])], programs), bad
-    assert wc.firewall_rule_problems([_rule(programs[0])], programs)                            # one missing
-    assert wc.firewall_rule_problems([*good, _rule(r"C:\other.exe")], programs)                 # one more
-    assert wc.firewall_rule_problems([_rule(programs[0]), _rule(r"D:\a\uv2.EXE")], programs)   # another program
-    log = wc.Path(r"C:\Windows\System32\LogFiles\Firewall\pfirewall.log")
-    profiles = [{"Name": n, "Enabled": "True", "LogBlocked": "True", "LogFileName": str(log)}
-                for n in ("Domain", "Private", "Public")]
-    assert wc.firewall_profile_problems(profiles, log) == []
-    assert wc.firewall_profile_problems([{**profiles[0], "LogBlocked": "False"}, *profiles[1:]], log)
-    assert wc.firewall_profile_problems(profiles[:2], log)
+        assert wc.firewall_rule_problems([_rule(programs[0], **bad), good[1]], good, programs), bad
+    assert wc.firewall_rule_problems([*good, _rule(r"C:\other.exe")], good, programs)
+    profiles = [{"Name": n, "Enabled": "True"} for n in ("Domain", "Private", "Public")]
+    assert wc.firewall_profile_problems(profiles) == []
+    assert wc.firewall_profile_problems([{**profiles[0], "Enabled": "False"}, *profiles[1:]])
+    assert wc.firewall_profile_problems(profiles[:2])
 
 
 def test_the_store_digest_reads_a_copy_and_names_the_identity(tmp_path):
@@ -332,29 +402,63 @@ def test_b2_offline_d10_needs_the_bail_and_the_expected_schema_and_data(tmp_path
     assert any(expected_problem in p for p in problems), problems
 
 
-WRITER = {"alive_before": True, "alive_after": True, "exit": 0, "opened": {"pid": 7, "facts": 12},
-          "closed": {"facts": 12}, "files_during": ["store.sqlite3", "store.sqlite3-shm", "store.sqlite3-wal",
-                                                    "writer.lock"]}
+WRITER = {"exit": 0, "opened": {"pid": 7, "facts": 12}, "closed": {"facts": 12},
+          "files_during": ["store.sqlite3", "store.sqlite3-shm", "store.sqlite3-wal", "writer.lock"]}
 EXPECTED = {"master_tables": 15, "user_version": 8, "facts": 12}
+READ = {"read": {"tables": 15, "user_version": 8}}
+BUSY = {"refused": "store_busy_retry: …", "code": "store_busy_retry"}
 
 
-@pytest.mark.parametrize("live, writer, ok", [
-    ({"read": {"tables": 15, "user_version": 8}}, WRITER, True),
-    ({"refused": "store_busy_retry: …", "code": "store_busy_retry"}, WRITER, True),
-    ({"refused": "writer_lock_missing: …", "code": "writer_lock_missing"}, WRITER, False),
-    ({"refused": "x", "code": "readonly_open_in_writer_process"}, WRITER, False),
-    ({"refused": "x", "code": "readonly_open_unqualified_platform"}, WRITER, False),
-    ({"error": "OSError: …"}, WRITER, False),
-    ({}, WRITER, False),
-    ({"read": {"tables": 14, "user_version": 8}}, WRITER, False),
-    ({"read": {"tables": 15, "user_version": 8}}, {**WRITER, "alive_after": False}, False),
-    ({"read": {"tables": 15, "user_version": 8}}, {**WRITER, "files_during": ["store.sqlite3", "writer.lock"]}, False),
-    ({"read": {"tables": 15, "user_version": 8}}, {**WRITER, "closed": None}, False),
-    ({"read": {"tables": 15, "user_version": 8}}, {**WRITER, "exit": 1}, False),
+def _attempt(result, before=True, after=True):
+    return {"before": before, "result": result, "after": after}
+
+
+@pytest.mark.parametrize("attempts, writer, ok", [
+    ([_attempt(READ)], WRITER, True),
+    ([_attempt(BUSY), _attempt(BUSY), _attempt(READ)], WRITER, True),
+    ([_attempt(BUSY)], WRITER, False),                                                  # a refusal alone never passes
+    ([_attempt(BUSY)] * 20, WRITER, False),                                             # refusals up to the bound
+    ([_attempt({"refused": "x", "code": "store_side_files_incomplete"})], WRITER, False),
+    ([_attempt({"refused": "x", "code": "writer_lock_missing"})], WRITER, False),
+    ([_attempt({"refused": "x", "code": "readonly_open_in_writer_process"})], WRITER, False),
+    ([_attempt({"error": "OSError: …"})], WRITER, False),
+    ([_attempt({})], WRITER, False),
+    ([_attempt({"read": {"tables": 14, "user_version": 8}})], WRITER, False),
+    ([_attempt(READ, after=False)], WRITER, False),                                     # writer gone during the read
+    ([_attempt(READ, before=False)], WRITER, False),
+    ([], WRITER, False),
+    ([_attempt(READ)], {**WRITER, "files_during": ["store.sqlite3", "writer.lock"]}, False),
+    ([_attempt(READ)], {**WRITER, "closed": None}, False),
+    ([_attempt(READ)], {**WRITER, "exit": 1}, False),
+    ([_attempt(BUSY)] * 21 + [_attempt(READ)], WRITER, False),                          # beyond the bound
 ])
-def test_b2_live_d10_admits_only_a_read_or_a_refusal_of_the_closed_list_while_the_writer_runs(live, writer, ok):
-    assert (wc.live_readonly_problems(live, EXPECTED, writer=writer) == []) is ok
-    assert "writer_lock_missing" not in wc.LIVE_READONLY_REFUSALS
+def test_b2_live_d10_passes_only_with_a_conforming_read_while_the_writer_lives(attempts, writer, ok):
+    assert (wc.live_readonly_problems(attempts, EXPECTED, writer=writer) == []) is ok
+
+
+def test_b2_the_live_attempts_retry_only_the_closed_refusals_within_the_bound():
+    clock = iter(range(1000))
+    calls = []
+
+    def probe_of(results):
+        results = iter(results)
+
+        def probe():
+            calls.append(1)
+            return next(results)
+        return probe
+
+    attempts = wc.live_attempts(probe_of([BUSY] * 100), lambda: True, clock=lambda: next(clock), pause=lambda: None)
+    assert len(attempts) == wc.LIVE_READONLY_ATTEMPTS and all(a["result"] == BUSY for a in attempts)
+    assert wc.live_readonly_problems(attempts, EXPECTED, writer=WRITER)                  # refusals only: failure
+    attempts = wc.live_attempts(probe_of([BUSY, READ, BUSY]), lambda: True, clock=lambda: 0, pause=lambda: None)
+    assert [a["result"] for a in attempts] == [BUSY, READ]                              # stops at the first read
+    attempts = wc.live_attempts(probe_of([{"code": "writer_lock_missing", "refused": "x"}, READ]), lambda: True,
+                                clock=lambda: 0, pause=lambda: None)
+    assert len(attempts) == 1                                                           # never retried
+    seconds = iter([0, 10, 50, 70, 200])
+    attempts = wc.live_attempts(probe_of([BUSY] * 10), lambda: True, clock=lambda: next(seconds), pause=lambda: None)
+    assert len(attempts) == 2                                                           # the time bound ends it
 
 
 def _apply(**changes):
@@ -406,6 +510,7 @@ def test_b3_serve_needs_a_private_ready_and_the_commit_of_the_run(change):
     assert wc.p5w_serve_problems(HOST, commit="c" * 40, version="4.2.0", bound=8.0) == []
     assert wc.p5w_serve_problems({**HOST, **change}, commit="c" * 40, version="4.2.0", bound=8.0), change
     assert wc.p5w_serve_problems(HOST, commit=None, version="4.2.0", bound=8.0)          # no commit to compare
+    assert wc.p5w_serve_problems(HOST, commit="c" * 40, version="4.2.0", bound=8.0, signal_stop_exit=3)
 
 
 def test_the_d12_control_must_fail_on_the_pywin32_import_itself():

@@ -40,8 +40,11 @@ from __future__ import annotations
 
 import argparse
 import collections
+import csv
 import hashlib
 import importlib.util
+import io
+import ipaddress
 import json
 import os
 from pathlib import Path
@@ -261,96 +264,6 @@ def residual_by_cause(junit: Path) -> dict:
     return {name: dict(counter) for name, counter in sorted(out.items(), key=lambda item: -sum(item[1].values()))}
 
 
-# ---------------------------------------------------------------- firewall (pure part, tested)
-# The W3C header of pfirewall.log (Windows Firewall): the field names of every line, in order.
-FIREWALL_FIELDS = ("date", "time", "action", "protocol", "src-ip", "dst-ip", "src-port", "dst-port", "size",
-                   "tcpflags", "tcpsyn", "tcpack", "tcpwin", "icmptype", "icmpcode", "info", "path", "pid")
-
-
-def firewall_fields(text: str) -> tuple:
-    """The field names of the LAST ``#Fields:`` header of a firewall log, else the documented ones."""
-    found = [line.split(":", 1)[1].split() for line in text.splitlines() if line.startswith("#Fields:")]
-    return tuple(found[-1]) if found else FIREWALL_FIELDS
-
-
-def firewall_drops(text: str, fields=None) -> list:
-    """The outbound dropped packets of a firewall log (``action`` DROP, ``path`` SEND), each with its process id; a
-    record line that does not have exactly the header's fields is returned as ``malformed`` (never skipped)."""
-    fields = fields or firewall_fields(text)
-    drops = []
-    for line in text.splitlines():
-        if not line.strip() or line.startswith("#"):
-            continue
-        values = line.split()
-        if len(values) != len(fields):
-            drops.append({"malformed": line[:200]})
-            continue
-        record = dict(zip(fields, values))
-        if record.get("action") == "DROP" and record.get("path") == "SEND":
-            drops.append({"protocol": record.get("protocol"), "src": record.get("src-ip"), "dst": record.get("dst-ip"),
-                          "dport": record.get("dst-port"), "pid": record.get("pid"), "line": line[:200]})
-    return drops
-
-
-def firewall_log_verdict(data, *, offset: int, prefix_sha256: str, probe_pid: int, target=NET_PROBE_TARGET) -> dict:
-    """Judge the WHOLE region of the firewall log written since ``offset`` (taken before the previews), as read at
-    one moment: refused when the log is absent, shorter than ``offset``, rewritten before it (``prefix_sha256``),
-    restarted (a header inside the region), not ASCII, or holds a malformed record. The control is the drop of the
-    probe's own process (``probe_pid``) to ``target`` over TCP; EVERY other outbound drop of the region, whenever it
-    was written (a preview's attempt logged late included), is an attempt."""
-    problems, control, others = [], [], []
-    if data is None:
-        return {"problems": ["firewall log absent"], "control": [], "others": []}
-    if len(data) < offset or hashlib.sha256(data[:offset]).hexdigest() != prefix_sha256:
-        problems.append("firewall log truncated, reset or rewritten before the observed region")
-    try:
-        region = data[offset:].decode("ascii")
-        head = data[:offset].decode("ascii")
-    except UnicodeDecodeError:
-        return {"problems": problems + ["firewall log unreadable (not ASCII)"], "control": [], "others": []}
-    if any(line.startswith("#") for line in region.splitlines()):
-        problems.append("firewall log restarted inside the observed region (header found)")
-    for drop in firewall_drops(region, firewall_fields(head) if head else None):
-        if "malformed" in drop:
-            problems.append("malformed firewall log record: " + drop["malformed"])
-        elif (drop["protocol"] == "TCP" and drop["dst"] == target[0] and drop["dport"] == str(target[1])
-              and drop["pid"] == str(probe_pid)):
-            control.append(drop)
-        else:
-            others.append(drop)
-    return {"problems": problems, "control": control, "others": others}
-
-
-def firewall_rule_problems(found, programs) -> list:
-    """The EFFECTIVE state of the rules of the group: exactly one rule per program, enabled, outbound, block, every
-    profile, on exactly that program (paths compared case-insensitively, as Windows does)."""
-    found = [found] if isinstance(found, dict) else list(found or [])
-    problems = []
-    if len(found) != len(programs):
-        problems.append(f"{len(found)} rules for {len(programs)} programs")
-    for program in programs:
-        rules = [r for r in found if isinstance(r, dict) and str(r.get("Program", "")).lower() == str(program).lower()]
-        if len(rules) != 1:
-            problems.append(f"{program}: {len(rules)} rules")
-            continue
-        rule = rules[0]
-        for key, wanted in (("Enabled", "True"), ("Direction", "Outbound"), ("Action", "Block"), ("Profile", "Any")):
-            if str(rule.get(key)) != wanted:
-                problems.append(f"{program}: {key} is {rule.get(key)!r}, not {wanted}")
-    return problems
-
-
-def firewall_profile_problems(profiles, log: Path) -> list:
-    """Every profile enabled and logging its dropped packets to ``log``."""
-    profiles = [profiles] if isinstance(profiles, dict) else list(profiles or [])
-    problems = [] if len(profiles) == 3 else [f"{len(profiles)} firewall profiles, 3 expected"]
-    for profile in profiles:
-        if not (str(profile.get("Enabled")) == "True" and str(profile.get("LogBlocked")) == "True"
-                and str(profile.get("LogFileName", "")).lower() == str(log).lower()):
-            problems.append(f"profile {profile.get('Name')}: {profile}")
-    return problems
-
-
 # ---------------------------------------------------------------- stores (pure part, tested)
 def physical_inventory(root: Path) -> dict:
     """Every entry under ``root``, by its BYTES: relative path -> kind, size and SHA-256 (a link is named as such)."""
@@ -404,10 +317,6 @@ def store_digest(store: Path) -> dict:
             connection.close()
 
 
-# D10, live read while another process runs the engine: the ONLY refusals of ``open_readonly`` that a running writer
-# can legitimately cause (its docstring: the writer starting with no side file; an incomplete pair). Never
-# ``writer_lock_missing`` (the lock file exists), ``readonly_open_in_writer_process`` (another process), nor the bail.
-LIVE_READONLY_REFUSALS = ("store_busy_retry", "store_side_files_incomplete")
 SCAN_KEYS = ("backend", "facts_valid", "forgotten_24h", "live_total", "malformed_lines", "truncated_tail")
 
 
@@ -438,24 +347,223 @@ def offline_readonly_problems(before: dict, after: dict, product: dict, offline:
     return problems
 
 
-def live_readonly_problems(live: dict, expected: dict, *, writer: dict) -> list:
-    """D10 live: the writer really ran the engine during the whole read (alive before and after it, its WAL pair
-    present, its own count of the facts at open and at close, normal exit); the ported open read the store with the
-    expected schema, or refused by a code of the CLOSED list ``LIVE_READONLY_REFUSALS``."""
+# ---------------------------------------------------------------- P3 barrier by construction (pure part, tested)
+# Codex W7 r2 (B1, rule 4): "no outbound attempt" is proven on the Security log, whose EventRecordID is a monotonic
+# sequence: the WFP audit event 5157 ("The Windows Filtering Platform has blocked a connection", subcategory Filtering
+# Platform Connection, failures audited by auditpol for the gate, restored after) carries the APPLICATION path. The
+# witnesses are copies of curl.exe at UNIQUE paths made for them, each with its own Block rule: an event is the
+# witness's by its executable path, never by a pid. Every event between the start of the sequence and the SECOND
+# witness (launched only once the first is observed, itself launched only once every preview process has ended) is
+# judged; the reading is cumulative and irreversible (an anomaly seen once stays).
+AUDIT_SUBCATEGORY = "{0CCE9226-69AE-11D9-BED3-505054503030}"      # Filtering Platform Connection
+WFP_BLOCKED = 5157
+WFP_DIRECTIONS = {"%%14592": "inbound", "%%14593": "outbound"}
+EVENT_NS = "{http://schemas.microsoft.com/win/2004/08/events/event}"
+
+
+def parse_wfp_events(xml_text: str) -> tuple:
+    """The 5157 events of a ``wevtutil qe ... /f:xml`` output, STRICTLY: each with an integer record id, the event id
+    5157, an integer process id, an application in NT device form, a known direction, IPv4/IPv6 addresses, integer
+    ports and protocol. Returns (events, malformed): nothing is silently skipped."""
+    events, malformed = [], []
+    try:
+        root = ET.fromstring("<Events>" + xml_text + "</Events>")
+    except ET.ParseError as exc:
+        return [], [f"unparsable event XML: {exc}"]
+    for element in root.findall(f"{EVENT_NS}Event"):
+        system = element.find(f"{EVENT_NS}System")
+        data = {d.get("Name"): (d.text or "") for d in element.iter(f"{EVENT_NS}Data")}
+        try:
+            record = int(system.find(f"{EVENT_NS}EventRecordID").text)
+            event_id = int(system.find(f"{EVENT_NS}EventID").text)
+            event = {"id": record, "pid": int(data["ProcessID"]), "app": data["Application"].lower(),
+                     "direction": WFP_DIRECTIONS[data["Direction"]], "dst": data["DestAddress"],
+                     "dport": int(data["DestPort"]), "protocol": int(data["Protocol"])}
+            ipaddress.ip_address(data["DestAddress"])
+            ipaddress.ip_address(data["SourceAddress"])
+            int(data["SourcePort"])
+            if event_id != WFP_BLOCKED or not event["app"].startswith("\\device\\") or record <= 0:
+                raise ValueError("not a 5157 event of an application")
+        except (AttributeError, KeyError, TypeError, ValueError) as exc:
+            malformed.append(f"{type(exc).__name__}: {ET.tostring(element, encoding='unicode')[:300]}")
+            continue
+        events.append(event)
+    return events, malformed
+
+
+def console_text(data: bytes) -> str:
+    """The output of a Windows system tool: UTF-16 (with a byte order mark or NUL high bytes) or UTF-8."""
+    if data[:2] == b"\xff\xfe" or (len(data) > 1 and data[1:2] == b"\x00"):
+        return data.decode("utf-16-le", errors="replace").lstrip("\ufeff")
+    return data.decode("utf-8", errors="replace")
+
+
+def device_path(path, devices: dict) -> str:
+    """``C:\\x\\y.exe`` in the NT device form of the audit (``\\device\\harddiskvolume3\\x\\y.exe``), lower case;
+    ``devices`` maps a drive (``C:``) to its device (QueryDosDevice)."""
+    text = str(path)
+    drive, rest = text[:2].upper(), text[2:]
+    if drive not in devices or not rest.startswith("\\"):
+        raise ValueError(f"no device for {text}")
+    return (devices[drive] + rest).lower()
+
+
+class AuditLedger:
+    """The cumulative, irreversible reading of the 5157 events after ``start`` (a record id taken BEFORE the
+    previews): every snapshot is merged; an event seen once is kept; an event that disappears or changes, a
+    malformed event, or a log whose oldest record is past ``start`` (wrapped or cleared) is an anomaly that stays."""
+
+    def __init__(self, start: int):
+        self.start, self.events, self.anomalies, self.reads = start, {}, [], 0
+
+    def feed(self, events, malformed=(), *, oldest=None):
+        self.reads += 1
+        self.anomalies += [f"read {self.reads}: {m}" for m in malformed]
+        if oldest is None or oldest > self.start + 1:
+            self.anomalies.append(f"read {self.reads}: oldest record {oldest} past the start {self.start} "
+                                  "(log cleared or wrapped)")
+        seen = {}
+        for event in events:
+            if event["id"] <= self.start:
+                continue
+            if event["id"] in seen and seen[event["id"]] != event:
+                self.anomalies.append(f"read {self.reads}: record {event['id']} twice, differing")
+            seen[event["id"]] = event
+        for record, event in self.events.items():
+            if record not in seen:
+                self.anomalies.append(f"read {self.reads}: record {record} seen before is gone")
+            elif seen[record] != event:
+                self.anomalies.append(f"read {self.reads}: record {record} changed")
+        for record, event in seen.items():
+            self.events.setdefault(record, event)
+
+    def first(self, app: str):
+        ids = sorted(r for r, e in self.events.items() if e["app"] == app)
+        return ids[0] if ids else None
+
+    def verdict(self, *, blocked: dict, witnesses: list, target=NET_PROBE_TARGET, complete=None) -> dict:
+        """Judged up to the SECOND witness: every event of a blocked program of the gate in (start, second witness)
+        is an attempt; each witness must be one outbound TCP drop to the target from its unique path, the second
+        after the first; ``complete`` is the proof that no record of the range is missing."""
+        problems = list(self.anomalies)
+        ids = [self.first(app) for app in witnesses]
+        if None in ids or not ids[0] < ids[1]:
+            problems.append(f"witnesses not observed in order: {dict(zip(witnesses, ids))}")
+            return {"problems": problems, "attempts": [], "witness_ids": ids, "unrelated": 0}
+        for app, record in zip(witnesses, ids):
+            event = self.events[record]
+            if not (event["direction"] == "outbound" and event["protocol"] == 6 and event["dst"] == target[0]
+                    and event["dport"] == target[1]):
+                problems.append(f"witness {app}: {event}")
+        if complete is not True:
+            problems.append(f"the record range ({self.start}, {ids[1]}] is not proven complete: {complete}")
+        window = {r: e for r, e in self.events.items() if self.start < r < ids[1]}
+        attempts = [{**e, "program": blocked[e["app"]]} for r, e in sorted(window.items()) if e["app"] in blocked]
+        unrelated = sum(1 for e in window.values() if e["app"] not in blocked and e["app"] not in witnesses)
+        return {"problems": problems, "attempts": attempts, "witness_ids": ids, "unrelated": unrelated}
+
+
+def range_complete(start: int, end: int, ids) -> bool:
+    """Every record id of (start, end] is present exactly once."""
+    ids = list(ids)
+    return sorted(ids) == list(range(start + 1, end + 1))
+
+
+def observe_witness(ledger: AuditLedger, read, app: str, *, max_reads: int, pause) -> int | None:
+    """Read (``read()`` -> (events, malformed, oldest)) until the event of ``app`` is in the ledger, at most
+    ``max_reads`` times; the barrier is the event itself, never the time spent."""
+    for _ in range(max_reads):
+        events, malformed, oldest = read()
+        ledger.feed(events, malformed, oldest=oldest)
+        if ledger.first(app) is not None:
+            return ledger.first(app)
+        pause()
+    return None
+
+
+def firewall_rule_problems(active, local, programs) -> list:
+    """The rules in the EFFECTIVE policy (``-PolicyStore ActiveStore``): exactly one per program, enabled, outbound,
+    block, every profile, on exactly that program; a rule present locally but absent from the active policy fails."""
+    active = [active] if isinstance(active, dict) else list(active or [])
+    local = [local] if isinstance(local, dict) else list(local or [])
     problems = []
-    if not (writer.get("alive_before") is True and writer.get("alive_after") is True):
-        problems.append(f"the writer was not running during the read: {writer}")
+    if len(active) != len(programs):
+        problems.append(f"{len(active)} active rules for {len(programs)} programs (local: {len(local)})")
+    for program in programs:
+        rules = [r for r in active if isinstance(r, dict) and str(r.get("Program", "")).lower() == str(program).lower()]
+        if len(rules) != 1:
+            problems.append(f"{program}: {len(rules)} rules in the active policy")
+            continue
+        for key, wanted in (("Enabled", "True"), ("Direction", "Outbound"), ("Action", "Block"), ("Profile", "Any")):
+            if str(rules[0].get(key)) != wanted:
+                problems.append(f"{program}: {key} is {rules[0].get(key)!r}, not {wanted}")
+    return problems
+
+
+def firewall_profile_problems(profiles) -> list:
+    """Every profile of the effective policy enabled (so the rules apply)."""
+    profiles = [profiles] if isinstance(profiles, dict) else list(profiles or [])
+    problems = [] if len(profiles) == 3 else [f"{len(profiles)} firewall profiles, 3 expected"]
+    return problems + [f"profile {p.get('Name')} not enabled: {p}" for p in profiles if str(p.get("Enabled")) != "True"]
+
+
+def audit_setting(csv_text: str) -> str | None:
+    """The inclusion setting of the subcategory in ``auditpol /get /subcategory:<guid> /r`` (CSV)."""
+    rows = [row for row in csv.DictReader(io.StringIO(csv_text.strip())) if row.get("Subcategory GUID")]
+    matching = [row for row in rows if row["Subcategory GUID"].upper() == AUDIT_SUBCATEGORY]
+    return matching[0].get("Inclusion Setting", "").strip() if len(matching) == 1 else None
+
+
+# ---------------------------------------------------------------- P6W live read by construction (pure part, tested)
+# Codex W7 r2 (B2, rule 4): a refusal is never a success. The closed-list refusals (the writer starting, an incomplete
+# pair: refused BEFORE any SQLite open) are only reasons to try again, within a declared bound; the verdict is true only
+# if at least one open_readonly returned data equal to the independent reference WHILE the writer was alive, before
+# and after that very read.
+LIVE_READONLY_REFUSALS = ("store_busy_retry", "store_side_files_incomplete")
+LIVE_READONLY_ATTEMPTS = 20
+LIVE_READONLY_SECONDS = 60.0
+
+
+def live_retryable(result: dict) -> bool:
+    return "read" not in result and not result.get("error") and result.get("code") in LIVE_READONLY_REFUSALS
+
+
+def live_attempts(probe, writer_alive, *, clock, pause, max_attempts=LIVE_READONLY_ATTEMPTS,
+                  max_seconds=LIVE_READONLY_SECONDS) -> list:
+    """Probe while the writer runs: each attempt records the writer alive just before and just after it; a
+    closed-list refusal is retried (bounded by ``max_attempts`` and ``max_seconds``); any other outcome ends."""
+    attempts, began = [], clock()
+    while len(attempts) < max_attempts and clock() - began <= max_seconds:
+        before = writer_alive()
+        result = probe()
+        attempts.append({"before": before, "result": result, "after": writer_alive()})
+        if not live_retryable(result):
+            break
+        pause()
+    return attempts
+
+
+def live_readonly_problems(attempts, expected: dict, *, writer: dict) -> list:
+    """True only with a conforming read during the writer's life; refusals alone, up to the bound, fail."""
+    problems = []
     if not {"store.sqlite3-wal", "store.sqlite3-shm"} <= set(writer.get("files_during") or ()):
         problems.append(f"no WAL pair while the writer ran: {writer.get('files_during')}")
     if not ((writer.get("opened") or {}).get("facts") == (writer.get("closed") or {}).get("facts") == expected["facts"]
             and writer.get("exit") == 0):
         problems.append(f"the writer's own account is not the expected one: {writer}")
     want = {"tables": expected.get("master_tables"), "user_version": expected.get("user_version")}
-    if live.get("error") or not (live.get("read") == want or (
-            "read" not in live and live.get("code") in LIVE_READONLY_REFUSALS)):
-        problems.append(f"live read {live}, expected {want} or a refusal in {list(LIVE_READONLY_REFUSALS)}")
+    attempts = list(attempts or [])
+    if not 0 < len(attempts) <= LIVE_READONLY_ATTEMPTS:
+        problems.append(f"{len(attempts)} live attempts (bound {LIVE_READONLY_ATTEMPTS})")
+    conforming = [a for a in attempts if a.get("before") is True and a.get("after") is True
+                  and not a["result"].get("error") and a["result"].get("read") == want]
+    for index, attempt in enumerate(attempts):
+        if attempt not in conforming and not live_retryable(attempt["result"]):
+            problems.append(f"attempt {index}: {attempt}")
+    if not conforming:
+        problems.append(f"no live read equal to {want} while the writer was alive "
+                        f"({[a['result'].get('code') or 'read' for a in attempts]})")
     return problems
-
 
 # ---------------------------------------------------------------- P5W (pure part, tested)
 # The inventory doctor gives inside the Windows apply (run 46925970216): the areas, never a FAIL among them.
@@ -504,7 +612,7 @@ def p5w_apply_problems(result: dict, *, bound: float) -> list:
     return problems
 
 
-def p5w_serve_problems(host: dict, *, commit, version: str, bound: float) -> list:
+def p5w_serve_problems(host: dict, *, commit, version: str, bound: float, signal_stop_exit: int = 0) -> list:
     """serve in the background: /ready AUTHENTICATED with this version, this run's commit and the lexical profile;
     /ready and /health WITHOUT the token refused (401); uninstall refused while it serves; CTRL_BREAK_EVENT ends it
     with the documented code 0 within the bound, port free, nothing killed."""
@@ -522,7 +630,7 @@ def p5w_serve_problems(host: dict, *, commit, version: str, bound: float) -> lis
     if not (serving.get("rc") == 1 and (serving.get("out") or {}).get("blocker_codes") == ["uninstall_serve_running"]):
         problems.append(f"uninstall while serving: {serving}"[:400])
     seconds = host.get("stop_seconds")
-    if not (host.get("exit_code") == 0 and isinstance(seconds, (int, float)) and not isinstance(seconds, bool)
+    if not (host.get("exit_code") == signal_stop_exit == 0 and isinstance(seconds, (int, float)) and not isinstance(seconds, bool)
             and 0 <= seconds <= bound and host.get("port_listening_after_stop") is False
             and not host.get("killed_at_the_end")):
         problems.append(f"stop: {({k: host.get(k) for k in ('exit_code', 'stop_seconds', 'port_listening_after_stop', 'killed_at_the_end')})}")
@@ -865,63 +973,107 @@ class Run:
 
     # ------------------------------------------------------------ P3
     def firewall(self, programs):
-        """The DECLARED outbound rule of P3: Windows Firewall enabled on every profile, dropped packets logged, one
-        outbound block rule per program (group ``memory-os-w7-p3``, removed by ``firewall_off``)."""
-        log = Path(os.environ.get("SYSTEMROOT", r"C:\Windows")) / "System32/LogFiles/Firewall/pfirewall.log"
-        rc, out = self.powershell("firewall-before", "Get-NetFirewallProfile | Select-Object Name, Enabled, "
-                                  "DefaultOutboundAction, LogBlocked, LogFileName | ConvertTo-Json -Compress")
-        self.note("firewall_before", self.last_json(out))
+        """The DECLARED outbound rules of P3: one Block rule per program (group ``memory-os-w7-p3``, removed by
+        ``firewall_off``), every profile enabled; judged in the EFFECTIVE policy (``-PolicyStore ActiveStore``)."""
         rules = "; ".join(f"New-NetFirewallRule -DisplayName '{FIREWALL_GROUP}-{i}' -Group '{FIREWALL_GROUP}' "
                           f"-Direction Outbound -Action Block -Profile Any -Program '{program}' | Out-Null"
                           for i, program in enumerate(programs))
-        self.powershell("firewall-on", f"Set-NetFirewallProfile -All -Enabled True -LogBlocked True "
-                        f"-LogFileName '{log}' -LogMaxSizeKilobytes 16384; {rules}")
-        # Codex W7 r1 (B1): the EFFECTIVE state of every rule and of every profile, read back, not the request.
-        rc, out = self.powershell("firewall-rules", f"@(Get-NetFirewallRule -Group '{FIREWALL_GROUP}' | ForEach-Object "
-                                  "{ $f = $_ | Get-NetFirewallApplicationFilter; [pscustomobject]@{Name = $_.DisplayName; "
-                                  "Enabled = [string]$_.Enabled; Direction = [string]$_.Direction; Action = "
-                                  "[string]$_.Action; Profile = [string]$_.Profile; Program = $f.Program} }) | "
+        self.powershell("firewall-on", f"Set-NetFirewallProfile -All -Enabled True; {rules}")
+        shape = ("ForEach-Object { $f = $_ | Get-NetFirewallApplicationFilter; [pscustomobject]@{Name = $_.DisplayName; "
+                 "Enabled = [string]$_.Enabled; Direction = [string]$_.Direction; Action = [string]$_.Action; "
+                 "Profile = [string]$_.Profile; Program = $f.Program} }")
+        rc, out = self.powershell("firewall-active-rules", "@(Get-NetFirewallRule -PolicyStore ActiveStore | "
+                                  f"Where-Object {{ $_.DisplayName -like '{FIREWALL_GROUP}-*' }} | {shape}) | "
                                   "ConvertTo-Json -Compress")
-        found = self.last_json(out)
-        rc, out = self.powershell("firewall-profiles", "@(Get-NetFirewallProfile | ForEach-Object { [pscustomobject]@{"
-                                  "Name = $_.Name; Enabled = [string]$_.Enabled; LogBlocked = [string]$_.LogBlocked; "
-                                  "LogFileName = $_.LogFileName} }) | ConvertTo-Json -Compress")
+        active = self.last_json(out)
+        rc, out = self.powershell("firewall-local-rules", "@(Get-NetFirewallRule -PolicyStore PersistentStore | "
+                                  f"Where-Object {{ $_.DisplayName -like '{FIREWALL_GROUP}-*' }} | {shape}) | "
+                                  "ConvertTo-Json -Compress")
+        local = self.last_json(out)
+        rc, out = self.powershell("firewall-active-profiles", "@(Get-NetFirewallProfile -PolicyStore ActiveStore | "
+                                  "ForEach-Object { [pscustomobject]@{Name = $_.Name; Enabled = [string]$_.Enabled} }) "
+                                  "| ConvertTo-Json -Compress")
         profiles = self.last_json(out)
-        self.note("firewall_rules", {"group": FIREWALL_GROUP, "programs": [str(p) for p in programs], "rules": found,
-                                     "profiles": profiles, "log": str(log)})
-        problems = firewall_rule_problems(found, programs) + firewall_profile_problems(profiles, log)
-        self.check("declared outbound block rules, effective state read back: one per program (the gate's CPython and "
-                   "uv.exe only, declared limit), enabled, outbound, block, every profile; every profile enabled and "
-                   "logging its drops to the log judged here", not problems, problems)
-        return log
+        self.note("firewall_rules", {"group": FIREWALL_GROUP, "programs": [str(p) for p in programs],
+                                     "active": active, "local": local, "profiles": profiles})
+        problems = firewall_rule_problems(active, local, programs) + firewall_profile_problems(profiles)
+        self.check("declared outbound Block rules in the EFFECTIVE policy (ActiveStore): one per program (the gate's "
+                   "CPython and uv.exe, declared limit, plus the two witnesses), enabled, outbound, every profile; "
+                   "every profile enabled", not problems, problems)
 
     def firewall_off(self):
         self.powershell("firewall-off", f"Remove-NetFirewallRule -Group '{FIREWALL_GROUP}' -ErrorAction "
                         "SilentlyContinue; if (Get-NetFirewallRule -Group '" + FIREWALL_GROUP + "' -ErrorAction "
                         "SilentlyContinue) { exit 1 }")
 
-    @staticmethod
-    def log_bytes(path: Path):
-        """The whole firewall log at one moment, or None when it does not exist (an unreadable log raises)."""
-        if not path.exists():
-            return None
-        with open(path, "rb") as stream:
-            return stream.read()
+    def capture(self, name, argv, *, timeout=300) -> str:
+        """Run a read-only system tool; its output kept under the run root (it may be large), its digest recorded."""
+        log = self.R / "p3-logs" / f"{name}.txt"
+        log.parent.mkdir(exist_ok=True)
+        done = subprocess.run([str(a) for a in argv], capture_output=True, timeout=timeout, stdin=subprocess.DEVNULL)
+        log.write_bytes(done.stdout + done.stderr)
+        self.report["gates"][self.current].setdefault("steps", {})[name] = {"rc": done.returncode,
+                                                                            "log_sha256": sha256(log)}
+        if done.returncode != 0:
+            raise Refused(f"{self.current}: {name} exited {done.returncode}: {log.read_text(errors='replace')[-800:]}")
+        return console_text(done.stdout)
 
-    def netless_attempt(self, name, env):
-        """One connection attempt to NET_PROBE_TARGET by the gate's CPython (a blocked program); its pid is returned
-        with its code and output, to find ITS drop in the firewall log."""
-        probe = ("import socket\ntry:\n    socket.create_connection(('%s', %d), timeout=5)\n    print('CONNECTED')\n"
-                 "except OSError as exc:\n    print('REFUSED', type(exc).__name__, getattr(exc, 'winerror', None))\n"
-                 % NET_PROBE_TARGET)
+    def system(self, *parts) -> Path:
+        return Path(os.environ.get("SYSTEMROOT", r"C:\Windows")).joinpath("System32", *parts)
+
+    def audit_get(self, name) -> str | None:
+        return audit_setting(self.capture(name, [self.system("auditpol.exe"), "/get",
+                                                 f"/subcategory:{AUDIT_SUBCATEGORY}", "/r"]))
+
+    def audit_set(self, name, setting: str):
+        self.capture(name, [self.system("auditpol.exe"), "/set", f"/subcategory:{AUDIT_SUBCATEGORY}",
+                            "/success:" + ("enable" if "Success" in setting else "disable"),
+                            "/failure:" + ("enable" if "Failure" in setting else "disable")])
+
+    def latest_record(self) -> int:
+        text = self.capture("security-latest", [self.system("wevtutil.exe"), "qe", "Security", "/c:1", "/rd:true",
+                                                "/f:xml"])
+        found = re.findall(r"<EventRecordID>(\d+)</EventRecordID>", text)
+        if len(found) != 1:
+            raise Refused(f"P3: no latest record in the Security log: {text[:300]}")
+        return int(found[0])
+
+    def audit_read(self, start: int):
+        """One reading: the 5157 events after ``start`` (strictly parsed) and the oldest record of the log."""
+        self.audit_reads = getattr(self, "audit_reads", 0) + 1
+        text = self.capture(f"security-5157-{self.audit_reads}", [
+            self.system("wevtutil.exe"), "qe", "Security", "/f:xml",
+            f"/q:*[System[(EventID={WFP_BLOCKED}) and (EventRecordID>{start})]]"])
+        info = self.capture(f"security-info-{self.audit_reads}", [self.system("wevtutil.exe"), "gli", "Security"])
+        oldest = re.search(r"oldestRecordNumber:\s*(\d+)", info)
+        events, malformed = parse_wfp_events(text)
+        return events, malformed, int(oldest.group(1)) if oldest else None
+
+    def audit_range_ids(self, start: int, end: int) -> list:
+        text = self.capture("security-range", [self.system("wevtutil.exe"), "qe", "Security", "/f:xml",
+                                               f"/q:*[System[(EventRecordID>{start}) and (EventRecordID<={end})]]"])
+        return [int(x) for x in re.findall(r"<EventRecordID>(\d+)</EventRecordID>", text)]
+
+    @staticmethod
+    def dos_devices(paths) -> dict:
+        import ctypes
+        out = {}
+        for drive in sorted({str(p)[:2].upper() for p in paths}):
+            buffer = ctypes.create_unicode_buffer(1024)
+            if not ctypes.windll.kernel32.QueryDosDeviceW(drive, buffer, 1024):
+                raise Refused(f"P3: QueryDosDevice({drive}) failed")
+            out[drive] = buffer.value
+        return out
+
+    def witness_attempt(self, name, curl: Path, env) -> dict:
         log = self.output / "logs" / f"P3-{name}.log"
         with open(log, "wb") as stream:
-            child = subprocess.Popen([str(self.python), "-I", "-c", probe], env=env, stdout=stream,
-                                     stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
-            pid, rc = child.pid, child.wait(timeout=120)
-        self.report["gates"][self.current].setdefault("steps", {})[name] = {"rc": rc, "pid": pid,
-                                                                            "log_sha256": sha256(log)}
-        return pid, rc, log.read_text(encoding="utf-8", errors="replace")
+            done = subprocess.run([str(curl), "-s", "-o", "NUL", "-w", "%{http_code}", "--connect-timeout", "5",
+                                   f"https://{NET_PROBE_TARGET[0]}:{NET_PROBE_TARGET[1]}/"], env=env, stdout=stream,
+                                  stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, timeout=120)
+        out = log.read_text(encoding="utf-8", errors="replace").strip()
+        self.report["gates"][self.current].setdefault("steps", {})[name] = {"rc": done.returncode, "out": out}
+        return {"rc": done.returncode, "out": out}
 
     def p3(self):
         d = self.R / "p3"
@@ -958,25 +1110,32 @@ class Run:
         self.check("TEST pin set by fill_pin of the template copy (wheel of this run)", filled["state"] == "test"
                    and filled["wheel_sha256"] == self.report["artifacts"][self.wheel.name]
                    and sha256(template) == sha256(ROOT / "scripts/memory_os_bootstrap.py"), filled)
+        # Codex W7 r2 (B1, rule 4): the barrier is the Security log's sequence (see AuditLedger), the witnesses are
+        # copies of curl.exe at paths made for them only; nothing depends on a delay, a pid or a non-cumulated read.
+        witnesses = []
+        for index in (1, 2):
+            folder = d / f"witness-{index}-{os.urandom(8).hex()}"
+            folder.mkdir()
+            shutil.copyfile(self.system("curl.exe"), folder / "curl.exe")
+            witnesses.append(folder / "curl.exe")
         programs = [self.python, Path(self.uv)]
-        log = self.firewall(programs)
+        devices = self.dos_devices([*programs, *witnesses])
+        blocked = {device_path(p, devices): str(p) for p in programs}
+        witness_apps = [device_path(w, devices) for w in witnesses]
+        previous = self.audit_get("auditpol-before")
+        self.note("audit", {"subcategory": AUDIT_SUBCATEGORY, "before": previous, "devices": devices,
+                            "blocked": blocked, "witnesses": witness_apps})
+        if previous is None:
+            raise Refused("P3: the audit setting of Filtering Platform Connection cannot be read")
         try:
-            # A first refused attempt BEFORE the previews, waited for in the log: the log exists, holds its header and
-            # records drops by pid; the judged region starts after it.
-            pre_pid, pre_rc, _ = self.netless_attempt("netless-pre-probe", env)
-            began, start = time.monotonic(), None
-            while time.monotonic() - began < 120:
-                start = self.log_bytes(log)
-                if start is not None and any(d.get("pid") == str(pre_pid) and d.get("dst") == NET_PROBE_TARGET[0]
-                                             for d in firewall_drops(start.decode("ascii", errors="replace"))):
-                    break
-                start = None
-                time.sleep(2)
-            self.check("the firewall log exists and records a refused attempt by its pid before the previews",
-                       pre_rc == 0 and start is not None, {"pid": pre_pid, "rc": pre_rc,
-                                                           "seconds": round(time.monotonic() - began, 1)})
-            offset, prefix = len(start), hashlib.sha256(start).hexdigest()
-            before = inventory(self.R, exclude=("uv-cache",))
+            self.audit_set("auditpol-enable", previous + " and Failure" if "Failure" not in previous else previous)
+            now = self.audit_get("auditpol-enabled")
+            self.check("WFP failures audited (Filtering Platform Connection, auditpol, restored after the gate)",
+                       now is not None and "Failure" in now, now)
+            self.firewall([*programs, *witnesses])
+            start = self.latest_record()
+            ledger = AuditLedger(start)
+            before = inventory(self.R, exclude=("uv-cache", "p3-logs"))
 
             def preview(name, script, *options, expect):
                 rc, out = self.step(name, [self.python, "-I", "-B", script, "--uv", self.uv, "--venv",
@@ -1015,35 +1174,46 @@ class Run:
                        seen.get("ok") is False and seen.get("code") == "preflight_refused"
                        and str(seen.get("writes") or "").startswith("none by the bootstrap"),
                        {"code": seen.get("code"), "writes": seen.get("writes")})
-            after = inventory(self.R, exclude=("uv-cache",))
+            after = inventory(self.R, exclude=("uv-cache", "p3-logs"))
             changed = sorted(set(before) ^ set(after) | {k for k in before if k in after and before[k] != after[k]})
             self.check("no write: inventory of the whole disposable root (HOME and TEMP included) identical",
                        before == after, changed[:50])
-            # Codex W7 r1 (B1): the probe's own process is the control (its pid in the log); the WHOLE region written
-            # since the previews began is judged at each reading until the control appears, so a preview attempt
-            # logged late is an attempt; a log absent, truncated, reset or unreadable refuses.
-            probe_pid, probe_rc, out = self.netless_attempt("netless-probe", env)
-            self.check("under the same rule a connection attempt fails", probe_rc == 0 and "REFUSED" in out
-                       and "CONNECTED" not in out, out.strip())
-            began = time.monotonic()
-            while True:
-                verdict = firewall_log_verdict(self.log_bytes(log), offset=offset, prefix_sha256=prefix,
-                                               probe_pid=probe_pid)
-                if verdict["control"] or verdict["problems"] or time.monotonic() - began > 120:
-                    break
-                time.sleep(2)
-            self.note("firewall_log", {"offset": offset, "probe_pid": probe_pid, "problems": verdict["problems"],
-                                       "control": verdict["control"][:3], "other_drops": verdict["others"][:20],
-                                       "control_seconds": round(time.monotonic() - began, 1)})
-            self.check("the firewall log is whole: present, not truncated, reset nor rewritten, ASCII, every record "
-                       "well formed", not verdict["problems"], verdict["problems"][:10])
-            self.check("positive control: the probe's own refused attempt (its pid, TCP to the target) is logged",
-                       bool(verdict["control"]), verdict["control"])
-            self.check("no other outbound attempt in the WHOLE log region since the previews began, read when the "
-                       "control appeared (a preview attempt logged late included)", not verdict["others"],
-                       verdict["others"][:20])
+            # Every preview process has ended (each step waited for it). First witness, observed in the sequence;
+            # only then the second; everything before the second is judged, cumulatively.
+            read = lambda: self.audit_read(start)          # noqa: E731
+            pause = lambda: time.sleep(3)                  # noqa: E731  (a pace between readings, never a verdict)
+            attempts = {}
+            attempts["witness-1"] = self.witness_attempt("witness-1", witnesses[0], env)
+            first = observe_witness(ledger, read, witness_apps[0], max_reads=60, pause=pause)
+            if first is not None:
+                attempts["witness-2"] = self.witness_attempt("witness-2", witnesses[1], env)
+                second = observe_witness(ledger, read, witness_apps[1], max_reads=60, pause=pause)
+            else:
+                second = None
+            ids = self.audit_range_ids(start, second) if second is not None else []
+            complete = range_complete(start, second, ids) if second is not None else "second witness not observed"
+            events, malformed, oldest = read()                 # a last cumulative reading, after the range
+            ledger.feed(events, malformed, oldest=oldest)
+            verdict = ledger.verdict(blocked=blocked, witnesses=witness_apps, complete=complete)
+            self.note("barrier", {"start": start, "witness_ids": verdict["witness_ids"], "reads": ledger.reads,
+                                  "events": len(ledger.events), "range_records": len(ids), "complete": complete,
+                                  "unrelated_events": verdict["unrelated"], "witness_runs": attempts,
+                                  "problems": verdict["problems"][:20], "attempts": verdict["attempts"][:20]})
+            self.check("the witnesses' own connections are refused (curl copies at unique paths)",
+                       all(a["rc"] != 0 and a["out"].endswith("000") for a in attempts.values()) and len(attempts) == 2,
+                       attempts)
+            self.check("the barrier holds: both witnesses observed in order in the Security log by their unique "
+                       "paths, outbound TCP to the target; the record range from the start to the second witness is "
+                       "complete; no anomaly in any cumulative reading", not verdict["problems"], verdict["problems"][:20])
+            self.check("no outbound attempt of the gate's CPython or uv.exe in the whole sequence from the start to the "
+                       "second witness", not verdict["attempts"], verdict["attempts"][:20])
         finally:
             self.firewall_off()
+            self.audit_set("auditpol-restore", previous)
+            restored = self.audit_get("auditpol-after")
+            self.note("audit_restored", restored)
+            if restored != previous:
+                raise Refused(f"P3: the audit setting was not restored ({restored!r} instead of {previous!r})")
 
     # ------------------------------------------------------------ P4 + D12
     def install(self):
@@ -1214,7 +1384,7 @@ class Run:
                                               "blocker_codes": (serving.get("out") or {}).get("blocker_codes")})
         # Codex W7 r1 (B3): /ready and /health WITHOUT the token are judged (401), the announced commit is this run's.
         problems = p5w_serve_problems(host, commit=self.report["commit"], version=self.version,
-                                      bound=settings["bound"])
+                                      bound=settings["bound"], signal_stop_exit=settings["signal_stop_exit"])
         self.check("serve in the background in a console of its own: /ready AUTHENTICATED (this version, this run's "
                    "commit, lexical), /ready and /health without the token 401, uninstall refused while it serves, "
                    "CTRL_BREAK_EVENT (never terminate()) code 0 within the bound, port free, nothing killed",
@@ -1340,9 +1510,9 @@ class Run:
                   "    Path(sys.argv[4]).write_text(json.dumps({'facts': facts(engine)}))\n")
         python = venv / "Scripts/python.exe"
 
-        def run_probe(mode):
-            rc, out = self.step(f"readonly-{mode}", [python, "-I", "-B", "-c", probe, store / "store.sqlite3", mode],
-                                env=env, cwd=d, timeout=300)
+        def run_probe(mode, name=None):
+            rc, out = self.step(name or f"readonly-{mode}", [python, "-I", "-B", "-c", probe, store / "store.sqlite3",
+                                                             mode], env=env, cwd=d, timeout=300)
             return self.last_json(out)
 
         # Codex W7 r1 (B2): the store judged by its BYTES (every file, nothing more or less), the reads against what an
@@ -1371,10 +1541,13 @@ class Run:
                 time.sleep(0.2)
             time.sleep(0.5)                                  # the open marker is written in full before it is read
             writer["opened"] = json.loads(opened.read_text(encoding="utf-8")) if opened.exists() else None
-            writer["alive_before"] = engine.poll() is None
             writer["files_during"] = sorted(p.name for p in store.iterdir())
-            live = run_probe("ported-live") if writer["opened"] else {"error": "the writer never opened"}
-            writer["alive_after"] = engine.poll() is None
+            # Codex W7 r2 (B2, rule 4): a refusal is only a reason to try again, within the declared bound; the
+            # writer's life is recorded just before and just after EACH read.
+            counter = iter(range(1, LIVE_READONLY_ATTEMPTS + 1))
+            attempts = live_attempts(lambda: run_probe("ported-live", f"readonly-ported-live-{next(counter)}"),
+                                     lambda: engine.poll() is None, clock=time.monotonic,
+                                     pause=lambda: time.sleep(1)) if writer["opened"] else []
         finally:
             stop.write_text("stop")
             try:
@@ -1384,11 +1557,13 @@ class Run:
                 writer["exit"] = None
             log.close()
         writer["closed"] = json.loads(closed.read_text(encoding="utf-8")) if closed.exists() else None
-        problems = live_readonly_problems(live, expected, writer=writer)
-        self.note("readonly_live", {"live": live, "writer": writer, "admitted_refusals": list(LIVE_READONLY_REFUSALS)})
-        self.check("D10 live: while another process runs the engine (alive before and after the read, WAL pair present, "
-                   "its own 12 facts at open and close, normal exit), the ported open reads the expected schema or "
-                   "refuses by a code of the closed list", not problems, problems)
+        problems = live_readonly_problems(attempts, expected, writer=writer)
+        self.note("readonly_live", {"attempts": attempts, "writer": writer,
+                                    "retried_refusals": list(LIVE_READONLY_REFUSALS),
+                                    "bound": {"attempts": LIVE_READONLY_ATTEMPTS, "seconds": LIVE_READONLY_SECONDS}})
+        self.check("D10 live: at least one open_readonly returned the expected schema WHILE another process ran the "
+                   "engine (alive just before and after that read; WAL pair; its own 12 facts at open and close; exit 0); "
+                   "closed-list refusals only retried within the bound, never a success", not problems, problems)
 
     # ------------------------------------------------------------ P7
     def p7(self):
