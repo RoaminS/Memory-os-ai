@@ -80,7 +80,7 @@ elif args[:4] == ["mcp", "remove", "--scope", "user"]:
     servers.pop(args[4], None)
 else:
     sys.exit(2)
-with open(path, "w", encoding="utf-8") as stream:
+with open(path, "w", encoding="utf-8", newline="\n") as stream:      # the bytes json gives, on every system
     json.dump(data, stream, indent=2)
 after = os.environ.get("MEMORY_OS_W7_CLAUDE_AFTER") or ""
 if after.partition("=")[0] == verb:

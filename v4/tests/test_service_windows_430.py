@@ -2891,6 +2891,929 @@ def test_windows_req5_quickstart_apply_refuses_ready_answered_by_another_process
     assert case["sleeper_exit"] == 0 and "clients" not in (apply.get("steps") or {})
 
 
+# ------------------------------------------------------- W7-P1b: guarantees F1, F5, F6 on a real installation
+# P1 audit (revues/w7/P1_AUDIT_v1.md §4), families F1 (no secret in the outputs nor in the journals), F5 (a preview
+# and a preflight refusal write nothing) and F6 (undo and uninstall keep every byte), proven by the bare command
+# ``memory-os-admin`` of the wheel of this commit in the venv of the cell lock, on a profile rebuilt as the P5W gate
+# does (HOME, USERPROFILE, APPDATA, LOCALAPPDATA, TEMP of its own, a minimal PATH, a free port). The raw outputs of
+# the product never leave the host process (``w7_scan`` gives names of places; documents come back cleaned).
+W7_KEEP = ("SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT", "SYSTEMDRIVE", "PROGRAMDATA", "PROGRAMFILES",
+           "PROGRAMFILES(X86)", "COMMONPROGRAMFILES", "USERNAME", "USERDOMAIN", "COMPUTERNAME",
+           "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE", "OS")
+W7_CLIENTS = ("claude-desktop", "vscode", "gemini-cli")
+# The documented Windows paths (ops/clients.py WINDOWS_PATHS; the same table as the P5W gate); the three clients keep
+# their servers under "mcpServers" there (VS Code by the Copilot rule).
+W7_CLIENT_FILES = {"claude-desktop": "AppData/Roaming/Claude/claude_desktop_config.json",
+                   "vscode": ".copilot/mcp-config.json", "gemini-cli": ".gemini/settings.json"}
+# Planted values standing for secrets (test strings; compared by presence only, never printed).
+W7_BEARER = "w7-bearer-" + "4f1a9c27d35e" * 2
+W7_NEIGHBOUR = "w7-neighbour-" + "b83e0d6a517c" * 2
+W7_PLANTED = "w7-planted-" + "c95d2e7b40a1" * 2
+W7_PLACEHOLDER = "W7-TOKEN-PLACEHOLDER-0000000000000000000000000000"
+W7_DIRECT_HTTP = {"type": "http", "url": "http://127.0.0.1:1/mcp/",
+                  "headers": {"Authorization": "Bearer " + W7_BEARER}}
+# What the dying server writes on its standard error before /ready (the text of the POSIX crash, bytes exact).
+W7_CRASH = ("x" * 9000 + "\nupstream said api_key=" + W7_PLANTED + "\nTraceback (most recent call last):\n"
+            '  File "C:\\srv\\x.py", line 3, in start  # ' + W7_PLANTED + "\n"
+            "AttributeError: 'Server' object has no attribute '" + W7_PLANTED + "'\n").encode("ascii")
+W7_SITECUSTOMIZE = """
+import os, sys
+if "memory_os_v4.server" in getattr(sys, "orig_argv", []):
+    import msvcrt
+    msvcrt.setmode(2, os.O_BINARY)
+    os.write(2, %r)
+    os._exit(7)
+""" % W7_CRASH
+# The engine in the environment of the installation (as the server builds it): real committed writes, then a search.
+W7_ENGINE = """
+import json, sys
+from memory_os_v4 import Config, MemoryV4
+mode, out = sys.argv[1], sys.argv[2]
+keys = {f"after-install-{i}-zebra{4471 + i}": f"The after-install decision number {i} is zebra{4471 + i}."
+        for i in range(3)}
+result = {"added": [], "found": {}}
+with MemoryV4(config=Config.from_env()) as engine:
+    if mode == "write":
+        for text in keys.values():
+            result["added"].append(bool(engine.add_facts([{"text": text}], project="kept")["added"]))
+    for key, text in keys.items():
+        hits = engine.search(key.rsplit("-", 1)[1], top_k=5, project="kept")
+        result["found"][key] = text in [hit.item.text for hit in hits]
+    result["instance_id"] = engine.store.meta.get("store_instance_id")
+with open(out, "w", encoding="utf-8") as handle:
+    json.dump(result, handle)
+"""
+# A writer that keeps the store open: first a plain reader (the WAL pair exists), then, when told, a committed write
+# that stays in the WAL (no checkpoint), then, when told, it reads its row back and closes.
+W7_HOLDER = """
+import json, os, sqlite3, sys, time
+database, flags = sys.argv[1], sys.argv[2]
+def mark(name, value=""):
+    with open(os.path.join(flags, name + ".tmp"), "w", encoding="utf-8") as handle:
+        handle.write(value)
+    os.replace(os.path.join(flags, name + ".tmp"), os.path.join(flags, name))
+def told(name):
+    deadline = time.monotonic() + 900
+    while not os.path.exists(os.path.join(flags, name)):
+        if time.monotonic() > deadline:
+            sys.exit(3)
+        time.sleep(0.1)
+holder = sqlite3.connect(database, timeout=5)
+holder.execute("SELECT count(*) FROM sqlite_master").fetchone()
+mark("open")
+told("go-write")
+holder.execute("PRAGMA wal_autocheckpoint=0")
+holder.execute("CREATE TABLE IF NOT EXISTS w7_probe_430 (value TEXT)")
+holder.execute("INSERT INTO w7_probe_430 VALUES ('written after the install, still in the WAL')")
+holder.commit()
+mark("written")
+told("go-close")
+row = holder.execute("SELECT value FROM w7_probe_430").fetchone()
+mark("row", json.dumps(list(row) if row else None))
+holder.close()
+"""
+# apply_install with its documented seams (doctor_run; the script of the relay auxiliary, never its mechanism), and
+# the refusal that needs an injected observation (a tasklist answer naming claude.exe).
+W7_QS_SCRIPT = r"""
+import json, os, subprocess, sys
+out_path, full_path, mode, planted = sys.argv[1:5]
+from memory_os_v4.ops import quickstart
+from memory_os_v4.ops.doctor import Check
+from memory_os_v4.ops.settings import OpsSettings
+out = {"mode": mode}
+settings, backend = quickstart.settings_for_install(OpsSettings.from_env())
+PATCH = ("from memory_os_v4.ops import quickstart\nasync def probe(*args, **kwargs):\n"
+         "    raise {name}('upstream body: ' + {planted!r})\nquickstart._relay_probe = probe\n")
+def aux_command(name, payload):
+    return [sys.executable, "-I", "-B", "-c", PATCH.format(name=name, planted=planted) + quickstart.RELAY_AUX_SCRIPT,
+            payload]
+if mode == "static":
+    listing = ('"python.exe","%d","Console","1","1 K"\r\n"claude.exe","9","Console","1","1 K"\r\n'
+               % os.getpid()).encode("ascii")
+    def tasklist(argv, **kwargs):
+        out.setdefault("tasklist_calls", []).append(os.path.basename(str(argv[0])).lower())
+        return subprocess.CompletedProcess(argv, 0, listing, b"")
+    plan = quickstart.prepare(settings, clients=("claude-desktop",), backend=backend, profile="lexical", run=tasklist)
+    out["preview"] = {"ok": plan["ok"], "blocker_codes": plan.get("blocker_codes")}
+    try:
+        quickstart.apply_install(plan, settings, run=tasklist)
+        out["refusal"] = None
+    except quickstart.QuickstartError as exc:
+        out["refusal"] = {"code": exc.code}
+    out["classes"] = {}
+    payload = json.dumps({"python": sys.executable, "env": {}, "demo": False, "expected": {}})
+    for name in ("RuntimeError", "ValueError", "OSError", "KeyError"):
+        done = subprocess.run(aux_command(name, payload), capture_output=True, timeout=120)
+        answer, reason = quickstart._aux_answer("relay", done.stdout)
+        out["classes"][name] = {"rc": done.returncode, "reason": reason, "answer": answer,
+                                "leak": planted.encode("ascii") in done.stdout + done.stderr}
+else:
+    plan = quickstart.prepare(settings, clients=(), backend=backend, profile="lexical")
+    out["preview"] = {"ok": plan["ok"], "blocker_codes": plan.get("blocker_codes")}
+    if plan["ok"]:
+        status = "FAIL" if mode == "doctor-fail" else "WARN"
+        def doctor_run(effective):
+            out["doctor_called"] = True
+            return [Check("server", "PASS", "ok " + planted),
+                    Check("store", status, "strict check failed: " + planted, "see " + planted)]
+        if mode == "doctor-relay":
+            def aux_argv(python, env, *, demo, expected):
+                out["aux_built"] = True
+                return aux_command("RuntimeError", json.dumps({"python": python, "env": env, "demo": demo,
+                                                               "expected": expected}, default=str))
+            quickstart._relay_aux_argv = aux_argv
+        try:
+            result = quickstart.apply_install(plan, settings, doctor_run=doctor_run)
+        except Exception as exc:
+            result = {"ok": False, "code": getattr(exc, "code", None), "raised": type(exc).__name__}
+        with open(full_path, "w", encoding="utf-8") as handle:
+            json.dump(result, handle, default=str)
+        out["apply"] = {k: result.get(k) for k in ("ok", "code", "error", "stage", "doctor", "stamp",
+                                                     "foreground_stop", "raised")}
+        out["steps"] = sorted(result.get("steps") or {})
+with open(out_path, "w", encoding="utf-8") as handle:
+    json.dump(out, handle)
+"""
+
+# The host of the W7 scenarios: a console of its own (as the W4 host), run from a FILE (the command line of the W4
+# host is near the Windows limit). It runs the bare command, compares its raw outputs and the files of the profile
+# with the secrets, and gives back names and cleaned documents only.
+W7_HOST = r"""
+import base64, ctypes, hashlib, json, os, signal, socket, stat, subprocess, sys, time
+spec = json.load(open(sys.argv[1], encoding="utf-8"))
+d = spec["dir"]
+k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+out = {"console_window": bool(k32.GetConsoleWindow()), "scenarios": {}}
+k32.SetConsoleCtrlHandler(None, False)      # as the W4 host: Ctrl+C enabled here, inherited by the children
+signal.signal(signal.SIGINT, signal.SIG_IGN)
+signal.signal(signal.SIGBREAK, signal.SIG_IGN)
+children = []
+
+def path(name): return os.path.join(d, name)
+def exists(name): return os.path.exists(path(name))
+def wait(test, seconds):
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        value = test()
+        if value: return value
+        time.sleep(0.05)
+    return test()
+def listening(port):
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=0.5): return True
+    except OSError: return False
+
+# Every raw output of the product stays in this process (W7_SHOWN): the result holds NAMES of places and
+# documents cleaned of the secrets.
+W7 = spec["w7"]
+W7_SHOWN = []
+
+def w7_cli(label, *args, environment, flags=0, timeout=900):
+    done = subprocess.run([spec["exact_python"], "-I", "-B", "-m", "memory_os_v4.ops.cli", *args], env=environment,
+                          cwd=d, capture_output=True, timeout=timeout, creationflags=flags)
+    W7_SHOWN.append((label, done.stdout, done.stderr))
+    try:
+        document = json.loads(done.stdout.decode("utf-8", "replace"))
+    except ValueError:
+        document = None
+    return {"rc": done.returncode, "out": document}
+
+def w7_helper(code, *args, environment, timeout=900):
+    done = subprocess.run([spec["exact_python"], "-I", "-B", "-c", code, *args], env=environment, cwd=d,
+                          capture_output=True, timeout=timeout)
+    return {"rc": done.returncode, "stderr": done.stderr.decode("utf-8", "replace")[-1500:]}
+
+def w7_patterns():
+    found = {name: value.encode("utf-8") for name, value in (W7.get("planted") or {}).items()}
+    try:
+        with open(W7["token_file"], "rb") as handle:
+            token = handle.read().strip()
+        if token:
+            found["token"] = token
+    except OSError:
+        pass
+    try:
+        with open(W7["backup_key"], "rb") as handle:
+            key = handle.read()
+        if len(key) == 32:
+            found.update({"key-raw": key, "key-hex": key.hex().encode("ascii"), "key-base64": base64.b64encode(key),
+                          "key-base64url": base64.urlsafe_b64encode(key)})
+    except OSError:
+        pass
+    return found
+
+def w7_rel(full):
+    return os.path.relpath(full, W7["home"]).replace(os.sep, "/")
+
+def w7_walk(root):
+    for base, dirs, names in os.walk(root):
+        keep = []
+        for name in sorted(dirs):
+            full = os.path.join(base, name)
+            info = os.lstat(full)
+            link = stat.S_ISLNK(info.st_mode) or bool(getattr(info, "st_reparse_tag", 0))
+            yield full, "link" if link else "dir"
+            if not link:
+                keep.append(name)
+        dirs[:] = keep
+        for name in sorted(names):
+            full = os.path.join(base, name)
+            info = os.lstat(full)
+            link = stat.S_ISLNK(info.st_mode) or bool(getattr(info, "st_reparse_tag", 0))
+            yield full, "link" if link else "file"
+
+def w7_sha(full):
+    try:
+        with open(full, "rb") as handle:
+            return hashlib.sha256(handle.read()).hexdigest()
+    except FileNotFoundError:
+        return None
+    except OSError:
+        return "unreadable"
+
+def w7_tree(*roots):
+    # every object below the roots: a file is its digest, its size and its modification date
+    out = {}
+    for root in roots:
+        for full, kind in w7_walk(root):
+            if kind == "file":
+                info = os.lstat(full)
+                kind = "%s:%d:%d" % (w7_sha(full), info.st_size, info.st_mtime_ns)
+            out[w7_rel(full)] = kind
+    return out
+
+def w7_changed(before, after):
+    return sorted(name for name in set(before) | set(after) if before.get(name) != after.get(name))
+
+def w7_scan(*roots):
+    patterns, holders, unreadable, shown = w7_patterns(), {}, [], {}
+    for root in roots:
+        for full, kind in w7_walk(root):
+            if kind != "file":
+                continue
+            try:
+                with open(full, "rb") as handle:
+                    data = handle.read()
+            except OSError:
+                unreadable.append(w7_rel(full))
+                continue
+            for name, raw in patterns.items():
+                if raw in data:
+                    holders.setdefault(name, []).append(w7_rel(full))
+    for label, out_bytes, err_bytes in W7_SHOWN:
+        for name, raw in patterns.items():
+            for stream, data in (("stdout", out_bytes), ("stderr", err_bytes)):
+                if raw in data:
+                    shown.setdefault(name, []).append(label + ":" + stream)
+    return {"patterns": sorted(patterns), "holders": holders, "shown": shown, "unreadable": unreadable,
+            "commands": [label for label, _, _ in W7_SHOWN]}
+
+def w7_clean(value):
+    text = json.dumps(value, default=str)
+    for name, raw in w7_patterns().items():
+        if name in ("token", "key-hex", "key-base64", "key-base64url"):
+            text = text.replace(raw.decode("ascii"), "[" + name + "]")
+    return json.loads(text)
+
+def w7_cases():
+    # F5: a preview, or an apply refused at the preflight, each on its own fresh profile
+    r = {}
+    for case in W7["cases"]:
+        listener = None
+        if case.get("listen"):
+            listener = socket.socket()
+            listener.bind(("127.0.0.1", case["listen"]))
+            listener.listen(1)
+        try:
+            W7["home"] = case["home"]
+            before = w7_tree(case["home"], case["temp"])
+            runs = {}
+            for label, args in case["commands"]:
+                runs[label] = w7_cli(case["name"] + ":" + label, *args, environment=case["env"])
+                runs[label]["changed"] = w7_changed(before, w7_tree(case["home"], case["temp"]))
+            r[case["name"]] = runs
+        finally:
+            if listener is not None:
+                listener.close()
+    W7["home"] = W7["cases"][0]["home"]
+    r["scan"] = w7_scan()
+    return r
+
+def w7_static():
+    # the refusals that need an injected observation (a Claude Desktop that runs), in process, in the venv
+    before = w7_tree(W7["home"], W7["temp"])
+    r = w7_injected("static")
+    r["changed"] = w7_changed(before, w7_tree(W7["home"], W7["temp"]))
+    return r
+
+def w7_injected(mode):
+    out_path, full_path = path("w7-" + mode + "-out.json"), path("w7-" + mode + "-result.json")
+    done = subprocess.run([spec["exact_python"], "-I", "-B", "-c", W7["qs_script"], out_path, full_path, mode,
+                           W7["planted"]["planted"]], env=W7["env"], cwd=d, capture_output=True, timeout=900)
+    W7_SHOWN.append((mode + "-process", done.stdout, done.stderr))
+    if os.path.exists(full_path):
+        with open(full_path, "rb") as handle:
+            W7_SHOWN.append((mode + "-result", handle.read(), b""))
+    r = json.load(open(out_path, encoding="utf-8")) if os.path.exists(out_path) else {}
+    r["rc"] = done.returncode
+    stamp = (r.get("apply") or {}).get("stamp")
+    if stamp:
+        journal = os.path.join(W7["home"], ".local", "state", "memory-os", "quickstart", stamp)
+        r["journal_files"] = sorted(os.listdir(journal))
+        install = json.load(open(os.path.join(journal, "install.json"), encoding="utf-8"))
+        r["journaled"] = {key: install.get(key) for key in ("ok", "code", "error", "doctor", "stage")}
+    r["scan"] = w7_scan(W7["home"], W7["temp"])
+    return r
+
+def w7_startup_failure():
+    # F1: the real server command dies before /ready, writing a planted text on its standard error
+    environment = dict(W7["env"])
+    environment["PYTHONPATH"] = W7["sitecustomize_dir"]      # read by the server child only (the command runs -I)
+    r = {"clients_before": {key: w7_sha(name) for key, name in W7["client_files"].items()}}
+    r["apply"] = w7_cli("apply", "quickstart", "--profile", "lexical", "--clients", W7["clients"], "--apply",
+                        environment=environment)
+    r["clients_after"] = {key: w7_sha(name) for key, name in W7["client_files"].items()}
+    r["log_sha256"] = w7_sha(W7["server_log"])
+    stamp = (r["apply"]["out"] or {}).get("stamp")
+    if stamp:
+        journal = os.path.join(W7["home"], ".local", "state", "memory-os", "quickstart", stamp)
+        r["journal_files"] = sorted(os.listdir(journal))
+        install = json.load(open(os.path.join(journal, "install.json"), encoding="utf-8"))
+        r["journaled"] = {key: install.get(key) for key in ("ok", "code", "error", "stage", "startup_failure")}
+    r["port_free"] = not listening(W7["port"])
+    r["scan"] = w7_scan(W7["home"], W7["temp"])
+    return r
+
+def w7_future_archives(backup_dir, log):
+    # what a machine whose clock moved back holds: verified archives of LATER days (8 days of 8 weeks), logged and
+    # intact, and beside each a file the log never named
+    import datetime
+    names, now = {"verified": [], "unknown": []}, datetime.datetime.now()
+    with open(log, "a", encoding="utf-8") as handle:
+        for week in range(8):
+            stamp = (now + datetime.timedelta(days=30 + 7 * week)).strftime("%Y%m%d-%H%M%S")
+            name = "memory-os-sqlite-%s-%08x.mosb" % (stamp, week)
+            data = ("verified archive of a later day %d" % week).encode("ascii")
+            with open(os.path.join(backup_dir, name), "wb") as archive:
+                archive.write(data)
+            handle.write(json.dumps({"ok": True, "mode": "apply", "qualified": True, "verified": True, "stamp": stamp,
+                                     "archive": name, "archive_sha256": hashlib.sha256(data).hexdigest()}) + "\n")
+            names["verified"].append(name)
+            other = "memory-os-sqlite-%s-deadbeef.mosb" % stamp
+            with open(os.path.join(backup_dir, other), "wb") as archive:
+                archive.write(b"corrupted future")
+            names["unknown"].append(other)
+    return names
+
+def w7_lifecycle():
+    # F1, F2, F6: one real installation on client files that existed, then real writes, a held WAL, backups,
+    # uninstall of one client, undo --with-service, uninstall, and a refused reinstall
+    e, home, temp = W7["env"], W7["home"], W7["temp"]
+    r = {"token_create": w7_cli("token-create", "token", "create", environment=e)["rc"]}
+    with open(W7["token_file"], "rb") as handle:
+        token = handle.read().strip()
+    with open(W7["token_carrier"], "rb") as handle:           # an old direct-HTTP entry that carried THIS token
+        carrier = handle.read().replace(W7["placeholder"].encode("ascii"), token)
+    with open(W7["token_carrier"], "wb") as handle:
+        handle.write(carrier)
+    r["originals"] = {key: w7_sha(name) for key, name in W7["client_files"].items()}
+    base = ["quickstart", "--profile", "lexical", "--clients", W7["clients"], "--replace-existing", "claude-desktop"]
+    before = w7_tree(home, temp)
+    r["preview"] = w7_cli("preview", *base, environment=e)
+    r["preview_report"] = w7_cli("preview-report", *base, "--report", environment=e)
+    r["preview_changed"] = w7_changed(before, w7_tree(home, temp))
+    r["apply"] = w7_cli("apply", *base, "--apply", environment=e)
+    applied = r["apply"]["out"] or {}
+    if applied.get("ok") is not True:
+        r["scan"] = w7_scan(home, temp)
+        return r
+    stamp = applied["stamp"]
+    journal = os.path.join(home, ".local", "state", "memory-os", "quickstart", stamp)
+    install = json.load(open(os.path.join(journal, "install.json"), encoding="utf-8"))
+    ops_env = dict(e)
+    ops_env.update(install["ops_env"])                          # the environment the install names for its tools
+    r["journal"], r["journal_files"] = w7_rel(journal), sorted(os.listdir(journal))
+    r["install_doctor"] = install.get("doctor")
+    r["backups"] = {record["client"]: w7_sha(record["backup"]) for record in applied["clients"]["records"]
+                    if record.get("backup")}
+    r["after_apply"] = w7_scan(home, temp)
+    # real writes in the installed store, by the engine, in the environment of the installation
+    r["written"] = w7_helper(W7["engine_script"], "write", path("w7-written.json"), environment=ops_env)
+    if exists("w7-written.json"):
+        r["written"].update(json.load(open(path("w7-written.json"), encoding="utf-8")))
+    store, backups = W7["store"], W7["backup_dir"]
+    database = os.path.join(store, "store.sqlite3")
+    flags = path("w7-flags")
+    os.mkdir(flags)
+    holder = subprocess.Popen([spec["exact_python"], "-I", "-B", "-c", W7["holder_script"], database, flags], env=e,
+                              cwd=d, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    children.append(holder)
+    flag = lambda name: os.path.join(flags, name)
+    r["holder_open"] = bool(wait(lambda: os.path.exists(flag("open")), 120))
+    r["wal_files_while_open"] = [os.path.isfile(database + suffix) for suffix in ("-wal", "-shm")]
+    # F6 #209: the rotation of the online backup, at the idle priority class (the reading of nice 15 on Windows)
+    idle = 0x40
+    r["backup_first"] = w7_cli("backup-first", "backup", "--backend", "sqlite", "--online", "--apply",
+                               environment=ops_env, flags=idle)
+    first = (r["backup_first"]["out"] or {}).get("archive")
+    if first:
+        r["future"] = w7_future_archives(backups, os.path.join(W7["ops_dir"], "logs", "backup.jsonl"))
+        r["backup_second"] = w7_cli("backup-second", "backup", "--backend", "sqlite", "--online", "--apply",
+                                    environment=ops_env, flags=idle)
+        second = r["backup_second"]["out"] or {}
+        r["backup_dir_after"] = sorted(os.listdir(backups))
+        r["second_archive_sha256"] = w7_sha(os.path.join(backups, second["archive"])) if second.get("archive") else None
+        r["unknown_after"] = {name: w7_sha(os.path.join(backups, name)) for name in r["future"]["unknown"]}
+        r["corrupted_sha256"] = hashlib.sha256(b"corrupted future").hexdigest()
+    # a writer leaves an unmerged WAL and keeps the store open
+    open(flag("go-write"), "w").close()
+    r["holder_written"] = bool(wait(lambda: os.path.exists(flag("written")), 120))
+    r["wal_bytes"] = os.path.getsize(database + "-wal") if os.path.isfile(database + "-wal") else None
+    kept = [store, backups, os.path.dirname(W7["token_file"]), os.path.join(W7["ops_dir"], "logs")]
+    data = w7_tree(*kept)
+    r["kept_names"] = sorted(data)
+    r["kept_unreadable"] = sorted(name for name, value in data.items() if value.startswith("unreadable"))
+    r["clients_before_uninstall_one"] = {key: w7_sha(name) for key, name in W7["client_files"].items()}
+    r["uninstall_one_preview"] = w7_cli("uninstall-one-preview", "uninstall", "--clients", "vscode", environment=e)
+    r["uninstall_one"] = w7_cli("uninstall-one", "uninstall", "--clients", "vscode", "--apply", environment=e)
+    r["changed_by_uninstall_one"] = w7_changed(data, w7_tree(*kept))
+    one = r["uninstall_one"]["out"] or {}
+    r["uninstall_backups"] = {item["client"]: w7_sha(item["backup"]) for item in one.get("clients") or []
+                              if item.get("backup")}
+    r["uninstall_journal_files"] = sorted(os.listdir(os.path.dirname(one["journal"]))) if one.get("journal") else None
+    r["clients_after_uninstall_one"] = {key: w7_sha(name) for key, name in W7["client_files"].items()}
+    r["undo"] = w7_cli("undo", "quickstart", "--undo", stamp, "--with-service", environment=e)
+    r["changed_by_undo"] = w7_changed(data, w7_tree(*kept))
+    r["clients_after_undo"] = {key: w7_sha(name) for key, name in W7["client_files"].items()}
+    r["created_dir_after_undo"] = os.path.lexists(os.path.dirname(W7["client_files"]["gemini-cli"]))
+    r["uninstall_all_preview"] = w7_cli("uninstall-all-preview", "uninstall", environment=e)
+    r["uninstall_all"] = w7_cli("uninstall-all", "uninstall", "--apply", environment=e)
+    r["changed_by_uninstall_all"] = w7_changed(data, w7_tree(*kept))
+    # the writer reads its row back and closes
+    open(flag("go-close"), "w").close()
+    r["holder_row"] = None
+    if wait(lambda: os.path.exists(flag("row")), 120):
+        r["holder_row"] = json.load(open(flag("row"), encoding="utf-8"))
+    try:
+        r["holder_rc"] = holder.wait(timeout=60)
+    except subprocess.TimeoutExpired:
+        r["holder_rc"] = None
+    # F6 #66: a new install on the kept store is refused, the data untouched
+    before = w7_tree(home, temp)
+    again = ["quickstart", "--profile", "lexical", "--clients", "vscode,gemini-cli"]
+    r["reinstall_preview"] = w7_cli("reinstall-preview", *again, environment=e)
+    r["reinstall_apply"] = w7_cli("reinstall-apply", *again, "--apply", environment=e)
+    r["reinstall_reuse_rc"] = w7_cli("reinstall-reuse", "quickstart", "--profile", "lexical", "--reuse-store",
+                                     environment=e)["rc"]
+    r["changed_by_reinstall"] = w7_changed(before, w7_tree(home, temp))
+    r["read"] = w7_helper(W7["engine_script"], "read", path("w7-read.json"), environment=ops_env)
+    if exists("w7-read.json"):
+        r["read"].update(json.load(open(path("w7-read.json"), encoding="utf-8")))
+    r["final"] = w7_scan(home, temp)
+    return r
+
+SCENARIOS = {"w7_cases": w7_cases, "w7_static": w7_static, "w7_lifecycle": w7_lifecycle,
+             "w7_startup_failure": w7_startup_failure, "w7_doctor_relay": lambda: w7_injected("doctor-relay"),
+             "w7_doctor_fail": lambda: w7_injected("doctor-fail")}
+try:
+    for name in spec["scenarios"]:
+        out["scenarios"][name] = SCENARIOS[name]()
+except Exception:
+    import traceback
+    out["host_error"] = traceback.format_exc()[-3000:]
+finally:
+    for child in children:
+        if child.poll() is None:
+            child.kill()
+            try: child.wait(timeout=20)
+            except subprocess.TimeoutExpired: pass
+    try:
+        out = w7_clean(out)
+    except Exception:
+        out = {"host_error": "the result could not be cleaned of the secrets; nothing written"}
+    with open(spec["result"], "w", encoding="utf-8") as handle:
+        json.dump(out, handle)
+"""
+
+
+def _w7_profile(base: Path):
+    """A fresh Windows profile for the bare command, rebuilt from nothing as the P5W gate does: the variables a child
+    needs, HOME / USERPROFILE / APPDATA / LOCALAPPDATA under it, TEMP of its own (inventoried), a minimal PATH, a free
+    loopback port (never 8765); the interpreter is the venv of the cell lock with the wheel of this commit."""
+    exact = os.environ.get("MEMORY_OS_W3_P4_EXACT")
+    assert exact, "MEMORY_OS_W3_P4_EXACT (the venv of the cell lock and the wheel of this commit) is required"
+    home, temp = base / "profile", base / "temp"
+    for folder in (home / "AppData" / "Roaming", home / "AppData" / "Local", temp):
+        folder.mkdir(parents=True)
+    port = _free_port()
+    assert port != 8765
+    env = {key: os.environ[key] for key in W7_KEEP if key in os.environ}
+    system = env.get("SYSTEMROOT", r"C:\Windows")
+    env.update(HOME=str(home), USERPROFILE=str(home), APPDATA=str(home / "AppData" / "Roaming"),
+               LOCALAPPDATA=str(home / "AppData" / "Local"), TEMP=str(temp), TMP=str(temp), TMPDIR=str(temp),
+               PYTHONUTF8="1", PYTHONUNBUFFERED="1", MEMORY_V4_URL=f"http://127.0.0.1:{port}/mcp/",
+               PATH=";".join([str(Path(exact) / "Scripts"), system + r"\System32", system,
+                              system + r"\System32\WindowsPowerShell\v1.0"]))
+    state = home / ".local" / "state" / "memory-os"
+    return SimpleNamespace(base=base, home=home, temp=temp, port=port, env=env,
+                           python=str(Path(exact) / "Scripts" / "python.exe"),
+                           token=home / ".config" / "memory-os" / "http.token",
+                           key=home / ".config" / "memory-os" / "backup.key",
+                           store=home / ".local" / "share" / "memory-os" / "store", ops=state,
+                           backups=home / "memory-os-backups", log=state / "logs" / "server.err",
+                           files={key: home / relative for key, relative in W7_CLIENT_FILES.items()})
+
+
+def _w7_seed(profile, key, *, entry=None, raw=None) -> bytes:
+    """A client file of someone else, written byte for byte: CRLF, another top-level key, another server whose
+    environment holds a secret, and (``entry``) an existing ``memory-os-ai`` entry."""
+    servers = {"other": {"command": "x", "args": ["--flag"], "env": {"API_KEY": W7_NEIGHBOUR}}}
+    if entry is not None:
+        servers["memory-os-ai"] = entry
+    data = raw if raw is not None else (json.dumps({"theme": "dark", "mcpServers": servers}, indent=2)
+                                        + "\n").replace("\n", "\r\n").encode("ascii")
+    profile.files[key].parent.mkdir(parents=True, exist_ok=True)
+    profile.files[key].write_bytes(data)
+    return data
+
+
+def _w7_host(tmp_path, name, profile, **values):
+    """Run the W7 scenario ``name`` in a host process with a console of its own; its cleaned result."""
+    work = tmp_path / ("host-" + name)
+    work.mkdir()
+    spec = {"dir": str(work), "scenarios": [name], "result": str(work / "host-result.json"),
+            "exact_python": profile.python,
+            "w7": {"home": str(profile.home), "temp": str(profile.temp), "env": profile.env, "port": profile.port,
+                   "token_file": str(profile.token), "backup_key": str(profile.key), "store": str(profile.store),
+                   "ops_dir": str(profile.ops), "backup_dir": str(profile.backups), "server_log": str(profile.log),
+                   "client_files": {key: str(path) for key, path in profile.files.items()},
+                   "clients": ",".join(W7_CLIENTS), "qs_script": W7_QS_SCRIPT, **values}}
+    (work / "spec.json").write_text(json.dumps(spec), encoding="utf-8")
+    (work / "w7_host.py").write_text(W7_HOST, encoding="utf-8")
+    host = subprocess.Popen([sys.executable, "-I", "-B", str(work / "w7_host.py"), str(work / "spec.json")], cwd=work,
+                            creationflags=subprocess.CREATE_NEW_CONSOLE)
+    try:
+        host.wait(timeout=1500)
+    finally:
+        if host.poll() is None:
+            host.kill()
+            host.wait(timeout=30)
+    result = json.loads((work / "host-result.json").read_text(encoding="utf-8"))
+    assert "host_error" not in result, result["host_error"]
+    return result["scenarios"][name]
+
+
+def _w7_private(path, *, directory=False) -> bool:
+    """The product's own reading of "private" (owner and DACL through ``_winfs``)."""
+    from memory_os_v4.ops import quickstart
+    return quickstart._private(Path(path), 0o700 if directory else 0o600, directory=directory)
+
+
+def _w7_rel(profile, path) -> str:
+    return Path(path).relative_to(profile.home).as_posix()
+
+
+def _w7_sha(data: bytes) -> str:
+    import hashlib
+    return hashlib.sha256(data).hexdigest()
+
+
+def test_windows_w7_f5_a_preview_and_every_preflight_refusal_write_nothing_and_show_no_foreign_secret(tmp_path):
+    """F5 (and F1 for the refusals). POSIX:
+    test_setup_lifecycle_410_setup::test_refused_preview_changes_nothing_either (lexical and semantic),
+    ::test_every_preflight_refusal_has_a_stable_code_and_writes_nothing (client_unknown, client_config_manual,
+    client_entry_conflict, port_or_label_occupied, store_not_empty, disk_guard, client_app_running,
+    client_cli_missing; ``service_foreign`` is a launchd definition: no object without a manager, D11;
+    ``build_unqualified`` cannot be reached with the wheel, it is what every ``quickstart`` of the source tree gets),
+    ::test_refusal_messages_hold_no_secret,
+    test_setup_secrets_410_setup::test_refusal_with_every_client_holding_foreign_secrets_shows_none,
+    test_setup_clients_410_setup::test_json_with_duplicate_keys_is_refused_not_silently_deduplicated (by the command).
+    ``memory-os-admin quickstart --profile lexical --clients ...`` then ``... --apply``, each case on its own fresh
+    profile: an accepted preview (with and without ``--report``) writes nothing; each refusal has exactly its code,
+    the apply is refused (``preflight_refused``), and the whole profile and TEMP are what they were, object by object
+    (bytes and modification dates); with a foreign secret in every client file, no output shows it."""
+    commands = lambda clients, *more: ["quickstart", "--profile", "lexical", "--clients", clients, *more]  # noqa: E731
+    every = ",".join(W7_CLIENTS)
+    cases, expected = [], {}
+
+    def case(name, clients, codes, *, exact=True, report=False, semantic=False, apply=True):
+        profile = _w7_profile(tmp_path / name)
+        runs = [("preview", commands(clients))]
+        runs += [("report", commands(clients, "--report"))] if report else []
+        runs += [("semantic", ["quickstart", "--profile", "semantic", "--clients", clients])] if semantic else []
+        runs += [("apply", commands(clients, "--apply"))] if apply else []
+        cases.append({"name": name, "home": str(profile.home), "temp": str(profile.temp), "env": profile.env,
+                      "commands": runs})
+        expected[name] = (codes, exact)
+        return profile, cases[-1]
+
+    profile, _ = case("accepted", every, [], report=True, apply=False)
+    for key in W7_CLIENTS:
+        _w7_seed(profile, key)
+    profile, _ = case("foreign-entry", every, ["client_entry_conflict"], report=True, semantic=True)
+    for key in W7_CLIENTS:
+        _w7_seed(profile, key, entry=W7_DIRECT_HTTP)
+    case("unknown-client", "no-such-client", ["client_unknown"])
+    profile, _ = case("unreadable-config", "vscode", ["client_config_manual"])
+    _w7_seed(profile, "vscode", raw=b"{invalid")
+    profile, _ = case("duplicate-keys", "vscode", ["client_config_manual"])
+    _w7_seed(profile, "vscode",
+             raw=b'{"mcpServers": {"a": {"command": "x"}}, "mcpServers": {"b": {"command": "y"}}}\r\n')
+    profile, occupied = case("port", "vscode", ["port_or_label_occupied"])
+    occupied["listen"] = profile.port
+    profile, _ = case("store", "vscode", ["store_not_empty"], exact=False)
+    profile.store.mkdir(parents=True)
+    (profile.store / "kept-by-the-user.bin").write_bytes(b"data of an earlier installation")
+    profile, disk = case("disk", "vscode", ["disk_guard"])
+    disk["env"] = {**profile.env, "MEMORY_V4_MIN_FREE_BYTES": str(10 ** 18)}
+    case("cli-missing", "claude-code", ["client_cli_missing"])
+    first = _w7_profile(tmp_path / "host-profile")
+    result = _w7_host(tmp_path, "w7_cases", first, cases=cases,
+                      planted={"bearer": W7_BEARER, "neighbour": W7_NEIGHBOUR})
+    summary = {name: {label: {"rc": run["rc"], "codes": (run["out"] or {}).get("blocker_codes"),
+                              "code": (run["out"] or {}).get("code"), "changed": run["changed"]}
+                      for label, run in result[name].items()} for name in expected}
+    measure("w7_f5_cases", cases=summary, shown=result["scan"]["shown"], commands=len(result["scan"]["commands"]))
+    for name, (codes, exact) in expected.items():
+        runs = result[name]
+        for label, run in runs.items():
+            assert run["out"] is not None and run["changed"] == [], (name, label, run["rc"], run["changed"])
+        preview = runs["preview"]
+        if not codes:
+            assert preview["rc"] == 0 and preview["out"]["ok"] is True and preview["out"]["blocker_codes"] == [], (
+                name, summary[name])
+            report = runs["report"]["out"]
+            assert runs["report"]["rc"] == 0 and report["ok"] is True and report["writes"] == "none", summary[name]
+            continue
+        assert preview["rc"] == 1 and preview["out"]["ok"] is False, (name, summary[name])
+        found = preview["out"]["blocker_codes"]
+        assert (found == codes) if exact else (found and set(found) == set(codes)), (name, summary[name])
+        assert len(found) == len(preview["out"]["blockers"]), (name, summary[name])
+        applied = runs["apply"]
+        assert applied["rc"] == 1 and applied["out"]["ok"] is False, (name, summary[name])
+        assert applied["out"]["code"] == "preflight_refused", (name, summary[name])
+    foreign = result["foreign-entry"]
+    assert {item["client"]: item["action"] for item in foreign["preview"]["out"]["clients"]} == dict.fromkeys(
+        W7_CLIENTS, "refuse-existing-direct-http")
+    assert foreign["report"]["rc"] == 1 and foreign["report"]["out"]["blocker_codes"] == ["client_entry_conflict"]
+    assert foreign["semantic"]["rc"] == 1 and foreign["semantic"]["out"]["ok"] is False
+    assert [item["action"] for item in result["duplicate-keys"]["preview"]["out"]["clients"]] == [
+        "refuse-json-duplicate-keys"]
+    assert set(result["scan"]["patterns"]) == {"bearer", "neighbour"}
+    assert result["scan"]["shown"] == {}, result["scan"]["shown"]
+    # client_app_running: the observation (a tasklist answer naming claude.exe) is injected, in process, in the venv
+    profile = _w7_profile(tmp_path / "desktop-running")
+    static = _w7_host(tmp_path, "w7_static", profile, planted={"planted": W7_PLANTED})
+    measure("w7_f5_desktop_running", **{k: static.get(k) for k in ("rc", "preview", "refusal", "tasklist_calls",
+                                                                    "changed")})
+    assert static["rc"] == 0 and static["tasklist_calls"] and set(static["tasklist_calls"]) == {"tasklist.exe"}
+    assert static["preview"] == {"ok": False, "blocker_codes": ["client_app_running"]}, static["preview"]
+    assert static["refusal"] == {"code": "preflight_refused"} and static["changed"] == [], static
+    # F1 #232, at the mechanism: the relay auxiliary of the product reduces a foreign exception to its class name
+    # (classes of the closed list; an unknown class is the frozen case #234, neither required nor accepted here).
+    for name in ("RuntimeError", "ValueError", "OSError", "KeyError"):
+        answered = static["classes"][name]
+        assert answered["rc"] == 1 and answered["reason"] is None and answered["leak"] is False, (name, answered)
+        assert answered["answer"]["ok"] is False and answered["answer"]["error"] == name, (name, answered)
+
+
+def test_windows_w7_f1_f6_a_real_install_shows_no_secret_and_undo_and_uninstall_keep_every_byte(tmp_path):
+    """F1, F2, F6, one real installation. POSIX:
+    test_setup_lifecycle_410_setup::test_no_secret_reaches_any_journal_report_or_plist (the service definition has
+    no object without a manager, D11), ::test_a_pre_existing_secret_survives_only_in_the_private_backup,
+    ::test_cli_output_of_a_full_install_holds_no_secret,
+    ::test_install_configures_the_six_clients_and_backs_up_each_original,
+    ::test_client_level_backup_is_the_pre_image, ::test_uninstall_backs_up_each_config_it_touches_and_logs_no_secret,
+    ::test_rollback_with_service_keeps_every_write_made_since_the_install (the plist part has no object),
+    ::test_reinstall_on_a_kept_store_is_refused_and_no_reattach_option_exists,
+    test_service_411::test_rollback_and_uninstall_never_delete_data_whatever_the_files_created,
+    test_setup_recovery_410_setup::test_real_store_memories_written_after_the_install_survive_a_rollback_with_service,
+    ::test_real_store_uncheckpointed_wal_is_left_alone_by_rollback,
+    ::test_real_store_uncheckpointed_wal_is_left_alone_by_uninstall,
+    test_setup_secrets_410_setup::test_doctor_details_are_not_journaled (PASS and WARN of the real doctor),
+    test_ops::test_rotation_never_deletes_the_archive_just_verified.
+    ``memory-os-admin quickstart --profile lexical --clients claude-desktop,vscode,gemini-cli --replace-existing
+    claude-desktop --apply`` on a profile where the token exists (``token create``), Claude Desktop holds an old
+    direct-HTTP entry carrying THAT token, VS Code holds a foreign file with a neighbour's secret and Gemini CLI has
+    no file. No output and no file but the token, the key and the private ``*.bak`` hold the token or the key; each
+    backup is the bytes of origin. Then the engine writes, a writer keeps an unmerged WAL, two online backups run
+    (the rotation removes verified archives but never the one just published, nor an unknown file), and
+    ``uninstall --clients vscode --apply``, ``quickstart --undo STAMP --with-service`` and ``uninstall --apply`` leave
+    every byte and date of the store, the WAL, the backups, the key, the token and the server log; the client files
+    are the bytes of origin (the created one is gone); a new install on the kept store is refused; the engine then
+    finds every memory in the same store."""
+    profile = _w7_profile(tmp_path / "lifecycle")
+    carrier = dict(W7_DIRECT_HTTP, headers={"Authorization": "Bearer " + W7_PLACEHOLDER})
+    _w7_seed(profile, "claude-desktop", entry=carrier)
+    vscode = _w7_seed(profile, "vscode")
+    assert not profile.files["gemini-cli"].parent.exists()
+    r = _w7_host(tmp_path, "w7_lifecycle", profile, planted={"neighbour": W7_NEIGHBOUR},
+                 placeholder=W7_PLACEHOLDER, token_carrier=str(profile.files["claude-desktop"]),
+                 engine_script=W7_ENGINE, holder_script=W7_HOLDER)
+    applied = (r["apply"]["out"] or {})
+    measure("w7_lifecycle_apply", rc=r["apply"]["rc"], token_create=r["token_create"],
+            preview=[r["preview"]["rc"], (r["preview"]["out"] or {}).get("blocker_codes")],
+            preview_changed=r["preview_changed"],
+            **{k: applied.get(k) for k in ("ok", "code", "error", "stage", "doctor", "foreground_stop", "relay")},
+            journal_files=r.get("journal_files"), scan=r.get("after_apply") or r.get("scan"))
+    # the preview: accepted, nothing written
+    assert r["token_create"] == 0 and r["preview"]["rc"] == 0 and r["preview"]["out"]["ok"] is True
+    assert r["preview_report"]["rc"] == 0 and r["preview_report"]["out"]["writes"] == "none"
+    assert r["preview_changed"] == []
+    # the apply: complete, each original backed up byte for byte in the private journal
+    assert r["apply"]["rc"] == 0 and applied["ok"] is True and applied["stage"] == "complete", applied.get("code")
+    assert applied["steps"]["token"]["created"] is False and applied["steps"]["backup-key"]["created"] is True
+    records = {record["client"]: record for record in applied["clients"]["records"]}
+    assert {key: record["status"] for key, record in records.items()} == dict.fromkeys(W7_CLIENTS, "applied")
+    assert r["originals"]["vscode"] == _w7_sha(vscode) and r["originals"]["gemini-cli"] is None
+    assert r["backups"] == {key: r["originals"][key] for key in ("claude-desktop", "vscode")}
+    assert records["gemini-cli"].get("file_absent_before") is True and "backup" not in records["gemini-cli"]
+    assert records["claude-desktop"]["previous_class"] == "direct-http"
+    assert records["claude-desktop"]["backup_may_hold_secrets"] is True
+    journal = profile.home / r["journal"]
+    assert _w7_private(journal, directory=True)
+    for name in ("install.json", "journal.json", "claude-desktop.bak", "vscode.bak"):
+        assert _w7_private(journal / name), name
+    assert _w7_private(profile.token) and _w7_private(profile.key)
+    # F1: doctor's areas and statuses only, never a detail
+    assert applied["doctor"] and applied["doctor"] == r["install_doctor"]
+    assert all(set(item) == {"area", "status"} for item in applied["doctor"]), applied["doctor"]
+    assert not [item for item in applied["doctor"] if item["status"] == "FAIL"]
+    # F1: the token, the key and the foreign secret, in no output and in no file but their own and the private backups
+    token, key = _w7_rel(profile, profile.token), _w7_rel(profile, profile.key)
+    old_entry = r["journal"] + "/claude-desktop.bak"
+    for moment in ("after_apply", "final"):
+        scan = r[moment]
+        assert {"token", "key-raw", "key-hex", "key-base64", "key-base64url", "neighbour"} <= set(scan["patterns"])
+        assert scan["shown"] == {} and scan["unreadable"] == [], (moment, scan["shown"], scan["unreadable"])
+        assert scan["holders"].get("key-raw") == [key], (moment, scan["holders"].get("key-raw"))
+        assert not [name for name in ("key-hex", "key-base64", "key-base64url") if name in scan["holders"]], moment
+        clients_files = {_w7_rel(profile, path) for path in profile.files.values()}
+        assert all(name in clients_files or name.endswith(".bak") for name in scan["holders"].get("neighbour", [])), (
+            moment, scan["holders"].get("neighbour"))
+    holders = r["after_apply"]["holders"]["token"]
+    assert sorted(holders) == sorted([token, old_entry]), holders
+    # (at the end the old entry is back in Claude Desktop's own file: theirs, restored from the backup)
+    restored = _w7_rel(profile, profile.files["claude-desktop"])
+    holders = r["final"]["holders"]["token"]
+    assert sorted(holders) == sorted([token, old_entry, restored]), holders
+    measure("w7_lifecycle_data", written=r["written"], holder_open=r["holder_open"], wal_bytes=r["wal_bytes"],
+            wal_files_while_open=r["wal_files_while_open"], kept_names=r["kept_names"],
+            kept_unreadable=r["kept_unreadable"],
+            backup_first=[r["backup_first"]["rc"], (r["backup_first"]["out"] or {}).get("error")],
+            backup_second=r.get("backup_second"), future=r.get("future"), backup_dir_after=r.get("backup_dir_after"),
+            changed=[r["changed_by_uninstall_one"], r["changed_by_undo"], r["changed_by_uninstall_all"]],
+            uninstall_one=r["uninstall_one"], undo=r["undo"], uninstall_all=r["uninstall_all"],
+            holder=[r["holder_row"], r["holder_rc"]], read=r["read"],
+            reinstall=[r["reinstall_preview"]["rc"], (r["reinstall_preview"]["out"] or {}).get("blocker_codes"),
+                       r["reinstall_apply"]["rc"], r["reinstall_reuse_rc"], r["changed_by_reinstall"]],
+            uninstall_journal_files=r["uninstall_journal_files"])
+    # real writes, then a writer that holds the store with an unmerged WAL
+    assert r["written"]["rc"] == 0 and r["written"]["added"] == [True] * 3 and all(r["written"]["found"].values())
+    assert r["holder_open"] is True and r["wal_files_while_open"] == [True, True]
+    # F6 #209: the rotation removes verified archives (the first one, the oldest later day), never the archive just
+    # published and verified although it is the OLDEST day of all, never a file the log does not name
+    first, second = r["backup_first"]["out"], r["backup_second"]["out"]
+    assert r["backup_first"]["rc"] == 0 and first["ok"] is True and first["rotated"] == [], first.get("error")
+    assert r["backup_second"]["rc"] == 0 and second["ok"] is True and "rotation_warning" not in second, second.get(
+        "error")
+    assert sorted(second["rotated"]) == sorted([first["archive"], r["future"]["verified"][0]]), second["rotated"]
+    assert second["archive"] in r["backup_dir_after"] and r["second_archive_sha256"] == second["archive_sha256"]
+    assert set(r["future"]["verified"][1:]) <= set(r["backup_dir_after"])
+    assert r["unknown_after"] == dict.fromkeys(r["future"]["unknown"], r["corrupted_sha256"])
+    # F6: uninstall of one client, undo with the service, uninstall: not one byte nor one date of the data changed
+    assert r["holder_written"] is True and r["wal_bytes"] and r["wal_bytes"] > 0
+    store = _w7_rel(profile, profile.store)
+    for name in ("store.sqlite3", "store.sqlite3-wal", "store.sqlite3-shm"):
+        assert store + "/" + name in r["kept_names"], name
+    assert {token, key, _w7_rel(profile, profile.log)} <= set(r["kept_names"])
+    assert [name for name in r["kept_names"] if name.endswith(".mosb")]
+    assert not [name for name in r["kept_unreadable"] if not name.endswith("-shm")], r["kept_unreadable"]
+    assert r["changed_by_uninstall_one"] == [] and r["changed_by_undo"] == [] and r["changed_by_uninstall_all"] == []
+    one = r["uninstall_one"]["out"]
+    assert r["uninstall_one_preview"]["rc"] == 0 and r["uninstall_one"]["rc"] == 0, one.get("code")
+    assert one["ok"] is True, one.get("code")
+    assert [(item["client"], item["status"]) for item in one["clients"]] == [("vscode", "removed")]
+    assert one["data_deleted"] is False and one["service"]["outcome"] == "foreground-not-running"
+    assert r["uninstall_backups"] == {"vscode": r["clients_before_uninstall_one"]["vscode"]}      # the bytes of before
+    assert r["uninstall_backups"]["vscode"] != r["originals"]["vscode"]                            # (with our entry)
+    assert r["clients_after_uninstall_one"]["vscode"] == r["originals"]["vscode"]
+    uninstall_journal = Path(one["journal"])
+    assert uninstall_journal.name == "uninstall.json" and _w7_private(uninstall_journal)
+    assert _w7_private(uninstall_journal.parent, directory=True) and _w7_private(one["clients"][0]["backup"])
+    undone = r["undo"]["out"]
+    assert r["undo"]["rc"] == 0 and undone["ok"] is True and undone["data_restored_from_copy"] is False, undone.get(
+        "code")
+    assert {item["client"]: item["undo"] for item in undone["results"]} == {
+        "claude-desktop": "restored", "vscode": "nothing-to-undo", "gemini-cli": "restored"}
+    assert undone["service"] == {"undo": "not-created-by-this-install"}        # no service was created (D11)
+    retained = {item["kind"]: item for item in undone["retained"]}
+    assert {"store", "backups", "backup-key", "token", "resources"} <= set(retained)
+    assert Path(retained["store"]["path"]) == profile.store and retained["store"]["exists"] is True
+    assert r["clients_after_undo"] == r["originals"] and r["created_dir_after_undo"] is False
+    everything = r["uninstall_all"]["out"]
+    assert r["uninstall_all_preview"]["rc"] == 0 and r["uninstall_all"]["rc"] == 0 and everything["ok"] is True
+    assert everything["nothing_to_do"] is True and everything["data_deleted"] is False
+    assert r["holder_row"] == ["written after the install, still in the WAL"] and r["holder_rc"] == 0
+    # F6 #66: a new install on the kept store is refused, nothing touched, and no option reattaches it
+    again = r["reinstall_preview"]["out"]
+    assert r["reinstall_preview"]["rc"] == 1 and again["ok"] is False and set(again["blocker_codes"]) == {
+        "store_not_empty"}, again["blocker_codes"]
+    assert any("runbook" in blocker for blocker in again["blockers"])
+    assert r["reinstall_apply"]["rc"] == 1 and r["reinstall_apply"]["out"]["code"] == "preflight_refused"
+    assert r["reinstall_reuse_rc"] == 2 and r["changed_by_reinstall"] == []
+    # and the engine finds every memory, in the same store
+    assert r["read"]["rc"] == 0 and all(r["read"]["found"].values()) and len(r["read"]["found"]) == 3
+    assert r["read"]["instance_id"] and r["read"]["instance_id"] == r["written"]["instance_id"]
+
+
+def test_windows_w7_f1_a_server_that_dies_before_ready_is_reported_as_facts_and_its_log_alone_holds_its_output(
+        tmp_path):
+    """F1, the failure path of the bare command. POSIX:
+    test_setup_secrets_410_setup::test_startup_failure_is_reported_as_structured_facts_never_as_a_log_tail (on
+    Windows the facts are the exit code of the temporary child and the path of its log: ``runs``, the launchd
+    states and ``exception_types`` belong to the path with a manager),
+    ::test_raw_server_log_is_kept_intact_private_and_is_the_only_place_holding_its_content,
+    ::test_startup_failure_through_the_cli_prints_no_secret,
+    ::test_subprocess_output_is_never_copied (variant "bootstrap": on Windows the subprocess that starts the service
+    is the temporary foreground server).
+    ``memory-os-admin quickstart --profile lexical --clients ... --apply`` where the real server command dies at its
+    start (code 7) after writing a planted text on its standard error (its interpreter finds a ``sitecustomize`` on
+    the inherited ``PYTHONPATH``; the command itself runs isolated and ignores it). The failure is reported by a
+    code, the child's exit code and the PATH of the log; no output, journal or other file holds a byte of that
+    text, the token or the key; the raw log is exactly what the server wrote, and private; no client file is
+    written."""
+    profile = _w7_profile(tmp_path / "crash")
+    originals = {key: _w7_sha(_w7_seed(profile, key)) for key in ("claude-desktop", "vscode")}
+    site = tmp_path / "site"
+    site.mkdir()
+    (site / "sitecustomize.py").write_text(W7_SITECUSTOMIZE, encoding="ascii")
+    r = _w7_host(tmp_path, "w7_startup_failure", profile, planted={"planted": W7_PLANTED, "neighbour": W7_NEIGHBOUR},
+                 sitecustomize_dir=str(site))
+    out = r["apply"]["out"] or {}
+    measure("w7_startup_failure", rc=r["apply"]["rc"], journaled=r.get("journaled"), scan=r["scan"],
+            journal_files=r.get("journal_files"), port_free=r["port_free"],
+            **{k: out.get(k) for k in ("ok", "code", "error", "stage", "startup_failure", "foreground_stop")})
+    assert r["apply"]["rc"] == 1 and out["ok"] is False and out["code"] == "service_startup_failed", out.get("code")
+    failure = out["startup_failure"]
+    assert set(failure) == {"foreground_exit_code", "log_path"} and failure["foreground_exit_code"] == 7, failure
+    assert Path(failure["log_path"]) == profile.log and failure["log_path"] in out["error"]
+    assert "AttributeError" not in out["error"] and out["stage"] == "service"
+    assert r["journaled"] == {key: out.get(key) for key in ("ok", "code", "error", "stage", "startup_failure")}
+    assert out["foreground_stop"]["outcome"] != "unconfirmed" and out["foreground_stop"]["active_processes"] == 0
+    assert "clients" not in out and "clients" not in out["steps"] and r["port_free"] is True
+    assert r["clients_before"] == {**originals, "gemini-cli": None} and r["clients_after"] == r["clients_before"]
+    # the raw log: the bytes the server wrote, private, and the only holder of the planted text
+    assert r["log_sha256"] == _w7_sha(W7_CRASH) and _w7_private(profile.log)
+    scan = r["scan"]
+    assert {"planted", "token", "key-raw", "key-hex"} <= set(scan["patterns"]) and scan["unreadable"] == []
+    assert scan["shown"] == {}, scan["shown"]
+    assert scan["holders"].get("planted") == [_w7_rel(profile, profile.log)], scan["holders"].get("planted")
+    assert scan["holders"].get("token") == [_w7_rel(profile, profile.token)], scan["holders"].get("token")
+    assert scan["holders"].get("key-raw") == [_w7_rel(profile, profile.key)], scan["holders"].get("key-raw")
+    assert not [name for name in ("key-hex", "key-base64", "key-base64url") if name in scan["holders"]]
+
+
+def test_windows_w7_f1_doctor_details_and_a_foreign_exception_text_never_reach_a_journal_or_an_output(tmp_path):
+    """F1, the checks of a real apply (the temporary server answers /ready). POSIX:
+    test_setup_secrets_410_setup::test_doctor_details_are_not_journaled (WARN, FAIL; PASS and WARN of the real
+    doctor are in the lifecycle test), ::test_foreign_exception_text_is_reduced_to_its_type (RuntimeError through a
+    whole apply; ValueError, OSError and KeyError through the product's auxiliary in the preflight test; an unknown
+    class is the frozen case #234), ::test_subprocess_output_is_never_copied (the relay auxiliary).
+    ``apply_install`` in the venv, with its documented seams: a doctor whose details and hints quote a planted text,
+    then (1) a relay auxiliary whose probe raises ``RuntimeError`` with that text: the journal keeps doctor's areas
+    and statuses and the class name, code ``relay_probe_failed``; (2) a doctor that fails: code ``doctor_failed``,
+    the area named, no detail. In both, the planted text is in no file of the profile and in no output, the token
+    and the key are in their own files only, and the temporary server is stopped."""
+    for name, code, doctor in (("w7_doctor_relay", "relay_probe_failed", "WARN"),
+                               ("w7_doctor_fail", "doctor_failed", "FAIL")):
+        profile = _w7_profile(tmp_path / name)
+        r = _w7_host(tmp_path, name, profile, planted={"planted": W7_PLANTED})
+        applied = r.get("apply") or {}
+        measure(name, rc=r["rc"], preview=r.get("preview"), apply=applied, steps=r.get("steps"),
+                journaled=r.get("journaled"), journal_files=r.get("journal_files"), scan=r["scan"],
+                seams=[r.get("doctor_called"), r.get("aux_built")])
+        assert r["rc"] == 0 and r["preview"] == {"ok": True, "blocker_codes": []}, (name, r.get("preview"))
+        assert applied["ok"] is False and applied["code"] == code and applied.get("raised") is None, (name, applied)
+        assert r["doctor_called"] is True and r.get("aux_built") is (True if doctor == "WARN" else None), name
+        assert applied["doctor"] == [{"area": "server", "status": "PASS"}, {"area": "store", "status": doctor}], name
+        assert applied["stage"] == "checks" and "service_ready" in r["steps"], (name, applied["stage"])
+        if doctor == "WARN":
+            assert "RuntimeError" in applied["error"], name
+        else:
+            assert "store" in applied["error"] and "server" not in applied["error"].split(";")[0], name
+        assert r["journaled"] == {key: applied.get(key) for key in ("ok", "code", "error", "doctor", "stage")}, name
+        assert applied["foreground_stop"]["outcome"] == "stopped", (name, applied["foreground_stop"])
+        assert applied["foreground_stop"]["active_processes"] == 0, name
+        scan = r["scan"]
+        assert {"planted", "token", "key-raw"} <= set(scan["patterns"]) and scan["unreadable"] == [], name
+        assert scan["shown"] == {} and "planted" not in scan["holders"], (name, scan["shown"], scan["holders"])
+        assert name[3:].replace("_", "-") + "-result" in scan["commands"], (name, scan["commands"])
+        assert scan["holders"].get("token") == [_w7_rel(profile, profile.token)], (name, scan["holders"].get("token"))
+        assert scan["holders"].get("key-raw") == [_w7_rel(profile, profile.key)], name
+        assert not [form for form in ("key-hex", "key-base64", "key-base64url") if form in scan["holders"]], name
+
+
 # The branch of the other system is not collected (a skip would block P1/TZ on the cells): see the module docstring.
 for _other in [name for name in globals() if name.startswith("test_posix_" if WINDOWS else "test_windows_")]:
     globals().pop(_other)
