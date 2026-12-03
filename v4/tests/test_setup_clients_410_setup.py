@@ -15,7 +15,7 @@ from memory_os_v4.ops import quickstart as qs
 from memory_os_v4.ops.clients import CLIENTS, classify
 from setup_fixture_410 import (
     BEARER_SECRET, CODEX_TOML, EXISTING, FILE_CLIENTS, JSON_CLIENTS, PATHS, SECRETS, SIX, FakeSystem,
-    client_files, make_home, servers, set_entry, tree, write,
+    client_files, client_path, make_home, servers, set_entry, table_key, tree, windows_profile, write,
 )
 
 PY = "/opt/memory-os/venv/bin/python"
@@ -30,8 +30,13 @@ def no_socket(monkeypatch):
 
 
 @pytest.fixture
-def home(tmp_path):
-    return make_home(tmp_path)
+def home(tmp_path, monkeypatch):
+    """4.3.0 W7-P1b: this module runs the product on the real host (no ``setup_context``). On Windows the product
+    follows its Windows table: the fixture files are where it reads them (``make_home(native=True)``), the profile
+    folders are those of this HOME (``windows_profile``) and every test reaches a client file by ``client_path``,
+    never by a macOS path the product does not touch there. Nothing changes on POSIX."""
+    windows_profile(tmp_path / "home", monkeypatch)
+    return make_home(tmp_path, native=True)
 
 
 def apply(home, tmp_path, clients, *, run=None, **preview_options):
@@ -66,7 +71,7 @@ def test_our_entry_points_to_the_relay_and_holds_no_secret(key):
 
 @pytest.mark.parametrize("key", FILE_CLIENTS)
 def test_create_keeps_every_unrelated_entry_and_the_file_mode(home, tmp_path, key):
-    path = home / PATHS[key]
+    path = client_path(home, key)
     before_servers = servers(home, key)
     plan, result = apply(home, tmp_path, (key,))
     assert plan["clients"][0]["action"] == "create" and status(result) == {key: "applied"}
@@ -75,15 +80,15 @@ def test_create_keeps_every_unrelated_entry_and_the_file_mode(home, tmp_path, ke
     assert after == before_servers
     assert path.stat().st_mode & 0o777 == 0o600
     if key in JSON_CLIENTS:
-        old, new = json.loads(client_files()[key]), json.loads(path.read_text(encoding="utf-8"))
-        table = "servers" if key == "vscode" else "mcpServers"
+        old, new = json.loads(client_files(native=True)[key]), json.loads(path.read_text(encoding="utf-8"))
+        table = table_key(key)
         assert {k: v for k, v in new.items() if k != table} == {k: v for k, v in old.items() if k != table}
         assert list(new) == list(old)  # top-level key order kept
 
 
 @pytest.mark.parametrize("key", SIX)
 def test_each_touched_config_is_backed_up_verbatim_before_the_write(home, tmp_path, key):
-    original = (home / PATHS[key]).read_bytes()
+    original = client_path(home, key).read_bytes()
     _, result = apply(home, tmp_path, (key,))
     record, = result["records"]
     backup = Path(record["backup"])
@@ -104,9 +109,9 @@ def test_second_run_is_unchanged_and_writes_nothing(home, tmp_path, key):
 
 
 def test_only_the_selected_client_file_is_touched(home, tmp_path):
-    before = {key: (home / PATHS[key]).read_bytes() for key in SIX}
+    before = {key: client_path(home, key).read_bytes() for key in SIX}
     apply(home, tmp_path, ("cursor",))
-    assert {key for key in SIX if (home / PATHS[key]).read_bytes() != before[key]} == {"cursor"}
+    assert {key for key in SIX if client_path(home, key).read_bytes() != before[key]} == {"cursor"}
 
 
 def test_claude_code_goes_through_its_cli_and_never_receives_a_token(home, tmp_path):
@@ -136,7 +141,7 @@ def test_claude_cli_failure_keeps_the_previous_file_and_the_journal(home, tmp_pa
 
 def test_codex_append_keeps_every_prior_byte_and_comment(home, tmp_path):
     _, result = apply(home, tmp_path, ("codex",))
-    text = (home / PATHS["codex"]).read_text()
+    text = client_path(home, "codex").read_text()
     assert status(result) == {"codex": "applied"} and text.startswith(CODEX_TOML)
     assert "# inline comment" in text and "# keep me" in text
     import tomllib
@@ -148,7 +153,7 @@ def test_codex_existing_entry_is_never_rewritten(home, tmp_path, kind):
     entry = EXISTING[kind]
     lines = ["", "[mcp_servers.memory-os-ai]"]
     lines += [f"{name} = {json.dumps(value)}" for name, value in entry.items() if not isinstance(value, dict)]
-    write(home, PATHS["codex"], CODEX_TOML + "\n".join(lines) + "\n")
+    write(home, client_path(home, "codex"), CODEX_TOML + "\n".join(lines) + "\n")
     before = tree(home)
     plan, result = apply(home, tmp_path, ("codex",))
     assert plan["clients"][0]["action"] == "refuse-toml-existing-manual"
@@ -161,7 +166,7 @@ def test_codex_existing_entry_is_never_rewritten(home, tmp_path, kind):
     '# mine\nmodel = "m"\nmcp_servers = {}\n\n[profiles.p]\nk = 1\n',  # empty inline table, other content
 ])
 def test_codex_structure_that_an_append_would_break_is_refused_in_preview(home, tmp_path, text):
-    write(home, PATHS["codex"], text)
+    write(home, client_path(home, "codex"), text)
     before = tree(home)
     plan, result = apply(home, tmp_path, ("codex",))
     assert plan["clients"][0]["action"] == "refuse-toml-structure-manual"
@@ -171,7 +176,7 @@ def test_codex_structure_that_an_append_would_break_is_refused_in_preview(home, 
 
 def test_codex_array_of_tables_is_refused_without_a_write(home, tmp_path):
     """Green today: a server table that is not a table of tables is never appended to."""
-    write(home, PATHS["codex"], '[[mcp_servers]]\nname = "x"\n')
+    write(home, client_path(home, "codex"), '[[mcp_servers]]\nname = "x"\n')
     before = tree(home)
     plan, result = apply(home, tmp_path, ("codex",))
     assert plan["clients"][0]["action"].startswith("refuse") and tree(home) == before
@@ -185,10 +190,10 @@ def test_codex_array_of_tables_is_refused_without_a_write(home, tmp_path):
 def test_codex_structures_an_append_keeps_valid_are_written(home, tmp_path, text):
     """Green today: the result parses back to the previous data plus our entry."""
     import tomllib
-    write(home, PATHS["codex"], text)
+    write(home, client_path(home, "codex"), text)
     previous = tomllib.loads(text)
     _, result = apply(home, tmp_path, ("codex",))
-    after = tomllib.loads((home / PATHS["codex"]).read_text())
+    after = tomllib.loads(client_path(home, "codex").read_text())
     assert status(result) == {"codex": "applied"}
     assert classify(after["mcp_servers"].pop("memory-os-ai")) == "relay"
     if not after["mcp_servers"]:
@@ -198,7 +203,7 @@ def test_codex_structures_an_append_keeps_valid_are_written(home, tmp_path, text
 
 def test_codex_candidate_is_parsed_before_it_replaces_the_file(home, tmp_path, monkeypatch):
     """Whatever the cause, a candidate that does not parse back to old-data + our entry is not written."""
-    original = (home / PATHS["codex"]).read_bytes()
+    original = client_path(home, "codex").read_bytes()
     real = qs._atomic_write
     written = []
 
@@ -209,10 +214,10 @@ def test_codex_candidate_is_parsed_before_it_replaces_the_file(home, tmp_path, m
             written.append(text)
         return real(path, text, **expectation)
     monkeypatch.setattr(qs, "_atomic_write", spy)
-    write(home, PATHS["codex"], 'mcp_servers = { other = { command = "x" } }\n')
+    write(home, client_path(home, "codex"), 'mcp_servers = { other = { command = "x" } }\n')
     apply(home, tmp_path, ("codex",))
     assert written == []
-    write(home, PATHS["codex"], original.decode())
+    write(home, client_path(home, "codex"), original.decode())
     apply(home, tmp_path, ("codex",))
     assert len(written) == 1
 
@@ -221,13 +226,13 @@ def test_codex_undo_restores_the_original_bytes(home, tmp_path):
     _, result = apply(home, tmp_path, ("codex",))
     out = qs.undo(result["stamp"], home=home, journal_root=tmp_path / "journal")
     assert out["results"] == [{"client": "codex", "undo": "restored"}]
-    assert (home / PATHS["codex"]).read_text() == CODEX_TOML
+    assert client_path(home, "codex").read_text() == CODEX_TOML
 
 
 def test_codex_undo_keeps_an_edit_made_after_the_install(home, tmp_path):
     """Green today: the removal is the span of our tables, never a restore of the backup."""
     _, result = apply(home, tmp_path, ("codex",))
-    path = home / PATHS["codex"]
+    path = client_path(home, "codex")
     path.write_text(path.read_text() + '\n[mcp_servers.added_later]\ncommand = "new"\n')
     qs.undo(result["stamp"], home=home, journal_root=tmp_path / "journal")
     table = servers(home, "codex")
@@ -238,10 +243,10 @@ def test_codex_undo_keeps_an_edit_made_after_the_install(home, tmp_path):
 
 @pytest.mark.parametrize("key", JSON_CLIENTS)
 def test_json_indentation_and_final_newline_are_kept(home, tmp_path, key):
-    original = (home / PATHS[key]).read_text(encoding="utf-8")
+    original = client_path(home, key).read_text(encoding="utf-8")
     unit = original.splitlines()[1][: len(original.splitlines()[1]) - len(original.splitlines()[1].lstrip())]
     apply(home, tmp_path, (key,))
-    text = (home / PATHS[key]).read_text(encoding="utf-8")
+    text = client_path(home, key).read_text(encoding="utf-8")
     lines = text.splitlines()
     assert lines[1].startswith(unit) and not lines[1][len(unit):].startswith((" ", "\t"))
     assert text.endswith("}\n") and not text.endswith("\n\n")
@@ -249,7 +254,7 @@ def test_json_indentation_and_final_newline_are_kept(home, tmp_path, key):
 
 
 def test_json_without_final_newline_stays_without(home, tmp_path):
-    path = home / PATHS["cursor"]
+    path = client_path(home, "cursor")
     path.write_text(path.read_text().rstrip("\n"))
     apply(home, tmp_path, ("cursor",))
     assert path.read_text().endswith("}") and json.loads(path.read_text())
@@ -257,20 +262,20 @@ def test_json_without_final_newline_stays_without(home, tmp_path):
 
 @pytest.mark.parametrize("key", JSON_CLIENTS)
 def test_json_undo_restores_the_original_bytes(home, tmp_path, key):
-    original = (home / PATHS[key]).read_bytes()
+    original = client_path(home, key).read_bytes()
     _, result = apply(home, tmp_path, (key,))
     out = qs.undo(result["stamp"], home=home, journal_root=tmp_path / "journal")
     assert out["results"] == [{"client": key, "undo": "restored"}]
-    assert (home / PATHS[key]).read_bytes() == original
+    assert client_path(home, key).read_bytes() == original
 
 
 @pytest.mark.parametrize("key", JSON_CLIENTS)
 def test_json_undo_keeps_a_server_added_after_the_install(home, tmp_path, key):
     """Green today: undo removes our key only; later writes of the user or the app survive."""
     _, result = apply(home, tmp_path, (key,))
-    path = home / PATHS[key]
+    path = client_path(home, key)
     data = json.loads(path.read_text(encoding="utf-8"))
-    data["servers" if key == "vscode" else "mcpServers"]["added_later"] = {"command": "new"}
+    data[table_key(key)]["added_later"] = {"command": "new"}
     data["newSetting"] = True
     path.write_text(json.dumps(data), encoding="utf-8")
     qs.undo(result["stamp"], home=home, journal_root=tmp_path / "journal")
@@ -280,7 +285,7 @@ def test_json_undo_keeps_a_server_added_after_the_install(home, tmp_path, key):
 
 
 def test_json_with_duplicate_keys_is_refused_not_silently_deduplicated(home, tmp_path):
-    write(home, PATHS["cursor"], '{"mcpServers": {"a": {"command": "x"}}, "mcpServers": {"b": {"command": "y"}}}\n')
+    write(home, client_path(home, "cursor"), '{"mcpServers": {"a": {"command": "x"}}, "mcpServers": {"b": {"command": "y"}}}\n')
     before = tree(home)
     plan, result = apply(home, tmp_path, ("cursor",))
     assert plan["clients"][0]["action"] == "refuse-json-duplicate-keys"
@@ -289,7 +294,7 @@ def test_json_with_duplicate_keys_is_refused_not_silently_deduplicated(home, tmp
 
 def test_vscode_file_with_comments_is_refused_without_a_write(home, tmp_path):
     """Green today: a JSONC file is never rewritten."""
-    write(home, PATHS["vscode"], '{\n  // my servers\n  "servers": {}\n}\n')
+    write(home, client_path(home, "vscode"), '{\n  // my servers\n  "servers": {}\n}\n')
     before = tree(home)
     plan, result = apply(home, tmp_path, ("vscode",))
     assert plan["clients"][0]["action"] == "refuse-unreadable"
@@ -316,7 +321,7 @@ def test_existing_foreign_entry_is_not_replaced_without_naming_the_client(home, 
 @pytest.mark.parametrize("kind", ["direct-http", "legacy-v3", "other"])
 def test_named_consent_replaces_the_entry_and_keeps_the_old_one_in_the_backup(home, tmp_path, key, kind):
     set_entry(home, key, EXISTING[kind])
-    original = (home / PATHS[key]).read_bytes()
+    original = client_path(home, key).read_bytes()
     plan, result = apply(home, tmp_path, (key,), replace_existing=(key,))
     assert plan["clients"][0]["action"] == "replace" and status(result) == {key: "applied"}
     assert classify(servers(home, key)["memory-os-ai"]) == "relay"
@@ -517,7 +522,7 @@ def test_relay_entry_for_another_destination_is_not_replaced_without_consent(hom
 @pytest.mark.parametrize("case", sorted({**LOOSE_FORMS, **OTHER_DESTINATIONS}))
 def test_unproven_or_foreign_relay_is_replaced_only_with_named_consent(home, tmp_path, case):
     set_entry(home, "cursor", {**LOOSE_FORMS, **OTHER_DESTINATIONS}[case])
-    original = (home / PATHS["cursor"]).read_bytes()
+    original = client_path(home, "cursor").read_bytes()
     plan, result = apply(home, tmp_path, ("cursor",), replace_existing=("cursor",))
     assert plan["clients"][0]["action"] == "replace" and status(result) == {"cursor": "applied"}
     written = servers(home, "cursor")["memory-os-ai"]
@@ -532,7 +537,7 @@ FOREIGN_NOW = {"command": "/someone/else/bin/tool", "args": ["serve"], "env": {"
 
 def write_foreign(home, key):
     if key == "codex":
-        path = home / PATHS["codex"]
+        path = client_path(home, "codex")
         path.write_text(path.read_text() + '\n[mcp_servers.memory-os-ai]\ncommand = "/someone/else/bin/tool"\n')
     else:
         set_entry(home, key, FOREIGN_NOW)
@@ -571,7 +576,7 @@ def inject_during_preparation(monkeypatch, home, key):
     """Another writer changes the TARGET while our temporary file is being prepared (after every
     earlier check passed): only the last-moment check, right before ``os.replace``, can see it."""
     real = qs.tempfile.mkstemp
-    name = Path(PATHS[key]).name
+    name = client_path(home, key).name
     seen = []
 
     def mkstemp(*args, **kwargs):
@@ -589,8 +594,8 @@ def foreign_entry(home, key):
 
 
 def no_temporary_left(home, key):
-    directory = (home / PATHS[key]).parent
-    return not [path.name for path in directory.iterdir() if path.name.startswith("." + Path(PATHS[key]).name + ".")]
+    directory = client_path(home, key).parent
+    return not [path.name for path in directory.iterdir() if path.name.startswith("." + client_path(home, key).name + ".")]
 
 
 @pytest.mark.parametrize("key", ["cursor", "vscode", "codex"])
@@ -621,7 +626,7 @@ def test_undo_never_overwrites_an_entry_written_while_the_temporary_file_is_prep
     seen = inject_during_preparation(monkeypatch, home, key)
     if key == "codex":  # TOML: the other writer edits OUR table in place
         def write_toml(home, key):
-            path = home / PATHS["codex"]
+            path = client_path(home, "codex")
             path.write_text(path.read_text().replace(PY, "/someone/else/bin/tool"))
         monkeypatch.setitem(globals(), "write_foreign", write_toml)
     out = qs.undo(result["stamp"], home=home, journal_root=tmp_path / "journal")
@@ -996,7 +1001,7 @@ def test_a_directory_or_a_fifo_appearing_during_the_preparation_is_a_conflict(tm
 def test_a_client_file_swapped_for_a_link_during_the_preparation_is_never_written_through(home, tmp_path, monkeypatch, key):
     """Through the real mutation path: same content behind a symbolic link, created during the preparation."""
     plan = qs.preview(home=home, python=PY, env=ENV, clients=(key,))
-    path = home / PATHS[key]
+    path = client_path(home, key)
     twin = tmp_path / "twin"
     original = path.read_bytes()
 
@@ -1011,7 +1016,7 @@ def test_a_client_file_swapped_for_a_link_during_the_preparation_is_never_writte
 
 
 def test_a_client_file_that_did_not_exist_is_not_created_over_a_dangling_link(home, tmp_path, monkeypatch):
-    path = home / PATHS["cursor"]
+    path = client_path(home, "cursor")
     path.unlink()
     plan = qs.preview(home=home, python=PY, env=ENV, clients=("cursor",))
     assert plan["clients"][0]["action"] == "create" and plan["clients"][0]["file_sha256"] is None
@@ -1036,7 +1041,7 @@ MASKED = {
 
 def substitute(home, tmp_path, kind):
     """Another writer replaces ``~/.claude.json`` by another object (our name absent behind it)."""
-    path = home / PATHS["claude-code"]
+    path = client_path(home, "claude-code")
     content = path.read_bytes()
     if kind in MASKED:
         path.write_text(MASKED[kind])
@@ -1058,7 +1063,7 @@ def substitute(home, tmp_path, kind):
 
 def object_kept(home, tmp_path, kind):
     import stat as modes
-    path = home / PATHS["claude-code"]
+    path = client_path(home, "claude-code")
     info = os.lstat(path)
     if kind in MASKED:
         return path.read_text() == MASKED[kind]
@@ -1141,7 +1146,7 @@ def test_claude_code_runs_no_command_at_all_over_an_object_substituted_before_th
     def guard(client, root, **expectation):
         if not seen:
             seen.append(1)
-            path = home / PATHS["claude-code"]
+            path = client_path(home, "claude-code")
             content = path.read_bytes()
             if kind == "hardlink":
                 os.link(path, tmp_path / "second-name.json")
@@ -1160,7 +1165,7 @@ def test_claude_code_runs_no_command_at_all_over_an_object_substituted_before_th
         result = qs.apply_clients(plan, home=home, python=PY, env=ENV, journal_root=tmp_path / "journal", run=system)
         assert status(result) == {"claude-code": "conflict-file-changed-since-preview"}
     assert seen and system.calls == []
-    path = home / PATHS["claude-code"]
+    path = client_path(home, "claude-code")
     assert (os.lstat(path).st_nlink == 2) if kind == "hardlink" else path.is_symlink()
 
 
@@ -1168,7 +1173,7 @@ def test_claude_code_runs_no_command_at_all_over_an_object_substituted_before_th
 def test_a_json_client_write_refuses_a_null_or_masked_entry_found_at_write_time(home, tmp_path, variant):
     """The JSON-file path uses the same strict reading on the bytes its write is built from."""
     client = next(c for c in CLIENTS if c.key == "cursor")
-    path = home / PATHS["cursor"]
+    path = client_path(home, "cursor")
     path.write_text(MASKED[variant])
     with pytest.raises(qs.QuickstartError):
         qs._write_client(client, home, qs.desired_entry(client, PY, ENV))
@@ -1202,7 +1207,7 @@ def test_a_4_0_9_journal_is_accepted_as_proof_when_it_holds_the_exact_entry(home
     (tmp_path / "journal").chmod(0o700)
     journal = directory / "journal.json"
     journal.write_text(json.dumps({"version": 1, "stamp": stamp, "records": [{
-        "client": "cursor", "path": str(home / PATHS["cursor"]), "action": "create", "status": "applied",
+        "client": "cursor", "path": str(client_path(home, "cursor")), "action": "create", "status": "applied",
         "previous_entry": None, "applied_entry": entry, "method": "json-merge"}]}))
     journal.chmod(0o600)
     assert preview_one(home, tmp_path, "cursor")["ownership"] == "journal"
@@ -1232,7 +1237,7 @@ def test_codex_relay_entry_strictly_identical_to_ours_is_unchanged(home, tmp_pat
 
 def test_codex_relay_entry_of_this_installation_but_different_is_still_manual(home, tmp_path):
     """Green today: no TOML rewrite, even for our own stale entry; the snippet is applied by hand."""
-    write(home, PATHS["codex"], CODEX_TOML + '\n[mcp_servers.memory-os-ai]\ncommand = "/old/venv/bin/python"\n'
+    write(home, client_path(home, "codex"), CODEX_TOML + '\n[mcp_servers.memory-os-ai]\ncommand = "/old/venv/bin/python"\n'
           'args = ["-m", "memory_os_v4.ops.relay"]\n[mcp_servers.memory-os-ai.env]\n'
           f'MEMORY_V4_URL = "{ENV["MEMORY_V4_URL"]}"\nMEMORY_V4_TOKEN_FILE = "{ENV["MEMORY_V4_TOKEN_FILE"]}"\n')
     before = tree(home)
@@ -1276,7 +1281,7 @@ def test_undo_refuses_when_the_backup_no_longer_matches_the_journal(home, tmp_pa
 def test_file_rewritten_between_preview_and_apply_is_a_conflict(home, tmp_path, key):
     """Green today: the app (Claude Desktop, an editor) won the race; nothing is written."""
     plan = qs.preview(home=home, python=PY, env=ENV, clients=(key,))
-    path = home / PATHS[key]
+    path = client_path(home, key)
     path.write_text(path.read_text(encoding="utf-8") + "\n", encoding="utf-8")
     rewritten = path.read_bytes()
     result = qs.apply_clients(plan, home=home, python=PY, env=ENV, journal_root=tmp_path / "journal")

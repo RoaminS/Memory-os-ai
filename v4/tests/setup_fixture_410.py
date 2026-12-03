@@ -51,12 +51,58 @@ CODEX_TOML = (
 )
 
 
+def native_windows() -> bool:
+    """4.3.0 W7-P1b: True when the PRODUCT configures the clients by its Windows table for this call.
+
+    That is a real Windows host that no fixture presents as another system (``setup_context`` presents macOS: the
+    product then follows the macOS table and ``PATHS`` stays the truth). Always False on POSIX: nothing changes there.
+    """
+    if os.name != "nt":
+        return False
+    from memory_os_v4.ops import clients
+    return clients.normalize_platform() == clients.WINDOWS_OS
+
+
+def client_path(home: Path, key: str) -> Path:
+    """The file of a client where the PRODUCT reads and writes it for this host.
+
+    POSIX (and a simulated macOS): ``home / PATHS[key]``, as always. A real Windows host: the product's own
+    ``Client.config_path(home)`` (``%USERPROFILE%\\.copilot\\mcp-config.json`` for VS Code, ``%APPDATA%\\Claude\\…``
+    for Claude Desktop), so a test never reads a macOS path the product does not touch there. A client the product
+    refuses on Windows (contract D14) or whose folder cannot be established raises its ``ClientPathError``: a test
+    on such a client fails instead of passing on a file nobody wrote.
+    """
+    if not native_windows():
+        return Path(home) / PATHS[key]
+    from memory_os_v4.ops.clients import CLIENTS
+    return next(client for client in CLIENTS if client.key == key).config_path(Path(home))
+
+
+def table_key(key: str) -> str:
+    """Name of the server table in a client's JSON file: VS Code's ``servers`` (``mcp.json``), else ``mcpServers``;
+    on a real Windows host VS Code is configured by the Copilot rule (``copilot-json``: ``mcpServers``)."""
+    return "servers" if key == "vscode" and not native_windows() else "mcpServers"
+
+
+def windows_profile(home: Path, monkeypatch) -> None:
+    """4.3.0 W7-P1b: on a real Windows host, the profile folders the product reads from the environment
+    (``clients.py``: ``%APPDATA%``, ``%LOCALAPPDATA%``; never guessed, required under the selected HOME) are those of
+    the TEST home, as they are below ``%USERPROFILE%`` on a real profile. Nothing is done on POSIX."""
+    if os.name != "nt":
+        return
+    monkeypatch.setenv("APPDATA", str(Path(home) / "AppData" / "Roaming"))
+    monkeypatch.setenv("LOCALAPPDATA", str(Path(home) / "AppData" / "Local"))
+
+
 def _dump(data, indent) -> str:
     return json.dumps(data, indent=indent, ensure_ascii=False) + "\n"
 
 
-def client_files() -> dict[str, str]:
-    """Canonical fixture configs, each with unrelated entries and its own indentation."""
+def client_files(*, native: bool = False) -> dict[str, str]:
+    """Canonical fixture configs, each with unrelated entries and its own indentation.
+
+    ``native`` (W7-P1b): the VS Code file carries the server table of the host's format (``table_key``); the
+    default keeps the macOS file whatever the host."""
     other = {"command": "other-server", "args": ["--flag"], "env": {"API_KEY": FOREIGN_SECRET}}
     return {
         "claude-code": _dump({"numStartups": 3, "oauthAccount": {"accessToken": ACCOUNT_SECRET},
@@ -64,7 +110,8 @@ def client_files() -> dict[str, str]:
         "claude-desktop": _dump({"globalShortcut": "Alt+Space", "mcpServers": {"filesystem": other}}, 4),
         "codex": CODEX_TOML,
         "cursor": _dump({"mcpServers": {"other": other}}, "\t"),
-        "vscode": _dump({"servers": {"other": {"type": "stdio", **other}}, "inputs": []}, 2),
+        "vscode": _dump({(table_key("vscode") if native else "servers"): {"other": {"type": "stdio", **other}},
+                         "inputs": []}, 2),
         "antigravity": _dump({"mcpServers": {"other": other}, "théme": "sombre"}, 2),
     }
 
@@ -77,10 +124,26 @@ def write(home: Path, rel: str, text: str, mode: int = 0o600) -> Path:
     return path
 
 
-def make_home(tmp_path: Path) -> Path:
+def make_home(tmp_path: Path, *, native: bool = False) -> Path:
+    """The HOME with the six client files at their macOS paths (``PATHS``).
+
+    ``native`` (W7-P1b), on a real Windows host only: a client the product accepts there has its file where the
+    product reads it (``client_path``), with the same exact bytes as on POSIX (no newline translation); a client the
+    product refuses there keeps its macOS file, which nothing reads. ``native`` changes nothing on POSIX."""
     home = tmp_path / "home"
     home.mkdir()
-    for key, text in client_files().items():
+    for key, text in client_files(native=native).items():
+        if native and native_windows():
+            from memory_os_v4.ops.clients import ClientPathError
+            try:
+                path = client_path(home, key)
+            except ClientPathError:
+                path = None
+            if path is not None and path != home / PATHS[key]:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(text.encode("utf-8"))
+                os.chmod(path, 0o600)
+                continue
         write(home, PATHS[key], text)
     return home
 
@@ -103,18 +166,18 @@ def contents(root: Path) -> dict:
 
 def servers(home: Path, key: str) -> dict:
     """The MCP server table of a client fixture, parsed."""
-    text = (home / PATHS[key]).read_text(encoding="utf-8")
+    text = client_path(home, key).read_text(encoding="utf-8")
     if key == "codex":
         import tomllib
         return tomllib.loads(text).get("mcp_servers", {})
-    return json.loads(text)["servers" if key == "vscode" else "mcpServers"]
+    return json.loads(text)[table_key(key)]
 
 
 def set_entry(home: Path, key: str, entry: dict) -> None:
     """Plant an existing ``memory-os-ai`` entry in a JSON client fixture."""
-    path = home / PATHS[key]
+    path = client_path(home, key)
     data = json.loads(path.read_text(encoding="utf-8"))
-    data["servers" if key == "vscode" else "mcpServers"]["memory-os-ai"] = entry
+    data[table_key(key)]["memory-os-ai"] = entry
     path.write_text(_dump(data, 2), encoding="utf-8")
 
 

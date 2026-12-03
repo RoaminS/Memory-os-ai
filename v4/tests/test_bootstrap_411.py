@@ -170,6 +170,18 @@ else:
 '''
 
 
+def windows_profile_environ(home) -> dict:
+    """4.3.0 W7-P1b: what makes ``home`` the HOME of an installation on Windows, where the bootstrap and the product
+    never read ``HOME``: ``%USERPROFILE%`` (``bs.user_home``, ``Path.home()``) and, below it as on a real profile,
+    the documented client folders ``%APPDATA%`` and ``%LOCALAPPDATA%``. Without them the bootstrap fell back on the
+    profile of the test process (the per-case home of conftest.py) and every "nothing written under the test HOME"
+    was empty of meaning there. Empty on POSIX: nothing changes."""
+    if not bs.WINDOWS:
+        return {}
+    return {"USERPROFILE": str(home), "APPDATA": str(Path(home) / "AppData" / "Roaming"),
+            "LOCALAPPDATA": str(Path(home) / "AppData" / "Local")}
+
+
 class Machine:
     """A temporary HOME, a fake uv outside it, a test wheel and the pin that names it."""
 
@@ -196,6 +208,7 @@ class Machine:
                         "UV_CACHE_DIR": "/elsewhere/cache", "MEMORY_V4_URL": "http://127.0.0.1:8765/mcp/",
                         "MEMORY_V4_DIR": "/elsewhere/store", "MEMORY_V4_TOKEN_FILE": "/elsewhere/token",
                         "XDG_CONFIG_HOME": "/elsewhere/config", "HF_HUB_CACHE": "/elsewhere/hf"}
+        self.environ.update(windows_profile_environ(self.home))
         self.host = dict(MAC)
         self.rewrite = None  # (path suffix, function(dict) -> dict): what a probed interpreter answers
 

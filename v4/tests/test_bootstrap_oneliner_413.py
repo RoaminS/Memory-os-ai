@@ -31,7 +31,9 @@ from memory_os_v4.ops import clients as product_clients, provision as product_pr
 from memory_os_v4.ops.clients import ClientPathError
 from memory_os_v4.ops.settings import OpsSettings
 from setup_fixture_410 import tree
-from test_bootstrap_411 import CELL, MAC, MINOR, UBUNTU, UBUNTU_X86, VERSION, Machine, bs, make_pin
+from test_bootstrap_411 import (
+    CELL, MAC, MINOR, UBUNTU, UBUNTU_X86, VERSION, Machine, bs, make_pin, windows_profile_environ,
+)
 
 REAL_PROVISION_PLAN = product_provision.plan  # captured before any fixture replaces it
 pytestmark = pytest.mark.skipif(MINOR not in ((3, 11), (3, 12), (3, 13)), reason="needs a Python of a retained cell")
@@ -118,6 +120,14 @@ def seal(preview: dict) -> dict:
     """The preview with the plan_digest the PRODUCT computes for it (what cli quickstart prints)."""
     preview = {key: value for key, value in preview.items() if key != "plan_digest"}
     return {**preview, "plan_digest": qs.plan_digest(preview)}
+
+
+def set_process_home(monkeypatch, home) -> None:
+    """``home`` as the HOME of this process for the PRODUCT (``OpsSettings.from_env``, ``Path.home()``): ``HOME``, and
+    on Windows ``%USERPROFILE%`` with its folders (W7-P1b: ``HOME`` alone is never read there)."""
+    monkeypatch.setenv("HOME", str(home))
+    for name, value in windows_profile_environ(home).items():
+        monkeypatch.setenv(name, value)
 
 
 class OneLiner:
@@ -257,7 +267,7 @@ def test_the_client_table_is_the_product_one_field_by_field():
 def test_the_service_and_token_defaults_are_the_product_ones(tmp_path, monkeypatch):
     for key in [key for key in os.environ if key.startswith("MEMORY_V4_")]:
         monkeypatch.delenv(key)
-    monkeypatch.setenv("HOME", str(tmp_path))
+    set_process_home(monkeypatch, tmp_path)
     settings = OpsSettings.from_env()
     assert (settings.url, settings.ready_url, settings.port) == (bs.SERVICE_URL, bs.READY_URL, bs.SERVICE_PORT)
     assert str(settings.token_file) == str(tmp_path / bs.TOKEN_SUBPATH)
@@ -858,7 +868,7 @@ def test_follow_up_commands_name_the_announced_installation(o, monkeypatch):
     for assignment in bs.installation_env(announced):
         key, value = assignment.split("=", 1)
         monkeypatch.setenv(key, value)
-    monkeypatch.setenv("HOME", str(o.home))
+    set_process_home(monkeypatch, o.home)
     settings = OpsSettings.from_env()
     assert (settings.service_label, settings.url, str(settings.store_dir), str(settings.token_file),
             str(settings.ops_dir)) == (LABEL, bs.SERVICE_URL, announced["store"], announced["token"]["path"],
@@ -1017,7 +1027,7 @@ def c(tmp_path, monkeypatch):
 def _clean_product_env(monkeypatch, home):
     for key in [key for key in os.environ if key.startswith("MEMORY_V4_")]:
         monkeypatch.delenv(key)
-    monkeypatch.setenv("HOME", str(home))
+    set_process_home(monkeypatch, home)
     # The XDG_* of the session (conftest) belong to another HOME: on Linux the systemd --user manager would follow
     # XDG_CONFIG_HOME outside this HOME and refuse it (declared limit; CI run 2, both Linux cells).
     for key in ("XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"):
@@ -1038,7 +1048,8 @@ def test_the_announced_store_is_the_one_quickstart_really_selects(tmp_path, monk
 
 def _announce(home, *, clients, python, host=MAC):
     options = argparse.Namespace(clients=clients, profile="lexical")
-    extras = bs.interactive_extras(options, host=host, environ={"HOME": str(home), "PATH": "/usr/bin:/bin"},
+    extras = bs.interactive_extras(options, host=host, environ={"HOME": str(home), "PATH": "/usr/bin:/bin",
+                                                                      **windows_profile_environ(home)},
                                    which=lambda name, path=None: None)
     announced = extras["announced"]
     announced["python"] = python

@@ -539,6 +539,10 @@ def test_real_lexical_store_harness_needs_no_ml_module(tmp_path):
     # W7-P1: a Windows child needs SYSTEMROOT to initialise its sockets (asyncio imports _overlapped: WinError 10106
     # without it); absent on POSIX, so the environment there is unchanged.
     env.update({name: os.environ[name] for name in ("SYSTEMROOT",) if name in os.environ})
+    if os.name == "nt":
+        # W7-P1b: on Windows ``Path.home()`` reads %USERPROFILE% (never HOME); without it nor HOMEDRIVE the child cannot
+        # resolve its home (sqlite_store.py:135). The same test home as HOME; nothing is added on POSIX.
+        env["USERPROFILE"] = env["HOME"]
     (tmp_path / "home").mkdir()
     done = subprocess.run([sys.executable, "-B", "-c", NO_ML_CHILD, str(tmp_path / "store")],
                           capture_output=True, text=True, timeout=120, env=env)
