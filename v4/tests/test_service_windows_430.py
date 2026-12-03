@@ -2093,6 +2093,10 @@ try:
                 witness = start([py, "-B", "-c", spec["probe_witness"], mark, str(spec["probe_port"]), mode],
                                 "probe-" + mode, True)
                 probing = wait(lambda: os.path.exists(mark + ".probing"), 60)
+                # W7-P1b r2: the mark is written BEFORE the probe starts; an event sent at once could be served before
+                # the connection began (runs 47128941420 and 47144290302: handler at started + 0.000 s). The refused
+                # connection lasts ~2 s on Windows (2.004-2.033 s in 12 runs): sent 0.3 s later, it lands INSIDE it.
+                time.sleep(0.3)
                 sent = time.time()
                 os.kill(witness.pid, signal.CTRL_BREAK_EVENT)
                 try:
@@ -2829,6 +2833,9 @@ def test_windows_e6_the_port_probe_serves_a_signal_during_the_probe_and_a_blocki
             product=product, control=control, product_seconds=round(product["ended"] - product["started"], 3),
             control_seconds=round(control["ended"] - control["started"], 3))
     assert product["result"] == "free" and control["result"] == "free"
+    # the event was sent while each probe was running (else the witness proves nothing either way)
+    assert product["started"] < case["product"]["sent_at"] < product["ended"] - 0.5
+    assert control["started"] < case["control"]["sent_at"] < control["ended"] - 1.0
     assert 0 <= product_delay <= 0.75 and product["handler_at"] < product["ended"] - 0.5
     assert control["handler_at"] >= control["ended"] - 0.1 and control_delay >= 1.0
 
