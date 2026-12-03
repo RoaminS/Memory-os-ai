@@ -3392,6 +3392,1155 @@ def test_windows_w7fix_r1_the_work_dir_anchor_against_another_account(tmp_path, 
     assert [result[2] for result in control["results"]] == ["ok", "ok"], control
 
 
+# --------------------------------------------------------------------------------------------- W7-P1b (4.3.0)
+# Native Windows guarantees of the P1 audit (revues/w7/P1_AUDIT_v1.md §4) for the bootstrap and install.ps1: family F7
+# (the apply is bound to the announcement), and the bootstrap functions of F5 (preview without a write), F6 (data
+# kept) and F1 (no secret in an output). Each ``test_windows_f*`` names the POSIX functions whose guarantee it proves
+# on the real runner (``module::function``). The entry points are the real ones: install.ps1 in a pseudo console ->
+# the bootstrap ``--interactive`` -> ``quickstart --apply --expect-plan`` (real uv, offline wheelhouse, real product);
+# the bootstrap's ``main`` in process where a third party must write at an exact moment or where the children are
+# counted; the product's CLI from the venv a real bootstrap run made. The tables of cases (one property changed at a
+# time) are applied to a REAL quickstart preview and the REAL announcement of the Windows test profile, by the real
+# ``compare_preview`` and the product's ``plan_digest``. The test profile is whole (%USERPROFILE%, %APPDATA% and
+# %LOCALAPPDATA% below it, its own %TEMP%), the port a free one (never 8765). "Nothing written" is the complete
+# inventory of the profile and of TEMP (names and SHA-256) before and after; only NAMES are ever shown. No byte of a
+# token reaches an assertion or a measure (``_w7_clean``, booleans computed first, ``_w7_leaks``).
+import copy as _p1b_copy
+import stat as _p1b_stat
+
+from memory_os_v4.ops import quickstart as _p1b_qs
+
+
+def _p1b_inventory(*roots, ignore=None) -> dict:
+    """Every entry under each root, ``<root name><sep><relative path>`` -> its kind and, for a file, its size and
+    SHA-256. A link or a reparse point (junction) is recorded as such and never followed. ``ignore(relative)``: an
+    entry left out (its folder is still walked)."""
+    found = {}
+    for root in roots:
+        root = Path(root)
+        pending = [root]
+        while pending:
+            directory = pending.pop()
+            with os.scandir(directory) as entries:
+                listed = sorted(entry.path for entry in entries)
+            for entry in listed:
+                relative = os.path.relpath(entry, root)
+                info = os.lstat(entry)
+                if _p1b_stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & 0x400:
+                    record = ("link",)
+                elif _p1b_stat.S_ISDIR(info.st_mode):
+                    record = ("directory",)
+                    pending.append(entry)
+                else:
+                    record = ("file", info.st_size, bs.sha256_file(entry))
+                if ignore is None or not ignore(relative):
+                    found[root.name + os.sep + relative] = record
+    return found
+
+
+def _p1b_changed(before: dict, after: dict, *, outside=()) -> list:
+    """The NAMES of the entries that differ between two inventories (never a size nor a digest), but those under one
+    of the ``outside`` prefixes (``<root name><sep><folder>``)."""
+    names = sorted(name for name in set(before) | set(after) if before.get(name) != after.get(name))
+    return [name for name in names if not any(name == prefix or name.startswith(prefix + os.sep) for prefix in outside)]
+
+
+def _p1b_secret(home) -> str:
+    """The token an install may have created under ``home`` (read to CLEAN what a test prints and to sweep for leaks;
+    never shown), or an empty string."""
+    token = Path(home) / ".config" / "memory-os" / "http.token"
+    try:
+        return token.read_bytes().decode("ascii", "replace").strip() if token.is_file() else ""
+    except OSError:
+        return ""
+
+
+def _p1b_tail(home, text: str, size: int = 4000) -> str:
+    """The end of an output as an assertion message may show it: cleaned WHOLE of the token of ``home``, then cut."""
+    return _w7_clean(_p1b_secret(home), text or "")[-size:]
+
+
+class _P1bTerminal(Answer):
+    """``Answer`` that counts how many times the terminal was asked for, and lets a third party act (``on_read``)
+    between the question and the answer."""
+
+    def __init__(self, text="y", on_read=None):
+        super().__init__(text)
+        self.opened, self.on_read = 0, on_read
+
+    def __call__(self):
+        self.opened += 1
+        return self
+
+    def readline(self, limit=1024):
+        if self.on_read:
+            self.on_read()
+        return self.text
+
+
+def _p1b_main(argv, *, pin, env, port, terminal=None, alter=None, runner=subprocess.run, calls=None, patches=None,
+              **main_kwargs):
+    """The REAL bootstrap ``main`` in process (real children through ``runner``), on a free port: the port constants
+    and the quickstart environment moved together, as ``_in_process``. Records every child (``calls``: argv and
+    environment; ``results``: argv and completed process, never shown whole), every real quickstart preview
+    (``previews``) and what the real ``compare_preview`` was given and answered (``compared``). ``alter(preview)``
+    changes the quickstart preview on its way to the bootstrap (what a preview that differs looks like);
+    ``patches(patch)`` sets further attributes for the run (a third party acting at an exact moment)."""
+    url = f"http://127.0.0.1:{port}/mcp/"
+    calls = [] if calls is None else calls
+    results, previews, compared = [], [], []
+    real_compare = bs.compare_preview
+
+    def compare(preview, announced, *, cell_id):
+        found = real_compare(preview, announced, cell_id=cell_id)
+        compared.append({"preview": _p1b_copy.deepcopy(preview), "announced": _p1b_copy.deepcopy(announced),
+                         "cell_id": cell_id, "differences": list(found)})
+        return found
+
+    def run(argv, **kwargs):
+        argv = [str(part) for part in argv]
+        quickstart = "memory_os_v4.ops.cli" in argv and "quickstart" in argv
+        if quickstart:
+            kwargs["env"] = {**(kwargs.get("env") or {}), "MEMORY_V4_URL": url}
+        calls.append({"argv": argv, "env": dict(kwargs.get("env") or {})})
+        completed = runner(argv, **kwargs)
+        if quickstart and "--apply" not in argv:
+            try:
+                seen = json.loads(completed.stdout)
+            except (TypeError, ValueError):
+                seen = None
+            previews.append(seen)
+            if alter is not None and isinstance(seen, dict):
+                completed.stdout = json.dumps(alter(_p1b_copy.deepcopy(seen)))
+        results.append((argv, completed))
+        return completed
+    out = io.StringIO()
+    started = time.monotonic()
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(bs, "SERVICE_PORT", port)
+        patch.setattr(bs, "SERVICE_URL", url)
+        patch.setattr(bs, "READY_URL", f"http://127.0.0.1:{port}/ready")
+        patch.setattr(bs, "compare_preview", compare)
+        if patches is not None:
+            patches(patch)
+        code = bs.main(list(argv), pin=bs.load_pin(json.dumps(pin)), run=run, environ=env, out=out, terminal=terminal,
+                       **main_kwargs)
+    try:
+        report = json.loads(out.getvalue()) if "--json" in argv else None
+    except ValueError:
+        report = None
+    return types.SimpleNamespace(code=code, out=out.getvalue(), report=report, calls=calls, results=results,
+                                 previews=previews, compared=compared, port=port, url=url, env=env,
+                                 elapsed=round(time.monotonic() - started, 3))
+
+
+def _p1b_verbs(calls, program) -> list:
+    """The first two arguments of every child whose program is ``program`` (the uv verbs)."""
+    return [call["argv"][1:3] for call in calls if call["argv"][0] == str(program)]
+
+
+def _p1b_quickstart_calls(calls) -> list:
+    return [call["argv"] for call in calls if "memory_os_v4.ops.cli" in call["argv"] and "quickstart" in call["argv"]]
+
+
+def _p1b_seal(preview: dict) -> dict:
+    """``preview`` with the ``plan_digest`` the PRODUCT computes for it (what ``quickstart`` prints): a coherent
+    digest, so that only the changed property differs."""
+    preview = {key: value for key, value in preview.items() if key != "plan_digest"}
+    return {**preview, "plan_digest": _p1b_qs.plan_digest(preview)}
+
+
+def _p1b_service_env(name, value):
+    return lambda p: p["service"]["env"].__setitem__(name, value)
+
+
+def _p1b_difference_cases(client: str) -> list:
+    """test_a_quickstart_preview_that_differs_from_the_announcement_stops_before_apply, its 26 properties, each
+    changed alone on a real preview (``client``: the first client of that preview): (label, change, words named)."""
+    return [
+        ("client path", lambda p: p["clients"][0].update(path="/elsewhere/config.json"), f"{client}: path"),
+        ("extra client", lambda p: p["clients"].append({"client": "zed", "path": "/x", "action": "create"}),
+         "clients ["),
+        ("missing client", lambda p: p["clients"].pop(), "clients ["),
+        ("refused client", lambda p: p["clients"][0].update(action="refuse-existing-other"), f"{client}: action"),
+        ("service label", lambda p: p["service"].update(label="other.label"), "service 'other.label'"),
+        ("service path", lambda p: p["service"].update(path="/elsewhere/definition"), "/elsewhere/definition"),
+        ("service manager", lambda p: p["service"].update(manager="systemd-user"), "service manager"),
+        ("service owned", lambda p: p["service"].update(state="owned"), "service state 'owned'"),
+        ("job loaded", lambda p: p["service"].update(loaded_state="loaded"), "service job state"),
+        ("service program", lambda p: p["service"]["argv"].__setitem__(0, "/other/python"), "service program"),
+        ("service port arg", lambda p: p["service"]["argv"].__setitem__(-2, "9999"), "service program"),
+        ("store", _p1b_service_env("MEMORY_V4_DIR", "/elsewhere/store"),
+         "service environment differs on MEMORY_V4_DIR"),
+        ("ops dir", _p1b_service_env("MEMORY_V4_OPS_DIR", "/elsewhere/ops"), "differs on MEMORY_V4_OPS_DIR"),
+        ("service token", _p1b_service_env("MEMORY_V4_TOKEN_FILE", "/elsewhere/t"), "differs on MEMORY_V4_TOKEN_FILE"),
+        ("service label env", _p1b_service_env("MEMORY_V4_SERVICE_LABEL", "x"), "differs on MEMORY_V4_SERVICE_LABEL"),
+        ("extra env", _p1b_service_env("MEMORY_V4_EMBED_MODEL", "x"), "differs on MEMORY_V4_EMBED_MODEL"),
+        ("port", lambda p: p.update(port=9999), "port 9999"),
+        ("token", lambda p: p["token"].update(path="/elsewhere/token"), "token '/elsewhere/token'"),
+        ("download", lambda p: p.update(downloads_required_bytes=1_681_126), "resource downloads"),
+        ("profile", lambda p: p.update(profile="semantic"), "profile 'semantic'"),
+        ("cell", lambda p: p.update(cell={"cell_id": "ubuntu2404-arm64-py311"}), "cell 'ubuntu2404-arm64-py311'"),
+        ("unknown", lambda p: p.update(unknown_clients=["x"]), "clients ["),
+        ("not a preview", lambda p: p.update(writes="something"), "not a quickstart preview"),
+        ("interpreter", lambda p: p.update(python="/other/python"), "interpreter '/other/python'"),
+        ("backend", lambda p: p.update(backend="jsonl"), "backend 'jsonl'"),
+        ("client env", lambda p: p["client_env"].update(MEMORY_V4_OPS_DIR="/elsewhere"), "client environment"),
+    ]
+
+
+# test_a_preview_whose_digest_is_not_its_own_stops_before_apply: 4 digests that are not the preview's own (never
+# sealed again).
+P1B_DIGEST_FAULTS = [
+    ("absent", lambda p: p.pop("plan_digest")),
+    ("forged", lambda p: p.update(plan_digest="e" * 64)),
+    ("not hex", lambda p: p.update(plan_digest="digest")),
+    ("stale", lambda p: p["clients"][0].update(file_sha256="f" * 64)),      # content changed, digest kept
+]
+
+
+def _p1b_token_identity(me, **changes) -> dict:
+    """The identity of a private token file as the quickstart preview of THIS system gives it (Windows: ``acl`` and
+    ``owner``, never a mode; POSIX: mode 0600), with ``changes``."""
+    base = {"kind": "file", "acl": "private", "owner": me, "nlink": 1} if WINDOWS else \
+        {"kind": "file", "mode": 0o600, "nlink": 1}
+    return {**base, **changes}
+
+
+def _p1b_coverage_cases(me) -> list:
+    """test_the_comparison_covers_token_state_store_and_resources, its 8 cases on a profile WITHOUT a token (one more
+    for the Windows state ``bad-acl``): (label, change, words named)."""
+    return [
+        ("token reused", lambda p: p["token"].update(state="ok"), "token state 'ok'"),
+        ("token bad mode", lambda p: p["token"].update(state="bad-permissions:0o644"), "token state"),
+        ("token bad acl", lambda p: p["token"].update(state="bad-acl:acl=other"), "token state"),
+        ("token file", lambda p: p["write_targets"].update(token=_p1b_token_identity(me)), "token file identity"),
+        ("store used", lambda p: p["write_targets"].update(store={"kind": "directory", "entries": 2}),
+         "store is not new"),
+        ("store file", lambda p: p["write_targets"].update(store={"kind": "file"}), "store is not new"),
+        ("download", lambda p: p["provision"].update(ready=False), "resource plan"),
+        ("table", lambda p: p["provision"].update(table_source="download"), "resource plan"),
+        ("model", lambda p: p["provision"].update(resources=["granite", "cl100k"]), "resource plan"),
+    ]
+
+
+def _p1b_existing_token_cases(me) -> list:
+    """The same comparison when a token was ANNOUNCED as reused: the identity the preview gives must be a private
+    regular file with one link (Windows: ``acl`` private and owned by the user running the bootstrap; the audit's
+    hint: a mode is never read there). Each case changes one field of that identity."""
+    words = "token file identity"
+    cases = [("two links", lambda p: p["write_targets"]["token"].update(nlink=2), words),
+             ("a link", lambda p: p["write_targets"]["token"].update(kind="link"), words),
+             ("a directory", lambda p: p["write_targets"]["token"].update(kind="directory"), words),
+             ("no file", lambda p: p["write_targets"].update(token=None), words),
+             ("state absent", lambda p: p["token"].update(state="absent"), "token state 'absent'")]
+    if WINDOWS:
+        cases += [("acl other", lambda p: p["write_targets"]["token"].update(acl="other"), words),
+                  ("acl unreadable", lambda p: p["write_targets"]["token"].update(acl=None), words),
+                  ("another owner", lambda p: p["write_targets"]["token"].update(owner="S-1-1-0"), words),
+                  ("a mode instead of an acl", lambda p: p["write_targets"].update(
+                      token={"kind": "file", "mode": 0o600, "nlink": 1}), words)]
+    else:
+        cases += [("mode 0644", lambda p: p["write_targets"]["token"].update(mode=0o644), words)]
+    return cases
+
+
+def _p1b_differences(preview, announced, cell_id, cases, *, sealed=True) -> dict:
+    """For each case, what the REAL ``compare_preview`` says of ``preview`` with that one property changed (and, when
+    ``sealed``, a coherent digest): how many differences, whether the expected one is named, whether the digest is."""
+    rows = {}
+    for label, change, *words in cases:
+        other = json.loads(json.dumps(preview))
+        change(other)
+        if sealed:
+            other = _p1b_seal(other)
+        found = bs.compare_preview(other, announced, cell_id=cell_id)
+        rows[label] = {"differences": len(found), "digest": any("plan_digest" in item for item in found),
+                       "named": any(words[0] in item for item in found) if words else None,
+                       "said": [item[:200] for item in found[:3]]}
+    return rows
+
+
+def _p1b_with_token(preview, announced, me) -> tuple:
+    """The (preview, announcement) pair of the same machine WITH an existing private token: reused, never created."""
+    preview, announced = json.loads(json.dumps(preview)), json.loads(json.dumps(announced))
+    preview["token"]["state"] = "ok"
+    preview["write_targets"]["token"] = _p1b_token_identity(me, dev=1, ino=2, size=44, mtime_ns=3, ctime_ns=4)
+    announced["token"].update(exists=True, state="exists: validated and reused, never printed")
+    return _p1b_seal(preview), announced
+
+
+def _p1b_legacy_announcement(announced, legacy: str) -> dict:
+    """The announcement of the same machine if the bootstrap had announced the HISTORICAL store (the regression
+    test_end_to_end_a_fresh_home_real_selection_real_prepare_and_the_comparison_agree pins)."""
+    announced = json.loads(json.dumps(announced))
+    announced["store"] = legacy
+    announced["service"].update(bs.expected_service(python=announced["python"], store=legacy,
+                                                    ops_dir=announced["ops_dir"], token=announced["token"]["path"]))
+    return announced
+
+
+# test_the_plan_digest_moves_with_every_written_property: 13 properties.
+P1B_DIGEST_PROPERTIES = [
+    ("service owned", lambda p: p["service"].update(state="owned")),
+    ("job loaded", lambda p: p["service"].update(loaded_state="loaded")),
+    ("service argv", lambda p: p["service"]["argv"].append("--other")),
+    ("service env", lambda p: p["service"]["env"].update(MEMORY_V4_DIR="/elsewhere")),
+    ("definition", lambda p: p["service"].update(path="/elsewhere.plist")),
+    ("client file", lambda p: p["clients"][0].update(file_sha256="f" * 64)),
+    ("client path", lambda p: p["clients"][0].update(path="/elsewhere.json")),
+    ("client action", lambda p: p["clients"][0].update(action="replace")),
+    ("token", lambda p: p["token"].update(path="/elsewhere/token")),
+    ("profile", lambda p: p.update(profile="semantic")),
+    ("python", lambda p: p.update(python="/other/python")),
+    ("download", lambda p: p.update(downloads_required_bytes=1)),
+    ("consent", lambda p: p.update(replace_existing=["cursor"])),
+]
+# test_the_digest_covers_token_resources_and_every_write_target: 10 properties (Windows identities: acl/owner).
+P1B_DIGEST_TARGETS = [
+    ("token state", lambda p: p["token"].update(state="ok")),
+    ("token identity", lambda p: p["write_targets"].update(token=_p1b_token_identity("S-1-5-21-1-2-3-1001", ino=1))),
+    ("backup key action", lambda p: p["backup_key"].update(action="reuse", state="ok")),
+    ("backup key identity", lambda p: p["write_targets"].update(
+        backup_key=_p1b_token_identity("S-1-5-21-1-2-3-1001", ino=2))),
+    ("store", lambda p: p["write_targets"].update(store={"kind": "directory", "entries": 3})),
+    ("ops dir", lambda p: p["write_targets"].update(ops_dir={"kind": "directory", "entries": 1})),
+    ("journals", lambda p: p["write_targets"].update(journals={"kind": "directory", "entries": 1})),
+    ("provision ready", lambda p: p["provision"].update(ready=False)),
+    ("provision files", lambda p: p["provision"].update(files=[{"target": "/x", "present": False}])),
+    ("provision env", lambda p: p["provision"]["env"].update(HF_HUB_CACHE="/x")),
+]
+P1B_VOLATILE = {"created_at": 0, "disk_free_bytes": 1, "port_state": "unknown"}     # outside the digest
+
+
+def _p1b_digest_rows(plan: dict, cases, digest) -> dict:
+    """``digest(list of plans) -> list of digests`` is the PRODUCT's ``plan_digest``. For each case: whether the digest
+    of the plan with that one property changed differs from the plan's own, and whether the bootstrap computes the
+    same value as the product for it (``quickstart_plan_digest``). Row ``(plan)``: the plan itself, against the digest
+    it was printed with; row ``(volatile)``: time, free disk and port probe changed, digest unchanged."""
+    plans = []
+    for _, change in cases:
+        other = json.loads(json.dumps(plan))
+        change(other)
+        plans.append(other)
+    volatile = {**json.loads(json.dumps(plan)), **P1B_VOLATILE}
+    digests = digest([plan, volatile, *plans])
+    rows = {"(plan)": {"printed": digests[0] == plan.get("plan_digest"),
+                       "bootstrap": bs.quickstart_plan_digest(plan) == digests[0]},
+            "(volatile)": {"same": digests[1] == digests[0]}}
+    for (label, _), other, value in zip(cases, plans, digests[2:]):
+        rows[label] = {"moved": value != digests[0], "bootstrap": bs.quickstart_plan_digest(other) == value,
+                       "hex": bool(re.fullmatch(r"[0-9a-f]{64}", value or ""))}
+    return rows
+
+
+def _p1b_plant(home: Path, relative: str, data: bytes = b"{}\n") -> Path:
+    path = Path(home).joinpath(*relative.split("/"))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data)
+    return path
+
+
+def _p1b_script_args(*extra) -> list:
+    """The script route of the README manual install on Windows (route i, the only one of the cell)."""
+    return ["--uv", _required("MEMORY_OS_W6_UV"), "--profile", "lexical", "--cpython", "3.11", "--clients", "vscode",
+            "--wheelhouse", str(_wheelhouse()), *extra]
+
+
+def _p1b_venv_python(home) -> Path:
+    return Path(home) / ".memory-os" / "venv" / "Scripts" / "python.exe"
+
+
+@pytest.fixture(scope="module")
+def p1b_script_route(tmp_path_factory, release):
+    """ONE real run of the bootstrap's script route with both consents (``--apply --acquire-cpython``: real uv, the
+    offline wheelhouse, the real product) on a test profile, inventoried before and after. It leaves a venv holding
+    the product of this commit that ``quickstart --apply`` never ran from: the tests below read what that run did
+    (never judged here) and use this venv as the product's command line on fresh profiles."""
+    root = tmp_path_factory.mktemp("w7p1b-script-route")
+    profile = _profile(root)
+    env, port = _env(profile), free_port()
+    before = _p1b_inventory(profile["home"], profile["temp"])
+    done = _p1b_main(_p1b_script_args("--apply", "--acquire-cpython", "--json"), pin=release.pin, env=env, port=port)
+    return types.SimpleNamespace(done=done, profile=profile, env=env, before=before, url=done.url,
+                                 after=_p1b_inventory(profile["home"], profile["temp"]),
+                                 python=_p1b_venv_python(profile["home"]))
+
+
+def _p1b_cli(route, profile, args, *, secret=""):
+    """The product's command line (the venv of ``p1b_script_route``) for ANOTHER test profile, on a free port chosen
+    once for that profile (the port is part of the plan and of its digest)."""
+    url = profile.setdefault("url", f"http://127.0.0.1:{free_port()}/mcp/")
+    return _w7_cli(route.python, args, env=_env(profile), url=url, secret=secret)
+
+
+P1B_DIGESTS = ("import json, sys\nfrom memory_os_v4.ops import quickstart\n"
+               "print(json.dumps([quickstart.plan_digest(plan) for plan in json.load(sys.stdin)]))\n")
+
+
+def _p1b_product_digests(route, profile):
+    """``plan_digest`` of the INSTALLED product (the venv), for a list of plans handed on its standard input."""
+    def digest(plans):
+        done = subprocess.run([str(route.python), "-I", "-B", "-c", P1B_DIGESTS], input=json.dumps(plans),
+                              env=bs.quickstart_environment(_env(profile)), capture_output=True, text=True,
+                              timeout=300)
+        assert done.returncode == 0, done.stderr[-2000:]
+        return json.loads(done.stdout)
+    return digest
+
+
+# Served AS memory_os_bootstrap.py and verified by its SHA-256 like any bootstrap: it loads the REAL filled bootstrap
+# (W7P1B_REAL_BOOTSTRAP) and runs its ``main`` with the route install.ps1 gave, on the free port W7P1B_PORT (the port
+# constants and the quickstart environment moved together, as ``_in_process``; never 8765). It records, one JSON line
+# each, every child the bootstrap starts (argv, return code, the NAMES of its environment; the output of the quickstart
+# preview only) and what the real ``compare_preview`` was given (the announcement) and answered.
+P1B_CHAIN = r'''
+import importlib.util, json, os, subprocess, sys
+_OWN = {}
+
+
+def main():
+    real, log, port = os.environ["W7P1B_REAL_BOOTSTRAP"], os.environ["W7P1B_LOG"], int(os.environ["W7P1B_PORT"])
+    spec = importlib.util.spec_from_file_location("w7p1b_real_bootstrap", real)
+    b = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = b
+    spec.loader.exec_module(b)
+    url = "http://127.0.0.1:%d/mcp/" % port
+    b.SERVICE_PORT, b.SERVICE_URL, b.READY_URL = port, url, "http://127.0.0.1:%d/ready" % port
+
+    def note(record):
+        with open(log, "a", encoding="utf-8") as handle:
+            handle.write(json.dumps(record, default=str) + "\n")
+    compare = b.compare_preview
+
+    def spy(preview, announced, *, cell_id):
+        found = compare(preview, announced, cell_id=cell_id)
+        note({"event": "compare", "announced": announced, "cell_id": cell_id, "differences": found})
+        return found
+    b.compare_preview = spy
+
+    def run(argv, **kwargs):
+        argv = [str(part) for part in argv]
+        quickstart = "memory_os_v4.ops.cli" in argv and "quickstart" in argv
+        if quickstart:
+            kwargs["env"] = dict(kwargs.get("env") or {}, MEMORY_V4_URL=url)
+        done = subprocess.run(argv, **kwargs)
+        record = {"event": "run", "argv": argv, "rc": done.returncode, "env": sorted(kwargs.get("env") or {})}
+        if quickstart and "--apply" not in argv:
+            record["stdout"] = done.stdout
+        note(record)
+        return done
+    note({"event": "main", "argv": sys.argv[1:]})
+    code = b.main(sys.argv[1:], run=run)
+    note({"event": "exit", "code": code})
+    return code
+'''
+
+
+def _p1b_chain_runs(log: Path) -> list:
+    """The recorded events of ``P1B_CHAIN``, one list per run of the bootstrap."""
+    runs = []
+    for line in (log.read_text(encoding="utf-8").splitlines() if log.exists() else []):
+        event = json.loads(line)
+        if event["event"] == "main":
+            runs.append([])
+        runs[-1].append(event)
+    return runs
+
+
+def _p1b_flat(text: str) -> str:
+    return (text or "").replace("\r", "").replace("\n", "")       # a pseudo console may break long lines
+
+
+def test_windows_f7_install_ps1_after_y_applies_exactly_the_announced_plan_and_a_second_run_is_refused(tmp_path,
+                                                                                                       release):
+    """F7-apply-lie-a-l-annonce and F6-conservation-donnees, by the WHOLE real chain: install.ps1 (only its
+    ``$ReleaseBase`` rewritten) under Windows PowerShell 5.1 in a pseudo console -> the verified bootstrap
+    ``--interactive`` (the real filled one, on a free port) -> the question, ``y`` typed -> real uv and the offline
+    wheelhouse -> the quickstart preview of the venv compared -> ``quickstart --apply --expect-plan``.
+
+    - test_bootstrap_oneliner_413::test_after_y_every_step_runs_in_order_with_exactly_the_announced_clients: the steps
+      in order (the CPython named, venv, install, quickstart preview, quickstart apply; no /ready on Windows: the
+      foreground serve is the next step shown), the preview and the apply run with EXACTLY the announced clients, the
+      apply bound to the digest of that very preview, both in the allow-listed environment, nothing started after the
+      apply, the report saved in the work directory (no token, no ``_quickstart_plan``), no ``__pycache__`` written
+      outside the venv;
+    - test_bootstrap_oneliner_413::test_end_to_end_a_fresh_home_real_selection_real_prepare_and_the_comparison_agree
+      (positive side) and ...::test_the_announced_store_is_the_one_quickstart_really_selects[False]: on a fresh
+      profile the announcement compares equal to the REAL preview of the product, and the announced store is the one
+      the product selected (``%USERPROFILE%\\.local\\share\\memory-os\\store``; the historical one is never created);
+    - test_bootstrap_oneliner_413::test_main_returns_zero_after_y_and_a_second_run_refuses_the_existing_venv and
+      ...::test_every_refusal_comes_before_the_question[venv]: exit 0 after ``y``; the SAME command again is refused
+      before any question (``venv_exists``; the prompt never appears), runs nothing but ``uv --version``, and changes
+      nothing: the whole profile and TEMP are identical (names and SHA-256), the venv neither cleared nor reused.
+
+    F1: the token the apply created appears in no output of the chain, in the record of the children, in the report
+    nor in any file of the profile but its own."""
+    shell = shells()[0]                                             # Windows PowerShell 5.1: the README command's
+    profile = _profile(tmp_path)
+    home, temp = profile["home"], profile["temp"]
+    dirs, _ = _path_with_python_and_uv(tmp_path)
+    port, log = free_port(), tmp_path / "chain.jsonl"
+    wrapper = P1B_CHAIN.encode("utf-8")
+    server = Server({"memory_os_bootstrap.py": wrapper, "SHA256SUMS": sums_for(wrapper)})
+    env = _env(profile, path_dirs=dirs, extra={"W7P1B_REAL_BOOTSTRAP": str(release.bootstrap), "W7P1B_LOG": str(log),
+                                               "W7P1B_PORT": str(port)})
+    try:
+        script = ps1_copy(tmp_path, server.base)
+        command = [shell, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script), "--clients", "vscode",
+                   "--wheelhouse", str(_wheelhouse())]
+        first = conpty_run(command, env=env, cwd=str(tmp_path), wait_for="[y/N]", answer=b"y\r", timeout=900)
+        installed = _p1b_inventory(home, temp, ignore=own_cache)
+        second = conpty_run(command, env=env, cwd=str(tmp_path), wait_for="[y/N]", answer=b"y\r", timeout=300)
+        after = _p1b_inventory(home, temp, ignore=own_cache)
+    finally:
+        server.close()
+    secret = _p1b_secret(home)
+    runs = _p1b_chain_runs(log)
+    events = runs[0] if runs else []
+    children = [event for event in events if event["event"] == "run"]
+    compared = [event for event in events if event["event"] == "compare"]
+    uv, python = str(tmp_path / "uvbin" / "uv.exe"), str(_p1b_venv_python(home))
+    quickstart = [event for event in children if "quickstart" in event["argv"]]
+    try:
+        plan = json.loads(quickstart[0]["stdout"]) if quickstart else {}
+    except (KeyError, ValueError):
+        plan = {}
+    announced = compared[0]["announced"] if compared else {}
+    work_dirs = sorted((home / ".memory-os").glob("bootstrap-*")) if (home / ".memory-os").is_dir() else []
+    report_path = work_dirs[0] / "interactive-report.json" if work_dirs else None
+    report_text = report_path.read_text(encoding="utf-8") if report_path and report_path.is_file() else ""
+    report = json.loads(report_text) if report_text else {}
+    verbs = [event["argv"][1:3] for event in children if event["argv"][0] == uv]
+    again = [event for event in (runs[1] if len(runs) > 1 else [])]
+    pycache = [name for name in installed if "__pycache__" in name]
+    payload = _w7_measure(
+        secret, "p1b_chain_after_y", rc=first["returncode"], prompt_seen_s=first["prompt_seen_s"],
+        elapsed_s=first["elapsed_s"], port=port, programs=[os.path.basename(e["argv"][0]) for e in children],
+        uv_verbs=verbs, quickstart=[event["argv"][5:] for event in quickstart],
+        quickstart_rc=[event["rc"] for event in quickstart], differences=[event["differences"] for event in compared],
+        announced_clients=[(item.get("client"), item.get("path")) for item in announced.get("clients", [])],
+        announced_store=announced.get("store"), plan_digest=plan.get("plan_digest"),
+        steps=[step.get("step") for step in report.get("steps", [])], ready=report.get("ready"),
+        pycache_in_venv=len([name for name in pycache if (os.sep + "venv" + os.sep) in name]),
+        pycache_outside=[name for name in pycache if (os.sep + "venv" + os.sep) not in name],
+        second_rc=second["returncode"], second_prompt_seen_s=second["prompt_seen_s"],
+        second_children=[event["argv"][1:3] for event in again if event["event"] == "run"],
+        second_changed=_p1b_changed(installed, after), left=leftovers(temp),
+        tail=[line for line in first["output"].splitlines() if line.strip()][-6:],
+        second_tail=[line for line in second["output"].splitlines() if line.strip()][-4:])
+    said = _w7_clean(secret, first["output"])[-4000:]
+    assert first["prompt_seen_s"] is not None and first["returncode"] == 0, said
+    assert "Memory OS AI is installed" in _p1b_flat(first["output"]), said
+    # ---- every step in order, exactly the announced clients, the apply bound to the preview's own digest
+    assert all(event["argv"][0] in (uv, python) for event in children), [e["argv"][0] for e in children]
+    assert verbs == [["--version"], ["--version"], ["python", "install"], ["venv", "--no-config"],
+                     ["pip", "install"]], verbs
+    preview_argv = [python, "-I", "-B", "-m", "memory_os_v4.ops.cli", "quickstart", "--profile", "lexical",
+                    "--clients", "vscode"]
+    assert [event["argv"] for event in quickstart] == [
+        preview_argv, [*preview_argv, "--apply", "--expect-plan", plan.get("plan_digest")]]
+    assert [event["rc"] for event in quickstart] == [0, 0] and children[-1] is quickstart[-1]
+    order = [children.index(next(e for e in children if e["argv"][:2] == [uv, verb])) for verb in ("venv", "pip")]
+    assert order[0] < order[1] < children.index(quickstart[0]) < children.index(quickstart[1])
+    allowed = {key.upper() for key in (*bs.CHILD_ENV_KEEP, *bs.WINDOWS_ENV_KEEP, "PYTHONDONTWRITEBYTECODE",
+                                       "MEMORY_V4_URL")}
+    for event in quickstart:                                        # MEMORY_V4_URL: the free port of this test only
+        assert {key.upper() for key in event["env"]} <= allowed, event["env"]
+    assert [step["step"] for step in report["steps"]] == ["acquire_cpython", "venv", "install", "quickstart_preview",
+                                                         "quickstart_apply"]
+    assert all(step["returncode"] == 0 for step in report["steps"])
+    assert report["ok"] is True and report["stage"] == "complete"
+    assert report["ready"]["code"] == "not_checked_windows_foreground"
+    # ---- the announcement is the real preview: clients, store, digest
+    assert len(compared) == 1 and compared[0]["differences"] == [] and compared[0]["cell_id"] == CELL
+    client_file = str(home / ".copilot" / "mcp-config.json")
+    assert [(item["client"], item["path"]) for item in announced["clients"]] == [("vscode", client_file)]
+    assert [(row["client"], row["path"]) for row in plan["clients"]] == [("vscode", client_file)]
+    assert [item["client"] for item in report["announced"]["clients"]] == ["vscode"]
+    assert re.fullmatch(r"[0-9a-f]{64}", plan["plan_digest"]) and bs.quickstart_plan_digest(plan) == plan["plan_digest"]
+    assert _p1b_qs.plan_digest(plan) == plan["plan_digest"]
+    store = str(home / ".local" / "share" / "memory-os" / "store")
+    assert announced["store"] == plan["service"]["env"]["MEMORY_V4_DIR"] == store == bs.store_directory(str(home))
+    assert os.path.isdir(store) and not (home / ".memory-os-v4").exists()
+    assert (home / ".copilot" / "mcp-config.json").is_file()
+    assert (home / ".config" / "memory-os" / "http.token").is_file()
+    # ---- the report: in the work directory, bound to the installation, nothing secret
+    stamp = report["quickstart_apply"]["stamp"]
+    assert len(work_dirs) == 1 and report_path.is_file()
+    assert stamp and f"'--undo' '{stamp}' '--with-service'" in report["next"]["undo"]
+    assert "$env:MEMORY_V4_URL = " in report["next"]["doctor"] and f"127.0.0.1:{port}" in report["next"]["doctor"]
+    assert "Bearer" not in report_text and "_quickstart_plan" not in report_text and ":8765" not in report_text
+    assert [name for name in pycache if (os.sep + "venv" + os.sep) not in name] == []
+    # ---- the same command again: refused before any question, nothing run, nothing changed
+    refused = _w7_clean(secret, second["output"])[-3000:]
+    assert second["prompt_seen_s"] is None and second["returncode"] == 1, refused
+    assert "venv_exists" in _p1b_flat(second["output"]), refused
+    assert "refused before any question" in _p1b_flat(second["output"]), refused
+    assert [event["argv"] for event in again if event["event"] == "run"] == [[uv, "--version"]]
+    assert not [event for event in again if event["event"] == "compare"]
+    assert _p1b_changed(installed, after) == [] and leftovers(temp) == []
+    assert os.path.isfile(python)
+    # ---- F1: the token of this installation, nowhere but in its own file
+    texts = {"first run": first["output"], "second run": second["output"], "report": report_text, "measure": payload,
+             "record of the children": log.read_text(encoding="utf-8")}
+    leaks = _w7_leaks(secret, texts, [home, temp]) if secret else ["no token was created"]
+    assert leaks == []
+
+
+def test_windows_f7_a_preview_that_differs_from_the_announcement_never_reaches_the_apply(tmp_path, release):
+    """F7-apply-lie-a-l-annonce: what was confirmed (the announcement) must be exactly what ``quickstart --apply``
+    would write; any difference stops the one-command install after ``y`` and before the apply.
+
+    First the stop itself, by the real bootstrap in process after ``y`` (real uv, real venv, real product), the REAL
+    quickstart preview changed on its way to the bootstrap, once per POSIX function: a client path (coherent digest),
+    a content changed with its digest kept (stale), a store that is not empty (coherent digest). Each time:
+    ``interactive_preview_mismatch`` naming the difference, ``quickstart --apply`` never started, and nothing written
+    outside the venv and the work directory (no token, store, client entry nor journal).
+
+    Then every case, on the REAL preview and the REAL announcement of the first of these runs (Windows test profile:
+    foreground service, no definition, native paths), one property changed at a time, judged by the real
+    ``compare_preview``:
+    - test_bootstrap_oneliner_413::test_a_quickstart_preview_that_differs_from_the_announcement_stops_before_apply:
+      its 26 properties, each named, with a coherent digest (never the digest difference);
+    - test_bootstrap_oneliner_413::test_a_preview_whose_digest_is_not_its_own_stops_before_apply: absent, forged, not
+      hexadecimal, stale: the digest difference;
+    - test_bootstrap_oneliner_413::test_the_comparison_covers_token_state_store_and_resources: its 8 cases, plus the
+      Windows token state ``bad-acl`` and, for an announced EXISTING token, every field of the Windows identity
+      (``acl``, ``owner``, link count, kind; a mode is never accepted there);
+    - test_bootstrap_oneliner_413::test_end_to_end_a_fresh_home_real_selection_real_prepare_and_the_comparison_agree:
+      the unchanged pair compares equal; announcing the historical store instead makes the comparison refuse
+      (``MEMORY_V4_DIR``)."""
+    transit = {
+        "client path": (lambda p: _p1b_seal({**p, "clients": [{**p["clients"][0], "path": "C:\\elsewhere.json"},
+                                                              *p["clients"][1:]]}), "vscode: path", False),
+        "stale digest": (lambda p: {**p, "clients": [{**p["clients"][0], "file_sha256": "f" * 64},
+                                                     *p["clients"][1:]]}, "plan_digest", True),
+        "store used": (lambda p: _p1b_seal({**p, "write_targets": {**p["write_targets"], "store": {
+            "kind": "directory", "entries": 2}}}), "store is not new", False),
+    }
+    rows, base = {}, None
+    for index, (label, (alter, words, digest_named)) in enumerate(transit.items()):
+        profile = _profile(tmp_path / f"run-{index}")
+        home, temp = profile["home"], profile["temp"]
+        before = _p1b_inventory(home, temp)
+        terminal = _P1bTerminal("y")
+        done = _p1b_main(_bootstrap_args(), pin=release.pin, env=_env(profile), port=free_port(), terminal=terminal,
+                         alter=alter)
+        after = _p1b_inventory(home, temp)
+        outside = _p1b_changed(before, after, outside=(home.name + os.sep + ".memory-os",
+                                                       home.name + os.sep + "AppData", temp.name))
+        found = done.compared[0]["differences"] if done.compared else None
+        rows[label] = {"rc": done.code, "elapsed_s": done.elapsed, "differences": found,
+                       "stopped": "interactive_preview_mismatch" in done.out,
+                       "said_not_run": "quickstart --apply was NOT run" in done.out,
+                       "quickstart": [argv[5:] for argv in _p1b_quickstart_calls(done.calls)],
+                       "written_outside_venv": outside, "prompts": len(terminal.prompts),
+                       "changed_in_temp_or_appdata": _p1b_changed(before, after, outside=(
+                           home.name + os.sep + ".memory-os",))}
+        said = f"{label}: " + json.dumps(_w7_clean(_p1b_secret(home), rows[label]), default=str)[:3000]
+        assert done.code == 1 and rows[label]["stopped"] and rows[label]["said_not_run"], said
+        assert len(done.compared) == 1 and any(words in item for item in found), said
+        assert any("plan_digest" in item for item in found) is digest_named, said
+        assert len(_p1b_quickstart_calls(done.calls)) == 1 and not any("--apply" in call["argv"] for call in done.calls)
+        assert outside == [] and _p1b_venv_python(home).is_file(), said
+        assert terminal.opened == 1 and terminal.prompts == [bs.CONFIRM_PROMPT]
+        if base is None:
+            base = (done.previews[0], done.compared[0]["announced"], done.compared[0]["cell_id"], home)
+    measure("p1b_preview_mismatch_stops", **rows)
+    preview, announced, cell_id, base_home = base
+    me = bs.windows_user_sid() if WINDOWS else None
+    client = preview["clients"][0]["client"]
+    unchanged = bs.compare_preview(preview, announced, cell_id=cell_id)
+    differing = _p1b_differences(preview, announced, cell_id, _p1b_difference_cases(client))
+    faults = _p1b_differences(preview, announced, cell_id, P1B_DIGEST_FAULTS, sealed=False)
+    coverage = _p1b_differences(preview, announced, cell_id, _p1b_coverage_cases(me))
+    with_token, announced_token = _p1b_with_token(preview, announced, me)
+    reused = bs.compare_preview(with_token, announced_token, cell_id=cell_id)
+    existing = _p1b_differences(with_token, announced_token, cell_id, _p1b_existing_token_cases(me))
+    legacy = bs.compare_preview(preview, _p1b_legacy_announcement(
+        announced, bs.native_path(str(base_home), bs.STORE_SUBPATH)), cell_id=cell_id)
+    measure("p1b_preview_mismatch_cases", unchanged=unchanged, reused=reused, legacy=[item[:200] for item in legacy],
+            service={key: preview["service"].get(key) for key in ("state", "loaded_state", "manager", "path")},
+            differing=differing, faults=faults, coverage=coverage, existing=existing)
+    assert cell_id == CELL and unchanged == [] and reused == []
+    assert len(differing) == 26 and len(faults) == 4 and len(coverage) == 9
+    for label, row in differing.items():
+        assert row["named"] and not row["digest"], (label, row)
+    for label, row in faults.items():
+        assert row["digest"], (label, row)
+    for label, row in {**coverage, **existing}.items():
+        assert row["named"] and not row["digest"], (label, row)
+    assert any("MEMORY_V4_DIR" in item for item in legacy), legacy
+
+
+def test_windows_f7_a_change_between_the_preview_and_the_answer_stops_with_nothing_written(tmp_path, release):
+    """F7-apply-lie-a-l-annonce, test_bootstrap_oneliner_413::
+    test_a_change_between_the_preview_and_the_answer_stops_with_nothing_written: the confirmation is for the preview
+    shown. A third party changes the machine between the question and the ``y`` (in process: it acts when the answer is
+    read): a client file appears, a token appears, the store fills, the venv appears, the historical store appears.
+    Each time the plan computed again after ``y`` differs: ``preflight_changed``, nothing run but ``uv --version``
+    (no venv, no install, no quickstart), and nothing written: the whole profile and TEMP are what they were when the
+    answer was read (names and SHA-256)."""
+    variants = {"a client file appears": (".copilot/mcp-config.json", b"{}\n"),
+                "a token appears": (".config/memory-os/http.token", b"not-a-token-a-test-file\n"),
+                "the store fills": (".local/share/memory-os/store/store.sqlite3", b""),
+                "the venv appears": (".memory-os/venv/theirs", b"kept"),
+                "the historical store appears": (".memory-os-v4/store.sqlite3", b"x")}
+    rows = {}
+    for index, (label, (relative, data)) in enumerate(variants.items()):
+        profile = _profile(tmp_path / f"case-{index}")
+        home, temp = profile["home"], profile["temp"]
+        calls, seen = [], {}
+
+        def third_party():
+            _p1b_plant(home, relative, data)
+            seen.update(calls=len(calls), inventory=_p1b_inventory(home, temp))
+        terminal = _P1bTerminal("y", on_read=third_party)
+        done = _p1b_main(_bootstrap_args(), pin=release.pin, env=_env(profile), port=free_port(), terminal=terminal,
+                         calls=calls)
+        later = [call["argv"][1:] for call in calls[seen.get("calls", 0):]]
+        changed = _p1b_changed(seen.get("inventory", {}), _p1b_inventory(home, temp))
+        rows[label] = {"rc": done.code, "asked": terminal.opened, "stopped": "preflight_changed" in done.out,
+                       "confirmed": "Confirmed." in done.out, "children_after_the_answer": later, "changed": changed,
+                       "stop": [line.strip()[:300] for line in done.out.splitlines() if "STOPPED" in line][-1:]}
+        said = f"{label}: " + json.dumps(rows[label], default=str)[:3000]
+        assert terminal.opened == 1 and terminal.prompts == [bs.CONFIRM_PROMPT] and "calls" in seen, said
+        assert done.code == 1 and rows[label]["stopped"] and not rows[label]["confirmed"], said
+        assert later and all(argv == ["--version"] for argv in later), said
+        assert not _p1b_quickstart_calls(calls) and changed == [], said
+        assert not _p1b_venv_python(home).exists() and not list((home / ".memory-os").glob("bootstrap-*")), said
+    measure("p1b_change_before_the_answer", **rows)
+
+
+def test_windows_f7_the_plan_digest_binds_the_apply_to_the_accepted_plan(tmp_path, release, p1b_script_route):
+    """F7-apply-lie-a-l-annonce (and F1, F6), by the product's own command line run from the venv a real bootstrap run
+    made, on fresh Windows test profiles: ``quickstart --profile lexical --clients vscode`` (the JSON preview and its
+    ``plan_digest``) and ``quickstart ... --apply --expect-plan <digest>``.
+
+    - test_bootstrap_oneliner_413::test_the_plan_digest_moves_with_every_written_property (13 properties) and
+      ...::test_the_digest_covers_token_resources_and_every_write_target (10): on a REAL Windows preview (foreground
+      service, identities with ``acl``/``owner``), each property changed alone moves the digest the INSTALLED product
+      computes; the volatile facts do not; the bootstrap computes the same value as the product every time, and the
+      printed ``plan_digest`` is that value;
+    - ...::test_a_token_removed_between_preview_and_apply_is_refused_before_any_write: an existing private token is
+      announced (state ``ok``, identity of a file); removed, the next preview has another digest, and the apply bound
+      to the accepted digest is refused (``plan_digest_mismatch``) before any write (profile and TEMP identical);
+    - ...::test_a_token_whose_identity_changed_moves_the_digest (F7 and F1-secrets-sorties-journaux): the same VALUE in
+      another file (written beside, renamed over) moves the digest (another file reference); the value itself is in no
+      preview of the product, in no output of the bootstrap that announces this token as reused (interactive preview,
+      ``--json`` plan), and in no file but the token;
+    - ...::test_a_store_that_fills_between_preview_and_apply_moves_the_digest (F6): an empty store is announced with 0
+      entries; once a file is in it the digest moves and the apply bound to the accepted digest is refused before any
+      write."""
+    from memory_os_v4.ops.auth import write_secret_file
+    import secrets as random_tokens
+    route = p1b_script_route
+    assert route.done.code == 0 and route.python.is_file(), _p1b_tail(route.profile["home"], route.done.out)
+    args = ["quickstart", "--profile", "lexical", "--clients", "vscode"]
+
+    def fresh(name):
+        made = _profile(tmp_path / name)
+        return made, made["home"], made["temp"]
+
+    def refused_apply(profile, accepted, secret=""):
+        home, temp = profile["home"], profile["temp"]
+        before = _p1b_inventory(home, temp)
+        apply = _p1b_cli(route, profile, [*args, "--apply", "--expect-plan", accepted], secret=secret)
+        return apply, _p1b_changed(before, _p1b_inventory(home, temp))
+
+    # ---- the tables, on the real preview of a fresh profile
+    profile, home, temp = fresh("tables")
+    before = _p1b_inventory(home, temp)
+    shown = _p1b_cli(route, profile, args)
+    preview_wrote = _p1b_changed(before, _p1b_inventory(home, temp))
+    plan = shown.out or {}
+    digest = _p1b_product_digests(route, profile)
+    properties = _p1b_digest_rows(plan, P1B_DIGEST_PROPERTIES, digest) if shown.rc == 0 else {}
+    targets = _p1b_digest_rows(plan, P1B_DIGEST_TARGETS, digest) if shown.rc == 0 else {}
+    measure("p1b_digest_tables", rc=shown.rc, ok=plan.get("ok"), blockers=plan.get("blocker_codes"),
+            preview_wrote=preview_wrote, token=plan.get("token"), write_targets=plan.get("write_targets"),
+            service={key: (plan.get("service") or {}).get(key) for key in ("state", "loaded_state", "manager", "path")},
+            properties=properties, targets=targets)
+    assert shown.rc == 0 and plan["ok"] is True and preview_wrote == [], plan.get("blockers")
+    assert plan["token"]["state"] == "absent" and plan["write_targets"]["token"] is None
+    assert plan["service"]["state"] == "foreground" and plan["python"] == str(route.python)
+    assert len(properties) == 13 + 2 and len(targets) == 10 + 2
+    for rows in (properties, targets):
+        assert rows["(plan)"] == {"printed": True, "bootstrap": True} and rows["(volatile)"] == {"same": True}
+        for label, row in rows.items():
+            if not label.startswith("("):
+                assert row == {"moved": True, "bootstrap": True, "hex": True}, (label, row)
+
+    # ---- a token removed between the preview and the apply
+    profile, home, temp = fresh("token-removed")
+    token = home / ".config" / "memory-os" / "http.token"
+    write_secret_file(token, (random_tokens.token_urlsafe(32) + "\n").encode("ascii"))
+    secret = _p1b_secret(home)
+    first = _p1b_cli(route, profile, args, secret=secret)
+    accepted = (first.out or {}).get("plan_digest")
+    token.unlink()
+    second = _p1b_cli(route, profile, args)
+    apply, wrote = refused_apply(profile, accepted or "0" * 64)
+    removed = {"first_rc": first.rc, "token": (first.out or {}).get("token", {}).get("state"),
+               "target_kind": ((first.out or {}).get("write_targets", {}).get("token") or {}).get("kind"),
+               "second_rc": second.rc, "second_token": (second.out or {}).get("token", {}).get("state"),
+               "moved": (second.out or {}).get("plan_digest") != accepted, "apply_rc": apply.rc,
+               "apply": {key: (apply.out or {}).get(key) for key in ("ok", "code")}, "wrote": wrote}
+    payloads = [_w7_measure(secret, "p1b_token_removed", **removed)]
+    assert first.rc == 0 and first.out["ok"] is True and removed["token"] == "ok" and removed["target_kind"] == "file"
+    assert second.rc == 0 and removed["second_token"] == "absent" and removed["moved"]
+    assert re.fullmatch(r"[0-9a-f]{64}", accepted) and second.out["plan_digest"] != accepted
+    assert apply.rc == 1 and removed["apply"] == {"ok": False, "code": "plan_digest_mismatch"}
+    assert wrote == [] and not token.exists() and not (home / ".copilot").exists()
+    leaks = _w7_leaks(secret, {"first": first.stdout + first.stderr, "measure": payloads[0]}, [home, temp])
+    assert leaks == []
+
+    # ---- the same value in another file: the digest moves, the value is never shown
+    profile, home, temp = fresh("token-identity")
+    token = home / ".config" / "memory-os" / "http.token"
+    value = (random_tokens.token_urlsafe(32) + "\n").encode("ascii")
+    write_secret_file(token, value)
+    secret = _p1b_secret(home)
+    one = _p1b_cli(route, profile, args, secret=secret)
+    beside = token.with_name(token.name + ".new")
+    write_secret_file(beside, value)
+    os.replace(beside, token)
+    two = _p1b_cli(route, profile, args, secret=secret)
+    asked = _P1bTerminal("y")
+    env = _env(profile)
+    announced = _p1b_main(_bootstrap_args(), pin=release.pin, env=env, port=free_port(), terminal=lambda: None)
+    printed = _p1b_main(_p1b_script_args("--json"), pin=release.pin, env=env, port=free_port(), terminal=asked)
+    targets_seen = [((run.out or {}).get("write_targets", {}).get("token") or {}) for run in (one, two)]
+    reused_line = any("exists: validated and reused, never printed" in line for line in announced.out.splitlines())
+    identity = {"rc": [one.rc, two.rc], "states": [(run.out or {}).get("token", {}).get("state") for run in (one, two)],
+                "moved": (one.out or {}).get("plan_digest") != (two.out or {}).get("plan_digest"),
+                "another_file": [target.get("ino") for target in targets_seen],
+                "same_bytes": token.read_bytes() == value, "bootstrap_rc": [announced.code, printed.code],
+                "announced_reused": reused_line, "asked": asked.opened}
+    payloads.append(_w7_measure(secret, "p1b_token_identity", **identity))
+    assert identity["rc"] == [0, 0] and identity["states"] == ["ok", "ok"] and identity["same_bytes"]
+    assert identity["moved"] and targets_seen[0]["ino"] != targets_seen[1]["ino"]
+    assert all(target.get("kind") == "file" and target.get("nlink") == 1 for target in targets_seen)
+    assert announced.code == bs.EXIT_NOT_CONFIRMED and reused_line and printed.code == 0 and asked.opened == 0
+    texts = {"preview before": one.stdout + one.stderr, "preview after": two.stdout + two.stderr,
+             "bootstrap interactive preview": announced.out, "bootstrap --json plan": printed.out,
+             **{f"measure {i}": payload for i, payload in enumerate(payloads)}}
+    leaks = _w7_leaks(secret, texts, [home, temp]) if secret else ["no token"]
+    assert leaks == []
+
+    # ---- a store that fills between the preview and the apply
+    profile, home, temp = fresh("store-fills")
+    store = home / ".local" / "share" / "memory-os" / "store"
+    store.mkdir(parents=True)
+    empty = _p1b_cli(route, profile, args)
+    accepted = (empty.out or {}).get("plan_digest")
+    (store / "store.sqlite3").write_bytes(b"")
+    filled = _p1b_cli(route, profile, args)
+    apply, wrote = refused_apply(profile, accepted or "0" * 64)
+    fills = {"empty_rc": empty.rc, "entries": [((run.out or {}).get("write_targets", {}).get("store") or {})
+                                                .get("entries") for run in (empty, filled)],
+             "filled_rc": filled.rc, "filled_blockers": (filled.out or {}).get("blocker_codes"),
+             "moved": (filled.out or {}).get("plan_digest") != accepted,
+             "apply_rc": apply.rc, "apply": {key: (apply.out or {}).get(key) for key in ("ok", "code")}, "wrote": wrote}
+    measure("p1b_store_fills", **fills)
+    assert empty.rc == 0 and empty.out["ok"] is True and fills["entries"] == [0, 1]
+    assert re.fullmatch(r"[0-9a-f]{64}", accepted) and re.fullmatch(r"[0-9a-f]{64}", filled.out["plan_digest"])
+    assert fills["moved"]
+    assert apply.rc == 1 and apply.out["ok"] is False
+    assert apply.out["code"] in ("plan_digest_mismatch", "preflight_refused"), fills
+    assert wrote == [] and sorted(os.listdir(store)) == ["store.sqlite3"] and not (home / ".config").exists()
+
+
+def test_windows_f5_the_script_route_acquires_nothing_without_consent_and_never_applies_quickstart(
+        tmp_path, release, p1b_script_route):
+    """F5-apercu-sans-ecriture, the bootstrap's SCRIPT route (the manual install of the README on Windows: route i),
+    by its real ``main`` with real uv:
+
+    - test_bootstrap_411::test_route_i_names_the_cpython_and_downloads_nothing_without_the_consent: on a profile whose
+      uv Python directory (``%APPDATA%\\uv\\python``, uv's own default) holds nothing, the preview names the CPython,
+      its source, its destination and the consent it waits for, runs only ``uv --version`` and writes nothing (profile
+      and TEMP identical); ``--apply`` WITHOUT ``--acquire-cpython`` never runs ``uv python install``, gives every uv
+      command ``UV_PYTHON_DOWNLOADS=never``, acquires no CPython (nothing named ``cpython-*`` under that directory),
+      creates no venv and fails by name (``venv_creation_failed``, naming ``--acquire-cpython``); it writes only its
+      private work directory;
+    - test_bootstrap_411::test_no_command_ever_names_uvx_or_applies_quickstart: the complete script route WITH both
+      consents (``--apply --acquire-cpython``, the run of ``p1b_script_route``) starts only uv and the venv's
+      interpreter, never ``uvx``, and the only quickstart it runs is the PREVIEW: no ``--apply`` in any child nor in
+      any recorded step; afterwards no token, store, client entry nor journal exists: outside ``.memory-os`` (the venv
+      and the work directory) the profile is what it was; the apply is only SHOWN as the next command to launch."""
+    uv = os.path.abspath(_required("MEMORY_OS_W6_UV"))
+    # ---- no acquisition without the consent
+    profile = _profile(tmp_path)
+    home, temp = profile["home"], profile["temp"]
+    env = _env(profile)
+    env.pop("UV_PYTHON_INSTALL_DIR", None)
+    python_dir = home / "AppData" / "Roaming" / "uv" / "python"
+    before = _p1b_inventory(home, temp)
+    shown = _p1b_main(_p1b_script_args("--json"), pin=release.pin, env=env, port=free_port())
+    preview_wrote = _p1b_changed(before, _p1b_inventory(home, temp))
+    plan = shown.report or {}
+    cpython = [item for item in plan.get("acquisitions", []) if item["object"].startswith("CPython")]
+    refused = _p1b_main(_p1b_script_args("--apply", "--json"), pin=release.pin, env=env, port=free_port())
+    report = refused.report or {}
+    wrote = _p1b_changed(before, _p1b_inventory(home, temp))
+    acquired = sorted(name for name in (os.listdir(python_dir) if python_dir.is_dir() else [])
+                      if name.lower().startswith("cpython-"))
+    downloads = sorted({call["env"].get("UV_PYTHON_DOWNLOADS") for call in refused.calls if call["argv"][0] == uv})
+    measure("p1b_script_route_without_consent", preview_rc=shown.code, preview_verbs=_p1b_verbs(shown.calls, uv),
+            preview_wrote=preview_wrote, cpython=cpython, route=plan.get("route"),
+            acquire_command=(plan.get("commands") or {}).get("acquire_cpython"), apply_rc=refused.code,
+            code=report.get("code"), error=(report.get("error") or "")[:400], verbs=_p1b_verbs(refused.calls, uv),
+            uv_python_downloads=downloads, acquired=acquired, wrote=wrote,
+            python_dir_listing=sorted(os.listdir(python_dir)) if python_dir.is_dir() else None)
+    request = bs.STANDALONE[CELL]["request"]
+    assert shown.code == 0 and plan["route"] == "i" and plan["cell"]["cell_id"] == CELL, plan.get("blockers")
+    assert len(cpython) == 1 and cpython[0]["destination"] == str(python_dir) == plan["uv_python_dir"]
+    assert cpython[0]["source"] == bs.STANDALONE_SOURCE and cpython[0]["sha256"] is None
+    assert cpython[0]["when"] == "--apply --acquire-cpython (skipped by uv when already installed)"
+    assert f"'python' 'install' '--no-config' '--no-bin' '{request}'" in plan["commands"]["acquire_cpython"]
+    assert str(python_dir) in plan["no_write_check"]["scope"] and plan["no_write_check"]["identical"] is True
+    assert _p1b_verbs(shown.calls, uv) == [["--version"]] and len(shown.calls) == 1 and preview_wrote == []
+    assert refused.code == 1 and report["code"] == "venv_creation_failed" and "--acquire-cpython" in report["error"]
+    assert ["python", "install"] not in _p1b_verbs(refused.calls, uv) and downloads == ["never"]
+    assert all(call["argv"][0] == uv for call in refused.calls), [call["argv"][0] for call in refused.calls]
+    assert report["sqlite_attestation"]["venv"]["state"] == "not_created" and acquired == []
+    assert not (home / ".memory-os" / "venv").exists() and not _p1b_quickstart_calls(refused.calls)
+    assert _p1b_changed(before, _p1b_inventory(home, temp), outside=(
+        home.name + os.sep + ".memory-os", home.name + os.sep + "AppData" + os.sep + "Roaming" + os.sep + "uv")) == []
+    # ---- the complete script route never applies quickstart
+    route = p1b_script_route
+    done, home = route.done, route.profile["home"]
+    report = done.report or {}
+    python = str(route.python)
+    programs = sorted({call["argv"][0] for call in done.calls})
+    seen = [call["argv"] for call in done.calls]
+    steps = [step["command"] for step in report.get("steps", [])]
+    outside = _p1b_changed(route.before, route.after, outside=(home.name + os.sep + ".memory-os",
+                                                               home.name + os.sep + "AppData",
+                                                               route.profile["temp"].name))
+    measure("p1b_script_route_complete", rc=done.code, elapsed_s=done.elapsed, code=report.get("code"),
+            programs=[os.path.basename(program) for program in programs], verbs=_p1b_verbs(done.calls, uv),
+            quickstart=[argv[5:] for argv in _p1b_quickstart_calls(done.calls)],
+            steps=[step.get("step") for step in report.get("steps", [])], written_outside_venv=outside,
+            changed_in_temp_or_appdata=_p1b_changed(route.before, route.after,
+                                                    outside=(home.name + os.sep + ".memory-os",)),
+            next=report.get("next"))
+    assert done.code == 0 and report["ok"] is True and report["stage"] == "complete", _p1b_tail(home, done.out)
+    assert seen and set(programs) <= {uv, python}, programs
+    assert not any("uvx" in part.lower() for argv in seen for part in argv) and not any("uvx" in s for s in steps)
+    assert not any("--apply" in argv for argv in seen) and not any("--apply" in step for step in steps)
+    assert _p1b_quickstart_calls(done.calls) == [[python, "-I", "-B", "-m", "memory_os_v4.ops.cli", "quickstart",
+                                                  "--profile", "lexical", "--clients", "vscode"]]
+    assert [step["step"] for step in report["steps"]] == ["acquire_cpython", "venv", "install", "quickstart_preview"]
+    assert report["quickstart"]["ok"] is True
+    assert report["next"].startswith("# PowerShell\n& '") and "'--apply'" in report["next"]    # shown, never launched
+    assert outside == [] and os.path.isfile(python)
+    for absent in (".config", ".copilot", ".local", ".memory-os-v4"):
+        assert not (home / absent).exists(), absent
+
+
+def test_windows_f6_an_existing_venv_or_store_is_refused_before_any_question_and_kept(tmp_path, release,
+                                                                                    p1b_script_route):
+    """F6-conservation-donnees: what a user already has under ``%USERPROFILE%`` (a venv, a store) is never cleared,
+    reused nor handed to uv; the refusal comes before any question and changes nothing (whole profile and TEMP: names
+    and SHA-256).
+
+    - test_bootstrap_411::test_an_existing_venv_is_never_cleared_or_reused: the script route ``--apply`` on a profile
+      whose ``.memory-os\\venv`` holds a file of the user: ``venv_exists`` alone, only ``uv --version`` run;
+    - test_bootstrap_411::test_a_venv_that_appears_after_the_preflight_is_never_handed_to_uv: a third party creates
+      the venv after the preflight (in process: right after the bootstrap wrote its requirements file): ``venv_exists``,
+      "uv venv was not run", no uv command but ``--version``, the third party's file kept;
+    - test_bootstrap_oneliner_413::test_every_refusal_comes_before_the_question (its cases reachable on Windows: an
+      existing venv, a store already used; the launchd definition and the missing service manager do not exist on
+      Windows, D11): the one-command install in process with a terminal that would answer ``y``: refused before any
+      question (the terminal is never asked for), for a venv, a new store already used, a historical store already used
+      and a historical store that merely exists; and through the REAL chain (install.ps1 under Windows PowerShell 5.1
+      in a pseudo console, the real bootstrap): the prompt never appears, exit 1, nothing changed;
+    - test_bootstrap_oneliner_413::test_the_announced_store_is_the_one_quickstart_really_selects[True]: when the
+      historical store exists, the store the bootstrap would announce is the one the PRODUCT (its command line from a
+      real venv) selects: ``%USERPROFILE%\\.memory-os-v4``; on a fresh profile both give the new store."""
+    uv = os.path.abspath(_required("MEMORY_OS_W6_UV"))
+    rows = {}
+    # ---- the script route: an existing venv
+    profile = _profile(tmp_path / "script-venv")
+    home, temp = profile["home"], profile["temp"]
+    _p1b_plant(home, ".memory-os/venv/kept", b"mine")
+    before = _p1b_inventory(home, temp)
+    done = _p1b_main(_p1b_script_args("--apply", "--json"), pin=release.pin, env=_env(profile), port=free_port())
+    rows["script route, existing venv"] = {
+        "rc": done.code, "blocker_codes": (done.report or {}).get("blocker_codes"), "verbs": _p1b_verbs(done.calls, uv),
+        "children": len(done.calls), "changed": _p1b_changed(before, _p1b_inventory(home, temp))}
+    assert done.code == 1 and done.report["blocker_codes"] == ["venv_exists"], rows
+    assert done.report["code"] == "preflight_refused" and _p1b_verbs(done.calls, uv) == [["--version"]]
+    assert len(done.calls) == 1 and rows["script route, existing venv"]["changed"] == []
+    # ---- the script route: a venv that appears after the preflight
+    profile = _profile(tmp_path / "script-race")
+    home, temp = profile["home"], profile["temp"]
+    venv = home / ".memory-os" / "venv"
+    real_write = bs.write_new
+    written = []
+
+    def racing(path, text):
+        real_write(path, text)
+        written.append(os.path.basename(str(path)))
+        venv.mkdir(parents=True, exist_ok=True)                    # someone creates it between the preflight and uv
+        (venv / "theirs").write_bytes(b"kept")
+    done = _p1b_main(_p1b_script_args("--apply", "--json"), pin=release.pin, env=_env(profile), port=free_port(),
+                     patches=lambda patch: patch.setattr(bs, "write_new", racing))
+    report = done.report or {}
+    rows["script route, venv appears"] = {
+        "rc": done.code, "code": report.get("code"), "error": (report.get("error") or "")[:300],
+        "verbs": _p1b_verbs(done.calls, uv), "steps": report.get("steps"), "written_by_the_bootstrap": written,
+        "venv_listing": sorted(os.listdir(venv)) if venv.is_dir() else None}
+    assert done.code == 1 and report["code"] == "venv_exists" and "uv venv was not run" in report["error"], rows
+    assert _p1b_verbs(done.calls, uv) == [["--version"]] and len(done.calls) == 1 and report["steps"] == []
+    assert written[:1] == [f"requirements-{CELL}-lexical.txt"] and sorted(os.listdir(venv)) == ["theirs"]
+    assert (venv / "theirs").read_bytes() == b"kept"
+    assert report["sqlite_attestation"]["venv"]["state"] == "not_created"
+    # ---- the one-command install, in process: refused before any question
+    cases = {"venv": (".memory-os/venv/kept", "venv_exists"),
+             "new store used": (".local/share/memory-os/store/store.sqlite3", "existing_installation"),
+             "historical store used": (".memory-os-v4/store.sqlite3", "existing_installation"),
+             "historical store present": (".memory-os-v4/", "legacy_store_present")}
+    profiles = {}
+    for index, (label, (relative, code)) in enumerate(cases.items()):
+        profile = profiles[label] = _profile(tmp_path / f"interactive-{index}")
+        home, temp = profile["home"], profile["temp"]
+        if relative.endswith("/"):
+            home.joinpath(*relative.strip("/").split("/")).mkdir(parents=True)
+        else:
+            _p1b_plant(home, relative, b"mine")
+        before = _p1b_inventory(home, temp)
+        terminal = _P1bTerminal("y")
+        done = _p1b_main(_bootstrap_args(), pin=release.pin, env=_env(profile), port=free_port(), terminal=terminal)
+        row = rows[f"interactive, {label}"] = {
+            "rc": done.code, "asked": terminal.opened, "prompts": len(terminal.prompts), "code": code in done.out,
+            "before_question": "refused before any question" in done.out, "verbs": _p1b_verbs(done.calls, uv),
+            "children": len(done.calls), "changed": _p1b_changed(before, _p1b_inventory(home, temp))}
+        assert done.code == 1 and terminal.opened == 0 and terminal.prompts == [], (label, row)
+        assert row["code"] and row["before_question"], (label, row, _p1b_tail(home, done.out, 1500))
+        assert row["verbs"] == [["--version"]] and row["children"] == 1 and row["changed"] == [], (label, row)
+    # ---- the store the bootstrap announces is the one the product selects (historical store present, then fresh)
+    route = p1b_script_route
+    assert route.done.code == 0 and route.python.is_file(), _p1b_tail(route.profile["home"], route.done.out)
+    selected = {}
+    for label, profile in (("historical", profiles["historical store present"]),
+                           ("fresh", _profile(tmp_path / "fresh"))):
+        home, temp = profile["home"], profile["temp"]
+        before = _p1b_inventory(home, temp)
+        shown = _p1b_cli(route, profile, ["quickstart", "--profile", "lexical", "--clients", "vscode"])
+        service = (shown.out or {}).get("service") or {}
+        selected[label] = {"rc": shown.rc, "ok": (shown.out or {}).get("ok"),
+                           "blocker_codes": (shown.out or {}).get("blocker_codes"),
+                           "product": (service.get("env") or {}).get("MEMORY_V4_DIR"),
+                           "bootstrap": bs.store_directory(str(home)),
+                           "changed": _p1b_changed(before, _p1b_inventory(home, temp))}
+    rows["store selected"] = selected
+    historical = profiles["historical store present"]["home"]
+    assert selected["historical"]["product"] == selected["historical"]["bootstrap"] == str(historical / ".memory-os-v4")
+    assert selected["historical"]["ok"] is False and selected["historical"]["changed"] == []
+    assert selected["fresh"]["product"] == selected["fresh"]["bootstrap"] == \
+        str(tmp_path / "fresh" / "Jo Doe" / ".local" / "share" / "memory-os" / "store")
+    assert selected["fresh"]["rc"] == 0 and selected["fresh"]["changed"] == []
+    # ---- the real chain: install.ps1 in a pseudo console, the real bootstrap; the question never appears
+    shell = shells()[0]
+    served = release.bootstrap.read_bytes()
+    for label in ("venv", "new store used"):
+        relative, code = cases[label]
+        case = tmp_path / ("ps1-" + label.replace(" ", "-"))
+        case.mkdir()
+        profile = _profile(case)
+        home, temp = profile["home"], profile["temp"]
+        _p1b_plant(home, relative, b"mine")
+        dirs, _ = _path_with_python_and_uv(case)
+        server = Server({"memory_os_bootstrap.py": served, "SHA256SUMS": sums_for(served)})
+        before = _p1b_inventory(home, temp, ignore=own_cache)
+        try:
+            script = ps1_copy(case, server.base)
+            seen = conpty_run([shell, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script), "--clients",
+                               "vscode", "--wheelhouse", str(_wheelhouse())], env=_env(profile, path_dirs=dirs),
+                              cwd=str(case), wait_for="[y/N]", answer=b"y\r", timeout=300)
+        finally:
+            server.close()
+        flat = _p1b_flat(seen["output"])
+        row = rows[f"install.ps1, {label}"] = {
+            "rc": seen["returncode"], "prompt_seen_s": seen["prompt_seen_s"], "code": code in flat,
+            "before_question": "refused before any question" in flat, "requests": sorted(server.log),
+            "changed": _p1b_changed(before, _p1b_inventory(home, temp, ignore=own_cache)), "left": leftovers(temp),
+            "tail": [line for line in seen["output"].splitlines() if line.strip()][-3:]}
+        assert seen["prompt_seen_s"] is None and seen["returncode"] == 1, (label, row)
+        assert row["code"] and row["before_question"], (label, row)
+        assert row["changed"] == [] and row["left"] == [], (label, row)
+        assert sorted(server.log) == ["/SHA256SUMS", "/memory_os_bootstrap.py"], (label, row)
+    measure("p1b_existing_venv_or_store", **rows)
+
+
+def test_windows_f6_write_new_never_truncates_follows_or_shares(tmp_path):
+    """F6-conservation-donnees, test_bootstrap_411::test_write_new_never_truncates_follows_or_shares, on the real
+    ``write_new`` of the bootstrap in its private work directory (Windows: ``windows_mkdir_private`` under a safe
+    anchor, the only place it writes): a new file is created private (Windows: the private DACL of this user, read by
+    the product's own layer; POSIX: mode 0600); an existing file is never truncated (``FileExistsError``, bytes kept);
+    a symbolic link to a file of the user, a dangling symbolic link and a hard link to a file of the user are never
+    written through (the user's file keeps its bytes, the dangling target is not created). Windows only: a junction
+    and a directory symbolic link standing where the file or its folder would be: refused, nothing created behind
+    them."""
+    anchored = tmp_path / "anchored"
+    anchored.mkdir()
+    work, outside = anchored / "work", tmp_path / "outside"
+    outside.mkdir()
+    if WINDOWS:
+        bs.windows_mkdir_private(work)
+    else:
+        os.mkdir(work, 0o700)
+    target = work / "new.txt"
+    bs.write_new(str(target), "first")
+    if WINDOWS:
+        from memory_os_v4 import _winfs
+        private = _w7_owner(target) == {"acl": "private", "owner": _winfs.current_sid()}
+    else:
+        private = _p1b_stat.S_IMODE(target.stat().st_mode) == 0o600
+    kept = outside / "kept.txt"
+    kept.write_bytes(b"kept")
+    (outside / "folder").mkdir()
+    before = _p1b_inventory(outside)
+    links = {"symlink.txt": lambda link: link.symlink_to(kept),
+             "dangling.txt": lambda link: link.symlink_to(tmp_path / "nowhere"),
+             "hard.txt": lambda link: os.link(kept, link)}
+    through = {}
+    if WINDOWS:
+        links["junction"] = lambda link: junction(link, outside / "folder")
+        links["directory-link"] = lambda link: link.symlink_to(outside / "folder", target_is_directory=True)
+        through = {"junction": "inside.txt", "directory-link": "inside.txt"}
+    refused = {"existing file": None}
+    try:
+        bs.write_new(str(target), "second")
+    except OSError as exc:
+        refused["existing file"] = type(exc).__name__
+    for name, make in links.items():
+        make(work / name)
+        refused[name] = None
+        try:
+            bs.write_new(str(work / name), "redirected")
+        except OSError as exc:
+            refused[name] = type(exc).__name__
+        if name in through:
+            refused[name + " (a file behind it)"] = None
+            try:
+                bs.write_new(str(work / name / through[name]), "redirected")
+            except OSError as exc:
+                refused[name + " (a file behind it)"] = type(exc).__name__
+    changed = _p1b_changed(before, _p1b_inventory(outside))
+    measure("p1b_write_new_links", private=private, refused=refused, changed_outside=changed,
+            work=sorted(os.listdir(work)), nowhere=(tmp_path / "nowhere").exists())
+    assert private and target.read_bytes() == b"first"
+    assert refused["existing file"] == "FileExistsError" and refused["hard.txt"] == "FileExistsError", refused
+    assert all(refused.values()), refused
+    assert kept.read_bytes() == b"kept" and not (tmp_path / "nowhere").exists() and os.listdir(outside / "folder") == []
+    assert changed == []
+    assert sorted(os.listdir(work)) == sorted(["new.txt", *links])
+
+
 # The branch of the other system is not collected (a skip would block P1/TZ on the cells): see the module docstring.
 for _other in [name for name in globals() if name.startswith("test_posix_" if WINDOWS else "test_windows_")]:
     globals().pop(_other)
