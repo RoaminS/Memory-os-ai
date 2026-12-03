@@ -618,6 +618,7 @@ def test_the_minimum_uv_and_later_are_accepted(tmp_path, version):
     assert code == 0 and report["uv"]["version"] == version and report["uv"]["sha256"] == bs.sha256_file(m.uv)
 
 
+@pytest.mark.posix_only("portable-limite-declaree")
 def test_uv_is_never_looked_up_and_uvx_is_never_accepted(m, tmp_path):
     code, report = m.main("--profile", "lexical", uv=False)
     assert code == 1 and report["blocker_codes"] == ["uv_missing"] and m.calls() == []
@@ -715,6 +716,7 @@ def test_the_lock_of_the_other_architecture_never_serves_a_linux_cell(m, host, o
     assert code == 1 and report["blocker_codes"] == ["cell_lock_missing"] and report["cell"]["cell_id"] == own
 
 
+@pytest.mark.posix_only("portable-limite-declaree")
 def test_the_target_interpreter_is_probed_not_the_one_running_the_bootstrap(m):
     other = m.root / "other python" / "bin" / "python3"
     other.parent.mkdir(parents=True)
@@ -743,6 +745,7 @@ def test_an_existing_venv_is_never_cleared_or_reused(m):
 
 # ---------------------------------------------------------------- apply: route (a)
 
+@pytest.mark.posix_only("portable-limite-declaree")
 def test_apply_creates_the_durable_venv_through_uv_with_spaces_everywhere(tmp_path):
     m = Machine(tmp_path, home="my home", tools="my tools")
     code, report = m.main("--profile", "lexical", "--clients", "claude-code,codex", "--venv", "~/my venv", "--apply")
@@ -810,6 +813,7 @@ def test_apply_creates_the_durable_venv_through_uv_with_spaces_everywhere(tmp_pa
     assert report["writes"] == [str(work), requirements, str(work / "uv-cache"), str(venv)]
 
 
+@pytest.mark.posix_only("portable-limite-declaree")
 def test_apply_from_a_wheelhouse_is_offline_and_checks_the_wheel_first(m):
     code, report = m.main("--profile", "lexical", "--wheelhouse", str(m.wheelhouse), "--apply")
     assert code == 0, report.get("error")
@@ -832,6 +836,7 @@ def test_a_wheel_that_is_not_the_pinned_one_is_refused_before_anything(m, tmp_pa
     assert report["blocker_codes"] == ["wheel_missing"]
 
 
+@pytest.mark.posix_only("portable-limite-declaree")
 def test_an_installed_artifact_that_differs_from_the_pin_stops_before_quickstart(m):
     m.configure(tamper=True)
     code, report = m.main("--profile", "lexical", "--apply")
@@ -857,6 +862,7 @@ def test_a_uv_failure_is_reported_with_the_attestation_and_nothing_is_removed(m,
     assert "python install" not in m.verbs()
 
 
+@pytest.mark.posix_only("portable-limite-declaree")
 def test_a_venv_whose_sqlite_is_unfit_gets_nothing_installed(m):
     m.rewrite = ("venv/bin/python", lambda seen: {**seen, "sqlite": [3, 50, 4]})
     code, report = m.main("--profile", "lexical", "--apply")
@@ -867,6 +873,7 @@ def test_a_venv_whose_sqlite_is_unfit_gets_nothing_installed(m):
     assert m.verbs() == ["--version", "venv --no-config"]
 
 
+@pytest.mark.posix_only("portable-limite-declaree")
 def test_blockers_of_the_quickstart_preview_are_reported_not_hidden(tmp_path):
     m = Machine(tmp_path, blocked=True)
     code, report = m.main("--profile", "lexical", "--apply")
@@ -882,6 +889,7 @@ def mi(m):
     return m
 
 
+@pytest.mark.posix_only("portable-natif-windows")
 def test_route_i_names_the_cpython_and_downloads_nothing_without_the_consent(mi):
     m = mi
     code, report = m.main("--profile", "lexical", "--cpython", "3.12")
@@ -904,6 +912,7 @@ def test_route_i_names_the_cpython_and_downloads_nothing_without_the_consent(mi)
     assert all(call["env"].get("UV_PYTHON_DOWNLOADS") == "never" for call in m.calls())
 
 
+@pytest.mark.posix_only("portable-limite-declaree")
 def test_route_i_with_the_named_consent_installs_and_attests_the_standalone(mi):
     m = mi
     m.rewrite = ("venv/bin/python", standalone_answer())
@@ -924,6 +933,7 @@ def test_route_i_with_the_named_consent_installs_and_attests_the_standalone(mi):
     assert report["installed"]["ok"] is True and code == 0, report.get("error")
 
 
+@pytest.mark.posix_only("portable-limite-declaree")
 @pytest.mark.parametrize("answer,code", [
     (standalone_answer(build="20250101"), "standalone_mismatch"),
     (standalone_answer(python="3.12.13"), "standalone_mismatch"),
@@ -939,6 +949,7 @@ def test_route_i_refuses_another_interpreter_than_the_named_build(mi, answer, co
     assert "pip install" not in m.verbs() and report["venv_kept"] is True
 
 
+@pytest.mark.posix_only("portable-limite-declaree")
 def test_an_unproven_build_is_refused_and_only_a_pinned_sys_version_settles_it(mi):
     """An exact Python version does not identify a build: without proof nothing is installed."""
     m = mi
@@ -1027,6 +1038,7 @@ def windows_route_i(m, base, contents, *, home=None, launcher=None, build="20261
     return m.main("--profile", "lexical", "--cpython", "3.11", "--apply", "--acquire-cpython")
 
 
+@pytest.mark.posix_only("portable-limite-declaree")
 def test_route_i_on_the_windows_cell_refuses_a_build_file_planted_on_another_cpython(mi):
     """Codex W3 r1 B1 (bootstrap): a CPython 3.11.18 that is not the named build, a fit SQLite, a planted BUILD:
     the bootstrap hashes the installation itself and refuses before any install."""
@@ -1039,6 +1051,7 @@ def test_route_i_on_the_windows_cell_refuses_a_build_file_planted_on_another_cpy
     assert report["installed"] is None and "pip install" not in mi.verbs()
 
 
+@pytest.mark.posix_only("portable-limite-declaree")
 def test_route_i_on_the_windows_cell_admits_the_named_build_and_refuses_one_altered_binary(mi, monkeypatch):
     base, contents = windows_installation(mi.root / "named", named=True)
     monkeypatch.setitem(bs.STANDALONE_BINARIES, WINDOWS_CELL, pins_of(contents))
@@ -1057,6 +1070,7 @@ def test_route_i_on_the_windows_cell_admits_the_named_build_and_refuses_one_alte
     assert "pip install" not in other.verbs()
 
 
+@pytest.mark.posix_only("portable-limite-declaree")
 def test_route_i_on_the_windows_cell_the_only_admission_is_the_product_check(mi, monkeypatch):
     """Codex W3 r2 (b): the bootstrap's own check passing is NOT an admission on the Windows cell; the product's E1
     check, run by the venv interpreter after the pinned wheel is installed and attested, decides, before anything is
@@ -1152,6 +1166,7 @@ def test_the_product_e1_script_runs_one_check_and_reports_its_effective_cause(mo
     assert verdict["root"] == "C:\\uv\\cpython" and verdict["mismatches"] == []
 
 
+@pytest.mark.posix_only("portable-limite-declaree")
 def test_route_i_on_the_windows_cell_needs_the_reported_base_prefix_as_home(mi, monkeypatch):
     base, contents = windows_installation(mi.root / "named", named=True)
     elsewhere, _ = windows_installation(mi.root / "elsewhere", named=True)
@@ -1160,6 +1175,7 @@ def test_route_i_on_the_windows_cell_needs_the_reported_base_prefix_as_home(mi, 
     assert rc == 1 and report["code"] == "standalone_home_mismatch" and "pip install" not in mi.verbs()
 
 
+@pytest.mark.posix_only("portable-limite-declaree")
 def test_route_i_on_the_windows_cell_a_pinned_sys_version_never_replaces_build_and_binaries(mi, monkeypatch):
     """Codex W3 r1 (``memory_os_bootstrap.py:1270``): on the Windows cell a release-pinned ``sys.version`` without
     the BUILD file proves nothing (it may still refuse); the bootstrap's rule is the product's."""
@@ -1274,6 +1290,7 @@ def test_no_command_ever_names_uvx_or_applies_quickstart(mi):
 
 # ---------------------------------------------------------------- L2 reservations closed in the product
 
+@pytest.mark.posix_only("home-userprofile")
 def test_standalone_plan_expands_the_home_and_quotes_paths_with_spaces(monkeypatch):
     monkeypatch.setenv("HOME", "/Users/some one")
     plan = sqlite_runtime.standalone_plan("macos-arm64-py312", uv="~/my tools/uv")
@@ -1351,6 +1368,7 @@ def c(tmp_path, monkeypatch):
     return setup_context(tmp_path, monkeypatch)
 
 
+@pytest.mark.posix_only("portable-limite-declaree")
 def test_the_plan_attests_the_target_python_not_the_running_command(c, monkeypatch):
     """Reservation (c): ``python`` differs from this interpreter, so it is probed and speaks for itself."""
     as_cell(monkeypatch, RETAINED["macos-arm64-py312"]())
@@ -1374,6 +1392,7 @@ def test_the_plan_attests_the_target_python_not_the_running_command(c, monkeypat
                                                                     "read_by": "target", "python": "3.12.16"}
 
 
+@pytest.mark.posix_only("portable-limite-declaree")
 def test_the_cell_is_the_one_of_the_target_python(c, monkeypatch):
     monkeypatch.setattr(sqlite_runtime, "probe_target", lambda python, **kw: probed(python="3.10.14", path=python))
     plan = prepare(c, profile="lexical")
@@ -1381,6 +1400,7 @@ def test_the_cell_is_the_one_of_the_target_python(c, monkeypatch):
     assert any("py310 is not one of the retained cells" in blocker for blocker in plan["blockers"])
 
 
+@pytest.mark.posix_only("portable-limite-declaree")
 @pytest.mark.parametrize("report,code,words", [
     (lambda path: probed(python=HERE, sqlite="3.50.4", path=path), "sqlite_runtime_too_old", "is unfit (version 3.50.4, minimum 3.51.3)"),
     (lambda path: {**probed(path=path), "ok": False, "code": "sqlite_runtime_unattested", "version": None, "target": None},
@@ -1397,6 +1417,7 @@ def test_an_unfit_or_unreadable_target_is_refused_even_if_this_command_is_fit(c,
     assert tree(c.root) == before
 
 
+@pytest.mark.posix_only("e1-windows-probe")
 def test_the_running_interpreter_is_not_probed_when_it_is_the_target(c, monkeypatch):
     def forbidden(python, **kwargs):
         raise AssertionError("no process for the interpreter running the command")
@@ -1406,6 +1427,7 @@ def test_the_running_interpreter_is_not_probed_when_it_is_the_target(c, monkeypa
     assert plan["sqlite_attestation"]["interpreter"]["python"] == ".".join(map(str, sys.version_info[:3]))
 
 
+@pytest.mark.posix_only("portable-limite-declaree")
 def test_a_failed_apply_report_still_carries_both_sqlite_values(c):
     """Reservation (d): the attestation is in the journal from the first record, failures included."""
     c.system.bootstrap_fails = True
@@ -1418,6 +1440,7 @@ def test_a_failed_apply_report_still_carries_both_sqlite_values(c):
     assert journal["sqlite_attestation"] == attested
 
 
+@pytest.mark.posix_only("portable-limite-declaree")
 def test_a_server_refused_at_readiness_is_said_in_the_failure_report(c, monkeypatch):
     """The REAL readiness check refuses; the report keeps the very version the server published."""
     from memory_os_v4.config import LEXICAL_MARKER, LEXICAL_POLICY
@@ -1442,6 +1465,7 @@ def test_a_server_refused_at_readiness_is_said_in_the_failure_report(c, monkeypa
     assert journal["sqlite_attestation"]["server"]["version"] == "3.50.4"
 
 
+@pytest.mark.posix_only("portable-limite-declaree")
 def test_the_cli_refusal_and_reports_carry_the_attestation(c, monkeypatch, capsys):
     from memory_os_v4.ops import cli
     plan = prepare(c, profile="lexical")
@@ -1581,6 +1605,7 @@ def test_a_destination_that_changes_during_the_preview_invalidates_it(m, monkeyp
     assert report.get("next") is None
 
 
+@pytest.mark.posix_only("portable-limite-declaree")
 def test_the_probe_of_a_target_loads_neither_pth_nor_sitecustomize(m):
     """``-I -S``: a .pth of the probed venv would otherwise run before the probe says anything."""
     code, report = m.main("--profile", "lexical", "--apply")

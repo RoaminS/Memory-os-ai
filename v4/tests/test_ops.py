@@ -89,6 +89,7 @@ def _no_service(monkeypatch, loaded: bool = False, bootout_rc: int = 0, stopped:
 
 
 # --- R2: secret files -----------------------------------------------------------------------------------
+@pytest.mark.posix_only("portable-limite-declaree")
 def test_token_created_owner_only_and_absent_means_no_header(settings):
     assert auth.auth_headers(settings) == {}
     assert auth.create_token(settings.token_file) is True
@@ -126,6 +127,7 @@ def test_unsafe_token_files_are_refused_never_overwritten(settings, tmp_path, pr
         auth.read_token(t)
 
 
+@pytest.mark.posix_only("portable-limite-declaree")
 def test_backup_key_symlink_loose_mode_and_missing_are_refused(settings, tmp_path):
     key = backup.load_or_create_key(settings.backup_key)
     assert len(key) == 32 and oct(os.stat(settings.backup_key).st_mode & 0o777) == "0o600"
@@ -150,6 +152,7 @@ def test_unproven_stop_is_refused_without_archive(settings, monkeypatch):
     assert not any(c[0] in ("bootout", "bootstrap") for c in calls)  # nothing stopped, nothing restarted
 
 
+@pytest.mark.posix_only("launchd-sim")
 @pytest.mark.parametrize("status_after, restarted", [("running", False), ("unknown", False), ("stopped", True)])
 def test_failed_bootout_is_refused_and_restarted_only_if_observed_stopped(settings, monkeypatch, status_after, restarted):
     """A failed stop command proves nothing either way: the manager is asked; only "stopped" is put back."""
@@ -161,6 +164,7 @@ def test_failed_bootout_is_refused_and_restarted_only_if_observed_stopped(settin
                               "stopped": "after-manager-attested-stopped"}[status_after]
 
 
+@pytest.mark.posix_only("launchd-sim")
 @pytest.mark.parametrize("status_after, restart, restarted", [
     ("stopped", "after-manager-attested-stopped", True),   # the manager positively says stopped: put back
     ("running", "not-needed-service-still-running", False),
@@ -177,6 +181,7 @@ def test_unconfirmed_stop_is_refused_and_the_restart_follows_an_observation(sett
     assert not settings.backup_dir.exists() or not list(settings.backup_dir.iterdir())
 
 
+@pytest.mark.posix_only("launchd-sim")
 def test_verified_bootout_gives_qualified_verified_backup(settings, monkeypatch):
     calls = _no_service(monkeypatch, loaded=True)
     rec = backup.backup(settings)
@@ -195,6 +200,7 @@ def test_free_lock_is_not_proof_against_a_live_legacy_writer(settings, monkeypat
     assert not any(c[0] in ("bootout", "bootstrap") for c in calls)
 
 
+@pytest.mark.posix_only("launchd-sim")
 def test_loaded_service_is_always_stopped_even_with_free_lock(settings, monkeypatch):
     calls = _no_service(monkeypatch, loaded=True)
     (settings.store_dir / "writer.lock").write_bytes(b"")
@@ -210,6 +216,7 @@ def test_already_stopped_service_keeps_its_state(settings, monkeypatch):
     assert not any(c[0] in ("bootout", "bootstrap") for c in calls)  # not started by the backup
 
 
+@pytest.mark.posix_only("portable-limite-declaree")
 def test_busy_writer_lock_without_managed_service_is_refused(settings, monkeypatch):
     import fcntl
 
@@ -231,6 +238,7 @@ def test_busy_writer_lock_without_managed_service_is_refused(settings, monkeypat
 
 
 # --- R3: archive safety and durability ------------------------------------------------------------------
+@pytest.mark.posix_only("portable-limite-declaree")
 def test_archive_read_back_and_exact_inventory(settings, monkeypatch, tmp_path):
     _no_service(monkeypatch, loaded=True)
     rec = backup.backup(settings)
@@ -275,6 +283,7 @@ def test_archive_symlink_member_is_refused(settings, tmp_path):
         backup.extract(bad, key, tmp_path / "out")
 
 
+@pytest.mark.posix_only("portable-limite-declaree")
 def test_publication_never_overwrites(settings, monkeypatch):
     _no_service(monkeypatch, loaded=True)
     now = dt.datetime(2026, 10, 9, 4, 0, 0)
@@ -284,6 +293,7 @@ def test_publication_never_overwrites(settings, monkeypatch):
     assert backup.sha256(settings.backup_dir / first["archive"]) == first["archive_sha256"]
 
 
+@pytest.mark.posix_only("portable-couvert-windows")
 def test_store_symlink_or_special_file_refused(settings, monkeypatch, tmp_path):
     _no_service(monkeypatch, loaded=True)
     (settings.store_dir / "evil").symlink_to(tmp_path)
@@ -292,6 +302,7 @@ def test_store_symlink_or_special_file_refused(settings, monkeypatch, tmp_path):
 
 
 # --- R4: no false success -------------------------------------------------------------------------------
+@pytest.mark.posix_only("portable-limite-declaree")
 @pytest.mark.parametrize("content", ['{"id":"x","kind":"fact"}\nBROKEN\n', '{"id":"x"}', '["no id"]\n'])
 def test_malformed_or_truncated_store_never_succeeds(settings, monkeypatch, content):
     _no_service(monkeypatch, loaded=True)
@@ -300,6 +311,7 @@ def test_malformed_or_truncated_store_never_succeeds(settings, monkeypatch, cont
     assert rec["ok"] is False and "archive" not in rec
 
 
+@pytest.mark.posix_only("portable-limite-declaree")
 @pytest.mark.parametrize("name,content", [
     ("items.jsonl", '{"id":"u","kind":"unknown","text":"t","project":"p"}\n'),
     ("items.jsonl", '{"id":"u","kind":"fact","text":123,"project":"p"}\n'),
@@ -323,6 +335,7 @@ def test_structurally_invalid_store_is_never_certified(settings, monkeypatch, na
     assert rec["ok"] is False and rec["verified"] is False and "archive" not in rec
 
 
+@pytest.mark.posix_only("portable-limite-declaree")
 def test_valid_store_with_blocks_and_pending_receipt_is_certified(settings, monkeypatch):
     _no_service(monkeypatch, loaded=True)
     (settings.store_dir / "blocks.jsonl").write_text(
@@ -352,6 +365,7 @@ def test_diagnostic_snapshot_is_labelled_and_not_counted_by_health(settings):
     assert drill["ok"] is False and "no qualified archive" in drill["error"]
 
 
+@pytest.mark.posix_only("portable-limite-declaree")
 def test_health_rejects_missing_or_altered_archive(settings, monkeypatch):
     _no_service(monkeypatch, loaded=True)
     rec = backup.backup(settings)
@@ -360,6 +374,7 @@ def test_health_rejects_missing_or_altered_archive(settings, monkeypatch):
     assert health.last_good_backup_age(settings) is None
 
 
+@pytest.mark.posix_only("portable-limite-declaree")
 def test_restore_drill_files_level(settings, monkeypatch):
     _no_service(monkeypatch, loaded=True)
     backup.backup(settings)
@@ -387,6 +402,7 @@ def test_rotation_keeps_newest_of_distinct_days_and_weeks(tmp_path):
     assert (tmp_path / "memory-os-v4-20260802-050000.mosb").exists()  # unknown files are never deleted
 
 
+@pytest.mark.posix_only("portable-natif-windows")
 def test_rotation_never_deletes_the_archive_just_verified(settings, monkeypatch):
     """B3/R3c: corrupted future-dated files and a clock moved back must not evict the fresh verified backup."""
     _no_service(monkeypatch, loaded=True)
@@ -399,6 +415,7 @@ def test_rotation_never_deletes_the_archive_just_verified(settings, monkeypatch)
     assert len(list(settings.backup_dir.glob("memory-os-v4-2027*"))) == 8  # untouched, never counted
 
 
+@pytest.mark.posix_only("portable-limite-declaree")
 def test_rotation_failure_is_an_explicit_failure(settings, monkeypatch):
     _no_service(monkeypatch, loaded=True)
 
@@ -411,6 +428,7 @@ def test_rotation_failure_is_an_explicit_failure(settings, monkeypatch):
     assert list(settings.backup_dir.glob("memory-os-v4-*.mosb"))  # the new safe point is kept
 
 
+@pytest.mark.posix_only("portable-limite-declaree")
 @pytest.mark.parametrize("key", ["../outside.txt", "/etc/hosts", "a/../b", "./items.jsonl", "", 5, "x\\y"])
 def test_manifest_paths_are_validated_before_any_file_access(settings, tmp_path, monkeypatch, key):
     """B2/R3b: an inventory pointing outside the root is refused without reading outside."""

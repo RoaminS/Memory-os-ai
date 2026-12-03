@@ -47,6 +47,7 @@ def no_sleep(seconds):
 
 # ---- rollback: the stop must be confirmed before the plist moves ----
 
+@pytest.mark.posix_only("launchd-sim")
 @pytest.mark.parametrize("mode", sorted(STOP_FAILURES))
 def test_rollback_keeps_the_plist_when_the_stop_is_not_confirmed(c, mode):
     result = install(c, profile="lexical")
@@ -61,6 +62,7 @@ def test_rollback_keeps_the_plist_when_the_stop_is_not_confirmed(c, mode):
     assert c.system.verbs().count("bootout") == 1  # no retry loop, no forced kill
 
 
+@pytest.mark.posix_only("launchd-sim")
 @pytest.mark.parametrize("mode", sorted(STOP_FAILURES))
 def test_rollback_whose_stop_failed_is_finished_by_a_second_run(c, mode):
     """Contract §23: the clients are already restored; the second run only has the service left to stop."""
@@ -79,6 +81,7 @@ def test_rollback_whose_stop_failed_is_finished_by_a_second_run(c, mode):
     assert c.system.verbs().count("bootout") == 2  # one per run that reached the stop, never a retry loop
 
 
+@pytest.mark.posix_only("launchd-sim")
 def test_rollback_confirms_the_stop_by_observing_the_job_absent(c):
     result = install(c, profile="lexical")
     before = len(c.system.calls)
@@ -90,6 +93,7 @@ def test_rollback_confirms_the_stop_by_observing_the_job_absent(c):
     assert out["ok"] is True and out["service"]["undo"] == "stopped-and-plist-moved"
 
 
+@pytest.mark.posix_only("launchd-sim")
 @pytest.mark.parametrize("observation", ["error", "timeout"])
 def test_rollback_treats_an_unobservable_job_as_not_stopped(c, observation):
     """``bootout`` returned 0 but the job can no longer be observed: indeterminate is never 'absent'."""
@@ -103,6 +107,7 @@ def test_rollback_treats_an_unobservable_job_as_not_stopped(c, observation):
     assert not list((c.home / STATE).rglob("*.plist"))
 
 
+@pytest.mark.posix_only("launchd-sim")
 @pytest.mark.parametrize("observation", ["error", "timeout"])
 def test_uninstall_treats_an_unobservable_job_as_not_stopped(c, observation):
     install(c, profile="lexical")
@@ -115,6 +120,7 @@ def test_uninstall_treats_an_unobservable_job_as_not_stopped(c, observation):
     assert (c.home / PLIST).read_bytes() == plist and "plist_moved_to" not in result["service"]
 
 
+@pytest.mark.posix_only("launchd-sim")
 def test_rollback_never_stops_a_job_replaced_since_the_install(c):
     result = install(c, profile="lexical")
     c.system.job_replaced = True
@@ -123,6 +129,7 @@ def test_rollback_never_stops_a_job_replaced_since_the_install(c):
     assert "bootout" not in c.system.verbs() and (c.home / PLIST).exists()
 
 
+@pytest.mark.posix_only("portable-natif-windows")
 @pytest.mark.parametrize("damage", ["install-mode", "journal-mode", "directory-mode", "symlink",
                                     "hardlink-install", "hardlink-journal", "owner", "root-symlink"])
 def test_rollback_trusts_only_a_private_journal_on_safe_paths(c, damage, monkeypatch):
@@ -158,6 +165,7 @@ def test_rollback_trusts_only_a_private_journal_on_safe_paths(c, damage, monkeyp
     assert (c.home / PATHS["cursor"]).read_bytes() == before
 
 
+@pytest.mark.posix_only("launchd-sim")
 def test_rollback_keeps_the_service_while_another_client_is_wired_to_it(c):
     """Contract §23: the rollback applies the uninstall rule. Install A created the service, install B wired VS Code."""
     first = install(c, profile="lexical")
@@ -170,6 +178,7 @@ def test_rollback_keeps_the_service_while_another_client_is_wired_to_it(c):
     assert "memory-os-ai" not in servers(c.home, "cursor") and "memory-os-ai" in servers(c.home, "vscode")
 
 
+@pytest.mark.posix_only("launchd-sim")
 def test_rollback_keeps_the_service_when_a_client_could_not_be_restored(c):
     """Contract §23: a client still configured is never left pointing to a stopped service."""
     result = install(c, profile="lexical")
@@ -182,6 +191,7 @@ def test_rollback_keeps_the_service_when_a_client_could_not_be_restored(c):
     assert "bootout" not in c.system.verbs() and (c.home / PLIST).exists() and c.system.loaded is True
 
 
+@pytest.mark.posix_only("portable-natif-windows")
 def test_rollback_does_not_remove_an_entry_whose_proof_was_already_consumed(c):
     """A revoked record authorises nothing: the same entry, re-created by hand, is not removed by a second undo."""
     result = install(c, profile="lexical")
@@ -193,6 +203,7 @@ def test_rollback_does_not_remove_an_entry_whose_proof_was_already_consumed(c):
     assert servers(c.home, "cursor")["memory-os-ai"] == entry
 
 
+@pytest.mark.posix_only("portable-natif-windows")
 def test_rollback_never_pushes_a_foreign_previous_entry_through_the_claude_cli(c):
     """The CLI cannot express it (and its env would sit on a command line): refused before any change."""
     from setup_fixture_410 import FOREIGN_SECRET
@@ -213,6 +224,7 @@ def test_rollback_never_pushes_a_foreign_previous_entry_through_the_claude_cli(c
     assert FOREIGN_SECRET in backup.read_text()  # the previous entry survives in the private backup only
 
 
+@pytest.mark.posix_only("portable-limite-declaree")
 def test_rollback_reports_a_failing_claude_cli_and_still_handles_the_other_clients(c):
     result = install(c, profile="lexical", clients=("claude-code", "cursor"), which=lambda name: "/usr/local/bin/claude")
     c.system.claude_fails = True
@@ -222,6 +234,7 @@ def test_rollback_reports_a_failing_claude_cli_and_still_handles_the_other_clien
     assert out["ok"] is False and out["service"] == {"undo": "kept-clients-incomplete"} and "bootout" not in c.system.verbs()
 
 
+@pytest.mark.posix_only("launchd-sim")
 def test_rollback_of_a_journal_that_cannot_describe_its_service_never_stops_it(c):
     """A 4.0.9 ``install.json`` has no ``service`` section: the job cannot be attested."""
     result = install(c, profile="lexical")
@@ -234,6 +247,7 @@ def test_rollback_of_a_journal_that_cannot_describe_its_service_never_stops_it(c
     assert "bootout" not in c.system.verbs() and (c.home / PLIST).exists()
 
 
+@pytest.mark.posix_only("portable-natif-windows")
 def test_a_journal_below_a_symbolic_link_higher_on_the_path_is_not_trusted(c):
     result = install(c, profile="lexical")
     state = c.home / STATE
@@ -245,6 +259,7 @@ def test_a_journal_below_a_symbolic_link_higher_on_the_path_is_not_trusted(c):
     assert refusal.value.code == "journal_unsafe"
 
 
+@pytest.mark.posix_only("portable-natif-windows")
 def test_crlf_client_files_keep_their_line_endings(c):
     for key in ("cursor", "codex"):
         path = c.home / PATHS[key]
@@ -259,6 +274,7 @@ def test_crlf_client_files_keep_their_line_endings(c):
     assert {key: (c.home / PATHS[key]).read_bytes() for key in originals} == originals
 
 
+@pytest.mark.posix_only("launchd-sim")
 @pytest.mark.parametrize("kind", ["symlink-to-the-same-bytes", "hardlink"])
 def test_the_plist_is_not_moved_when_it_became_a_link_while_the_service_stopped(c, kind):
     """The last look before the move never follows a link: same bytes behind a link is not our definition."""
@@ -280,6 +296,7 @@ def test_the_plist_is_not_moved_when_it_became_a_link_while_the_service_stopped(
     assert plist.is_symlink() if kind != "hardlink" else os.lstat(plist).st_nlink == 2
 
 
+@pytest.mark.posix_only("launchd-sim")
 def test_the_plist_check_is_the_last_step_before_the_move(c, monkeypatch):
     """Codex implementation review n° 7: the destination is chosen first; a swap during that choice is seen."""
     result = install(c, profile="lexical")
@@ -305,6 +322,7 @@ def test_the_plist_check_is_the_last_step_before_the_move(c, monkeypatch):
     assert not list((c.home / STATE).rglob("*.plist"))
 
 
+@pytest.mark.posix_only("launchd-sim")
 def test_the_plist_move_is_a_rename_right_after_its_check(c, monkeypatch):
     result = install(c, profile="lexical")
     order = []
@@ -327,6 +345,7 @@ def interrupted(c, clients=("cursor",)):
     return result
 
 
+@pytest.mark.posix_only("launchd-sim")
 def test_interrupted_install_leaves_evidence_and_no_client_change(c):
     originals = {key: (c.home / PATHS[key]).read_bytes() for key in SIX}
     result = interrupted(c)
@@ -336,6 +355,7 @@ def test_interrupted_install_leaves_evidence_and_no_client_change(c):
     assert journal["ok"] is False and journal["stage"] == "service"
 
 
+@pytest.mark.posix_only("launchd-sim")
 def test_interrupted_install_is_rolled_back_without_a_stop_when_the_job_never_loaded(c):
     result = interrupted(c)
     out = qs.undo(result["stamp"], home=c.home, run=c.system, with_service=True)
@@ -345,6 +365,7 @@ def test_interrupted_install_is_rolled_back_without_a_stop_when_the_job_never_lo
     assert c.settings.token_file.exists()  # the token is data of the user: kept
 
 
+@pytest.mark.posix_only("launchd-sim")
 def test_second_install_after_an_interrupted_one_is_refused_until_it_is_rolled_back(c):
     interrupted(c)
     c.system.bootstrap_fails = False
@@ -359,6 +380,7 @@ def installed(c, clients=SIX):
     return install(c, profile="lexical", clients=clients, which=claude_on_path)
 
 
+@pytest.mark.posix_only("pgrep-sim")
 def test_uninstall_removes_the_clients_before_it_stops_the_service(c):
     installed(c)
     before = len(c.system.calls)
@@ -367,6 +389,7 @@ def test_uninstall_removes_the_clients_before_it_stops_the_service(c):
     assert after.index(["claude", "mcp", "remove"]) < [argv[:2] for argv in after].index(["launchctl", "bootout"])
 
 
+@pytest.mark.posix_only("pgrep-sim")
 @pytest.mark.parametrize("mode", sorted(STOP_FAILURES))
 def test_uninstall_reports_a_partial_result_when_the_stop_is_not_confirmed(c, mode):
     installed(c)
@@ -386,6 +409,7 @@ def test_uninstall_reports_a_partial_result_when_the_stop_is_not_confirmed(c, mo
     assert not (c.home / PLIST).exists()
 
 
+@pytest.mark.posix_only("pgrep-sim")
 def test_uninstall_refuses_a_job_replaced_after_its_preview(c):
     installed(c)
     plan = uninstall_plan(c)
@@ -397,6 +421,7 @@ def test_uninstall_refuses_a_job_replaced_after_its_preview(c):
     assert tree(c.root) == before and "bootout" not in c.system.verbs()
 
 
+@pytest.mark.posix_only("portable-natif-windows")
 def test_uninstall_late_conflict_gives_a_partial_result_and_keeps_the_service(c):
     """A file rewritten while the uninstall runs: that client is skipped, the service stays up."""
     installed(c)
@@ -417,6 +442,7 @@ def test_uninstall_late_conflict_gives_a_partial_result_and_keeps_the_service(c)
 
 # ---- data: recoverable memories, not only preserved bytes ----
 
+@pytest.mark.posix_only("portable-natif-windows")
 def test_real_store_memories_written_after_the_install_survive_a_rollback_with_service(c):
     result = install(c, profile="lexical", clients=("cursor", "codex"))
     keys = write_memories(c, 3)
@@ -429,6 +455,7 @@ def test_real_store_memories_written_after_the_install_survive_a_rollback_with_s
     assert after["instance_id"] == identity  # the same store, not a copy put back in service
 
 
+@pytest.mark.posix_only("portable-couvert-windows")
 def test_real_store_memories_survive_an_uninstall_and_stay_searchable(c):
     installed(c, clients=("cursor", "vscode"))
     keys = write_memories(c, 4)
@@ -443,6 +470,7 @@ def test_real_store_memories_survive_an_uninstall_and_stay_searchable(c):
     assert all(read_memories(c, again)["found"].values())
 
 
+@pytest.mark.posix_only("launchd-sim")
 @pytest.mark.parametrize("mode", sorted(STOP_FAILURES))
 def test_real_store_memories_survive_a_failed_stop(c, mode):
     installed(c, clients=("cursor",))
@@ -453,6 +481,7 @@ def test_real_store_memories_survive_a_failed_stop(c, mode):
     assert all(read_memories(c, keys)["found"].values())
 
 
+@pytest.mark.posix_only("portable-natif-windows")
 def test_real_store_uncheckpointed_wal_is_left_alone_by_rollback(c):
     """A writer still holding the store (WAL not merged): the rollback neither opens nor copies it."""
     import sqlite3
@@ -476,6 +505,7 @@ def test_real_store_uncheckpointed_wal_is_left_alone_by_rollback(c):
         holder.close()
 
 
+@pytest.mark.posix_only("portable-natif-windows")
 def test_real_store_uncheckpointed_wal_is_left_alone_by_uninstall(c):
     """Same proof for the uninstall: a live writer's unmerged WAL is neither opened nor touched."""
     import sqlite3

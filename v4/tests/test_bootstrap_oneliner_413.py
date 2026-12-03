@@ -304,6 +304,7 @@ def test_every_client_path_and_refusal_is_the_product_one(tmp_path, os_kind):
             assert mine == product_path(key, home, os_kind, environ), (os_kind, key, environ)
 
 
+@pytest.mark.posix_only("host-sim")
 def test_the_service_definition_is_the_product_one(tmp_path):
     home = tmp_path / "home"
     home.mkdir()
@@ -361,6 +362,7 @@ def test_copilot_home_in_the_preview_and_at_apply_on_linux(tmp_path):
     assert tree(m.home) == before
 
 
+@pytest.mark.posix_only("host-sim")
 def test_copilot_home_is_ignored_for_vscode_on_macos(tmp_path):
     m = Machine(tmp_path)
     m.environ["COPILOT_HOME"] = ""
@@ -375,6 +377,7 @@ def detect(one, explicit=None):
                              explicit=explicit)
 
 
+@pytest.mark.posix_only("portable-limite-declaree")
 def test_clients_are_detected_by_their_file_or_their_cli_at_the_product_paths(tmp_path):
     one = OneLiner(tmp_path)
     one.touch(".codex/config.toml", "")
@@ -409,6 +412,7 @@ def test_a_relocated_unsafe_or_already_configured_client_is_excluded_never_guess
         "gemini-cli": "client_path_unsafe"}
 
 
+@pytest.mark.posix_only("host-sim")
 def test_linux_detection_honours_copilot_home_and_zed_xdg_like_the_product(tmp_path):
     one = OneLiner(tmp_path, host=UBUNTU)
     one.touch(".copilot/mcp-config.json")
@@ -459,6 +463,7 @@ def test_named_clients_that_cannot_be_configured_refuse_before_the_question_on_l
 
 # ---------------------------------------------------------------- preview, question, nothing written before y
 
+@pytest.mark.posix_only("portable-couvert-windows")
 def test_without_a_terminal_it_is_the_complete_preview_and_nothing_is_written(o):
     before = o.inventory()
     code, text = o.main(terminal=lambda: None)
@@ -485,6 +490,7 @@ def test_without_a_terminal_it_is_the_complete_preview_and_nothing_is_written(o)
     assert report["announced"]["profile"] == "lexical" and report["plan"]["profile"] == "lexical"
 
 
+@pytest.mark.posix_only("portable-couvert-windows")
 @pytest.mark.parametrize("answer", ["", "n", "N", "no", "yess", "y es", "oui", "ye", "\x1b", "yes please"])
 def test_any_answer_but_y_or_yes_writes_nothing(o, answer):
     terminal = FakeTerminal(answer)
@@ -505,6 +511,7 @@ def test_a_cli_is_detected_only_through_an_absolute_path_of_a_non_empty_path(tmp
     assert [item["client"] for item in detect(one)["selected"]] == ["codex"]
 
 
+@pytest.mark.posix_only("portable-couvert-windows")
 def test_ctrl_c_at_the_question_is_a_no(o):
     def interrupted():
         raise KeyboardInterrupt
@@ -519,6 +526,7 @@ def test_only_y_or_yes_is_a_yes():
     assert not any(bs.confirmed(answer) for answer in ("", None, "n", "yy", "yes!", "ja", "o", "1", "true"))
 
 
+@pytest.mark.posix_only("portable-natif-windows")
 def test_main_returns_zero_after_y_and_a_second_run_refuses_the_existing_venv(o):
     code, text = o.main()
     assert code == 0, text
@@ -527,6 +535,7 @@ def test_main_returns_zero_after_y_and_a_second_run_refuses_the_existing_venv(o)
     assert report["stage"] == "refused" and "venv_exists" in report["plan"]["blocker_codes"] and terminal.opened == 0
 
 
+@pytest.mark.posix_only("portable-natif-windows")
 def test_after_y_every_step_runs_in_order_with_exactly_the_announced_clients(o):
     report, text = o.run()
     assert report["ok"] is True and report["stage"] == "complete", report.get("error")
@@ -556,6 +565,7 @@ def test_after_y_every_step_runs_in_order_with_exactly_the_announced_clients(o):
     assert "Bearer" not in saved.read_text() and "_quickstart_plan" not in saved.read_text()
 
 
+@pytest.mark.posix_only("portable-limite-declaree")
 def test_a_blocker_of_the_quickstart_preview_after_y_stops_before_apply(o):
     o.answers(preview=o.preview(["codex", "cursor"], ok=False, blockers=["port_or_label_occupied: synthetic"],
                                 blocker_codes=["port_or_label_occupied"]))
@@ -570,6 +580,7 @@ def _env(key, value):
     return lambda o, p: p["service"]["env"].update({key: value})
 
 
+@pytest.mark.posix_only("portable-natif-windows")
 @pytest.mark.parametrize("label,change,words", [
     ("client path", lambda o, p: p["clients"][0].update(path=str(o.home / "elsewhere.toml")), "codex: path"),
     ("extra client", lambda o, p: p["clients"].append({"client": "zed", "path": "/x", "action": "create"}), "clients"),
@@ -611,6 +622,7 @@ def test_a_quickstart_preview_that_differs_from_the_announcement_stops_before_ap
     assert "quickstart_apply" not in [step["step"] for step in report["steps"]]
 
 
+@pytest.mark.posix_only("portable-natif-windows")
 @pytest.mark.parametrize("label,change", [
     ("absent", lambda p: p.pop("plan_digest")),
     ("forged", lambda p: p.update(plan_digest="e" * 64)),
@@ -627,6 +639,7 @@ def test_a_preview_whose_digest_is_not_its_own_stops_before_apply(o, label, chan
     assert [call["mode"] for call in o.qs_calls()] == ["preview"]
 
 
+@pytest.mark.posix_only("portable-limite-declaree")
 def test_an_ok_preview_with_a_failing_process_is_not_trusted(o):
     o.answers(exit={"preview": 3})
     report, _ = o.run()
@@ -634,6 +647,7 @@ def test_an_ok_preview_with_a_failing_process_is_not_trusted(o):
     assert o.ready_calls == [] and "quickstart_apply" not in [step["step"] for step in report["steps"]]
 
 
+@pytest.mark.posix_only("portable-limite-declaree")
 def test_a_failed_quickstart_apply_names_its_undo_and_skips_ready(o):
     o.answers(apply={"ok": False, "stage": "service", "code": "service_bootstrap_failed", "error": "synthetic",
                      "stamp": "20261126T101500Z-bbbb"})
@@ -643,6 +657,7 @@ def test_a_failed_quickstart_apply_names_its_undo_and_skips_ready(o):
     assert "--undo 20261126T101500Z-bbbb --with-service" in text
 
 
+@pytest.mark.posix_only("client-d14")
 def test_a_ready_check_that_fails_is_reported_after_its_attempts(o):
     o.ready_answer = {"ok": False, "code": "ready_unreachable", "status": None}
     report, text = o.run()
@@ -650,6 +665,7 @@ def test_a_ready_check_that_fails_is_reported_after_its_attempts(o):
     assert "--undo 20261126T101500Z-aaaa" in text and report["ok"] is False
 
 
+@pytest.mark.posix_only("portable-natif-windows")
 def test_a_change_between_the_preview_and_the_answer_stops_with_nothing_written(o):
     terminal = FakeTerminal("y", on_read=lambda: o.touch(".gemini/settings.json"))
     report, text = o.run(terminal=terminal)
@@ -708,6 +724,7 @@ def test_the_quickstart_apply_command_approves_no_download():
 
 # ---------------------------------------------------------------- terminal and /ready, for real
 
+@pytest.mark.posix_only("posix-pty")
 def test_the_terminal_reads_and_writes_its_own_descriptor():
     """4.2.0 (B413): the Terminal reads a line and writes the question on ONE descriptor, with no pseudo-terminal
     (a socket pair stands in for the terminal device), so it runs under every confinement profile."""
@@ -739,6 +756,7 @@ def test_without_a_controlling_terminal_the_install_is_a_preview():
     assert done.stdout.strip() == "True"  # a process without a controlling terminal gets the preview only
 
 
+@pytest.mark.posix_only("posix-pty")
 @pytest.mark.pty
 def test_the_terminal_is_read_and_written_directly(tmp_path):
     """A real pseudo-terminal (line discipline echo). Marker ``pty``: run in CI; the local confinement profile C1
@@ -777,6 +795,7 @@ class _Ready(http.server.BaseHTTPRequestHandler):
         pass
 
 
+@pytest.mark.posix_only("posix-modes")
 def test_check_ready_sends_the_token_in_the_header_only(tmp_path):
     token = tmp_path / "http.token"
     secret = "A" * 43
@@ -833,6 +852,7 @@ class RecordingOut(io.StringIO):
         self.flushed = len(self.getvalue())
 
 
+@pytest.mark.posix_only("portable-limite-declaree")
 def test_the_whole_preview_is_flushed_before_the_question(o):
     out = RecordingOut()
     seen = {}
@@ -847,6 +867,7 @@ def test_the_whole_preview_is_flushed_before_the_question(o):
     assert "ONE-COMMAND INSTALL" in out.getvalue()[:seen["flushed"]]
 
 
+@pytest.mark.posix_only("portable-limite-declaree")
 def test_follow_up_commands_name_the_announced_installation(o, monkeypatch):
     o.environ.update(MEMORY_V4_SERVICE_LABEL="other.label", MEMORY_V4_DIR="/elsewhere/store",
                      MEMORY_V4_URL="http://127.0.0.1:9999/mcp/", MEMORY_V4_TOKEN_FILE="/elsewhere/token",
@@ -875,6 +896,7 @@ def test_follow_up_commands_name_the_announced_installation(o, monkeypatch):
                                        announced["ops_dir"])
 
 
+@pytest.mark.posix_only("portable-limite-declaree")
 def test_the_manual_continuation_after_a_stop_is_bound_too(o):
     o.answers(preview=o.preview(["codex"]))  # differs: cursor was announced
     report, text = o.run()
@@ -882,6 +904,7 @@ def test_the_manual_continuation_after_a_stop_is_bound_too(o):
     assert "env MEMORY_V4_SERVICE_LABEL=local.memory-os-v4 MEMORY_V4_URL=" in text
 
 
+@pytest.mark.posix_only("portable-couvert-windows")
 def test_the_standalone_cpython_is_announced_before_the_question_and_fetched_only_after_y(tmp_path):
     one = OneLiner(tmp_path)
     one.m.pin = make_pin(one.m.wheel, cells=tuple(bs.CELLS))
@@ -937,6 +960,7 @@ def test_the_semantic_refusal_points_to_the_readme_section(o):
 
 # ---- the product side of the binding: plan_digest and --expect-plan
 
+@pytest.mark.posix_only("portable-couvert-windows")
 def test_the_bootstrap_digest_is_the_product_digest_of_a_real_plan(c):
     from setup_fixture_410 import prepare
     plan = prepare(c, profile="lexical")
@@ -947,6 +971,7 @@ def test_the_bootstrap_digest_is_the_product_digest_of_a_real_plan(c):
         (qs.PLAN_DIGEST_VERSION, qs.PLAN_DIGEST_CLIENT_KEYS, qs.PLAN_DIGEST_SERVICE_KEYS)
 
 
+@pytest.mark.posix_only("portable-natif-windows")
 @pytest.mark.parametrize("label,change", [
     ("service owned", lambda p: p["service"].update(state="owned")),
     ("job loaded", lambda p: p["service"].update(loaded_state="loaded")),
@@ -973,6 +998,7 @@ def test_the_plan_digest_moves_with_every_written_property(c, label, change):
     assert qs.plan_digest(unchanged) == qs.plan_digest(plan)
 
 
+@pytest.mark.posix_only("portable-couvert-windows")
 def test_apply_refuses_a_plan_that_is_not_the_accepted_one_before_any_write(c):
     from memory_os_v4.ops.doctor import Check
     from setup_fixture_410 import fake_probe, prepare
@@ -1058,6 +1084,7 @@ def _announce(home, *, clients, python, host=MAC):
     return extras
 
 
+@pytest.mark.posix_only("portable-natif-windows")
 def test_end_to_end_a_fresh_home_real_selection_real_prepare_and_the_comparison_agree(c, monkeypatch):
     """The real chain of the CLI on a fresh HOME: from_env, settings_for_install, prepare with the real resource
     plan, the printed preview; the bootstrap's announcement for the same HOME compares equal to it."""
@@ -1087,6 +1114,7 @@ def _write_token(path: Path):
     path.chmod(0o600)
 
 
+@pytest.mark.posix_only("portable-natif-windows")
 def test_a_token_removed_between_preview_and_apply_is_refused_before_any_write(c):
     from memory_os_v4.ops.doctor import Check
     from setup_fixture_410 import fake_probe, prepare
@@ -1106,6 +1134,7 @@ def test_a_token_removed_between_preview_and_apply_is_refused_before_any_write(c
     assert tree(c.home) == before
 
 
+@pytest.mark.posix_only("portable-natif-windows")
 def test_a_token_whose_identity_changed_moves_the_digest(c):
     """Same value, another file. Deterministic on every file system (CI run 2: ext4 reuses a freed inode at once,
     so an unlink + recreate could keep the inode): the new file is written beside, then renamed over the token,
@@ -1121,6 +1150,7 @@ def test_a_token_whose_identity_changed_moves_the_digest(c):
     assert "T" * 43 not in json.dumps(prepare(c, profile="lexical"))  # never its value
 
 
+@pytest.mark.posix_only("portable-couvert-windows")
 def test_a_token_rewritten_in_place_with_another_date_moves_the_digest(c):
     """Same inode, same size, same mode: only the dates differ (version 3 of the digest)."""
     from setup_fixture_410 import prepare
@@ -1174,6 +1204,7 @@ def test_the_semantic_manual_route_with_refs_main_removed_has_another_digest(tmp
     assert qs.plan_digest({**base, "provision": with_ref}) != qs.plan_digest({**base, "provision": without_ref})
 
 
+@pytest.mark.posix_only("portable-natif-windows")
 @pytest.mark.parametrize("label,change", [
     ("token state", lambda p: p["token"].update(state="ok")),
     ("token identity", lambda p: p["write_targets"].update(token={"kind": "file", "mode": 0o600, "ino": 1})),
@@ -1195,6 +1226,7 @@ def test_the_digest_covers_token_resources_and_every_write_target(c, label, chan
     assert bs.quickstart_plan_digest(other) == qs.plan_digest(other), label
 
 
+@pytest.mark.posix_only("portable-natif-windows")
 @pytest.mark.parametrize("label,change,words", [
     ("token reused", lambda o, p: p["token"].update(state="ok"), "token state 'ok'"),
     ("token bad mode", lambda o, p: p["token"].update(state="bad-permissions:0o644"), "token state"),
@@ -1251,6 +1283,7 @@ def test_the_quickstart_commands_never_write_bytecode():
 
 # ---------------------------------------------------------------- round 4 (Codex r3 of the one-liner)
 
+@pytest.mark.posix_only("portable-limite-declaree")
 @pytest.mark.parametrize("where", ["ops", "logs", "journals"])
 def test_a_work_directory_inside_the_state_directory_does_not_invalidate_the_digest(c, where):
     """Codex r3 #2: the bootstrap creates its work directory, previews, then writes report.json there before
@@ -1309,6 +1342,7 @@ def test_a_work_directory_or_venv_inside_the_store_is_refused(o, name):
     assert "destination_in_store" in report["plan"]["blocker_codes"] and terminal.opened == 0
 
 
+@pytest.mark.posix_only("portable-limite-declaree")
 @pytest.mark.parametrize("where", [".local/state/memory-os", ".local/state/memory-os/logs",
                                    ".local/state/memory-os/quickstart"])
 def test_a_work_directory_inside_the_state_directory_is_accepted(o, where):
@@ -1317,6 +1351,7 @@ def test_a_work_directory_inside_the_state_directory_is_accepted(o, where):
     assert (o.home / where / "report.json").exists()
 
 
+@pytest.mark.posix_only("portable-natif-windows")
 def test_a_store_that_fills_between_preview_and_apply_moves_the_digest(c):
     """The store's emptiness IS a write decision: its entries stay in the digest (unlike ops and journals)."""
     from setup_fixture_410 import prepare

@@ -164,6 +164,7 @@ def test_wsl_on_x86_64_is_refused_with_the_cell_named(facts):
     assert cell.acceptance(report, profile="lexical")["reason"] == "cell_not_retained"
 
 
+@pytest.mark.posix_only("linux-host-sim")
 def test_report_fields_of_a_linux_cell():
     report = linux()
     assert report["os"] == "linux" and report["sys_platform"] == "linux" and report["machine"] == "aarch64"
@@ -176,6 +177,7 @@ def test_report_fields_of_a_linux_cell():
     assert report["sqlite_version"] == "3.53.1" and report["sqlite_minimum"] == "3.51.3"
 
 
+@pytest.mark.posix_only("macos-cell-sim")
 def test_report_fields_of_a_macos_cell():
     report = simulate(exists=lambda path: str(path) == "/bin/launchctl")
     assert report["os"] == "darwin" and report["distribution"] is None and report["wsl"] is False
@@ -483,6 +485,7 @@ def lock_everything(monkeypatch):
         "catalog": "synthetic", "constraints": "synthetic", "profile_id": f"{profile}-{cell_id}-v1"})
 
 
+@pytest.mark.posix_only("launchd-sim")
 @pytest.mark.parametrize("profile", ["lexical", "semantic"])
 def test_quickstart_accepts_the_reference_cell_and_reports_it(c, monkeypatch, profile):
     as_cell(monkeypatch, RETAINED["macos-arm64-py311"]())
@@ -508,6 +511,7 @@ def test_quickstart_refuses_a_retained_cell_whose_lock_is_not_embedded(c, monkey
     assert tree(c.root) == before
 
 
+@pytest.mark.posix_only("launchd-sim")
 @pytest.mark.parametrize("cell_id", ["macos-arm64-py312", "macos-arm64-py313"])
 def test_the_lock_is_the_only_gate_of_a_retained_macos_cell(c, monkeypatch, cell_id):
     """L5 unlocked: with its real embedded lock, the lexical profile passes and the semantic one is still refused."""
@@ -538,6 +542,7 @@ def test_quickstart_refuses_wsl(c, monkeypatch):
     assert plan["ok"] is False and any("WSL" in blocker for blocker in plan["blockers"])
 
 
+@pytest.mark.posix_only("portable-limite-declaree")
 def test_quickstart_keeps_the_sqlite_floor_on_a_retained_cell(c, monkeypatch):
     as_cell(monkeypatch, RETAINED["macos-arm64-py312"]())
     lock_everything(monkeypatch)
@@ -596,6 +601,7 @@ def test_linux_swap_that_cannot_be_attested_is_refused(tmp_path, monkeypatch, te
         storage.linux_swap_used_bytes()
 
 
+@pytest.mark.posix_only("posix-statvfs")
 def test_statvfs_free_bytes_counts_blocks_available_to_the_user(tmp_path, monkeypatch):
     fake = SimpleNamespace(f_bavail=10, f_frsize=4096, f_bfree=99)
     assert storage.statvfs_free_bytes(tmp_path, statvfs=lambda path: fake) == 40_960

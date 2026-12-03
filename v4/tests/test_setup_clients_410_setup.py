@@ -108,6 +108,7 @@ def test_second_run_is_unchanged_and_writes_nothing(home, tmp_path, key):
     assert "backup" not in result["records"][0]
 
 
+@pytest.mark.posix_only("portable-natif-windows")
 def test_only_the_selected_client_file_is_touched(home, tmp_path):
     before = {key: client_path(home, key).read_bytes() for key in SIX}
     apply(home, tmp_path, ("cursor",))
@@ -139,6 +140,7 @@ def test_claude_cli_failure_keeps_the_previous_file_and_the_journal(home, tmp_pa
 
 # ---- Codex TOML ----
 
+@pytest.mark.posix_only("client-d14")
 def test_codex_append_keeps_every_prior_byte_and_comment(home, tmp_path):
     _, result = apply(home, tmp_path, ("codex",))
     text = client_path(home, "codex").read_text()
@@ -148,6 +150,7 @@ def test_codex_append_keeps_every_prior_byte_and_comment(home, tmp_path):
     assert tomllib.loads(text)["profiles"]["work"]["approval_policy"] == "never"
 
 
+@pytest.mark.posix_only("client-d14")
 @pytest.mark.parametrize("kind", ["direct-http", "legacy-v3", "other"])
 def test_codex_existing_entry_is_never_rewritten(home, tmp_path, kind):
     entry = EXISTING[kind]
@@ -161,6 +164,7 @@ def test_codex_existing_entry_is_never_rewritten(home, tmp_path, kind):
     assert status(result) == {"codex": "refuse-toml-existing-manual"} and tree(home) == before
 
 
+@pytest.mark.posix_only("client-d14")
 @pytest.mark.parametrize("text", [
     'mcp_servers = { other = { command = "x" } }\n',                  # inline table: cannot be extended
     '# mine\nmodel = "m"\nmcp_servers = {}\n\n[profiles.p]\nk = 1\n',  # empty inline table, other content
@@ -174,6 +178,7 @@ def test_codex_structure_that_an_append_would_break_is_refused_in_preview(home, 
     assert tree(home) == before
 
 
+@pytest.mark.posix_only("client-d14")
 def test_codex_array_of_tables_is_refused_without_a_write(home, tmp_path):
     """Green today: a server table that is not a table of tables is never appended to."""
     write(home, client_path(home, "codex"), '[[mcp_servers]]\nname = "x"\n')
@@ -182,6 +187,7 @@ def test_codex_array_of_tables_is_refused_without_a_write(home, tmp_path):
     assert plan["clients"][0]["action"].startswith("refuse") and tree(home) == before
 
 
+@pytest.mark.posix_only("client-d14")
 @pytest.mark.parametrize("text", [
     'mcp_servers.other.command = "x"\n[profiles.p]\nk = 1\n',  # dotted keys: a sub-table may be added
     '[mcp_servers]\nother = { command = "x" }\n',              # inline child of a regular table
@@ -201,6 +207,7 @@ def test_codex_structures_an_append_keeps_valid_are_written(home, tmp_path, text
     assert after == previous
 
 
+@pytest.mark.posix_only("client-d14")
 def test_codex_candidate_is_parsed_before_it_replaces_the_file(home, tmp_path, monkeypatch):
     """Whatever the cause, a candidate that does not parse back to old-data + our entry is not written."""
     original = client_path(home, "codex").read_bytes()
@@ -222,6 +229,7 @@ def test_codex_candidate_is_parsed_before_it_replaces_the_file(home, tmp_path, m
     assert len(written) == 1
 
 
+@pytest.mark.posix_only("client-d14")
 def test_codex_undo_restores_the_original_bytes(home, tmp_path):
     _, result = apply(home, tmp_path, ("codex",))
     out = qs.undo(result["stamp"], home=home, journal_root=tmp_path / "journal")
@@ -229,6 +237,7 @@ def test_codex_undo_restores_the_original_bytes(home, tmp_path):
     assert client_path(home, "codex").read_text() == CODEX_TOML
 
 
+@pytest.mark.posix_only("client-d14")
 def test_codex_undo_keeps_an_edit_made_after_the_install(home, tmp_path):
     """Green today: the removal is the span of our tables, never a restore of the backup."""
     _, result = apply(home, tmp_path, ("codex",))
@@ -253,6 +262,7 @@ def test_json_indentation_and_final_newline_are_kept(home, tmp_path, key):
     assert "\\u00e9" not in text  # non-ASCII text is not escaped
 
 
+@pytest.mark.posix_only("client-d14")
 def test_json_without_final_newline_stays_without(home, tmp_path):
     path = client_path(home, "cursor")
     path.write_text(path.read_text().rstrip("\n"))
@@ -284,6 +294,7 @@ def test_json_undo_keeps_a_server_added_after_the_install(home, tmp_path, key):
     assert json.loads(path.read_text(encoding="utf-8"))["newSetting"] is True
 
 
+@pytest.mark.posix_only("portable-natif-windows")
 def test_json_with_duplicate_keys_is_refused_not_silently_deduplicated(home, tmp_path):
     write(home, client_path(home, "cursor"), '{"mcpServers": {"a": {"command": "x"}}, "mcpServers": {"b": {"command": "y"}}}\n')
     before = tree(home)
@@ -328,6 +339,7 @@ def test_named_consent_replaces_the_entry_and_keeps_the_old_one_in_the_backup(ho
     assert Path(result["records"][0]["backup"]).read_bytes() == original
 
 
+@pytest.mark.posix_only("portable-natif-windows")
 def test_consent_for_one_client_does_not_extend_to_another(home, tmp_path):
     for key in ("cursor", "antigravity"):
         set_entry(home, key, EXISTING["legacy-v3"])
@@ -380,6 +392,7 @@ OTHER_DESTINATIONS = {
 }
 
 
+@pytest.mark.posix_only("portable-couvert-windows")
 @pytest.mark.parametrize("entry", STRICT_FORMS)
 def test_strict_relay_form_is_an_absolute_interpreter_running_exactly_the_relay_module(entry):
     assert classify(entry) == "relay" and qs.relay_form(entry) is True
@@ -430,6 +443,7 @@ def test_entry_our_journal_proves_is_updated_without_extra_consent(home, tmp_pat
     assert status(result) == {key: "applied"} and servers(home, key)["memory-os-ai"]["command"] == PY
 
 
+@pytest.mark.posix_only("portable-natif-windows")
 def test_the_same_entry_written_by_hand_has_no_proof_and_is_not_replaced(home, tmp_path):
     """Byte-for-byte what our tool would have written with the old interpreter — but no journal says so."""
     client = next(c for c in CLIENTS if c.key == "cursor")
@@ -440,6 +454,7 @@ def test_the_same_entry_written_by_hand_has_no_proof_and_is_not_replaced(home, t
     assert tree(home) == before
 
 
+@pytest.mark.posix_only("portable-natif-windows")
 def test_a_journal_proof_does_not_transfer_to_another_client(home, tmp_path):
     install_from(home, tmp_path, "cursor")
     set_entry(home, "antigravity", {**servers(home, "cursor")["memory-os-ai"]})
@@ -447,6 +462,7 @@ def test_a_journal_proof_does_not_transfer_to_another_client(home, tmp_path):
     assert preview_one(home, tmp_path, "antigravity")["action"] == "refuse-existing-relay-unproven"
 
 
+@pytest.mark.posix_only("portable-natif-windows")
 def test_an_entry_edited_after_our_write_is_no_longer_proven(home, tmp_path):
     """Only the absolute interpreter changes: still a strict form, same destination — the digest decides."""
     install_from(home, tmp_path, "cursor")
@@ -458,6 +474,7 @@ def test_an_entry_edited_after_our_write_is_no_longer_proven(home, tmp_path):
     assert (item["action"], item["ownership"]) == ("refuse-existing-relay-unproven", "unproven")
 
 
+@pytest.mark.posix_only("portable-natif-windows")
 @pytest.mark.parametrize("damage", ["journal-mode", "directory-mode", "hardlink", "undone", "journal-identity",
                                     "journal-digest", "journal-status"])
 def test_only_a_trusted_matching_journal_counts_as_proof(home, tmp_path, damage):
@@ -519,6 +536,7 @@ def test_relay_entry_for_another_destination_is_not_replaced_without_consent(hom
     assert tree(home) == before and system.calls == []
 
 
+@pytest.mark.posix_only("portable-limite-declaree")
 @pytest.mark.parametrize("case", sorted({**LOOSE_FORMS, **OTHER_DESTINATIONS}))
 def test_unproven_or_foreign_relay_is_replaced_only_with_named_consent(home, tmp_path, case):
     set_entry(home, "cursor", {**LOOSE_FORMS, **OTHER_DESTINATIONS}[case])
@@ -620,6 +638,7 @@ def test_a_replace_never_overwrites_an_entry_written_while_the_temporary_file_is
     assert servers(home, key)["memory-os-ai"] == FOREIGN_NOW and no_temporary_left(home, key)
 
 
+@pytest.mark.posix_only("portable-natif-windows")
 @pytest.mark.parametrize("key", ["cursor", "codex"])
 def test_undo_never_overwrites_an_entry_written_while_the_temporary_file_is_prepared(home, tmp_path, monkeypatch, key):
     _, result = apply(home, tmp_path, (key,))
@@ -662,6 +681,7 @@ class WriterAfterRemove(FakeSystem):
         return done
 
 
+@pytest.mark.posix_only("portable-natif-windows")
 def test_claude_code_replace_is_revalidated_between_remove_and_add(home, tmp_path):
     """F written between our ``remove`` and our ``add``: the add never runs, F stays."""
     install_from(home, tmp_path, "claude-code")
@@ -674,6 +694,7 @@ def test_claude_code_replace_is_revalidated_between_remove_and_add(home, tmp_pat
     assert servers(home, "claude-code")["memory-os-ai"] == FOREIGN_NOW
 
 
+@pytest.mark.posix_only("portable-natif-windows")
 def test_claude_code_undo_is_revalidated_before_it_restores_the_previous_entry(home, tmp_path):
     """E1 -> E2, undo: F written between the ``remove`` of E2 and the ``add`` restoring E1 is kept."""
     install_from(home, tmp_path, "claude-code")  # E1, our strict form: restorable through the CLI
@@ -688,6 +709,7 @@ def test_claude_code_undo_is_revalidated_before_it_restores_the_previous_entry(h
     assert servers(home, "claude-code")["memory-os-ai"] == FOREIGN_NOW
 
 
+@pytest.mark.posix_only("portable-natif-windows")
 def test_a_journal_changed_while_its_revocation_is_prepared_is_not_overwritten(home, tmp_path, monkeypatch):
     """Revocation rewrites follow the same discipline: another run of the tool touched the journal."""
     first = install_from(home, tmp_path, "cursor")
@@ -710,6 +732,7 @@ def test_a_journal_changed_while_its_revocation_is_prepared_is_not_overwritten(h
     assert not any(record.get("revoked") for record in json.loads(journal.read_text())["records"])
 
 
+@pytest.mark.posix_only("portable-natif-windows")
 def test_undo_never_overwrites_an_entry_written_while_a_json_restoration_is_prepared(home, tmp_path, monkeypatch):
     """The RESTORATION path (previous entry put back), not only the removal: F written meanwhile stays."""
     set_entry(home, "cursor", EXISTING["legacy-v3"])
@@ -739,6 +762,7 @@ class FailingAdd(FakeSystem):
         return super().__call__(argv, **kwargs)
 
 
+@pytest.mark.posix_only("portable-natif-windows")
 @pytest.mark.parametrize("writer", [False, True])
 def test_claude_code_best_effort_return_after_a_failed_add_is_revalidated(home, tmp_path, writer):
     """Replace E1 by E2: ``remove`` works, ``add`` fails. E1 is put back through the CLI only if our
@@ -802,6 +826,7 @@ def test_expected_digest_and_absent_are_each_enforced(tmp_path):
     assert fresh.read_text() == "x" and leftovers(path) == ["new.json"]
 
 
+@pytest.mark.posix_only("portable-limite-declaree")
 def test_unguarded_is_only_for_a_journal_file_in_a_fresh_private_directory_of_this_run(tmp_path):
     path = target(tmp_path)
     with pytest.raises(qs.QuickstartError, match="Unguarded"):
@@ -821,6 +846,7 @@ def test_unguarded_is_only_for_a_journal_file_in_a_fresh_private_directory_of_th
     assert path.read_text() == "zero" and (journal / "journal.json").read_text() == "{ }"
 
 
+@pytest.mark.posix_only("portable-couvert-windows")
 def test_a_nested_write_on_the_same_path_does_not_disturb_the_expectation_of_the_outer_one(tmp_path, monkeypatch):
     """The inner write (correct expectation) lands while the outer one is prepared: the outer one,
     still holding ITS expectation, sees the change and writes nothing."""
@@ -940,6 +966,7 @@ def during_preparation(monkeypatch, path, action):
     return seen
 
 
+@pytest.mark.posix_only("portable-natif-windows")
 def test_a_dangling_symbolic_link_created_during_the_preparation_is_not_absence(tmp_path, monkeypatch):
     directory = tmp_path / "config"
     directory.mkdir()
@@ -951,6 +978,7 @@ def test_a_dangling_symbolic_link_created_during_the_preparation_is_not_absence(
     assert not (tmp_path / "nowhere").exists() and [item.name for item in directory.iterdir()] == ["file.json"]
 
 
+@pytest.mark.posix_only("portable-natif-windows")
 def test_a_symbolic_link_to_identical_content_created_during_the_preparation_is_not_the_target(tmp_path, monkeypatch):
     path = target(tmp_path)
     twin = tmp_path / "twin.json"
@@ -965,6 +993,7 @@ def test_a_symbolic_link_to_identical_content_created_during_the_preparation_is_
     assert seen and path.is_symlink() and twin.read_text() == "zero" and leftovers(path) == []
 
 
+@pytest.mark.posix_only("portable-natif-windows")
 def test_a_hard_link_created_during_the_preparation_is_a_conflict(tmp_path, monkeypatch):
     path = target(tmp_path)
     other = tmp_path / "second-name.json"
@@ -975,6 +1004,7 @@ def test_a_hard_link_created_during_the_preparation_is_a_conflict(tmp_path, monk
     assert path.stat().st_ino == other.stat().st_ino and leftovers(path) == []
 
 
+@pytest.mark.posix_only("portable-natif-windows")
 @pytest.mark.parametrize("kind", ["directory", "fifo"])
 @pytest.mark.parametrize("expectation", ["absent", "digest"])
 def test_a_directory_or_a_fifo_appearing_during_the_preparation_is_a_conflict(tmp_path, monkeypatch, kind, expectation):
@@ -997,6 +1027,7 @@ def test_a_directory_or_a_fifo_appearing_during_the_preparation_is_a_conflict(tm
     assert [item.name for item in directory.iterdir()] == ["file.json"]
 
 
+@pytest.mark.posix_only("portable-natif-windows")
 @pytest.mark.parametrize("key", ["cursor", "codex"])
 def test_a_client_file_swapped_for_a_link_during_the_preparation_is_never_written_through(home, tmp_path, monkeypatch, key):
     """Through the real mutation path: same content behind a symbolic link, created during the preparation."""
@@ -1015,6 +1046,7 @@ def test_a_client_file_swapped_for_a_link_during_the_preparation_is_never_writte
     assert path.is_symlink() and twin.read_bytes() == original and no_temporary_left(home, key)
 
 
+@pytest.mark.posix_only("portable-natif-windows")
 def test_a_client_file_that_did_not_exist_is_not_created_over_a_dangling_link(home, tmp_path, monkeypatch):
     path = client_path(home, "cursor")
     path.unlink()
@@ -1097,6 +1129,7 @@ class Substituting(FakeSystem):
         return result
 
 
+@pytest.mark.posix_only("portable-natif-windows")
 @pytest.mark.parametrize("kind", [*OBJECTS, *MASKED])
 def test_claude_code_replace_runs_no_add_over_an_object_substituted_after_the_remove(home, tmp_path, kind):
     install_from(home, tmp_path, "claude-code")
@@ -1109,6 +1142,7 @@ def test_claude_code_replace_runs_no_add_over_an_object_substituted_after_the_re
     assert object_kept(home, tmp_path, kind)
 
 
+@pytest.mark.posix_only("portable-natif-windows")
 @pytest.mark.parametrize("kind", [*OBJECTS, *MASKED])
 def test_claude_code_undo_runs_no_restoring_add_over_an_object_substituted_after_the_remove(home, tmp_path, kind):
     install_from(home, tmp_path, "claude-code")  # E1, restorable through the CLI
@@ -1122,6 +1156,7 @@ def test_claude_code_undo_runs_no_restoring_add_over_an_object_substituted_after
     assert out["ok"] is False and object_kept(home, tmp_path, kind)
 
 
+@pytest.mark.posix_only("portable-natif-windows")
 @pytest.mark.parametrize("kind", [*OBJECTS, *MASKED])
 def test_claude_code_best_effort_return_runs_no_add_over_an_object_substituted_after_the_failure(home, tmp_path, kind):
     install_from(home, tmp_path, "claude-code")
@@ -1169,6 +1204,7 @@ def test_claude_code_runs_no_command_at_all_over_an_object_substituted_before_th
     assert (os.lstat(path).st_nlink == 2) if kind == "hardlink" else path.is_symlink()
 
 
+@pytest.mark.posix_only("portable-natif-windows")
 @pytest.mark.parametrize("variant", ["json-null", "json-duplicate-table", "json-duplicate-name", "json-table-not-an-object"])
 def test_a_json_client_write_refuses_a_null_or_masked_entry_found_at_write_time(home, tmp_path, variant):
     """The JSON-file path uses the same strict reading on the bytes its write is built from."""
@@ -1180,6 +1216,7 @@ def test_a_json_client_write_refuses_a_null_or_masked_entry_found_at_write_time(
     assert path.read_text() == MASKED[variant] and no_temporary_left(home, "cursor")
 
 
+@pytest.mark.posix_only("portable-natif-windows")
 def test_after_a_replace_and_its_undo_a_new_replace_needs_named_consent(home, tmp_path):
     """E1 -> E2 (proven replace) -> undo puts E1 back from the backup, but its proof was consumed."""
     install_from(home, tmp_path, "cursor")  # E1
@@ -1196,6 +1233,7 @@ def test_after_a_replace_and_its_undo_a_new_replace_needs_named_consent(home, tm
     assert preview_one(home, tmp_path, "cursor", replace_existing=("cursor",))["action"] == "replace"
 
 
+@pytest.mark.posix_only("portable-sans-objet-windows")
 def test_a_4_0_9_journal_is_accepted_as_proof_when_it_holds_the_exact_entry(home, tmp_path):
     """Journals written before this contract have ``applied_entry`` but no digest: still a binding."""
     client = next(c for c in CLIENTS if c.key == "cursor")
@@ -1217,6 +1255,7 @@ def test_a_4_0_9_journal_is_accepted_as_proof_when_it_holds_the_exact_entry(home
     assert preview_one(home, tmp_path, "cursor")["ownership"] == "unproven"
 
 
+@pytest.mark.posix_only("portable-couvert-windows")
 def test_journal_binds_client_entry_and_installation(home, tmp_path):
     _, result = apply(home, tmp_path, ("cursor",))
     record, = json.loads(Path(result["journal"]).read_text())["records"]
@@ -1227,6 +1266,7 @@ def test_journal_binds_client_entry_and_installation(home, tmp_path):
     assert record["applied_entry_sha256"] == hashlib.sha256(json.dumps(entry, sort_keys=True).encode()).hexdigest()
 
 
+@pytest.mark.posix_only("client-d14")
 def test_codex_relay_entry_strictly_identical_to_ours_is_unchanged(home, tmp_path):
     """Green today: the only existing TOML entry that is not a refusal is the exact one we would write."""
     apply(home, tmp_path, ("codex",))
@@ -1235,6 +1275,7 @@ def test_codex_relay_entry_strictly_identical_to_ours_is_unchanged(home, tmp_pat
     assert plan["clients"][0]["action"] == "unchanged" and tree(home) == before
 
 
+@pytest.mark.posix_only("client-d14")
 def test_codex_relay_entry_of_this_installation_but_different_is_still_manual(home, tmp_path):
     """Green today: no TOML rewrite, even for our own stale entry; the snippet is applied by hand."""
     write(home, client_path(home, "codex"), CODEX_TOML + '\n[mcp_servers.memory-os-ai]\ncommand = "/old/venv/bin/python"\n'
@@ -1245,6 +1286,7 @@ def test_codex_relay_entry_of_this_installation_but_different_is_still_manual(ho
     assert plan["clients"][0]["action"] == "refuse-toml-existing-manual" and tree(home) == before
 
 
+@pytest.mark.posix_only("portable-natif-windows")
 def test_journal_never_holds_the_previous_entry_in_clear(home, tmp_path):
     set_entry(home, "cursor", EXISTING["direct-http"])
     _, result = apply(home, tmp_path, ("cursor",), replace_existing=("cursor",))
@@ -1255,6 +1297,7 @@ def test_journal_never_holds_the_previous_entry_in_clear(home, tmp_path):
     assert record["previous_class"] == "direct-http"
 
 
+@pytest.mark.posix_only("portable-natif-windows")
 def test_undo_after_a_consented_replace_restores_the_exact_previous_entry_from_the_backup(home, tmp_path):
     set_entry(home, "cursor", EXISTING["direct-http"])
     _, result = apply(home, tmp_path, ("cursor",), replace_existing=("cursor",))
@@ -1264,6 +1307,7 @@ def test_undo_after_a_consented_replace_restores_the_exact_previous_entry_from_t
     assert BEARER_SECRET not in json.dumps(out)
 
 
+@pytest.mark.posix_only("portable-natif-windows")
 def test_undo_refuses_when_the_backup_no_longer_matches_the_journal(home, tmp_path):
     set_entry(home, "cursor", EXISTING["direct-http"])
     _, result = apply(home, tmp_path, ("cursor",), replace_existing=("cursor",))

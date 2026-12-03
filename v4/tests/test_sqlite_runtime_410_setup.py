@@ -135,6 +135,7 @@ def test_functional_wal_probe_refuses_when_wal_is_not_obtained(tmp_path):
     assert (report["ok"], report["code"]) == (False, "sqlite_wal_unavailable")
 
 
+@pytest.mark.posix_only("portable-limite-declaree")
 @pytest.mark.parametrize("profile", ["lexical", "semantic"])
 @pytest.mark.parametrize("code", ["sqlite_runtime_unavailable", "sqlite_runtime_too_old",
                                   "sqlite_json_missing", "sqlite_wal_unavailable"])
@@ -155,6 +156,7 @@ def test_quickstart_refuses_an_unfit_sqlite_before_any_write(tmp_path, monkeypat
     assert set(c.system.verbs()) <= {"print"}
 
 
+@pytest.mark.posix_only("portable-limite-declaree")
 def test_jsonl_backend_reports_the_sqlite_runtime_without_blocking(tmp_path, monkeypatch):
     c = setup_context(tmp_path, monkeypatch)
     monkeypatch.setattr(runtime(), "inspect", lambda **kw: {
@@ -166,6 +168,7 @@ def test_jsonl_backend_reports_the_sqlite_runtime_without_blocking(tmp_path, mon
     assert "sqlite_runtime_too_old" not in plan["blocker_codes"]
 
 
+@pytest.mark.posix_only("portable-limite-declaree")
 def test_apply_runs_the_functional_wal_probe_before_token_and_service(tmp_path, monkeypatch):
     from memory_os_v4.ops import quickstart as qs
     c = setup_context(tmp_path, monkeypatch)

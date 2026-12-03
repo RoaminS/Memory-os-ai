@@ -503,6 +503,7 @@ def test_an_unreadable_p9_manifest_is_refused(tmp_path, content):
         ra.check(assets)
 
 
+@pytest.mark.posix_only("portable-couvert-windows")
 def test_install_sh_accepts_the_produced_sha256sums(tmp_path):
     """The checksum step of install.sh (exactly one line for memory_os_bootstrap.py, its SHA-256) accepts the
     file the helper writes, and the verified bootstrap is run."""

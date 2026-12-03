@@ -227,6 +227,7 @@ def run_gate(monkeypatch, tmp_path, profile, argv_profile=True):
     return gate, seen, wheel, output
 
 
+@pytest.mark.posix_only("portable-limite-declaree")
 @pytest.mark.parametrize("profile,requirement", [("lexical", "[ops,brief]"), ("semantic", "[ops,brief,semantic]")])
 def test_resolution_gate_main_resolves_under_constraints_and_checks_the_same_profile(
         monkeypatch, tmp_path, profile, requirement):
@@ -243,6 +244,7 @@ def test_resolution_gate_main_resolves_under_constraints_and_checks_the_same_pro
     assert proof["installed"] is False
 
 
+@pytest.mark.posix_only("portable-limite-declaree")
 def test_resolution_gate_main_refuses_to_run_without_a_profile(monkeypatch, tmp_path):
     gate, seen, _, output = run_gate(monkeypatch, tmp_path, "lexical", argv_profile=False)
     with pytest.raises(SystemExit) as stop:

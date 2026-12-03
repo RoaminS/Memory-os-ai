@@ -82,6 +82,7 @@ def absent(c, *keys) -> None:
 
 # ---------------------------------------------------------------- choice of the implementation
 
+@pytest.mark.posix_only("linux-host-sim")
 def test_the_manager_comes_from_the_detected_cell():
     assert isinstance(managers.select(mac_cell()), managers.Launchd)
     assert isinstance(managers.select(mac_cell(python_version=(3, 13, 1))), managers.Launchd)
@@ -164,6 +165,7 @@ EXPECTED_UNIT = [
 ]
 
 
+@pytest.mark.posix_only("posix-path-literal")
 def test_the_unit_is_generated_line_for_line():
     text = managers.SystemdUser().render("test.memory-os", ARGV, ENV, Path("/home/u/.local/state/memory-os/ops/logs/server.err"))
     assert text.split("\n") == EXPECTED_UNIT + [""]
@@ -173,6 +175,7 @@ def test_the_unit_is_generated_line_for_line():
     assert "truncate:" not in text and "file:" not in text
 
 
+@pytest.mark.posix_only("posix-path-literal")
 def test_the_unit_is_read_back_exactly(tmp_path):
     manager = managers.SystemdUser()
     path = tmp_path / "x.service"
@@ -264,6 +267,7 @@ def test_the_unit_lives_under_xdg_config_home_of_the_process_home_only(tmp_path)
     assert xdg.definition_path("l", tmp_path / "other") == tmp_path / "other/.config/systemd/user/l.service"
 
 
+@pytest.mark.posix_only("posix-path-literal")
 def test_the_launchd_definition_is_the_4_1_0_plist_byte_for_byte(tmp_path):
     from memory_os_v4.ops.cli import _plist
     manager = managers.Launchd()
@@ -280,6 +284,7 @@ def test_the_launchd_definition_is_the_4_1_0_plist_byte_for_byte(tmp_path):
     assert manager.start_argv("l", path) == ["launchctl", "bootstrap", f"gui/{uid}", str(path)]
 
 
+@pytest.mark.posix_only("launchd-sim")
 def test_the_macos_service_plan_keeps_its_exact_keys(c):
     plan = prepare(c, profile="lexical")
     assert plan["ok"], plan["blockers"]
@@ -437,6 +442,7 @@ def test_fake_state_is_never_rewritten_in_place():
     assert FAKE.count("os.replace(") == 1 and FAKE.count("save()") >= 2
 
 
+@pytest.mark.posix_only("posix-fake-exec")
 @pytest.mark.parametrize("argv", [["launchctl", "bootstrap", "gui/501", "x.plist"], ["systemctl", "--user", "start", "x"]])
 def test_fake_killed_while_saving_leaves_the_old_state_readable(scripts, argv):
     """A fake that dies between writing its new state and the rename (as a short timeout can kill it) leaves the
@@ -470,6 +476,7 @@ def planned(tmp_path, manager) -> dict:
     return {"label": label, "path": str(path), "argv": argv, "env": env, **manager.plan_extras(label)}
 
 
+@pytest.mark.posix_only("launchd-sim")
 @pytest.mark.parametrize("kind", ["launchd", "systemd-user"])
 def test_start_attest_stop_through_scripts_on_both_implementations(tmp_path, scripts, kind):
     manager = managers.MANAGERS[kind]()
@@ -500,6 +507,7 @@ def test_start_attest_stop_through_scripts_on_both_implementations(tmp_path, scr
         assert scripts.calls[0][5] == "--property=" + ",".join(managers.SHOW_PROPERTIES)
 
 
+@pytest.mark.posix_only("launchd-sim")
 @pytest.mark.parametrize("kind, verb", [("launchd", "print"), ("systemd-user", "show")])
 def test_a_timeout_or_an_error_of_the_observation_is_never_absence(tmp_path, scripts, kind, verb):
     manager = managers.MANAGERS[kind]()
@@ -514,6 +522,7 @@ def test_a_timeout_or_an_error_of_the_observation_is_never_absence(tmp_path, scr
     assert manager.status(service["label"], run=subprocess.run, timeout=0.3) == "unknown"
 
 
+@pytest.mark.posix_only("launchd-sim")
 @pytest.mark.parametrize("kind, verb", [("launchd", "bootout"), ("systemd-user", "disable")])
 def test_a_stop_reports_failure_and_timeout_without_retry(tmp_path, scripts, kind, verb):
     manager = managers.MANAGERS[kind]()
@@ -528,6 +537,7 @@ def test_a_stop_reports_failure_and_timeout_without_retry(tmp_path, scripts, kin
     assert scripts.verbs(tool) == [verb, verb]  # one command per call: no retry, no kill
 
 
+@pytest.mark.posix_only("systemd-sim")
 @pytest.mark.parametrize("step", ["daemon-reload", "enable"])
 def test_a_failed_systemd_start_step_is_reported_and_nothing_else_runs(tmp_path, scripts, step):
     manager = managers.SystemdUser()
@@ -817,6 +827,7 @@ def test_mutation_table_a_missing_property_never_gives_absent_nor_stopped(name, 
     assert manager.status("test.memory-os", run=frozen(text)) == "unknown"
 
 
+@pytest.mark.posix_only("systemd-sim")
 def test_the_script_fake_prints_the_frozen_text_and_attestation_follows_it(tmp_path, scripts):
     manager = managers.SystemdUser()
     service = planned(tmp_path, manager)
@@ -921,6 +932,7 @@ def launchctl_answer(code, stdout=b"", stderr=b""):
     return run
 
 
+@pytest.mark.posix_only("launchd-sim")
 @pytest.mark.parametrize("code, stderr, expected", [
     (0, b"", "running"),
     (113, b'Bad request.\nCould not find service "test.memory-os" in domain for user gui: 501', "stopped"),
@@ -940,6 +952,7 @@ def test_launchd_status_is_stopped_only_for_the_documented_absence(code, stderr,
 FOUND_NOT = b'Bad request.\nCould not find service "test.memory-os" in domain for user gui: 501'
 
 
+@pytest.mark.posix_only("launchd-sim")
 @pytest.mark.parametrize("code, stderr", [
     (1, FOUND_NOT),            # review counter-example: the words with another code
     (113, b"IPC failure"),     # review counter-example: the code with another message
@@ -964,6 +977,7 @@ def test_launchd_has_one_predicate_of_absence_for_every_reader(monkeypatch, tmp_
     assert doctor._service(doctor_settings(tmp_path)).status != "FAIL" or code == 0
 
 
+@pytest.mark.posix_only("launchd-sim")
 def test_launchd_documented_absence_is_read_the_same_by_every_reader(monkeypatch):
     manager = managers.Launchd()
     service = {"label": "test.memory-os", "argv": ["/x/python"], "env": {}}
@@ -985,6 +999,7 @@ def test_the_launchd_wait_of_a_backup_never_concludes_from_an_error(monkeypatch,
 
 # ---------------------------------------------------------------- refusals at the preview
 
+@pytest.mark.posix_only("linux-host-sim")
 def test_quickstart_refuses_when_systemd_is_absent_and_installs_nothing(c, monkeypatch):
     report = linux_cell(exists=lambda path: False)
     monkeypatch.setattr(cell, "detect", lambda **kwargs: dict(report))
@@ -1020,6 +1035,7 @@ def test_a_cell_that_is_not_retained_gets_no_service(c, monkeypatch, report):
     assert tree(c.root) == before
 
 
+@pytest.mark.posix_only("linux-host-sim")
 def test_the_occupied_message_names_the_manager_of_the_cell(ubuntu, monkeypatch):
     c = ubuntu
     monkeypatch.setattr(qs, "_port_state", lambda port, **kw: "occupied")
@@ -1028,6 +1044,7 @@ def test_the_occupied_message_names_the_manager_of_the_cell(ubuntu, monkeypatch)
     assert plan["blockers"] == ["port or systemd unit name occupied; nothing activated"]
 
 
+@pytest.mark.posix_only("launchd-sim")
 def test_the_occupied_message_is_unchanged_on_macos(c, monkeypatch):
     monkeypatch.setattr(qs, "_port_state", lambda port, **kw: "occupied")
     plan = prepare(c, profile="lexical")
@@ -1036,6 +1053,7 @@ def test_the_occupied_message_is_unchanged_on_macos(c, monkeypatch):
 
 # ---------------------------------------------------------------- systemd --user: the whole path
 
+@pytest.mark.posix_only("linux-host-sim")
 def test_linux_preview_plans_a_unit_shows_linger_and_writes_nothing(ubuntu):
     c = ubuntu
     before = tree(c.root)
@@ -1057,6 +1075,7 @@ def test_linux_preview_plans_a_unit_shows_linger_and_writes_nothing(ubuntu):
     assert tree(c.root) == before
 
 
+@pytest.mark.posix_only("darwin-guard")
 def test_linux_install_attest_undo_with_service_keeps_data_and_removes_created_files(ubuntu):
     c = ubuntu
     absent(c, "cursor")  # cursor has no configuration before the install; codex has one
@@ -1105,6 +1124,7 @@ def test_linux_install_attest_undo_with_service_keeps_data_and_removes_created_f
     assert {item["kind"] for item in undone["retained"]} >= {"store", "token", "journals", "logs"}
 
 
+@pytest.mark.posix_only("darwin-guard")
 def test_linux_uninstall_stops_the_unit_last_and_keeps_every_byte_of_data(ubuntu):
     c = ubuntu
     absent(c, "cursor", "codex")
@@ -1138,6 +1158,7 @@ def test_linux_uninstall_stops_the_unit_last_and_keeps_every_byte_of_data(ubuntu
     assert un.plan(c.settings, home=c.home, python=c.python, run=c.system)["nothing_to_do"] is True
 
 
+@pytest.mark.posix_only("darwin-guard")
 @pytest.mark.parametrize("mode, outcome, code", [
     ("fail", "stop-failed", "service_stop_failed"),
     ("timeout", "stop-timeout", "service_stop_timeout"),
@@ -1153,6 +1174,7 @@ def test_linux_unit_stays_in_place_when_the_stop_is_not_confirmed(ubuntu, mode, 
     assert "daemon-reload" not in c.system.verbs("systemctl")[-2:]
 
 
+@pytest.mark.posix_only("darwin-guard")
 @pytest.mark.parametrize("observation", ["error", "timeout"])
 def test_linux_observation_failure_after_the_stop_is_indeterminate(ubuntu, observation):
     c = ubuntu
@@ -1163,6 +1185,7 @@ def test_linux_observation_failure_after_the_stop_is_indeterminate(ubuntu, obser
     assert (c.home / UNIT).is_file()
 
 
+@pytest.mark.posix_only("darwin-guard")
 @pytest.mark.parametrize("change", ["replaced", "drop-in", "reload"])
 def test_linux_unit_that_is_no_longer_attested_is_never_stopped(ubuntu, change):
     c = ubuntu
@@ -1178,6 +1201,7 @@ def test_linux_unit_that_is_no_longer_attested_is_never_stopped(ubuntu, change):
     assert "disable" not in c.system.verbs("systemctl") and (c.home / UNIT).is_file()
 
 
+@pytest.mark.posix_only("darwin-guard")
 def test_linux_unit_changed_since_the_install_is_refused(ubuntu):
     c = ubuntu
     result = install(c, profile="lexical")
@@ -1188,6 +1212,7 @@ def test_linux_unit_changed_since_the_install_is_refused(ubuntu):
     assert "disable" not in c.system.verbs("systemctl")
 
 
+@pytest.mark.posix_only("darwin-guard")
 @pytest.mark.parametrize("step", ["daemon-reload", "enable"])
 def test_linux_failed_start_keeps_the_unit_and_is_rolled_back_without_a_stop(ubuntu, step):
     c = ubuntu
@@ -1206,6 +1231,7 @@ def test_linux_failed_start_keeps_the_unit_and_is_rolled_back_without_a_stop(ubu
     assert "disable" not in c.system.verbs("systemctl")
 
 
+@pytest.mark.posix_only("darwin-guard")
 def test_linux_never_runs_loginctl_or_launchctl(ubuntu):
     c = ubuntu
     result = install(c, profile="lexical")
@@ -1213,6 +1239,7 @@ def test_linux_never_runs_loginctl_or_launchctl(ubuntu):
     assert {argv[0] for argv in c.system.calls} == {"systemctl"}  # FakeSystem refuses any other command
 
 
+@pytest.mark.posix_only("darwin-guard")
 def test_a_systemd_journal_is_never_stopped_through_another_manager(ubuntu, monkeypatch):
     c = ubuntu
     result = install(c, profile="lexical")
@@ -1226,6 +1253,7 @@ def test_a_systemd_journal_is_never_stopped_through_another_manager(ubuntu, monk
 
 # ---------------------------------------------------------------- the whole path through scripts in PATH
 
+@pytest.mark.posix_only("launchd-sim")
 @pytest.mark.parametrize("kind", ["launchd", "systemd-user"])
 def test_install_attest_stop_undo_uninstall_through_scripts(c, monkeypatch, scripts, kind):
     """install → attest → stop → undo (b) → reinstall → uninstall, with the real ``subprocess.run``."""
@@ -1264,6 +1292,7 @@ def test_install_attest_stop_undo_uninstall_through_scripts(c, monkeypatch, scri
 
 # ---------------------------------------------------------------- macOS: the launchd path is unchanged
 
+@pytest.mark.posix_only("launchd-sim")
 def test_macos_install_and_rollback_run_exactly_the_4_1_0_commands(c):
     result = install(c, profile="lexical")
     assert result["ok"] is True
@@ -1282,6 +1311,7 @@ def test_macos_install_and_rollback_run_exactly_the_4_1_0_commands(c):
     assert c.system.verbs("systemctl") == []
 
 
+@pytest.mark.posix_only("launchd-sim")
 def test_macos_uninstall_output_for_pre_existing_files_has_no_new_key(c):
     install(c, profile="lexical", clients=("cursor", "codex"))
     un = uninstaller()
@@ -1297,6 +1327,7 @@ def test_macos_uninstall_output_for_pre_existing_files_has_no_new_key(c):
 
 # ---------------------------------------------------------------- undo option (b)
 
+@pytest.mark.posix_only("portable-couvert-windows")
 def test_the_journal_attests_prior_absence_before_the_write_and_the_digest_after(c):
     absent(c, "cursor")
     result = install(c, profile="lexical", clients=("cursor", "codex"))
@@ -1311,6 +1342,7 @@ def test_the_journal_attests_prior_absence_before_the_write_and_the_digest_after
     assert records["codex"]["backup_sha256"]
 
 
+@pytest.mark.posix_only("portable-limite-declaree")
 def test_prior_absence_is_journaled_even_when_the_write_fails(c, monkeypatch):
     absent(c, "cursor")
     plan = prepare(c, profile="lexical")
@@ -1323,6 +1355,7 @@ def test_prior_absence_is_journaled_even_when_the_write_fails(c, monkeypatch):
     assert record["status"] == "failed-or-partial"
 
 
+@pytest.mark.posix_only("portable-natif-windows")
 @pytest.mark.parametrize("key", ["cursor", "codex", "vscode", "antigravity"])
 def test_rollback_removes_a_client_file_the_install_created(c, key):
     absent(c, key)
@@ -1341,6 +1374,7 @@ def test_rollback_removes_a_client_file_the_install_created(c, key):
         assert (c.home / PATHS[key].split("/")[0]).is_dir()
 
 
+@pytest.mark.posix_only("portable-natif-windows")
 def test_the_claude_code_file_is_never_taken_as_created_by_the_install(c):
     """``~/.claude.json`` is written by the ``claude`` CLI: its whole content is not proven ours."""
     absent(c, "claude-code")
@@ -1363,6 +1397,7 @@ def test_the_claude_code_file_is_never_taken_as_created_by_the_install(c):
     assert all("file_action" not in item for item in plan["clients"])
 
 
+@pytest.mark.posix_only("portable-natif-windows")
 @pytest.mark.parametrize("key", ["cursor", "codex"])
 def test_a_third_party_writing_between_our_write_and_the_digest_leaves_no_proof_of_creation(c, monkeypatch, key):
     """The digest journaled is the one of the bytes WE produced; a file that already differs carries no proof."""
@@ -1396,6 +1431,7 @@ def test_a_third_party_writing_between_our_write_and_the_digest_leaves_no_proof_
     assert path.is_file() and servers(c.home, key) == {"theirs": {"command": "theirs"}}
 
 
+@pytest.mark.posix_only("portable-natif-windows")
 def test_the_journaled_digest_is_computed_from_the_produced_text_before_the_write(c, monkeypatch):
     absent(c, "cursor")
     seen = []
@@ -1411,6 +1447,7 @@ def test_the_journaled_digest_is_computed_from_the_produced_text_before_the_writ
     assert seen == [(record["file_created_sha256"], False)]
 
 
+@pytest.mark.posix_only("portable-natif-windows")
 def test_a_created_file_changed_since_the_install_is_kept_and_only_our_entry_leaves(c):
     absent(c, "cursor")
     result = install(c, profile="lexical")
@@ -1423,6 +1460,7 @@ def test_a_created_file_changed_since_the_install_is_kept_and_only_our_entry_lea
     assert servers(c.home, "cursor") == {"added-by-the-user": {"command": "theirs"}}
 
 
+@pytest.mark.posix_only("portable-natif-windows")
 def test_a_pre_existing_file_is_never_removed_even_if_only_our_entry_is_in_it(c):
     path = c.home / PATHS["cursor"]
     path.write_text("{}\n")
@@ -1432,6 +1470,7 @@ def test_a_pre_existing_file_is_never_removed_even_if_only_our_entry_is_in_it(c)
     assert path.is_file() and servers(c.home, "cursor") == {}
 
 
+@pytest.mark.posix_only("portable-natif-windows")
 @pytest.mark.parametrize("tamper", ["no-digest", "no-absence", "absence-not-true", "other-path", "bad-digest"])
 def test_without_both_attestations_of_the_journal_the_file_stays(c, tamper):
     """An older journal, or one that does not attest prior absence AND the created digest: semantic removal."""
@@ -1457,6 +1496,7 @@ def test_without_both_attestations_of_the_journal_the_file_stays(c, tamper):
         assert path.is_file() and servers(c.home, "cursor") == {}
 
 
+@pytest.mark.posix_only("portable-natif-windows")
 @pytest.mark.parametrize("kind", ["symlink", "hardlink"])
 def test_a_created_file_that_became_a_link_is_not_removed(c, kind):
     absent(c, "cursor")
@@ -1474,6 +1514,7 @@ def test_a_created_file_that_became_a_link_is_not_removed(c, kind):
     assert os.path.lexists(path)
 
 
+@pytest.mark.posix_only("portable-natif-windows")
 def test_a_directory_the_install_created_stays_when_something_else_is_in_it(c):
     absent(c, "cursor")
     result = install(c, profile="lexical")
@@ -1484,6 +1525,7 @@ def test_a_directory_the_install_created_stays_when_something_else_is_in_it(c):
     assert other.read_text() == "{}" and not (c.home / PATHS["cursor"]).exists()
 
 
+@pytest.mark.posix_only("portable-natif-windows")
 def test_recorded_directories_outside_the_parents_of_the_file_are_never_removed(c, tmp_path):
     absent(c, "cursor")
     result = install(c, profile="lexical")
@@ -1496,6 +1538,7 @@ def test_recorded_directories_outside_the_parents_of_the_file_are_never_removed(
     assert gone["dirs_removed"] == [] and victim.is_dir() and c.home.is_dir()
 
 
+@pytest.mark.posix_only("portable-limite-declaree")
 def test_a_second_rollback_has_nothing_to_do(c):
     absent(c, "cursor")
     result = install(c, profile="lexical")
@@ -1504,6 +1547,7 @@ def test_a_second_rollback_has_nothing_to_do(c):
     assert again["results"] == [{"client": "cursor", "undo": "nothing-to-undo"}] and again["ok"] is True
 
 
+@pytest.mark.posix_only("portable-natif-windows")
 def test_a_file_recreated_by_hand_after_the_rollback_is_not_ours(c):
     absent(c, "cursor")
     result = install(c, profile="lexical")
@@ -1520,6 +1564,7 @@ def test_a_file_recreated_by_hand_after_the_rollback_is_not_ours(c):
     assert cursor["action"] == "keep-unproven" and "file_action" not in cursor
 
 
+@pytest.mark.posix_only("portable-couvert-windows")
 def test_uninstall_removes_created_files_and_only_them(c):
     absent(c, "cursor")
     codex_before = (c.home / PATHS["codex"]).read_bytes()
@@ -1543,6 +1588,7 @@ def test_uninstall_removes_created_files_and_only_them(c):
     assert data_inventory(c) == data
 
 
+@pytest.mark.posix_only("portable-natif-windows")
 def test_uninstall_keeps_a_created_file_changed_since_the_preview(c):
     absent(c, "cursor")
     install(c, profile="lexical")
@@ -1555,6 +1601,7 @@ def test_uninstall_keeps_a_created_file_changed_since_the_preview(c):
     assert refusal.value.code == "uninstall_changed_since_preview" and path.is_file()
 
 
+@pytest.mark.posix_only("portable-natif-windows")
 def test_uninstall_with_consent_never_removes_the_file_of_an_unproven_entry(c):
     absent(c, "cursor")
     result = install(c, profile="lexical")
@@ -1571,6 +1618,7 @@ def test_uninstall_with_consent_never_removes_the_file_of_an_unproven_entry(c):
     assert next(item for item in done["clients"] if item["client"] == "cursor")["status"] == "removed"
 
 
+@pytest.mark.posix_only("portable-natif-windows")
 def test_rollback_and_uninstall_never_delete_data_whatever_the_files_created(c):
     absent(c, "cursor", "codex", "vscode")
     result = install(c, profile="lexical", clients=("cursor", "codex", "vscode"))
@@ -1627,6 +1675,7 @@ def either(request, c, monkeypatch):
     return c
 
 
+@pytest.mark.posix_only("launchd-sim")
 @pytest.mark.parametrize("guard", [False, True])
 def test_a_stop_during_install_is_reported_stopped_only_once_confirmed(either, monkeypatch, guard):
     c = either
@@ -1638,6 +1687,7 @@ def test_a_stop_during_install_is_reported_stopped_only_once_confirmed(either, m
     assert verbs.index(c.stop_verb) < len(verbs) - 1  # the job is observed again AFTER the stop
 
 
+@pytest.mark.posix_only("launchd-sim")
 @pytest.mark.parametrize("guard", [False, True])
 @pytest.mark.parametrize("mode, outcome", [("lingers", "stop-not-confirmed"), ("fail", "stop-failed"),
                                            ("timeout", "stop-timeout")])
@@ -1653,6 +1703,7 @@ def test_a_zero_return_code_of_the_stop_is_not_a_stop(either, monkeypatch, guard
         assert f"--undo {result['stamp']} --with-service" in result["error"]
 
 
+@pytest.mark.posix_only("launchd-sim")
 @pytest.mark.parametrize("guard", [False, True])
 @pytest.mark.parametrize("observation", ["error", "timeout"])
 def test_an_unreadable_observation_after_the_stop_is_not_a_confirmed_stop(either, monkeypatch, guard, observation):
@@ -1665,6 +1716,7 @@ def test_an_unreadable_observation_after_the_stop_is_not_a_confirmed_stop(either
         assert detail["observation"] == "indeterminate"
 
 
+@pytest.mark.posix_only("launchd-sim")
 @pytest.mark.parametrize("guard", [False, True])
 def test_a_port_still_listening_after_the_stop_is_not_a_confirmed_stop(either, monkeypatch, guard):
     c = either
@@ -1681,6 +1733,7 @@ def test_a_port_still_listening_after_the_stop_is_not_a_confirmed_stop(either, m
     assert seen == [] and real_run is not None
 
 
+@pytest.mark.posix_only("launchd-sim")
 def test_the_confirmation_of_a_stop_is_bounded(either, monkeypatch):
     c = either
     c.system.bootout_mode = "lingers"
@@ -1697,6 +1750,7 @@ def test_the_confirmation_of_a_stop_is_bounded(either, monkeypatch):
     assert sum(pauses) == pytest.approx(2.0) and len(pauses) == 8
 
 
+@pytest.mark.posix_only("launchd-sim")
 def test_uninstall_asks_the_manager_even_when_the_definition_is_missing(either):
     """Absence of the file is not the state of the job: ``absent`` only when the manager attests it."""
     c = either
@@ -1707,6 +1761,7 @@ def test_uninstall_asks_the_manager_even_when_the_definition_is_missing(either):
     assert c.system.verbs(c.tool) == ["print" if c.kind == "launchd" else "show"]  # asked, read-only
 
 
+@pytest.mark.posix_only("launchd-sim")
 @pytest.mark.parametrize("case", ["job-loaded", "observation-fails", "observation-times-out"])
 def test_uninstall_refuses_a_job_loaded_or_unattested_without_its_definition(either, case):
     """Review counter-example: the definition is gone, the job still runs (or cannot be read)."""
@@ -1732,6 +1787,7 @@ def test_uninstall_refuses_a_job_loaded_or_unattested_without_its_definition(eit
     assert c.stop_verb not in c.system.verbs(c.tool)[-3:] and servers(c.home, "cursor").get("memory-os-ai")
 
 
+@pytest.mark.posix_only("launchd-sim")
 def test_uninstall_apply_revalidates_the_job_when_the_definition_is_missing(either):
     c = either
     un = uninstaller()
@@ -1746,6 +1802,7 @@ def test_uninstall_apply_revalidates_the_job_when_the_definition_is_missing(eith
 
 # ---------------------------------------------------------------- backup and doctor go through the interface
 
+@pytest.mark.posix_only("launchd-sim")
 def test_backup_drives_launchd_with_the_same_three_commands(monkeypatch, tmp_path):
     calls = []
     monkeypatch.setattr(backup, "_manager", lambda: managers.Launchd())
@@ -1802,6 +1859,7 @@ def mutations(scripts):
     return [argv[2:] for argv in scripts.calls if argv[2] != "show"]
 
 
+@pytest.mark.posix_only("systemd-sim")
 @pytest.mark.parametrize("enabled", [False, True])
 def test_backup_restores_the_initial_activity_and_activation_exactly(systemd_backup, enabled):
     """Active and DISABLED before the backup: active and disabled after it, never enabled durably."""
@@ -1817,6 +1875,7 @@ def test_backup_restores_the_initial_activity_and_activation_exactly(systemd_bac
     assert b.scripts.state()["loaded"] is True and b.scripts.state()["enabled"] is enabled
 
 
+@pytest.mark.posix_only("systemd-sim")
 @pytest.mark.parametrize("enabled", [False, True])
 def test_backup_does_not_start_a_unit_that_was_not_running(systemd_backup, enabled):
     b = systemd_backup
@@ -1829,6 +1888,7 @@ def test_backup_does_not_start_a_unit_that_was_not_running(systemd_backup, enabl
     assert b.scripts.state()["loaded"] is False and b.scripts.state()["enabled"] is enabled
 
 
+@pytest.mark.posix_only("systemd-sim")
 @pytest.mark.parametrize("change", [
     {"fail": {"show": 1}},                                           # the observation fails
     {"show_extra": "Warning: free text\n"},                          # a line out of form
@@ -1863,6 +1923,7 @@ WantedBy=default.target
 """
 
 
+@pytest.mark.posix_only("systemd-sim")
 def test_backup_refuses_a_unit_that_only_carries_the_two_expected_variables(systemd_backup, tmp_path):
     """Review counter-example: another program, the two attested variables, one more directive.
 
@@ -1886,6 +1947,7 @@ def test_backup_refuses_a_unit_that_only_carries_the_two_expected_variables(syst
     assert b.scripts.state()["loaded"] is True
 
 
+@pytest.mark.posix_only("systemd-sim")
 @pytest.mark.parametrize("edit", [
     lambda text: text.replace("Restart=always", "Restart=always\nExecStop=/bin/true"),           # one directive more
     lambda text: text.replace("[Install]", "[Socket]\nListenStream=1\n\n[Install]"),           # one section more
@@ -1906,6 +1968,7 @@ def test_backup_refuses_any_unit_that_render_would_not_produce(systemd_backup, e
     assert record["ok"] is False and "nothing stopped" in record["error"] and mutations(b.scripts) == []
 
 
+@pytest.mark.posix_only("systemd-sim")
 def test_backup_refuses_a_unit_of_another_store_or_another_interpreter_or_no_definition(systemd_backup, tmp_path):
     from dataclasses import replace
     b = systemd_backup
@@ -1921,6 +1984,7 @@ def test_backup_refuses_a_unit_of_another_store_or_another_interpreter_or_no_def
     assert mutations(b.scripts) == []
 
 
+@pytest.mark.posix_only("systemd-sim")
 def test_backup_says_when_the_state_could_not_be_put_back(systemd_backup):
     b = systemd_backup
     b.scripts.set(loaded=True, enabled=False, fail={"start": 1})
@@ -1931,6 +1995,7 @@ def test_backup_says_when_the_state_could_not_be_put_back(systemd_backup):
     assert b.scripts.state()["enabled"] is False  # still never enabled
 
 
+@pytest.mark.posix_only("systemd-sim")
 def test_backup_systemd_commands_never_touch_the_activation(systemd_backup):
     b = systemd_backup
     assert b.manager.pause_argv("l") == ["systemctl", "--user", "stop", "l.service"]
@@ -1972,6 +2037,7 @@ def launchd_backup(monkeypatch, tmp_path, scripts):
     return SimpleNamespace(settings=settings, scripts=scripts, service=service, plist=plist, manager=manager)
 
 
+@pytest.mark.posix_only("launchd-sim")
 def test_launchd_backup_of_an_attested_job_runs_the_same_commands_as_before(launchd_backup):
     b = launchd_backup
     b.scripts.set(loaded=True)
@@ -1992,6 +2058,7 @@ def test_launchd_backup_of_an_attested_job_runs_the_same_commands_as_before(laun
     assert b.scripts.state()["loaded"] is True
 
 
+@pytest.mark.posix_only("launchd-sim")
 def test_launchd_backup_of_a_stopped_attested_job_stops_and_starts_nothing(launchd_backup):
     b = launchd_backup
     record = backup.backup(b.settings)
@@ -1999,6 +2066,7 @@ def test_launchd_backup_of_a_stopped_attested_job_stops_and_starts_nothing(launc
     assert b.scripts.verbs("launchctl") == ["print"] and "restart_rc" not in record
 
 
+@pytest.mark.posix_only("launchd-sim")
 def test_launchd_backup_never_boots_out_a_job_that_is_not_attested_ours(launchd_backup):
     """Review counter-example: ``print`` succeeds, but the loaded job is another program under our label."""
     b = launchd_backup
@@ -2070,6 +2138,7 @@ def doctor_settings(tmp_path, label="test.memory-os"):
                        tmp_path / "o", label)
 
 
+@pytest.mark.posix_only("launchd-sim")
 @pytest.mark.parametrize("code, status, detail", [
     (0, "PASS", "launchd job test.memory-os loaded"),
     (113, "FAIL", "launchd job test.memory-os not loaded"),
@@ -2090,6 +2159,7 @@ def test_doctor_keeps_its_launchd_command_and_messages(monkeypatch, tmp_path, co
         assert check.hint == "launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/<label>.plist"
 
 
+@pytest.mark.posix_only("launchd-sim")
 def test_doctor_launchd_warnings_are_unchanged(monkeypatch, tmp_path):
     monkeypatch.setattr(managers, "host_manager", lambda: managers.Launchd())
     unset = doctor._service(doctor_settings(tmp_path, label=None))
@@ -2101,6 +2171,7 @@ def test_doctor_launchd_warnings_are_unchanged(monkeypatch, tmp_path):
         assert (check.status, check.detail) == ("WARN", "launchd status unavailable (platform or timeout)")
 
 
+@pytest.mark.posix_only("systemd-sim")
 def test_doctor_reads_systemd_through_the_interface(monkeypatch, tmp_path, scripts):
     manager = managers.SystemdUser()
     service = planned(tmp_path, manager)
@@ -2270,6 +2341,7 @@ def test_preview_and_apply_refuse_a_port_that_is_not_attested_free(either, monke
 
 # ---- reserve (a): the same confirmation everywhere (manager AND port) ----
 
+@pytest.mark.posix_only("launchd-sim")
 @pytest.mark.parametrize("port_state", ["unknown", "listening"])
 def test_rollback_does_not_move_the_definition_while_the_port_is_not_free(either, monkeypatch, port_state):
     """``stop_owned_service`` said stopped-and-moved without looking at the port."""
@@ -2284,6 +2356,7 @@ def test_rollback_does_not_move_the_definition_while_the_port_is_not_free(either
     assert c.system.verbs(c.tool).count(c.stop_verb) == 1
 
 
+@pytest.mark.posix_only("launchd-sim")
 @pytest.mark.parametrize("port_state", ["unknown", "listening"])
 def test_uninstall_does_not_move_the_definition_while_the_port_is_not_free(either, monkeypatch, port_state):
     c = either
@@ -2303,6 +2376,7 @@ def test_uninstall_does_not_move_the_definition_while_the_port_is_not_free(eithe
     assert definition_of(c).read_bytes() == content and seen and set(seen) == {c.settings.port}
 
 
+@pytest.mark.posix_only("launchd-sim")
 def test_a_service_plan_without_a_port_is_never_stopped(either):
     c = either
     result = install(c, profile="lexical")
@@ -2319,6 +2393,7 @@ def test_a_service_plan_without_a_port_is_never_stopped(either):
 
 # ---- reserve (b): the announced delay is a total time on a monotonic clock ----
 
+@pytest.mark.posix_only("launchd-sim")
 @pytest.mark.parametrize("path", ["confirmed-stop", "stop-owned-service"])
 def test_the_stop_timeout_is_a_total_time_observations_included(either, monkeypatch, path):
     """Review simulation: observations of five seconds, ``stop_timeout=10`` lasted 215 seconds."""
@@ -2370,6 +2445,7 @@ def test_the_stop_timeout_is_a_total_time_observations_included(either, monkeypa
     assert c.system.verbs(c.tool).count(c.stop_verb) == 1 and definition_of(c).is_file()
 
 
+@pytest.mark.posix_only("launchd-sim")
 def test_one_complete_round_is_made_even_with_a_zero_timeout(either, monkeypatch):
     c = either
     result = install(c, profile="lexical")
@@ -2387,6 +2463,7 @@ def test_one_complete_round_is_made_even_with_a_zero_timeout(either, monkeypatch
 
 # ---- 2. uninstall: the state of the job starts unknown and only the manager makes it absent ----
 
+@pytest.mark.posix_only("d11-foreground")
 def test_uninstall_without_a_service_manager_reports_unknown_and_refuses(c, monkeypatch):
     """Review counter-example: no manager gave ``absent/absent`` with zero observation."""
     monkeypatch.setattr(managers, "host_manager", lambda: None)
@@ -2404,6 +2481,7 @@ def test_uninstall_without_a_service_manager_reports_unknown_and_refuses(c, monk
     assert c.system.verbs("launchctl") == [] and c.system.verbs("systemctl") == []
 
 
+@pytest.mark.posix_only("launchd-sim")
 @pytest.mark.parametrize("case, expected", [("job-absent", "absent"), ("job-loaded", "foreign-or-unattested"),
                                             ("observation-fails", "unknown"), ("observation-times-out", "unknown")])
 def test_uninstall_asks_the_manager_when_the_definition_vanishes_while_it_is_read(either, monkeypatch, case, expected):
@@ -2436,6 +2514,7 @@ def test_uninstall_asks_the_manager_when_the_definition_vanishes_while_it_is_rea
         assert plan["nothing_to_do"] is False and plan["service"]["action"] == "none-job-not-attested-absent"
 
 
+@pytest.mark.posix_only("launchd-sim")
 def test_uninstall_never_starts_from_an_absent_job(either, monkeypatch):
     """Mutation: whatever the manager cannot say stays ``unknown``; nothing in ``_service`` writes ``absent``."""
     c = either
@@ -2450,6 +2529,7 @@ def test_uninstall_never_starts_from_an_absent_job(either, monkeypatch):
 
 # ---- 3. undo / uninstall: a missing or substituted definition never skips the observation of the job ----
 
+@pytest.mark.posix_only("launchd-sim")
 @pytest.mark.parametrize("case, observation", [("job-loaded", "loaded"), ("observation-fails", "indeterminate"),
                                                ("observation-times-out", "indeterminate")])
 def test_rollback_refuses_when_the_definition_is_missing_and_the_job_is_not_attested_absent(either, case, observation):
@@ -2467,6 +2547,7 @@ def test_rollback_refuses_when_the_definition_is_missing_and_the_job_is_not_atte
     assert c.system.verbs(c.tool)[-1] == observe_verb(c)    # and the manager WAS asked
 
 
+@pytest.mark.posix_only("launchd-sim")
 def test_rollback_says_already_absent_only_after_the_manager_attested_it(either):
     c = either
     result = install(c, profile="lexical")
@@ -2478,6 +2559,7 @@ def test_rollback_says_already_absent_only_after_the_manager_attested_it(either)
     assert [argv for argv in c.system.calls[before:] if argv[0] == c.tool], "an absence is observed, never assumed"
 
 
+@pytest.mark.posix_only("launchd-sim")
 @pytest.mark.parametrize("kind", ["symlink", "dangling-symlink", "directory", "fifo"])
 @pytest.mark.parametrize("loaded", [True, False])
 def test_rollback_refuses_a_link_or_a_directory_standing_for_the_definition(either, kind, loaded):
@@ -2504,6 +2586,7 @@ def test_rollback_refuses_a_link_or_a_directory_standing_for_the_definition(eith
     assert qs._definition_kind(path) == "other" and qs._definition_kind(c.root / "nothing-here") == "missing"
 
 
+@pytest.mark.posix_only("launchd-sim")
 @pytest.mark.parametrize("case", ["job-loaded", "observation-fails"])
 def test_uninstall_refuses_when_the_definition_vanishes_after_its_revalidation(either, monkeypatch, case):
     """Uninstall stayed exposed to a definition disappearing after the revalidation of ``apply``."""
@@ -2630,6 +2713,7 @@ def any_backup(request):
     return b
 
 
+@pytest.mark.posix_only("portable-limite-declaree")
 @pytest.mark.parametrize("failure", ["pgrep-rc-2", "pgrep-missing", "port-eacces", "port-timeout"])
 def test_backup_of_a_stopped_service_is_not_qualified_on_a_failed_observation(any_backup, monkeypatch, failure):
     """Review counter-example: ``verified_no_writer`` rested on ``pgrep rc=2`` → ``[]`` or ``EACCES`` → closed."""
@@ -2658,6 +2742,7 @@ def test_backup_of_a_stopped_service_is_not_qualified_on_a_failed_observation(an
     assert again["ok"] is True and again["evidence"].startswith("verified_no_writer")
 
 
+@pytest.mark.posix_only("launchd-sim")
 @pytest.mark.parametrize("failure", ["pgrep-rc-2", "port-eacces"])
 def test_backup_of_a_running_service_is_not_qualified_when_the_stop_cannot_be_confirmed(any_backup, monkeypatch, failure):
     b = any_backup
@@ -2678,6 +2763,7 @@ def test_backup_of_a_running_service_is_not_qualified_when_the_stop_cannot_be_co
 
 # ---- 5. backup: the restart follows an observation, never the zero return code of the stop ----
 
+@pytest.mark.posix_only("launchd-sim")
 def test_backup_does_not_restart_on_the_zero_return_code_of_the_stop_alone(any_backup, monkeypatch):
     """Review counter-example: stop rc=0, ``_wait_stopped`` False → the ``finally`` restarted anyway."""
     b = any_backup
@@ -2691,6 +2777,7 @@ def test_backup_does_not_restart_on_the_zero_return_code_of_the_stop_alone(any_b
     assert b.scripts.state()["loaded"] is True
 
 
+@pytest.mark.posix_only("launchd-sim")
 def test_backup_takes_no_action_when_the_state_after_the_stop_is_unknown(any_backup, monkeypatch):
     b = any_backup
     b.scripts.set(loaded=True)
@@ -2743,6 +2830,7 @@ def test_doctor_says_inactive_for_a_loaded_inactive_unit(monkeypatch, tmp_path, 
     assert "not loaded" not in check.detail or "LoadState=not-found" in text
 
 
+@pytest.mark.posix_only("launchd-sim")
 def test_status_detail_and_status_always_agree():
     manager = managers.SystemdUser()
     for text in (SHOW_STOPPED_DISABLED, SHOW_ACTIVE_ENABLED, SHOW_UNKNOWN_UNIT, THREE_LINES):
@@ -2755,6 +2843,7 @@ def test_status_detail_and_status_always_agree():
         assert word == {"running": "loaded", "stopped": "not loaded", "unknown": None}[state]
 
 
+@pytest.mark.posix_only("launchd-sim")
 def test_uninstall_does_not_read_an_unreadable_path_as_a_missing_definition(either, monkeypatch):
     """Adversarial pass: ``lstat`` failing (permission, I/O) is not ``FileNotFoundError``."""
     c = either
@@ -2785,6 +2874,7 @@ def test_uninstall_does_not_read_an_unreadable_path_as_a_missing_definition(eith
     assert plan["service"]["state"] == "unreadable" and plan["nothing_to_do"] is False
 
 
+@pytest.mark.posix_only("launchd-sim")
 def test_backup_asks_the_manager_after_a_stop_command_that_failed(any_backup, monkeypatch):
     """Adversarial pass: a non-zero stop is no proof that nothing stopped; "stopped" observed → put back."""
     b = any_backup
@@ -2797,6 +2887,7 @@ def test_backup_asks_the_manager_after_a_stop_command_that_failed(any_backup, mo
     assert b.scripts.state()["loaded"] is True and b.verbs().count(b.start_verb) == 1
 
 
+@pytest.mark.posix_only("launchd-sim")
 @pytest.mark.parametrize("kind", ["symlink-to-the-same-bytes", "hardlink"])
 def test_a_journal_never_attests_a_definition_reached_through_a_link(either, monkeypatch, kind):
     """Adversarial pass: the journal fallback compared a digest read THROUGH a link; the same bytes
@@ -2825,6 +2916,7 @@ def test_a_journal_never_attests_a_definition_reached_through_a_link(either, mon
 
 # ---- 1. every successful outcome of stop_owned_service needs the manager AND a free port ----
 
+@pytest.mark.posix_only("launchd-sim")
 @pytest.mark.parametrize("port_state", ["listening", "unknown"])
 def test_a_second_run_after_an_unconfirmed_stop_does_not_move_the_definition_while_the_port_is_not_free(
         either, monkeypatch, port_state):
@@ -2854,6 +2946,7 @@ def test_a_second_run_after_an_unconfirmed_stop_does_not_move_the_definition_whi
     assert not definition_of(c).exists()
 
 
+@pytest.mark.posix_only("launchd-sim")
 @pytest.mark.parametrize("port_state", ["listening", "unknown"])
 def test_a_missing_definition_is_already_absent_only_with_a_free_port(either, monkeypatch, port_state):
     """Review counter-example: the "definition missing" branch said ``plist-already-absent`` without a probe."""
@@ -2872,6 +2965,7 @@ def test_a_missing_definition_is_already_absent_only_with_a_free_port(either, mo
     assert again["ok"] is True and again["service"] == {"undo": f"{noun_of(c)}-already-absent"} and len(probes) == 2
 
 
+@pytest.mark.posix_only("launchd-sim")
 @pytest.mark.parametrize("port_state", ["listening", "unknown"])
 def test_uninstall_does_not_finish_on_an_absent_job_with_a_port_that_is_not_free(either, monkeypatch, port_state):
     c = either
@@ -2887,6 +2981,7 @@ def test_uninstall_does_not_finish_on_an_absent_job_with_a_port_that_is_not_free
     assert definition_of(c).is_file() and "port is not attested free" in result["next_steps"][-1]
 
 
+@pytest.mark.posix_only("launchd-sim")
 def test_every_successful_outcome_of_stop_owned_service_probed_the_port(either, monkeypatch):
     """Mutation guard: the three successes (stopped-and-moved, moved-job-was-absent, already-absent)."""
     c = either
@@ -2913,6 +3008,7 @@ def test_every_successful_outcome_of_stop_owned_service_probed_the_port(either, 
 
 # ---- 5 (reserve). a stop command that fails or does not answer: the state is observed and reported ----
 
+@pytest.mark.posix_only("launchd-sim")
 @pytest.mark.parametrize("mode, outcome", [("fail", "stop-failed"), ("timeout", "stop-timeout")])
 @pytest.mark.parametrize("took_effect", [False, True])
 def test_quickstart_observes_and_reports_after_a_stop_command_that_failed(either, monkeypatch, mode, outcome, took_effect):
@@ -2939,6 +3035,7 @@ def test_quickstart_observes_and_reports_after_a_stop_command_that_failed(either
 
 # ---- 2. backup: a writer SEEN alive forbids the restart ----
 
+@pytest.mark.posix_only("launchd-sim")
 @pytest.mark.parametrize("sighting", ["writer-process", "port-listening"])
 def test_backup_never_restarts_while_a_writer_is_seen_alive(any_backup, monkeypatch, sighting):
     """Review counter-example, exactly: manager stopped + writer alive → ``after-manager-attested-stopped``
@@ -2958,6 +3055,7 @@ def test_backup_never_restarts_while_a_writer_is_seen_alive(any_backup, monkeypa
     assert not b.settings.backup_dir.exists() or not list(b.settings.backup_dir.iterdir())
 
 
+@pytest.mark.posix_only("launchd-sim")
 @pytest.mark.parametrize("writers, port, restart", [
     ([], "free", "after-manager-attested-stopped"),                 # both probes succeed and prove no writer
     (None, "free", "not-restarted-writer-unknown"),                 # failed probe: indeterminate, never restart
@@ -2999,6 +3097,7 @@ def substitute(b, how):
         raise AssertionError(how)
 
 
+@pytest.mark.posix_only("launchd-sim")
 @pytest.mark.parametrize("confirmed", [True, False])
 @pytest.mark.parametrize("how", ["command-replaced", "comment-added", "symlink-to-the-same-bytes", "removed"])
 def test_backup_never_restarts_a_definition_substituted_during_the_backup(any_backup, monkeypatch, how, confirmed):
@@ -3023,6 +3122,7 @@ def test_backup_never_restarts_a_definition_substituted_during_the_backup(any_ba
     assert b.scripts.state()["loaded"] is False
 
 
+@pytest.mark.posix_only("systemd-sim")
 def test_backup_restart_predicate_refuses_stopped_when_observe_says_foreign(systemd_backup, monkeypatch):
     """Review simulation (systemd): command replaced → ``status`` says "stopped" while ``observe`` says
     ``foreign-or-unattested``; the restart predicate accepted it."""
@@ -3039,6 +3139,7 @@ def test_backup_restart_predicate_refuses_stopped_when_observe_says_foreign(syst
     assert [argv[2] for argv in b.scripts.calls if argv[2] != "show"] == []
 
 
+@pytest.mark.posix_only("launchd-sim")
 @pytest.mark.parametrize("digest_before", [None, "0" * 64])
 def test_backup_restart_needs_the_digest_attested_before_the_stop(any_backup, digest_before):
     b = any_backup
@@ -3048,6 +3149,7 @@ def test_backup_restart_needs_the_digest_attested_before_the_stop(any_backup, di
     assert set(b.verbs()) == {"print" if b.kind == "launchd" else "show"}   # only the attestation above: reads
 
 
+@pytest.mark.posix_only("systemd-sim")
 def test_backup_does_not_restart_when_the_activation_is_no_longer_the_attested_one(systemd_backup, monkeypatch):
     b = systemd_backup
     b.scripts.set(loaded=True, enabled=True)
@@ -3123,6 +3225,7 @@ def test_the_wait_of_a_backup_still_succeeds_in_time(monkeypatch):
 
 # ---- (b) no service manager: the refusal says what to do ----
 
+@pytest.mark.posix_only("d11-foreground")
 def test_the_refusal_without_a_service_manager_is_actionable(c, monkeypatch):
     monkeypatch.setattr(managers, "host_manager", lambda: None)
     plan = uninstaller().plan(c.settings, home=c.home, python=c.python, run=c.system)
@@ -3151,6 +3254,7 @@ def test_the_wait_of_a_backup_refuses_an_answer_that_overran_its_limit(monkeypat
 
 # ---- 1 & 2. backup restart ALWAYS re-probes writers/port and refuses unknown ----
 
+@pytest.mark.posix_only("launchd-sim")
 @pytest.mark.parametrize("late, expected", [
     ("writer-appeared", "not-restarted-writer-alive"),
     ("port-taken", "not-restarted-writer-alive"),
@@ -3210,6 +3314,7 @@ def test_backup_rechecks_writers_and_port_even_after_confirmed_stop(any_backup, 
     assert health.last_good_backup_age(b.settings) is None
 
 
+@pytest.mark.posix_only("launchd-sim")
 def test_backup_never_restarts_when_writer_seen_then_probe_fails(any_backup, monkeypatch):
     """Round 9 point 2: writer observed alive during stop wait, then probe fails before restart."""
     b = any_backup
@@ -3230,6 +3335,7 @@ def test_backup_never_restarts_when_writer_seen_then_probe_fails(any_backup, mon
 
 # ---- 3. systemd contradictory inactive/failed sub-states are unknown for every UnitFileState ----
 
+@pytest.mark.posix_only("systemd-sim")
 @pytest.mark.parametrize("unit_state", ["enabled", "disabled", "static"])
 @pytest.mark.parametrize("active_state, sub_state", [
     ("inactive", "auto-restart"),
@@ -3267,6 +3373,7 @@ def test_systemd_contradictory_inactive_substate_is_unknown_whatever_unit_file_s
 
 # ---- 4. uninstall with missing definition + absent job MUST probe port in plan() and apply() ----
 
+@pytest.mark.posix_only("launchd-sim")
 @pytest.mark.parametrize("port_state", ["listening", "unknown"])
 def test_uninstall_missing_definition_and_absent_job_probes_port_in_plan_and_apply(either, monkeypatch, port_state):
     """Round 9 blocker 4 (uninstall.py:528): missing definition + absent job without a free port
@@ -3292,6 +3399,7 @@ def test_uninstall_missing_definition_and_absent_job_probes_port_in_plan_and_app
     assert exc.value.code == "uninstall_changed_since_preview"
 
 
+@pytest.mark.posix_only("launchd-sim")
 @pytest.mark.parametrize("port_state", ["listening", "unknown"])
 def test_uninstall_missing_definition_reprobes_port_after_client_removal(either, monkeypatch, port_state):
     """Round 9 blocker 4 (uninstall.py:616): definition missing at plan time, clients removed, then
@@ -3364,6 +3472,7 @@ def test_no_writer_shares_one_deadline_across_pgrep_and_port(monkeypatch):
 
 # ---- reserve 2: quickstart startup_failure preserves stop_observation and stop_port ----
 
+@pytest.mark.posix_only("launchd-sim")
 @pytest.mark.parametrize("mode, outcome", [("lingers", "stop-not-confirmed"), ("fail", "stop-failed"),
                                            ("timeout", "stop-timeout")])
 def test_quickstart_startup_failure_preserves_stop_observation_and_port(either, monkeypatch, mode, outcome):
@@ -3411,6 +3520,7 @@ def test_systemd_says_running_only_with_a_main_process(active_state, sub_state, 
         "running", "loaded" if running else "loaded but not running")
 
 
+@pytest.mark.posix_only("launchd-sim")
 @pytest.mark.parametrize("tail, running", [
     ("state = running\npid = 4242\n", True),
     ("state = running\n", False),                       # no pid
@@ -3429,6 +3539,7 @@ def test_launchd_says_running_only_with_a_pid_and_the_running_state(tail, runnin
     assert seen["state"] == "loaded" and seen["running"] is running
 
 
+@pytest.mark.posix_only("launchd-sim")
 def test_the_backup_attestation_tells_a_loaded_job_from_a_running_one(any_backup):
     b = any_backup
     b.scripts.set(loaded=True)
@@ -3438,6 +3549,7 @@ def test_the_backup_attestation_tells_a_loaded_job_from_a_running_one(any_backup
     assert state["active"] is True and state["running"] is False   # still to be stopped, never "running"
 
 
+@pytest.mark.posix_only("launchd-sim")
 def test_backup_never_reports_a_service_put_back_without_a_process_of_our_job(any_backup, monkeypatch):
     """Review round 10, blocker 1, exactly: the start returns 0, the unit is ``activating`` /
     ``auto-restart`` with ``MainPID=0`` (launchd: the job is loaded, no pid), another process answers
@@ -3467,6 +3579,7 @@ def test_backup_never_reports_a_service_put_back_without_a_process_of_our_job(an
 
 # ---- 2. "still running" is a success only on a final digest and attestation, AFTER the health wait ----
 
+@pytest.mark.posix_only("launchd-sim")
 @pytest.mark.parametrize("during_wait", ["nothing", "service-vanished", "definition-changed", "not-operational",
                                          "job-foreign"])
 def test_backup_still_running_branch_is_revalidated_after_the_health_wait(any_backup, monkeypatch, during_wait):
@@ -3531,6 +3644,7 @@ def after_the_stop(b, monkeypatch, action):
     return probes
 
 
+@pytest.mark.posix_only("launchd-sim")
 @pytest.mark.parametrize("how", ["command-replaced", "comment-added", "symlink-to-the-same-bytes", "removed"])
 def test_backup_never_starts_a_definition_substituted_during_the_probe_before_the_restart(any_backup, monkeypatch, how):
     """Review round 10, blocker 3, exactly: digest and attestation were read BEFORE ``_no_writer``; the
@@ -3546,6 +3660,7 @@ def test_backup_never_starts_a_definition_substituted_during_the_probe_before_th
     assert record["archive_ok"] is True
 
 
+@pytest.mark.posix_only("systemd-sim")
 @pytest.mark.parametrize("change, restart", [("job-foreign", "not-attempted-state-unknown"),
                                              ("activation-changed", "not-restarted-definition-changed"),
                                              ("started-by-someone", "not-needed-service-still-running")])
@@ -3567,6 +3682,7 @@ def test_backup_attests_the_unit_again_after_the_probe_before_the_restart(system
     assert "start" not in b.scripts.verbs("systemctl")
 
 
+@pytest.mark.posix_only("launchd-sim")
 def test_backup_reads_the_attestation_between_the_probes_and_the_start(any_backup, monkeypatch):
     """The order itself: attest, probe, attest AGAIN, start, and the final attestation after the health wait."""
     b = any_backup
@@ -3586,6 +3702,7 @@ def test_backup_reads_the_attestation_between_the_probes_and_the_start(any_backu
                       "healthy", "digest", "attest", "digest", "responder"]  # the proof comes last
 
 
+@pytest.mark.posix_only("launchd-sim")
 def test_backup_stops_nothing_when_the_definition_changes_while_it_is_attested(any_backup, monkeypatch):
     """Adversarial pass: the digest kept for the restart was read after the attestation only."""
     b = any_backup
@@ -3607,6 +3724,7 @@ def test_backup_stops_nothing_when_the_definition_changes_while_it_is_attested(a
 
 # ---- 4. uninstall: an incomplete client removal never dispenses with the final observation ----
 
+@pytest.mark.posix_only("launchd-sim")
 @pytest.mark.parametrize("case, outcome, observation", [
     ("all-absent", "absent", None),
     ("port-listening", "absence-unconfirmed", "absent"),
@@ -3653,6 +3771,7 @@ def test_uninstall_partial_without_a_definition_still_observes_the_manager_and_t
     assert servers(c.home, "cursor").get("memory-os-ai")                     # the entry is still there
 
 
+@pytest.mark.posix_only("launchd-sim")
 def test_uninstall_journal_says_nothing_about_the_service_before_it_was_observed(either, monkeypatch):
     """Adversarial pass: the write-ahead journal said ``outcome: absent`` before any observation of this run."""
     c = either
@@ -3729,6 +3848,7 @@ def test_doctor_never_passes_a_unit_without_a_running_main_process(monkeypatch, 
     assert (check.status, check.detail) == ("WARN", "systemd unit test.memory-os loaded but not running")
 
 
+@pytest.mark.posix_only("launchd-sim")
 def test_rollback_does_not_stop_a_job_whose_definition_changed_while_it_was_attested(either):
     """Adversarial pass: the digest of the definition was checked BEFORE the observation of the job (up to
     5 s), and the stop followed without a second look."""
@@ -3795,6 +3915,7 @@ FOREIGN_ANSWERS = [
 ]
 
 
+@pytest.mark.posix_only("launchd-sim")
 @pytest.mark.parametrize("answer", FOREIGN_ANSWERS)
 @pytest.mark.parametrize("branch", ["restarted", "still-running"])
 def test_backup_service_put_back_needs_the_responder_to_be_the_attested_process(any_backup, monkeypatch, answer, branch):
@@ -3825,6 +3946,7 @@ def test_backup_service_put_back_needs_the_responder_to_be_the_attested_process(
     assert proven[1] is True                             # control: the same state, answered by the job's process
 
 
+@pytest.mark.posix_only("portable-couvert-windows")
 @pytest.mark.parametrize("case", ["other-pid", "no-pid", "other-server", "not-ok", "job-without-process"])
 def test_install_succeeds_only_when_ready_is_answered_by_the_attested_process(either, case):
     """Review round 11, arbitration (a): ``_ready`` and the relay prove an application, not that the
@@ -3850,6 +3972,7 @@ def test_install_succeeds_only_when_ready_is_answered_by_the_attested_process(ei
     assert c.system.verbs(c.tool)[-1] == observe_verb(c)                     # the job was observed, read-only
 
 
+@pytest.mark.posix_only("portable-couvert-windows")
 def test_install_control_the_job_process_answers(either):
     c = either
     c.system.pid = c.ready["pid"] = 31337
@@ -3905,6 +4028,7 @@ def test_backup_probes_the_writers_before_and_after_the_copy(any_backup, monkeyp
 
 # ---- 3. Claude Code: "restored" only after the file was read back ----
 
+@pytest.mark.posix_only("portable-limite-declaree")
 @pytest.mark.parametrize("previous", [False, True])
 def test_undo_of_claude_code_is_restored_only_when_the_file_says_so(c, previous):
     """Review round 11, point 8: ``claude mcp remove`` / ``add`` returning zero without the expected
@@ -3922,6 +4046,7 @@ def test_undo_of_claude_code_is_restored_only_when_the_file_says_so(c, previous)
     assert servers(c.home, "claude-code")["memory-os-ai"] == ours
 
 
+@pytest.mark.posix_only("portable-limite-declaree")
 def test_uninstall_of_claude_code_is_removed_only_when_the_file_says_so(c):
     absent(c, "claude-code")
     assert install(c, profile="lexical", clients=("claude-code",), which=lambda name: "/usr/local/bin/" + name)["ok"]
@@ -3936,6 +4061,7 @@ def test_uninstall_of_claude_code_is_removed_only_when_the_file_says_so(c):
 
 # ---- 4. exact wording: a job that is loaded without a process is not "still running" ----
 
+@pytest.mark.posix_only("launchd-sim")
 def test_backup_does_not_call_a_job_without_a_process_still_running(any_backup, monkeypatch):
     """Review round 11, point 9: ``active=True, running=False`` gave ``not-needed-service-still-running``."""
     b = any_backup
@@ -3956,6 +4082,7 @@ def test_backup_does_not_call_a_job_without_a_process_still_running(any_backup, 
 
 # ---- 5. cheap re-readings right before the action (the rest is the declared TOCTOU limit) ----
 
+@pytest.mark.posix_only("launchd-sim")
 @pytest.mark.parametrize("guard", [False, True])
 def test_install_does_not_stop_a_job_whose_definition_changed_while_it_was_attested(either, monkeypatch, guard):
     """Review round 11, point 3: the digest was read BEFORE ``_job_state()``, then the stop was sent."""
@@ -3977,6 +4104,7 @@ def test_install_does_not_stop_a_job_whose_definition_changed_while_it_was_attes
     assert "guard_stop" not in result and "stop_attempted" not in result.get("startup_failure", {})
 
 
+@pytest.mark.posix_only("launchd-sim")
 def test_install_does_not_start_a_definition_replaced_right_after_it_was_written(either, monkeypatch):
     """Review round 11, point 4: nothing compared the definition between its creation and the start."""
     from memory_os_v4.ops import auth
@@ -3995,6 +4123,7 @@ def test_install_does_not_start_a_definition_replaced_right_after_it_was_written
     assert not {"bootstrap", "enable", "daemon-reload"} & set(c.system.verbs(c.tool))
 
 
+@pytest.mark.posix_only("launchd-sim")
 def test_a_definition_appearing_during_the_observation_is_not_already_absent(either, tmp_path):
     """Review round 11, point 7: the path was not read again after the probes."""
     c = either
@@ -4012,6 +4141,7 @@ def test_a_definition_appearing_during_the_observation_is_not_already_absent(eit
     assert path.read_text(encoding="utf-8") == "appeared" and c.stop_verb not in c.system.verbs(c.tool)
 
 
+@pytest.mark.posix_only("launchd-sim")
 def test_uninstall_does_not_say_absent_when_a_definition_appeared_during_the_final_observation(either, monkeypatch):
     c = either
     install(c, profile="lexical")

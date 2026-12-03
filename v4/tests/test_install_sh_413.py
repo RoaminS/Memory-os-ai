@@ -157,6 +157,7 @@ def test_a_checksum_mismatch_refuses_and_runs_nothing(tmp_path, shell):
     assert r.ran() is None and list(r.tmpdir.iterdir()) == []
 
 
+@pytest.mark.posix_only("portable-couvert-windows")
 @pytest.mark.parametrize("sums,words", [
     ("", "has 0 lines"),
     (f"{sha(b'x')}  memory_os_bootstrap.py\n{sha(b'y')}  memory_os_bootstrap.py\n", "has 2 lines"),
@@ -171,6 +172,7 @@ def test_a_missing_repeated_or_malformed_checksum_line_refuses(tmp_path, sums, w
     assert done.returncode == 1 and words in done.stderr and r.ran() is None and list(r.tmpdir.iterdir()) == []
 
 
+@pytest.mark.posix_only("portable-limite-declaree")
 @pytest.mark.parametrize("missing", ["memory_os_bootstrap.py", "SHA256SUMS"])
 def test_a_download_failure_refuses_even_with_matching_stale_files_at_hand(tmp_path, missing):
     r = Release(tmp_path)
@@ -199,6 +201,7 @@ def test_without_uv_it_explains_and_exits_before_any_download(tmp_path, shell):
 
 # ---------------------------------------------------------------- the verified bootstrap and its arguments
 
+@pytest.mark.posix_only("portable-couvert-windows")
 def test_the_verified_bootstrap_runs_interactive_with_the_explicit_uv(tmp_path):
     r = Release(tmp_path, uname="Darwin", cell="retained")  # the route is that of the probe answer, not of the host
     done = r.run()
@@ -209,6 +212,7 @@ def test_the_verified_bootstrap_runs_interactive_with_the_explicit_uv(tmp_path):
     assert list(r.tmpdir.iterdir()) == []  # the private download directory is removed at exit
 
 
+@pytest.mark.posix_only("portable-couvert-windows")
 def test_the_shipped_protocols_refuse_anything_but_https(tmp_path):
     r = Release(tmp_path)
     done = r.run(script=r.script(https_only=True))          # file:// base, shipped CURL_PROTO="=https"
@@ -252,6 +256,7 @@ def test_the_readme_one_liner_fails_when_the_download_fails(tmp_path):
         assert bare.returncode == 0, label                  # why pipefail: a bare "curl | sh" reports success
 
 
+@pytest.mark.posix_only("posix-shell")
 def test_on_macos_a_python_outside_the_cells_gets_the_standalone_cpython_3_13(tmp_path):
     r = Release(tmp_path, uname="Darwin", cell="other")
     done = r.run()
@@ -266,6 +271,7 @@ def test_on_macos_a_python_outside_the_cells_gets_the_standalone_cpython_3_13(tm
     assert r.run("--cpython", "3.12").returncode == 0 and r.ran()["argv"][3:] == ["--cpython", "3.12"]
 
 
+@pytest.mark.posix_only("posix-shell")
 def test_on_macos_the_cell_probe_reads_the_real_interpreter(tmp_path):
     r = Release(tmp_path, uname="Darwin")                    # the shims run the real test interpreter, unanswered
     done = r.run()
@@ -275,6 +281,7 @@ def test_on_macos_the_cell_probe_reads_the_real_interpreter(tmp_path):
                                                  "is not a Python of a retained cell") in done.stdout
 
 
+@pytest.mark.posix_only("posix-shell")
 def test_on_linux_the_standalone_cpython_route_is_chosen_unless_one_is_given(tmp_path):
     r = Release(tmp_path, uname="Linux")
     assert r.run().returncode == 0 and r.ran()["argv"][-2:] == ["--cpython", "3.11"]
@@ -314,6 +321,7 @@ def _temporary(done) -> Path:
     return Path(line.split(": ", 1)[1])
 
 
+@pytest.mark.posix_only("posix-shell")
 @pytest.mark.parametrize("kind", ["inside", "symlink", "missing"])
 def test_a_tmpdir_in_home_is_never_used_before_the_answer(tmp_path, kind):
     r = Release(tmp_path)
@@ -334,6 +342,7 @@ def test_a_tmpdir_in_home_is_never_used_before_the_answer(tmp_path, kind):
     assert r.ran() is not None
 
 
+@pytest.mark.posix_only("posix-shell")
 def test_an_ordinary_tmpdir_is_used_as_is(tmp_path):
     r = Release(tmp_path)
     done = r.run()
@@ -341,6 +350,7 @@ def test_an_ordinary_tmpdir_is_used_as_is(tmp_path):
     assert _temporary(done).parent == Path(os.path.realpath(r.tmpdir)) and list(r.tmpdir.iterdir()) == []
 
 
+@pytest.mark.posix_only("portable-couvert-windows")
 def test_the_interpreter_runs_without_site_pth_sitecustomize_or_bytecode(tmp_path):
     """A Python installed under HOME, whose site-packages hold a .pth and a sitecustomize that write a witness:
     with -I -S -B neither runs, and nothing at all is written in HOME before the answer."""
@@ -384,6 +394,7 @@ def test_the_default_places_cover_every_write_location_the_bootstrap_knows():
             bs.DEFAULT_VENV[2:].rsplit("/", 1)[0], "Library/LaunchAgents", ".config/systemd/user", ".claude"} <= places
 
 
+@pytest.mark.posix_only("posix-shell")
 @pytest.mark.parametrize("link,target,tmpdir", [
     (".memory-os-v4", "store", "store"),                                  # Codex r3: the legacy store moved away
     (".codex", "codex", "codex"),                                         # a client directory moved away
@@ -409,6 +420,7 @@ def test_a_tmpdir_inside_a_linked_default_location_is_never_used(tmp_path, link,
     assert tree(r.home) == before_home and tree(volume) == before_volume
 
 
+@pytest.mark.posix_only("posix-shell")
 def test_an_unrelated_tmpdir_next_to_home_is_still_used(tmp_path):
     r = Release(tmp_path)
     (r.home / ".codex").mkdir()                  # a real directory, not a link: its parent is HOME, not the TMPDIR
@@ -551,6 +563,7 @@ def _logging_python(r, log: Path, cell="other"):
                         f'exec "{sys.executable}" "$@"\n')
 
 
+@pytest.mark.posix_only("posix-shell")
 @pytest.mark.parametrize("inherited", [None, "home"])
 def test_every_python_invocation_before_the_answer_gets_the_redirect(tmp_path, inherited):
     r = Release(tmp_path, bootstrap=CACHE_BOOTSTRAP, uname="Darwin")
@@ -571,6 +584,7 @@ def test_every_python_invocation_before_the_answer_gets_the_redirect(tmp_path, i
     assert tree(r.home) == before and not (r.home / "xcrun_db").exists()
 
 
+@pytest.mark.posix_only("posix-shell")
 def test_the_exit_trap_removes_the_xcrun_cache_with_the_private_directory(tmp_path):
     r = Release(tmp_path, bootstrap=CACHE_BOOTSTRAP, uname="Darwin", cell="retained")
     environ = {"HOME": str(r.home), "PATH": f"{r.bin}:{r.uv_dir}:/usr/bin:/bin", "TMPDIR": str(r.tmpdir),

@@ -27,6 +27,7 @@ def c(tmp_path, monkeypatch):
 
 
 # ---------------------------------------------------------------- backup-key create
+@pytest.mark.posix_only("posix-modes")
 def test_create_backup_key_is_exclusive_private_and_idempotent(tmp_path):
     path = tmp_path / "cfg" / "backup.key"
     created, key_id = backup.create_backup_key(path)
@@ -54,6 +55,7 @@ def test_an_unsafe_existing_key_is_refused_and_kept(tmp_path, damage):
     assert path.read_bytes() == before
 
 
+@pytest.mark.posix_only("posix-modes")
 def test_the_cli_prints_the_path_and_id_never_the_key(tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("MEMORY_V4_BACKUP_KEY", str(tmp_path / "k" / "backup.key"))
     assert cli.main(["backup-key", "create"]) == 0
@@ -88,6 +90,7 @@ def test_jsonl_backup_on_a_sqlite_store_refuses_before_any_key_or_stop(tmp_path,
 
 
 # ---------------------------------------------------------------- quickstart --apply (option A)
+@pytest.mark.posix_only("launchd-sim")
 def test_the_plan_announces_the_key_and_its_digest_binds_it(c):
     plan = prepare(c, profile="lexical")
     assert plan["backup_key"] == {"path": str(c.settings.backup_key), "state": "absent", "action": "create"}
@@ -97,6 +100,7 @@ def test_the_plan_announces_the_key_and_its_digest_binds_it(c):
     assert qs.plan_digest(changed) != qs.plan_digest(plan)
 
 
+@pytest.mark.posix_only("launchd-sim")
 def test_a_new_sqlite_install_creates_the_key_and_undo_keeps_it(c):
     result = install(c, profile="lexical")
     key = c.settings.backup_key
@@ -110,6 +114,7 @@ def test_a_new_sqlite_install_creates_the_key_and_undo_keeps_it(c):
     assert key.read_bytes() == content and "backup-key" in {item["kind"] for item in out["retained"]}
 
 
+@pytest.mark.posix_only("launchd-sim")
 def test_an_existing_valid_key_is_reused_and_an_unsafe_one_blocks_the_preview(c):
     created, key_id = backup.create_backup_key(c.settings.backup_key)
     assert prepare(c, profile="lexical")["backup_key"]["action"] == "reuse"
@@ -124,6 +129,7 @@ def test_backup_key_plan_for_jsonl_is_none(c):
 
 
 # ---------------------------------------------------------------- Codex 4.2.0 r1: points 7, 8, 9
+@pytest.mark.posix_only("posix-modes")
 @nonroot
 def test_an_uninspectable_store_refuses_before_any_key_or_stop(tmp_path, monkeypatch):
     from memory_os_v4.ops.settings import OpsSettings
@@ -142,6 +148,7 @@ def test_an_uninspectable_store_refuses_before_any_key_or_stop(tmp_path, monkeyp
     assert not (tmp_path / "cfg").exists()
 
 
+@pytest.mark.posix_only("posix-modes")
 @nonroot
 def test_a_store_behind_an_untraversable_directory_is_never_absent(tmp_path, monkeypatch):
     """Codex 4.2.0 r2 (point 2): lstat fails with EACCES, not ENOENT: refused before any key or service stop."""
@@ -181,6 +188,7 @@ def test_unsafe_ancestors_of_the_key_are_refused_before_creation(tmp_path, layou
     assert sorted(p.name for p in real.rglob("*")) == (["private"] if layout == "linked-ancestor" else [])
 
 
+@pytest.mark.posix_only("posix-modes")
 @pytest.mark.parametrize("umask", [0o022, 0o002, 0o000])
 def test_safe_missing_parents_are_created_private(tmp_path, umask):
     """Codex 4.2.0 r3 (point 2): EVERY missing directory is created 0700, whatever the umask (restored after)."""
@@ -230,6 +238,7 @@ def _as_root_owned(monkeypatch, *links):
     monkeypatch.setattr(backup.os, "lstat", lstat)
 
 
+@pytest.mark.posix_only("posix-root-link")
 def test_a_root_link_to_a_shared_directory_is_refused(tmp_path, monkeypatch):
     """Codex 4.2.0 r3 (point 1): a root-owned link is followed, and the PHYSICAL chain of its target is checked."""
     safe, shared = tmp_path / "safe", tmp_path / "shared"
@@ -246,6 +255,7 @@ def test_a_root_link_to_a_shared_directory_is_refused(tmp_path, monkeypatch):
     assert list((shared / "private").iterdir()) == []
 
 
+@pytest.mark.posix_only("posix-root-link")
 @nonroot
 def test_a_root_link_inside_a_shared_directory_is_refused(tmp_path, monkeypatch):
     """Codex 4.2.0 r4, counter-example A: ``shared`` (0777, not sticky) holds a root link to a safe directory; a third
@@ -264,6 +274,7 @@ def test_a_root_link_inside_a_shared_directory_is_refused(tmp_path, monkeypatch)
     assert list(target.iterdir()) == []
 
 
+@pytest.mark.posix_only("posix-root-link")
 @nonroot                                  # under root, hop itself is a root link (Codex r5, non-blocking)
 @pytest.mark.parametrize("shared_mode", [0o700, 0o777])
 def test_a_user_link_inside_the_target_of_a_root_link_is_refused(tmp_path, monkeypatch, shared_mode):
@@ -285,6 +296,7 @@ def test_a_user_link_inside_the_target_of_a_root_link_is_refused(tmp_path, monke
     assert list(target.iterdir()) == []
 
 
+@pytest.mark.posix_only("posix-root-link")
 def test_a_relative_root_link_with_dotdot_is_walked(tmp_path, monkeypatch):
     """A relative target with ``..`` is walked from the directory holding the link (its parent was checked)."""
     safe, target = tmp_path / "safe", tmp_path / "target"
@@ -296,6 +308,7 @@ def test_a_relative_root_link_with_dotdot_is_walked(tmp_path, monkeypatch):
     assert (target / "backup.key").is_file()
 
 
+@pytest.mark.posix_only("posix-modes")
 @pytest.mark.parametrize("umask", [0o022, 0o002, 0o000])
 def test_the_token_parents_are_created_private_too(tmp_path, umask):
     """Codex 4.2.0 r4 (non-blocking): the token goes through the same private creation of every parent."""
@@ -313,6 +326,7 @@ def test_the_token_parents_are_created_private_too(tmp_path, umask):
     assert stat.S_IMODE(token.stat().st_mode) == 0o600
 
 
+@pytest.mark.posix_only("posix-root-link")
 def test_a_root_link_to_a_safe_directory_is_accepted(tmp_path, monkeypatch):
     safe, target = tmp_path / "safe", tmp_path / "target"
     safe.mkdir(mode=0o700)
@@ -334,6 +348,7 @@ def test_new_key_never_replaces_and_reuse_never_creates(tmp_path):
     assert backup.existing_backup_key_id(path) == key_id
 
 
+@pytest.mark.posix_only("launchd-sim")
 def test_a_key_lost_after_the_preview_stops_the_apply(c):
     """Codex 4.2.0 r2 (point 4): a reconfiguration planned as ``reuse`` never creates a key; the revalidation
     sees the change, and the apply step itself refuses a missing key."""
@@ -346,6 +361,7 @@ def test_a_key_lost_after_the_preview_stops_the_apply(c):
     assert refused.value.code == "preflight_changed" and not c.settings.backup_key.exists()
 
 
+@pytest.mark.posix_only("launchd-sim")
 def test_the_reuse_step_refuses_a_key_gone_after_the_revalidation(c, monkeypatch):
     from memory_os_v4.ops import auth
     backup.create_backup_key(c.settings.backup_key)
@@ -362,6 +378,7 @@ def test_the_reuse_step_refuses_a_key_gone_after_the_revalidation(c, monkeypatch
     assert not c.settings.backup_key.exists()
 
 
+@pytest.mark.posix_only("launchd-sim")
 def test_the_reuse_step_refuses_a_key_replaced_after_the_revalidation(c, monkeypatch):
     """Codex 4.2.0 r3 (point 3): another VALID key put in place after the revalidation is refused by the step."""
     from memory_os_v4.ops import auth
@@ -393,6 +410,7 @@ def test_existing_key_identity_is_checked_on_the_opened_file(tmp_path):
         backup.existing_backup_key_id(path, expected_identity=recorded)
 
 
+@pytest.mark.posix_only("launchd-sim")
 def test_the_revalidation_sees_a_replaced_key(c):
     backup.create_backup_key(c.settings.backup_key)
     plan = prepare(c, profile="lexical")
@@ -419,6 +437,7 @@ def test_an_unsafe_key_directory_is_refused_before_creation(tmp_path, damage):
     assert list(real.iterdir()) == []
 
 
+@pytest.mark.posix_only("launchd-sim")
 def test_a_reconfiguration_never_creates_a_key_for_an_existing_install(c):
     result = install(c, profile="lexical")
     assert result["ok"] is True and c.settings.backup_key.is_file()

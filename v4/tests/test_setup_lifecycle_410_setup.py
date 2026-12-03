@@ -39,6 +39,7 @@ def claude_on_path(name):
 
 # ---- preview: zero writes, proven by a full inventory ----
 
+@pytest.mark.posix_only("portable-couvert-windows")
 @pytest.mark.parametrize("profile", ["lexical", "semantic"])
 def test_preview_of_a_full_install_changes_nothing_on_the_machine(c, profile):
     before = tree(c.root)
@@ -50,6 +51,7 @@ def test_preview_of_a_full_install_changes_nothing_on_the_machine(c, profile):
     assert [item["action"] for item in plan["clients"]] == ["create"] * 6
 
 
+@pytest.mark.posix_only("portable-natif-windows")
 @pytest.mark.parametrize("profile", ["lexical", "semantic"])
 def test_refused_preview_changes_nothing_either(c, profile):
     set_entry(c.home, "cursor", EXISTING["legacy-v3"])
@@ -68,6 +70,7 @@ def test_client_level_preview_changes_nothing(c):
 
 # ---- stable refusal codes ----
 
+@pytest.mark.posix_only("portable-natif-windows")
 @pytest.mark.parametrize("case,code", [
     ("unknown-client", "client_unknown"), ("unreadable-config", "client_config_manual"),
     ("foreign-entry", "client_entry_conflict"), ("port", "port_or_label_occupied"),
@@ -112,6 +115,7 @@ def test_every_preflight_refusal_has_a_stable_code_and_writes_nothing(c, monkeyp
 
 # ---- apply: the six clients, each backed up ----
 
+@pytest.mark.posix_only("portable-natif-windows")
 def test_install_configures_the_six_clients_and_backs_up_each_original(c):
     originals = {key: (c.home / PATHS[key]).read_bytes() for key in SIX}
     result = install(c, profile="lexical", clients=SIX, which=claude_on_path)
@@ -126,6 +130,7 @@ def test_install_configures_the_six_clients_and_backs_up_each_original(c):
     assert c.system.verbs("launchctl").count("bootstrap") == 1
 
 
+@pytest.mark.posix_only("portable-natif-windows")
 def test_client_level_backup_is_the_pre_image(c, tmp_path):
     """Green today: a backup is taken before each write, private, inside the journal."""
     env = {"MEMORY_V4_URL": c.settings.url, "MEMORY_V4_TOKEN_FILE": str(c.settings.token_file)}
@@ -141,6 +146,7 @@ def test_client_level_backup_is_the_pre_image(c, tmp_path):
 
 # ---- no secret logged ----
 
+@pytest.mark.posix_only("portable-natif-windows")
 def test_no_secret_reaches_any_journal_report_or_plist(c):
     result = install(c, profile="lexical", clients=SIX, which=claude_on_path)
     token = c.settings.token_file.read_text().strip()
@@ -155,6 +161,7 @@ def test_no_secret_reaches_any_journal_report_or_plist(c):
         assert backup.stat().st_mode & 0o777 == 0o600 and backup.parent.stat().st_mode & 0o777 == 0o700
 
 
+@pytest.mark.posix_only("portable-natif-windows")
 def test_a_pre_existing_secret_survives_only_in_the_private_backup(c):
     """An old direct-HTTP entry carried this very token: the verbatim 0600 backup keeps it, nothing else does."""
     token = "T" * 43
@@ -170,6 +177,7 @@ def test_a_pre_existing_secret_survives_only_in_the_private_backup(c):
     assert result["clients"]["records"][0]["backup_may_hold_secrets"] is True
 
 
+@pytest.mark.posix_only("portable-natif-windows")
 def test_cli_output_of_a_full_install_holds_no_secret(c, monkeypatch, capsys):
     """The real command handler, with the fake machine injected below it."""
     from memory_os_v4.ops import cli
@@ -201,6 +209,7 @@ def test_cli_output_of_a_full_install_holds_no_secret(c, monkeypatch, capsys):
     assert json.loads(shown[2])["profile"] == "lexical"
 
 
+@pytest.mark.posix_only("portable-natif-windows")
 def test_refusal_messages_hold_no_secret(c):
     set_entry(c.home, "cursor", EXISTING["direct-http"])
     plan = prepare(c, profile="lexical", clients=("cursor",))
@@ -212,6 +221,7 @@ def test_refusal_messages_hold_no_secret(c):
 
 # ---- rollback: clients (and, on request, the service this install created); never the data ----
 
+@pytest.mark.posix_only("portable-natif-windows")
 def test_default_undo_restores_the_clients_and_leaves_service_and_data(c):
     originals = {key: (c.home / PATHS[key]).read_bytes() for key in SIX}
     result = install(c, profile="lexical", clients=SIX, which=claude_on_path)
@@ -224,6 +234,7 @@ def test_default_undo_restores_the_clients_and_leaves_service_and_data(c):
     assert (c.home / PLIST).exists() and out["service"] == {"undo": "not-requested"}
 
 
+@pytest.mark.posix_only("portable-natif-windows")
 def test_rollback_with_service_keeps_every_write_made_since_the_install(c):
     result = install(c, profile="lexical", clients=("cursor", "codex"))
     plant_data(c)
@@ -242,6 +253,7 @@ def test_rollback_with_service_keeps_every_write_made_since_the_install(c):
     assert out["data_restored_from_copy"] is False
 
 
+@pytest.mark.posix_only("launchd-sim")
 def test_rollback_never_stops_a_service_this_install_did_not_create(c):
     install(c, profile="lexical")
     second = install(c, profile="lexical", clients=("vscode",))
@@ -251,6 +263,7 @@ def test_rollback_never_stops_a_service_this_install_did_not_create(c):
     assert "bootout" not in c.system.verbs() and (c.home / PLIST).exists()
 
 
+@pytest.mark.posix_only("launchd-sim")
 def test_rollback_refuses_a_service_changed_since_the_install(c):
     result = install(c, profile="lexical")
     path = c.home / PLIST
@@ -260,6 +273,7 @@ def test_rollback_refuses_a_service_changed_since_the_install(c):
     assert "bootout" not in c.system.verbs() and path.exists()
 
 
+@pytest.mark.posix_only("portable-natif-windows")
 def test_client_level_undo_never_touches_store_token_or_backups(c):
     """Green today: undo is a semantic removal of our entry; data is out of its reach."""
     env = {"MEMORY_V4_URL": c.settings.url, "MEMORY_V4_TOKEN_FILE": str(c.settings.token_file)}
@@ -296,6 +310,7 @@ def our_entry(c, key, python="/old/venv/bin/python"):
                                              "MEMORY_V4_OPS_DIR": str(c.settings.ops_dir)})
 
 
+@pytest.mark.posix_only("portable-couvert-windows")
 def test_uninstall_preview_writes_nothing_and_lists_what_stays(c):
     installed(c)
     before = tree(c.root)
@@ -311,6 +326,7 @@ def test_uninstall_preview_writes_nothing_and_lists_what_stays(c):
     assert not any(secret in json.dumps(plan) for secret in SECRETS)
 
 
+@pytest.mark.posix_only("portable-couvert-windows")
 def test_uninstall_removes_entries_and_service_and_keeps_every_byte_of_data(c):
     install_result = installed(c)
     data = data_inventory(c)
@@ -329,12 +345,14 @@ def test_uninstall_removes_entries_and_service_and_keeps_every_byte_of_data(c):
     assert install_result["stamp"] != result["stamp"]
 
 
+@pytest.mark.posix_only("portable-natif-windows")
 def test_uninstall_restores_the_original_client_files(c):
     installed(c)
     uninstaller().apply(uninstall_plan(c), c.settings, home=c.home, run=c.system)
     assert {key: (c.home / PATHS[key]).read_text() for key in SIX} == client_files()
 
 
+@pytest.mark.posix_only("portable-natif-windows")
 def test_uninstall_backs_up_each_config_it_touches_and_logs_no_secret(c):
     installed(c)
     token = c.settings.token_file.read_text().strip()
@@ -349,6 +367,7 @@ def test_uninstall_backs_up_each_config_it_touches_and_logs_no_secret(c):
     assert not any(secret in shown for secret in (token, *SECRETS))
 
 
+@pytest.mark.posix_only("portable-natif-windows")
 def test_uninstall_keeps_entries_that_are_not_this_installation(c):
     installed(c)
     set_entry(c.home, "cursor", EXISTING["legacy-v3"])
@@ -366,6 +385,7 @@ def test_uninstall_keeps_entries_that_are_not_this_installation(c):
     assert result["service"]["outcome"] == "stopped-and-plist-moved"  # neither points to our service
 
 
+@pytest.mark.posix_only("portable-natif-windows")
 @pytest.mark.parametrize("case", ["hand-written-copy", "env-wrapper", "extra-argument"])
 def test_uninstall_removes_only_what_our_journal_proves(c, case):
     """Same destination, relay-looking, but not written by us: kept, and the service stays for it."""
@@ -387,6 +407,7 @@ def test_uninstall_removes_only_what_our_journal_proves(c, case):
     assert "bootout" not in c.system.verbs() and (c.home / PLIST).exists()
 
 
+@pytest.mark.posix_only("portable-natif-windows")
 def test_uninstall_removes_an_unproven_entry_only_with_named_consent(c):
     installed(c, clients=("vscode",))
     entry = our_entry(c, "cursor")
@@ -404,6 +425,7 @@ def test_uninstall_removes_an_unproven_entry_only_with_named_consent(c):
 
 # ---- selective uninstall: the shared service outlives a partial selection ----
 
+@pytest.mark.posix_only("pgrep-sim")
 def test_selective_uninstall_keeps_the_service_while_other_clients_are_wired_to_it(c):
     installed(c)
     plan = uninstall_plan(c, clients=("cursor",))
@@ -419,6 +441,7 @@ def test_selective_uninstall_keeps_the_service_while_other_clients_are_wired_to_
         assert classify(servers(c.home, key)["memory-os-ai"]) == "relay"
 
 
+@pytest.mark.posix_only("launchd-sim")
 def test_service_stops_only_when_the_last_wired_client_is_removed(c):
     installed(c, clients=("cursor", "vscode", "codex"))
     for selection in (("cursor",), ("codex",)):
@@ -429,6 +452,7 @@ def test_service_stops_only_when_the_last_wired_client_is_removed(c):
     assert c.system.verbs().count("bootout") == 1 and not (c.home / PLIST).exists()
 
 
+@pytest.mark.posix_only("launchd-sim")
 def test_remaining_clients_are_looked_up_in_the_whole_registry_not_in_the_selection(c):
     """A client the user did not name, and one our registry knows outside the six, both keep the service."""
     from setup_fixture_410 import write
@@ -449,6 +473,7 @@ def journal_records(c, key):
     return found
 
 
+@pytest.mark.posix_only("portable-natif-windows")
 def test_uninstall_revokes_the_proof_so_a_hand_made_copy_is_not_removed_later(c):
     """Install Cursor + VS Code, uninstall Cursor, re-create its entry by hand, uninstall Cursor again."""
     installed(c, clients=("cursor", "vscode"))
@@ -471,6 +496,7 @@ def test_uninstall_revokes_the_proof_so_a_hand_made_copy_is_not_removed_later(c)
     assert "bootout" not in c.system.verbs() and (c.home / PLIST).exists() and c.system.loaded is True
 
 
+@pytest.mark.posix_only("portable-natif-windows")
 def test_revoked_proof_no_longer_lets_quickstart_replace_the_entry(c):
     """The very entry our journal proved, re-created by hand after its removal, seen from a new interpreter."""
     installed(c, clients=("cursor", "vscode"))
@@ -488,6 +514,7 @@ def test_revoked_proof_no_longer_lets_quickstart_replace_the_entry(c):
     assert (item["action"], item["ownership"]) == ("refuse-existing-relay-unproven", "unproven")
 
 
+@pytest.mark.posix_only("portable-natif-windows")
 def test_the_proof_is_revoked_before_the_entry_is_removed(c, monkeypatch):
     """Fail-safe order: if the removal then fails, the entry is left unproven, never removable by default."""
     installed(c, clients=("cursor", "vscode"))
@@ -513,6 +540,7 @@ def test_the_proof_is_revoked_before_the_entry_is_removed(c, monkeypatch):
     assert uninstall_plan(c, clients=("cursor",))["clients"][0]["action"] == "keep-unproven"
 
 
+@pytest.mark.posix_only("portable-natif-windows")
 def test_every_matching_journal_is_revoked_and_nothing_else_is_touched(c):
     """Three journals prove the same Cursor entry (ours, a copy of ours, a 4.0.9 one); a fourth does not."""
     import shutil
@@ -555,6 +583,7 @@ def test_every_matching_journal_is_revoked_and_nothing_else_is_touched(c):
     assert uninstall_plan(c, clients=("cursor",))["clients"][0]["action"] == "keep-unproven"
 
 
+@pytest.mark.posix_only("portable-natif-windows")
 def test_a_failed_revocation_leaves_the_client_untouched_and_the_result_partial(c, monkeypatch):
     installed(c, clients=("cursor", "vscode"))
     plan = uninstall_plan(c, clients=("cursor", "vscode"))
@@ -581,6 +610,7 @@ def test_a_failed_revocation_leaves_the_client_untouched_and_the_result_partial(
     assert (again["clients"][0]["action"], again["clients"][0]["ownership"]) == ("remove", "journal")
 
 
+@pytest.mark.posix_only("portable-natif-windows")
 def test_a_revocation_failing_on_the_second_journal_keeps_the_first_and_resumes(c, monkeypatch):
     """Verdict n° 5, amendment 2: two journals prove the entry; the write of the SECOND one fails.
 
@@ -630,6 +660,7 @@ def test_a_revocation_failing_on_the_second_journal_keeps_the_first_and_resumes(
     assert done["service"]["outcome"] == "stopped-and-plist-moved" and c.system.verbs().count("bootout") == 1
 
 
+@pytest.mark.posix_only("portable-natif-windows")
 def test_undo_revokes_the_proof_too(c):
     result = installed(c, clients=("cursor", "vscode"))
     entry = servers(c.home, "cursor")["memory-os-ai"]
@@ -783,6 +814,7 @@ def test_explicit_url_against_a_contradictory_inherited_environment(c, monkeypat
                                             client=client) == "wired"
 
 
+@pytest.mark.posix_only("launchd-sim")
 @pytest.mark.parametrize("key", ["claude-desktop", "claude-code", "antigravity", "vscode"])
 def test_uninstall_keeps_the_service_for_an_explicit_foreign_url_in_a_client_not_established(c, key):
     """Same entry, three clients: the service stops only where the entry env is known to win."""
@@ -803,6 +835,7 @@ def test_uninstall_keeps_the_service_for_an_explicit_foreign_url_in_a_client_not
         assert "bootout" not in c.system.verbs() and (c.home / PLIST).exists() and c.system.loaded is True
 
 
+@pytest.mark.posix_only("launchd-sim")
 @pytest.mark.parametrize("case", sorted(DEPENDENTS))
 def test_uninstall_keeps_the_service_for_an_entry_that_depends_or_may_depend_on_it(c, case):
     entry, dependency = DEPENDENTS[case]
@@ -838,6 +871,7 @@ def test_inherited_environment_is_never_assumed_for_a_relay_without_an_explicit_
     assert uninstaller().service_dependency(entry, c.settings, home=c.home) == "indeterminate"
 
 
+@pytest.mark.posix_only("launchd-sim")
 def test_uninstall_keeps_the_service_for_a_relay_that_may_inherit_its_destination(c, monkeypatch):
     monkeypatch.setenv("MEMORY_V4_URL", "http://127.0.0.1:9999/mcp/")  # the tool's own environment proves nothing
     installed(c, clients=("cursor",))
@@ -849,6 +883,7 @@ def test_uninstall_keeps_the_service_for_a_relay_that_may_inherit_its_destinatio
     assert servers(c.home, "antigravity")["memory-os-ai"] == README_UVX and "memory-os-ai" not in servers(c.home, "cursor")
 
 
+@pytest.mark.posix_only("launchd-sim")
 def test_uninstall_keeps_the_service_for_an_opaque_command(c):
     """``/opt/bin/mon-relais`` shows no marker; nothing proves it does not call our relay."""
     installed(c, clients=("cursor",))
@@ -864,6 +899,7 @@ def test_uninstall_keeps_the_service_for_an_opaque_command(c):
     assert servers(c.home, "antigravity")["memory-os-ai"] == opaque
 
 
+@pytest.mark.posix_only("portable-sans-objet-windows")
 def test_strict_ownership_still_excludes_the_console_script_that_counts_as_a_dependency(c):
     default_url_install(c)
     set_entry(c.home, "antigravity", README_UVX)
@@ -877,6 +913,7 @@ def test_strict_ownership_still_excludes_the_console_script_that_counts_as_a_dep
     assert qs.relay_form(explicit) is False and by["antigravity"]["dependency"] == "wired"
 
 
+@pytest.mark.posix_only("portable-limite-declaree")
 def test_an_entry_exactly_equal_to_ours_is_unchanged_whatever_its_history(c):
     """Revoked proof or not: an entry already equal to the one we would write needs no write and no consent."""
     installed(c, clients=("cursor", "vscode"))
@@ -896,6 +933,7 @@ def test_uninstall_has_no_option_to_force_the_stop_of_a_shared_service(c):
     assert not {"stop_service", "force_stop"} & set(inspect.signature(uninstaller().apply).parameters)
 
 
+@pytest.mark.posix_only("launchd-sim")
 def test_uninstall_reads_the_settings_of_the_installed_service_from_its_definition(c):
     """A fresh shell does not carry the variables the install chose; the plist does (paths only)."""
     from memory_os_v4.ops.settings import OpsSettings
@@ -912,6 +950,7 @@ def test_uninstall_reads_the_settings_of_the_installed_service_from_its_definiti
     assert uninstaller().settings_from_service(blank, c.home) == blank  # nothing installed: nothing assumed
 
 
+@pytest.mark.posix_only("launchd-sim")
 def test_a_selective_uninstall_does_not_need_to_attest_a_job_it_will_not_stop(c):
     """Contract §23: the unattested job refuses the plan only when the plan would stop it."""
     installed(c, clients=("cursor", "vscode"))
@@ -926,6 +965,7 @@ def test_a_selective_uninstall_does_not_need_to_attest_a_job_it_will_not_stop(c)
     assert "bootout" not in c.system.verbs() and (c.home / PLIST).exists()
 
 
+@pytest.mark.posix_only("portable-natif-windows")
 def test_a_client_config_behind_a_symbolic_link_is_kept_and_keeps_the_service(c):
     """Never written through a link; and since its entry cannot be vouched for, the service stays."""
     installed(c, clients=("cursor", "vscode"))
@@ -942,6 +982,7 @@ def test_a_client_config_behind_a_symbolic_link_is_kept_and_keeps_the_service(c)
     assert "memory-os-ai" in json.loads(real.read_text())["servers"] and path.is_symlink()
 
 
+@pytest.mark.posix_only("portable-limite-declaree")
 def test_the_pending_decision_on_the_default_profile_is_one_constant(c, monkeypatch):
     """R1 is provisional: no default today; a default would be this constant, never a guess from packages."""
     assert qs.NEW_INSTALL_DEFAULT_PROFILE is None
@@ -950,6 +991,7 @@ def test_the_pending_decision_on_the_default_profile_is_one_constant(c, monkeypa
     assert plan["ok"] is True and plan["profile"] == "lexical"
 
 
+@pytest.mark.posix_only("launchd-sim")
 def test_a_project_scope_entry_of_claude_code_keeps_the_service(c):
     """``~/.claude.json`` also holds per-project servers: never written by us, counted as dependencies."""
     installed(c, clients=("cursor",))
@@ -965,6 +1007,7 @@ def test_a_project_scope_entry_of_claude_code_keeps_the_service(c):
     assert json.loads(path.read_text())["projects"] == data["projects"]  # never touched
 
 
+@pytest.mark.posix_only("launchd-sim")
 @pytest.mark.parametrize("variant", ["null", "duplicate-name", "duplicate-table", "table-not-an-object"])
 def test_a_masked_or_null_entry_is_never_read_as_no_dependency(c, variant):
     """Key membership and strict parsing in the plan and the dependency scan (user scope and project scope)."""
@@ -989,6 +1032,7 @@ def test_a_masked_or_null_entry_is_never_read_as_no_dependency(c, variant):
         path.write_text(original)
 
 
+@pytest.mark.posix_only("portable-natif-windows")
 @pytest.mark.parametrize("variant,action", [("null", "refuse-unreadable"),
                                             ("duplicate-name", "refuse-json-duplicate-keys"),
                                             ("duplicate-table", "refuse-json-duplicate-keys"),
@@ -1033,6 +1077,7 @@ INVALID_STRUCTURES = {
 }
 
 
+@pytest.mark.posix_only("launchd-sim")
 @pytest.mark.parametrize("case", sorted(INVALID_STRUCTURES), ids="-".join)
 @pytest.mark.parametrize("operation", ["uninstall", "undo-with-service"])
 def test_a_present_but_invalid_server_structure_keeps_the_service(c, case, operation):
@@ -1056,6 +1101,7 @@ def test_a_present_but_invalid_server_structure_keeps_the_service(c, case, opera
     assert path.read_text() == INVALID_STRUCTURES[case]
 
 
+@pytest.mark.posix_only("launchd-sim")
 @pytest.mark.parametrize("text", ['{"numStartups": 1}', '{"projects": {}}', '{"projects": {"/w": {}}}',
                                   '{"projects": {"/w": {"mcpServers": {}}}}',
                                   '{"projects": {"/w": {"mcpServers": {"other": {"command": "x"}}}}}'])
@@ -1067,12 +1113,14 @@ def test_an_absent_structure_is_still_no_dependency(c, text):
     assert plan["service"]["action"] == "stop" and plan["service"]["remaining_dependencies"] == {}
 
 
+@pytest.mark.posix_only("launchd-sim")
 def test_uninstall_says_what_it_cannot_inspect_before_it_stops_the_service(c):
     installed(c, clients=("cursor",))
     plan = uninstall_plan(c)
     assert plan["service"]["action"] == "stop" and any(".mcp.json" in step for step in plan["next_steps"])
 
 
+@pytest.mark.posix_only("portable-natif-windows")
 def test_removal_refuses_a_json_file_with_duplicate_keys_and_keeps_the_proof(c):
     """Contract §5.3 on the way out too: rewriting would silently drop one of the duplicates."""
     installed(c, clients=("cursor", "vscode"))
@@ -1093,6 +1141,7 @@ def test_removal_refuses_a_json_file_with_duplicate_keys_and_keeps_the_proof(c):
         qs.removal_text(next(x for x in CLIENTS if x.key == "cursor"), c.home)
 
 
+@pytest.mark.posix_only("launchd-sim")
 def test_toml_removal_is_parsed_before_it_is_written(c):
     """A hand-written Codex entry the line-based removal would mangle: refused, file and proof untouched."""
     installed(c, clients=("cursor",))
@@ -1107,6 +1156,7 @@ def test_toml_removal_is_parsed_before_it_is_written(c):
     assert result["clients"][0]["status"] == "refused-removal-manual" and path.read_text() == text
 
 
+@pytest.mark.posix_only("launchd-sim")
 def test_a_foreign_toml_entry_holding_a_date_does_not_break_the_previews(c):
     from setup_fixture_410 import write
     installed(c, clients=("cursor",))
@@ -1117,6 +1167,7 @@ def test_a_foreign_toml_entry_holding_a_date_does_not_break_the_previews(c):
     assert item["action"] == "refuse-toml-existing-manual"
 
 
+@pytest.mark.posix_only("portable-limite-declaree")
 def test_an_unreadable_client_file_is_a_refusal_not_a_crash(c):
     installed(c, clients=("cursor", "vscode"))
     path = c.home / PATHS["vscode"]
@@ -1149,6 +1200,7 @@ def rewrite_during_revocation(c, monkeypatch, key="cursor"):
     return seen
 
 
+@pytest.mark.posix_only("portable-natif-windows")
 def test_uninstall_never_removes_an_entry_that_changed_during_its_own_revocation(c, monkeypatch):
     """Compare-then-write at removal time: the digest is re-checked on the bytes the write is built from."""
     installed(c, clients=("cursor",))
@@ -1164,6 +1216,7 @@ def test_uninstall_never_removes_an_entry_that_changed_during_its_own_revocation
     assert "bootout" not in c.system.verbs() and (c.home / PLIST).exists() and c.system.loaded is True
 
 
+@pytest.mark.posix_only("portable-natif-windows")
 def test_undo_never_removes_an_entry_that_changed_during_its_own_revocation(c, monkeypatch):
     result = installed(c, clients=("cursor",))
     seen = rewrite_during_revocation(c, monkeypatch)
@@ -1174,6 +1227,7 @@ def test_undo_never_removes_an_entry_that_changed_during_its_own_revocation(c, m
     assert "bootout" not in c.system.verbs() and (c.home / PLIST).exists()
 
 
+@pytest.mark.posix_only("portable-natif-windows")
 def test_claude_code_entry_changed_during_its_revocation_is_not_removed_through_the_cli(c, monkeypatch):
     installed(c, clients=("claude-code",))
     plan = uninstall_plan(c)
@@ -1185,6 +1239,7 @@ def test_claude_code_entry_changed_during_its_revocation_is_not_removed_through_
     assert result["partial"] is True and result["service"]["outcome"] == "kept-clients-incomplete"
 
 
+@pytest.mark.posix_only("portable-natif-windows")
 @pytest.mark.parametrize("key", ["cursor", "codex"])
 def test_uninstall_never_overwrites_an_entry_written_while_the_temporary_file_is_prepared(c, monkeypatch, key):
     """Codex implementation review n° 3: prepare the temporary file first, verify the target last."""
@@ -1210,6 +1265,7 @@ def test_uninstall_never_overwrites_an_entry_written_while_the_temporary_file_is
     assert not [p.name for p in path.parent.iterdir() if p.name.startswith("." + path.name + ".")]
 
 
+@pytest.mark.posix_only("launchd-sim")
 def test_a_service_announced_as_kept_is_not_stopped_when_the_other_client_vanishes_after_the_preview(c):
     """The fate of the service and the dependencies outside the selection are part of the revalidated plan."""
     installed(c, clients=("cursor", "vscode"))
@@ -1226,6 +1282,7 @@ def test_a_service_announced_as_kept_is_not_stopped_when_the_other_client_vanish
     assert tree(c.root) == before and "bootout" not in c.system.verbs() and c.system.loaded is True
 
 
+@pytest.mark.posix_only("launchd-sim")
 def test_a_kept_service_stays_kept_even_if_its_last_dependency_vanishes_during_the_apply(c, monkeypatch):
     installed(c, clients=("cursor", "vscode"))
     plan = uninstall_plan(c, clients=("cursor",))
@@ -1245,6 +1302,7 @@ def test_a_kept_service_stays_kept_even_if_its_last_dependency_vanishes_during_t
     assert "bootout" not in c.system.verbs() and (c.home / PLIST).exists() and c.system.loaded is True
 
 
+@pytest.mark.posix_only("launchd-sim")
 @pytest.mark.parametrize("dangling", [False, True])
 def test_a_config_behind_a_symbolic_link_in_a_parent_directory_keeps_the_service(c, dangling):
     """Same path rule for the plan and for the dependency scan: a linked ancestor is never vouched for."""
@@ -1262,6 +1320,7 @@ def test_a_config_behind_a_symbolic_link_in_a_parent_directory_keeps_the_service
     assert result["service"]["outcome"] == "kept-clients-remaining" and "bootout" not in c.system.verbs()
 
 
+@pytest.mark.posix_only("portable-natif-windows")
 def test_a_replace_consumes_the_proof_of_the_entry_it_replaces(c):
     """Install E1, replace it by E2, uninstall E2, re-create E1 by hand: no journal may still vouch for E1."""
     installed(c, clients=("cursor", "vscode"))
@@ -1292,6 +1351,7 @@ def test_a_replace_consumes_the_proof_of_the_entry_it_replaces(c):
     assert all(record.get("revoked") is True for record in journal_records(c, "cursor"))
 
 
+@pytest.mark.posix_only("launchd-sim")
 def test_a_toml_file_with_both_server_tables_is_ambiguous_never_a_proof_of_no_dependency(c):
     """``[mcp.servers.memory-os-ai]`` next to ``[mcp_servers.*]``: which table Codex reads is not ours to guess."""
     from setup_fixture_410 import write
@@ -1308,6 +1368,7 @@ def test_a_toml_file_with_both_server_tables_is_ambiguous_never_a_proof_of_no_de
     assert any("codex" in step for step in result["next_steps"])
 
 
+@pytest.mark.posix_only("portable-limite-declaree")
 def test_uninstall_is_idempotent(c):
     installed(c)
     uninstaller().apply(uninstall_plan(c), c.settings, home=c.home, run=c.system)
@@ -1318,6 +1379,7 @@ def test_uninstall_is_idempotent(c):
     assert tree(c.home) == before
 
 
+@pytest.mark.posix_only("pgrep-sim")
 def test_uninstall_refuses_a_service_that_is_not_ours(c):
     installed(c)
     path = c.home / PLIST
@@ -1331,6 +1393,7 @@ def test_uninstall_refuses_a_service_that_is_not_ours(c):
     assert tree(c.root) == before and "bootout" not in c.system.verbs()
 
 
+@pytest.mark.posix_only("portable-couvert-windows")
 def test_uninstall_refuses_while_claude_desktop_runs(c):
     installed(c)
     c.system.desktop_running = True
@@ -1338,6 +1401,7 @@ def test_uninstall_refuses_while_claude_desktop_runs(c):
     assert plan["ok"] is False and "client_app_running" in plan["blocker_codes"]
 
 
+@pytest.mark.posix_only("portable-natif-windows")
 def test_uninstall_refuses_globally_when_anything_changed_since_its_preview(c):
     """Conflict seen before any mutation: nothing is removed, the service keeps running."""
     installed(c)
@@ -1352,6 +1416,7 @@ def test_uninstall_refuses_globally_when_anything_changed_since_its_preview(c):
     assert "bootout" not in c.system.verbs() and c.system.verbs("claude").count("mcp") == 1  # the install only
 
 
+@pytest.mark.posix_only("portable-limite-declaree")
 def test_uninstall_never_claims_to_be_complete_and_names_what_it_cannot_see(c):
     installed(c)
     plan = uninstall_plan(c)
@@ -1406,6 +1471,7 @@ def test_uninstall_cli_previews_by_default_and_applies_only_on_request(c, monkey
 
 # ---- after an uninstall: the kept store is never adopted silently ----
 
+@pytest.mark.posix_only("portable-natif-windows")
 def test_reinstall_on_a_kept_store_is_refused_and_no_reattach_option_exists(c):
     """Reattaching a kept store is the upgrade runbook's job, out of this phase (R4)."""
     from memory_os_v4.ops import cli

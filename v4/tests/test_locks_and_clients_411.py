@@ -1243,6 +1243,7 @@ def test_auxiliary_launchd_jobs_manual_removal_is_excluded_on_linux(ubuntu):
     assert set(plan["scope"]["unsupported_on_os"]) == set(LINUX_UNSUPPORTED)
 
 
+@pytest.mark.posix_only("launchd-sim")
 def test_auxiliary_launchd_jobs_kept_on_macos(c, monkeypatch):
     report = mac_cell()
     monkeypatch.setattr(cell, "detect", lambda **kwargs: dict(report))
@@ -1319,6 +1320,7 @@ def test_setup_write_launchd_is_refused_on_linux_without_writing_or_creating_tok
     assert not c.settings.token_file.exists()
 
 
+@pytest.mark.posix_only("darwin-guard")
 def test_linux_uninstall_can_stop_service_when_only_linux_supported_clients_were_installed(ubuntu):
     c = ubuntu
     result = install(c, profile="lexical", clients=("cursor",))
@@ -2133,6 +2135,7 @@ def test_copilot_home_refuses_vscode_on_linux_even_empty(tmp_path, value):
     assert err.value.code == "client_env_override" and "COPILOT_HOME" in str(err.value)
 
 
+@pytest.mark.posix_only("darwin-guard")
 def test_vscode_install_and_uninstall_on_linux_write_the_copilot_file(ubuntu):
     c = ubuntu
     target = c.home / ".copilot/mcp-config.json"

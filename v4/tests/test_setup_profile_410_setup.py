@@ -45,17 +45,20 @@ def test_unknown_profile_is_refused(c):
     assert refusal.value.code == "setup_profile_unknown"
 
 
+@pytest.mark.posix_only("portable-limite-declaree")
 def test_lexical_with_the_jsonl_backend_is_refused(c):
     plan = prepare(c, profile="lexical", backend="jsonl")
     assert plan["ok"] is False and "setup_profile_backend_conflict" in plan["blocker_codes"]
 
 
+@pytest.mark.posix_only("portable-limite-declaree")
 @pytest.mark.parametrize("profile", ["lexical", "semantic"])
 def test_explicit_profile_is_recorded_in_the_plan(c, profile):
     plan = prepare(c, profile=profile)
     assert plan["ok"] is True and plan["profile"] == profile and plan["blocker_codes"] == []
 
 
+@pytest.mark.posix_only("portable-limite-declaree")
 def test_the_profile_is_never_chosen_from_installed_packages(c, monkeypatch):
     """Semantic requested without the ML closure: refusal naming the fix, no lexical fallback."""
     from memory_os_v4.ops import qualified_runtime
@@ -70,6 +73,7 @@ def test_the_profile_is_never_chosen_from_installed_packages(c, monkeypatch):
     assert plan["service"]["env"].get("MEMORY_V4_RETRIEVAL_PROFILE") != "lexical"
 
 
+@pytest.mark.posix_only("portable-limite-declaree")
 @pytest.mark.parametrize("profile", ["lexical", "semantic"])
 def test_runtime_is_inspected_with_the_catalog_of_the_requested_profile(c, profile):
     plan = prepare(c, profile=profile)
@@ -79,6 +83,7 @@ def test_runtime_is_inspected_with_the_catalog_of_the_requested_profile(c, profi
     ]
 
 
+@pytest.mark.posix_only("portable-limite-declaree")
 def test_lexical_drift_names_the_lexical_constraints(c, monkeypatch):
     from memory_os_v4.ops import qualified_runtime
     monkeypatch.setattr(qualified_runtime, "inspect_current", lambda **kw: {
@@ -92,6 +97,7 @@ def test_lexical_drift_names_the_lexical_constraints(c, monkeypatch):
 
 # ---- resources ----
 
+@pytest.mark.posix_only("portable-limite-declaree")
 def test_lexical_plans_the_tokenizer_table_only(c):
     plan = prepare(c, profile="lexical")
     assert c.seen.plan_calls == [{"resources": ("cl100k",)}]
@@ -99,6 +105,7 @@ def test_lexical_plans_the_tokenizer_table_only(c):
     assert "HF_HUB_CACHE" not in plan["provision"]["env"]
 
 
+@pytest.mark.posix_only("launchd-sim")
 def test_semantic_still_plans_granite_and_the_table(c):
     plan = prepare(c, profile="semantic")
     assert [tuple(call.get("resources", ("granite", "cl100k"))) for call in c.seen.plan_calls] == [("granite", "cl100k")]
@@ -118,6 +125,7 @@ def test_real_plan_for_the_table_alone_never_mentions_granite(tmp_path, monkeypa
 
 # ---- service definition ----
 
+@pytest.mark.posix_only("portable-limite-declaree")
 def test_lexical_service_selects_the_profile_and_carries_no_encoder_setting(c):
     plan = prepare(c, profile="lexical")
     env = plan["service"]["env"]
@@ -128,6 +136,7 @@ def test_lexical_service_selects_the_profile_and_carries_no_encoder_setting(c):
     assert plistlib.loads(plan["service"]["plist"].encode())["EnvironmentVariables"] == env
 
 
+@pytest.mark.posix_only("portable-limite-declaree")
 def test_lexical_service_environment_opens_a_valid_lexical_config(c, monkeypatch):
     """The plist environment alone must satisfy the engine's own lexical validation."""
     from memory_os_v4.config import Config
@@ -221,6 +230,7 @@ def test_lexical_service_differs_from_the_frozen_reference_only_by_the_documente
         k: v for k, v in FROZEN_SEMANTIC_PLIST.items() if k != "EnvironmentVariables"}
 
 
+@pytest.mark.posix_only("launchd-sim")
 def test_semantic_plan_service_equals_the_legacy_definition(c):
     plan = prepare(c, profile="semantic")
     legacy = qs._service_plan(c.settings, c.home, c.python, plan["provision"]["env"])
@@ -241,6 +251,7 @@ def owned_plist(c, profile):
     return plan
 
 
+@pytest.mark.posix_only("launchd-sim")
 @pytest.mark.parametrize("profile", ["lexical", "semantic"])
 def test_existing_owned_service_gives_its_profile_when_none_is_requested(c, profile):
     owned_plist(c, profile)
@@ -248,6 +259,7 @@ def test_existing_owned_service_gives_its_profile_when_none_is_requested(c, prof
     assert plan["ok"] is True and plan["profile"] == profile and plan["service"]["state"] == "owned"
 
 
+@pytest.mark.posix_only("launchd-sim")
 @pytest.mark.parametrize("installed,requested", [("lexical", "semantic"), ("semantic", "lexical")])
 def test_requesting_another_profile_than_the_installed_one_is_refused(c, installed, requested):
     owned_plist(c, installed)
@@ -365,6 +377,7 @@ def test_semantic_ready_refuses_a_lexical_service(c, monkeypatch):
 
 # ---- end to end through the fakes ----
 
+@pytest.mark.posix_only("portable-limite-declaree")
 def test_lexical_install_downloads_no_model_and_journals_its_profile(c):
     result = install(c, profile="lexical")
     assert result["ok"] is True and result["profile"] == "lexical"
@@ -377,6 +390,7 @@ def test_lexical_install_downloads_no_model_and_journals_its_profile(c):
     assert result["ops_env"]["MEMORY_V4_RETRIEVAL_PROFILE"] == "lexical"
 
 
+@pytest.mark.posix_only("portable-limite-declaree")
 def test_install_journal_carries_the_timing_needed_by_clause_d1(c, monkeypatch):
     """Injected clock: every duration is the one the fake step declared, none can be invented."""
     from memory_os_v4.ops import sqlite_runtime

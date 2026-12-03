@@ -99,6 +99,7 @@ def crash(c, monkeypatch, clients=("cursor",)):
     return result, log, planted
 
 
+@pytest.mark.posix_only("portable-natif-windows")
 def test_startup_failure_is_reported_as_structured_facts_never_as_a_log_tail(c, monkeypatch):
     result, log, _ = crash(c, monkeypatch)
     assert result["ok"] is False and result["code"] == "service_startup_failed"
@@ -112,6 +113,7 @@ def test_startup_failure_is_reported_as_structured_facts_never_as_a_log_tail(c, 
     assert_clean(c, result)
 
 
+@pytest.mark.posix_only("portable-natif-windows")
 def test_raw_server_log_is_kept_intact_private_and_is_the_only_place_holding_its_content(c, monkeypatch):
     """The source log is evidence for the operator: same bytes, same mode, never copied or moved."""
     result, log, planted = crash(c, monkeypatch)
@@ -123,6 +125,7 @@ def test_raw_server_log_is_kept_intact_private_and_is_the_only_place_holding_its
     assert c.system.verbs().count("bootout") == 1 and result["startup_failure"]["stopped"] is True
 
 
+@pytest.mark.posix_only("portable-natif-windows")
 def test_startup_failure_through_the_cli_prints_no_secret(c, monkeypatch, capsys):
     from memory_os_v4.ops import cli
     result, _, _ = crash(c, monkeypatch)
@@ -134,6 +137,7 @@ def test_startup_failure_through_the_cli_prints_no_secret(c, monkeypatch, capsys
     assert not [value for value in forbidden(c) if value in out.out + out.err]
 
 
+@pytest.mark.posix_only("launchd-sim")
 def test_process_state_is_a_closed_shape_never_free_text_of_the_command_output(c, monkeypatch):
     """``state = …`` comes from ``launchctl print``: only a short lowercase word is kept."""
     service = {"label": "x", "argv": ["/p", "-m", "s"], "env": {"MEMORY_V4_TOKEN_FILE": "/t", "MEMORY_V4_DIR": "/d"}}
@@ -152,6 +156,7 @@ def test_process_state_is_a_closed_shape_never_free_text_of_the_command_output(c
 
 # ---- subprocess stdout / stderr ----
 
+@pytest.mark.posix_only("portable-natif-windows")
 @pytest.mark.parametrize("failure", ["none", "claude", "bootstrap", "rollback-stop", "uninstall-stop"])
 def test_subprocess_output_is_never_copied(c, failure):
     plant_key(c)
@@ -179,6 +184,7 @@ def test_subprocess_output_is_never_copied(c, failure):
         assert isinstance(failed["code"], str) and failed["code"] != "quickstart_refused"
 
 
+@pytest.mark.posix_only("portable-natif-windows")
 def test_client_level_cli_failure_reports_the_return_code_only(c, tmp_path):
     """Green today: a failing ``claude`` command gives its code, never its output."""
     c.system.noise, c.system.claude_fails = "\nstderr with " + LEAK_SECRET, True
@@ -192,6 +198,7 @@ def test_client_level_cli_failure_reports_the_return_code_only(c, tmp_path):
 
 # ---- doctor details ----
 
+@pytest.mark.posix_only("portable-natif-windows")
 @pytest.mark.parametrize("status", ["PASS", "WARN", "FAIL"])
 def test_doctor_details_are_not_journaled(c, status):
     plant_key(c)
@@ -226,6 +233,7 @@ def test_doctor_output_on_a_damaged_installation_prints_no_secret(c, monkeypatch
 
 # ---- exceptions ----
 
+@pytest.mark.posix_only("portable-natif-windows")
 @pytest.mark.parametrize("error", [RuntimeError, ValueError, OSError, KeyError])
 def test_foreign_exception_text_is_reduced_to_its_type(c, error):
     """An exception that is not ours is journaled by class name only, with a stable code."""
@@ -249,6 +257,7 @@ def test_cli_reduces_a_foreign_exception_to_its_type(c, monkeypatch, capsys, err
     assert LEAK_SECRET not in out.out + out.err and json.loads(out.out)["error"] == error.__name__
 
 
+@pytest.mark.posix_only("portable-natif-windows")
 def test_refusal_with_every_client_holding_foreign_secrets_shows_none(c):
     for key in ("cursor", "antigravity"):
         path = c.home / PATHS[key]

@@ -115,6 +115,7 @@ def test_a_uv_managed_python_or_a_venv_is_durable(python):
     assert sqlite_runtime.is_ephemeral(python) is False
 
 
+@pytest.mark.posix_only("portable-limite-declaree")
 def test_quickstart_refuses_an_ephemeral_interpreter(c):
     ephemeral = c.home / ".cache/uv/archive-v0/abc/bin/python"
     ephemeral.parent.mkdir(parents=True)
@@ -147,6 +148,7 @@ def test_uv_version_is_parsed_from_text_given_by_the_caller(text, version, ok, c
     assert sqlite_runtime.uv_version(text) == {"version": version, "minimum": "0.13.9", "ok": ok, "code": code}
 
 
+@pytest.mark.posix_only("home-userprofile")
 @pytest.mark.parametrize("cell_id,version,megabytes", [("macos-arm64-py312", "3.12.16", 25.4),
                                                        ("macos-arm64-py313", "3.13.18", 25.6),
                                                        ("ubuntu2404-arm64-py311", "3.11.18", 49.5),
@@ -208,6 +210,7 @@ def test_each_standalone_request_names_the_architecture_and_libc_of_its_cell():
 
 # ---- actionable refusal ----
 
+@pytest.mark.posix_only("home-userprofile")
 @pytest.mark.parametrize("cell_id,version", [("macos-arm64-py312", "3.12.16"), ("macos-arm64-py313", "3.13.18"),
                                              ("ubuntu2404-arm64-py311", "3.11.18"), ("ubuntu2404-x86_64-py311", "3.11.18")])
 def test_refusal_names_the_uv_commands_and_says_it_is_a_download(cell_id, version, monkeypatch):
@@ -263,6 +266,7 @@ def test_before_the_service_runs_the_server_value_is_absent_not_assumed():
 
 # ---- quickstart: plan and apply carry the attestation ----
 
+@pytest.mark.posix_only("portable-limite-declaree")
 def test_plan_carries_the_value_read_back_by_this_interpreter(c):
     import sqlite3
     plan = prepare(c, profile="lexical")
@@ -292,6 +296,7 @@ def test_quickstart_refusal_is_actionable_on_a_cell_with_a_standalone_route(c, m
     assert not any("uv" in str(call) for call in c.system.verbs())
 
 
+@pytest.mark.posix_only("portable-limite-declaree")
 def test_quickstart_refusal_on_the_reference_cell_names_no_download(c, monkeypatch):
     monkeypatch.setattr(sqlite_runtime, "inspect", lambda **kw: inspected("3.50.4"))
     plan = prepare(c, profile="semantic")
@@ -299,12 +304,14 @@ def test_quickstart_refusal_on_the_reference_cell_names_no_download(c, monkeypat
     assert "uv python install" not in plan["blockers"][0] and "Route (a)" in plan["blockers"][0]
 
 
+@pytest.mark.posix_only("portable-limite-declaree")
 def test_jsonl_backend_reports_the_attestation_without_blocking(c, monkeypatch):
     monkeypatch.setattr(sqlite_runtime, "inspect", lambda **kw: inspected("3.40.0"))
     plan = prepare(c, profile="semantic", backend="jsonl")
     assert plan["ok"] is True and plan["sqlite_attestation"]["route"] == "none"
 
 
+@pytest.mark.posix_only("portable-limite-declaree")
 def test_apply_records_both_values_side_by_side(c):
     import sqlite3
     c.ready["capabilities"]["store"]["sqlite_version"] = "3.53.4"
