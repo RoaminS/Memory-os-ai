@@ -1687,7 +1687,7 @@ def junction(link: Path, target: Path) -> None:
     subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(target)], check=True, capture_output=True)
 
 
-def test_windows_b1_the_private_directory_function_refuses_and_creates(tmp_path):
+def test_windows_b1_the_private_directory_function_refuses_and_creates(tmp_path, record_property):
     """B1, the function of install.ps1 as written, under 5.1 and 7: a new path → created, owned by this user, DACL
     protected with one rule from the creation; refused, nothing created or changed: an existing directory, an existing
     file, a dangling junction at the path, a base that is or traverses a junction."""
@@ -1716,6 +1716,9 @@ def test_windows_b1_the_private_directory_function_refuses_and_creates(tmp_path)
             finally:
                 timed.append(round(time.monotonic() - began, 3))
                 measure("b1_private_directory_function_call", shell=shell_name(shell), seconds=timed[-1])
+                # in the JUnit report too (P1 does not show the output of a passing test): the same profile serves
+                # the 6 calls of a shell, so a first-call cost and a per-call cost can be told apart
+                record_property("b1_call_seconds", f"{shell_name(shell)}:{len(timed)}:{timed[-1]}")
             line = next((l for l in done.stdout.splitlines() if l.startswith("RESULT ")), "RESULT ?|" + done.stderr)
             return line[len("RESULT "):].split("|", 1)
         rows = {}
