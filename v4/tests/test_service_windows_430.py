@@ -2909,6 +2909,8 @@ W7_CLIENT_FILES = {"claude-desktop": "AppData/Roaming/Claude/claude_desktop_conf
 W7_BEARER = "w7-bearer-" + "4f1a9c27d35e" * 2
 W7_NEIGHBOUR = "w7-neighbour-" + "b83e0d6a517c" * 2
 W7_PLANTED = "w7-planted-" + "c95d2e7b40a1" * 2
+# The name of a foreign exception class (not in diagnostics.EXCEPTION_TYPES) raised by the relay probe (#234).
+W7_FOREIGN_CLASS = "W7p1bForeign" + "e3b8d1a6" + "LeakError"
 W7_PLACEHOLDER = "W7-TOKEN-PLACEHOLDER-0000000000000000000000000000"
 W7_DIRECT_HTTP = {"type": "http", "url": "http://127.0.0.1:1/mcp/",
                   "headers": {"Authorization": "Bearer " + W7_BEARER}}
@@ -2977,6 +2979,7 @@ holder.close()
 W7_QS_SCRIPT = r"""
 import json, os, subprocess, sys
 out_path, full_path, mode, planted = sys.argv[1:5]
+foreign = sys.argv[5] if len(sys.argv) > 5 else None
 from memory_os_v4.ops import quickstart
 from memory_os_v4.ops.doctor import Check
 from memory_os_v4.ops.settings import OpsSettings
@@ -2987,6 +2990,8 @@ PATCH = ("from memory_os_v4.ops import quickstart\nasync def probe(*args, **kwar
 def aux_command(name, payload):
     return [sys.executable, "-I", "-B", "-c", PATCH.format(name=name, planted=planted) + quickstart.RELAY_AUX_SCRIPT,
             payload]
+# #234: a class of no listed name, defined by the replaced probe itself (its module is the auxiliary's __main__).
+FOREIGN = ("class {name}(Exception):\n    pass\n" + PATCH)
 if mode == "static":
     listing = ('"python.exe","%d","Console","1","1 K"\r\n"claude.exe","9","Console","1","1 K"\r\n'
                % os.getpid()).encode("ascii")
@@ -3021,6 +3026,15 @@ else:
                 out["aux_built"] = True
                 return aux_command("RuntimeError", json.dumps({"python": python, "env": env, "demo": demo,
                                                                "expected": expected}, default=str))
+            quickstart._relay_aux_argv = aux_argv
+        if mode == "relay-foreign":
+            # the real doctor; only the probe of the relay auxiliary is replaced (its script, never its mechanism)
+            doctor_run = None
+            def aux_argv(python, env, *, demo, expected):
+                out["aux_built"] = True
+                payload = json.dumps({"python": python, "env": env, "demo": demo, "expected": expected}, default=str)
+                return [sys.executable, "-I", "-B", "-c",
+                        FOREIGN.format(name=foreign, planted=planted) + quickstart.RELAY_AUX_SCRIPT, payload]
             quickstart._relay_aux_argv = aux_argv
         try:
             result = quickstart.apply_install(plan, settings, doctor_run=doctor_run)
@@ -3218,8 +3232,9 @@ def w7_static():
 
 def w7_injected(mode):
     out_path, full_path = path("w7-" + mode + "-out.json"), path("w7-" + mode + "-result.json")
+    extra = [W7["planted"]["foreign-class"]] if mode == "relay-foreign" else []
     done = subprocess.run([spec["exact_python"], "-I", "-B", "-c", W7["qs_script"], out_path, full_path, mode,
-                           W7["planted"]["planted"]], env=W7["env"], cwd=d, capture_output=True, timeout=900)
+                           W7["planted"]["planted"], *extra], env=W7["env"], cwd=d, capture_output=True, timeout=900)
     W7_SHOWN.append((mode + "-process", done.stdout, done.stderr))
     if os.path.exists(full_path):
         with open(full_path, "rb") as handle:
@@ -3384,7 +3399,8 @@ def w7_lifecycle():
 
 SCENARIOS = {"w7_cases": w7_cases, "w7_static": w7_static, "w7_lifecycle": w7_lifecycle,
              "w7_startup_failure": w7_startup_failure, "w7_doctor_relay": lambda: w7_injected("doctor-relay"),
-             "w7_doctor_fail": lambda: w7_injected("doctor-fail")}
+             "w7_doctor_fail": lambda: w7_injected("doctor-fail"),
+             "w7_relay_foreign": lambda: w7_injected("relay-foreign")}
 try:
     for name in spec["scenarios"]:
         out["scenarios"][name] = SCENARIOS[name]()
@@ -3580,7 +3596,8 @@ def test_windows_w7_f5_a_preview_and_every_preflight_refusal_write_nothing_and_s
     assert static["preview"] == {"ok": False, "blocker_codes": ["client_app_running"]}, static["preview"]
     assert static["refusal"] == {"code": "preflight_refused"} and static["changed"] == [], static
     # F1 #232, at the mechanism: the relay auxiliary of the product reduces a foreign exception to its class name
-    # (classes of the closed list; an unknown class is the frozen case #234, neither required nor accepted here).
+    # (classes of the closed list; a class of no listed name, #234: test_windows_w7_f1_a_foreign_exception_of_the_relay_
+    # check_is_journaled_as_the_constant_only, through a whole apply).
     for name in ("RuntimeError", "ValueError", "OSError", "KeyError"):
         answered = static["classes"][name]
         assert answered["rc"] == 1 and answered["reason"] is None and answered["leak"] is False, (name, answered)
@@ -3789,8 +3806,9 @@ def test_windows_w7_f1_doctor_details_and_a_foreign_exception_text_never_reach_a
     """F1, the checks of a real apply (the temporary server answers /ready). POSIX:
     test_setup_secrets_410_setup::test_doctor_details_are_not_journaled (WARN, FAIL; PASS and WARN of the real
     doctor are in the lifecycle test), ::test_foreign_exception_text_is_reduced_to_its_type (RuntimeError through a
-    whole apply; ValueError, OSError and KeyError through the product's auxiliary in the preflight test; an unknown
-    class is the frozen case #234), ::test_subprocess_output_is_never_copied (the relay auxiliary).
+    whole apply; ValueError, OSError and KeyError through the product's auxiliary in the preflight test; a class
+    of no listed name: test_windows_w7_f1_a_foreign_exception_of_the_relay_check_is_journaled_as_the_constant_only),
+    ::test_subprocess_output_is_never_copied (the relay auxiliary).
     ``apply_install`` in the venv, with its documented seams: a doctor whose details and hints quote a planted text,
     then (1) a relay auxiliary whose probe raises ``RuntimeError`` with that text: the journal keeps doctor's areas
     and statuses and the class name, code ``relay_probe_failed``; (2) a doctor that fails: code ``doctor_failed``,
@@ -3823,6 +3841,47 @@ def test_windows_w7_f1_doctor_details_and_a_foreign_exception_text_never_reach_a
         assert scan["holders"].get("token") == [_w7_rel(profile, profile.token)], (name, scan["holders"].get("token"))
         assert scan["holders"].get("key-raw") == [_w7_rel(profile, profile.key)], name
         assert not [form for form in ("key-hex", "key-base64", "key-base64url") if form in scan["holders"]], name
+
+
+def test_windows_w7_f1_a_foreign_exception_of_the_relay_check_is_journaled_as_the_constant_only(tmp_path):
+    """F1 #234 (W7-FIX2, 46f7901), the 117th critical function. POSIX:
+    test_setup_secrets_410_setup::test_install_journal_reduces_an_unknown_foreign_exception_to_the_constant.
+    ``apply_install`` in the venv, in the foreground (D11): the real temporary server answers /ready, the real doctor
+    runs, and the relay check runs in the product's auxiliary process, whose probe (and only it: a prefix of
+    ``quickstart.RELAY_AUX_SCRIPT``) raises a class of NO listed name with a planted text. The apply fails with
+    ``relay_probe_failed`` at the stage ``checks``; its error names the constant ``(other)``, never the class; the
+    journal (``install.json``) says the same; neither the class name nor the planted text is in any file of the
+    profile (journal, ``relay-aux.out``/``.err``, server log included) or in any output; the token and the key are
+    in their own files only; the temporary server is stopped."""
+    profile = _w7_profile(tmp_path / "relay-foreign")
+    r = _w7_host(tmp_path, "w7_relay_foreign", profile,
+                 planted={"planted": W7_PLANTED, "foreign-class": W7_FOREIGN_CLASS})
+    applied = r.get("apply") or {}
+    error = applied.get("error") or ""
+    measure("w7_relay_foreign", rc=r["rc"], preview=r.get("preview"), steps=r.get("steps"),
+            journal_files=r.get("journal_files"), scan=r["scan"], aux_built=r.get("aux_built"),
+            apply={k: applied.get(k) for k in ("ok", "code", "stage", "doctor", "raised", "foreground_stop")},
+            error_names_other="(other)" in error, error_names_class=W7_FOREIGN_CLASS in error,
+            journaled_equal=r.get("journaled") == {key: applied.get(key) for key in ("ok", "code", "error", "doctor",
+                                                                                        "stage")})
+    assert r["rc"] == 0 and r["preview"] == {"ok": True, "blocker_codes": []}, r.get("preview")
+    assert r.get("aux_built") is True and r.get("doctor_called") is None
+    assert applied["ok"] is False and applied["code"] == "relay_probe_failed" and applied.get("raised") is None
+    assert applied["stage"] == "checks" and "service_ready" in r["steps"], applied["stage"]
+    assert not [c for c in applied["doctor"] if c["status"] == "FAIL"], applied["doctor"]
+    assert "(other)" in error and W7_FOREIGN_CLASS not in error and W7_PLANTED not in error
+    assert r["journaled"] == {key: applied.get(key) for key in ("ok", "code", "error", "doctor", "stage")}
+    assert "install.json" in r["journal_files"]
+    assert applied["foreground_stop"]["outcome"] == "stopped", applied["foreground_stop"]
+    assert applied["foreground_stop"]["active_processes"] == 0
+    scan = r["scan"]
+    assert {"planted", "foreign-class", "token", "key-raw"} <= set(scan["patterns"]) and scan["unreadable"] == []
+    assert scan["shown"] == {}, scan["shown"]
+    assert "planted" not in scan["holders"] and "foreign-class" not in scan["holders"], scan["holders"]
+    assert {"relay-foreign-process", "relay-foreign-result"} <= set(scan["commands"]), scan["commands"]
+    assert scan["holders"].get("token") == [_w7_rel(profile, profile.token)], scan["holders"].get("token")
+    assert scan["holders"].get("key-raw") == [_w7_rel(profile, profile.key)], scan["holders"].get("key-raw")
+    assert not [form for form in ("key-hex", "key-base64", "key-base64url") if form in scan["holders"]]
 
 
 # The branch of the other system is not collected (a skip would block P1/TZ on the cells): see the module docstring.

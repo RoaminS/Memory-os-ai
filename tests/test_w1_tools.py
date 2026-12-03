@@ -115,7 +115,9 @@ def test_windows_dev_steps_measure_winfs_then_the_suite_and_keep_the_evidence():
     assert steps.index(w3) < steps.index(w4) < steps.index(suite)
     service = load("winfs_report").inventory(ROOT / "v4/tests/test_service_windows_430.py", "windows")
     assert all(name.startswith(("test_windows_", "test_decision_", "test_guard_")) for name in service)
-    assert sum(name.startswith("test_windows_") for name in service) == 18
+    # 4.3.0, W7-P1b: +4 native guarantee tests (F1, F5, F6 through a real install, 222e550) and the 117th critical
+    # one (F1 #234, a foreign exception of the relay check): the W4 step inventories them with its module.
+    assert sum(name.startswith("test_windows_") for name in service) == 23
     # Decision on requirement 5: the quickstart apply runs in the venv of the cell lock with the wheel of this commit.
     assert '$env:MEMORY_OS_W3_P4_EXACT = "$env:RUNNER_TEMP\\e8-exact"' in w4
     # 4.3.0, W5: the client tests, the same verdict on THEIR module, never continue-on-error, after the W4 step and
@@ -155,7 +157,8 @@ def test_windows_dev_steps_measure_winfs_then_the_suite_and_keep_the_evidence():
     assert "upload-artifact" in w6_upload and "name: windows-dev-w6" in w6_upload and "!cancelled()" in w6_upload
     w6_cases = load("winfs_report").inventory(ROOT / "v4/tests/test_bootstrap_windows_430.py", "windows")
     assert all(name.startswith(("test_windows_", "test_decision_", "test_guard_")) for name in w6_cases)
-    assert sum(name.startswith("test_windows_") for name in w6_cases) == 28     # W7-FIX: +3 natives (23), r1: +2
+    # W7-FIX: +3 natives (23), r1: +2; W7-P1b: +7 native guarantee tests (F7, F5 #137/#146, F6, F1 #181, 4b275a5)
+    assert sum(name.startswith("test_windows_") for name in w6_cases) == 35
 
 
 def test_w3_lock_job_resolves_the_windows_lock_with_the_frozen_recipe_and_reads_e1_by_execution():
