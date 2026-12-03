@@ -2385,7 +2385,8 @@ def test_windows_req5_quickstart_apply_proves_with_a_temporary_child_and_uninsta
     foreground server, requires /ready from that very process (or the interpreter its venv launcher started), runs
     doctor and the relay connection, then stops it by CTRL_BREAK_EVENT with code 0 within the bound, leaves the port
     free and tells the user to start ``serve``. Then a real ``serve`` holds the writer lease: ``uninstall`` refuses
-    (preview and apply, no journal written); after the stop (code 0), ``uninstall --apply`` succeeds, data kept."""
+    (preview and apply, no journal written); after the stop (code 0), ``uninstall --apply`` succeeds, data kept, and
+    (W7-FIX) with nothing to remove it has nothing to do: no journal."""
     home, port, env, extra = _fresh_home(tmp_path, "qs-home")
     _, result = _host(tmp_path, ["qs_apply_uninstall"], env=env, extra=extra)
     case = result["scenarios"]["qs_apply_uninstall"]
@@ -2438,7 +2439,10 @@ def test_windows_req5_quickstart_apply_proves_with_a_temporary_child_and_uninsta
     assert case["serve_stop"]["exit_code"] == 0
     assert after["preview"]["out"]["blocker_codes"] == [] and after["apply"]["rc"] == 0
     assert after["apply"]["out"]["service"]["outcome"] == "foreground-not-running"
-    assert after["store_kept"] and after["token_kept"] and len(after["journals"]) == 1
+    # W7-FIX (audit P1 §5.2): this install configured no client, so after the stop the uninstall has nothing to do
+    # (no running serve, port free) and, as on POSIX, writes no journal (it wrote one before the correction).
+    assert after["apply"]["out"]["nothing_to_do"] is True and after["preview"]["out"]["nothing_to_do"] is True
+    assert after["store_kept"] and after["token_kept"] and len(after["journals"]) == 0
 
 
 def test_windows_port_probe_reads_free_listening_and_never_free_on_a_timeout():

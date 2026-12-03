@@ -415,7 +415,9 @@ def preview(*, home: Path, python: str, env: dict[str, str], clients: tuple[str,
     journal_root = journal_root or home / JOURNAL_SUBDIR
     token_file = token_file or home / ".config/memory-os/http.token"
     token_state = "absent"
-    if token_file.exists():
+    if _winfs.WINDOWS:   # 4.3.0 W7-FIX: no mode bits on Windows; the token is judged by its private DACL
+        token_state = windows_token_state(token_file)
+    elif token_file.exists():
         mode = token_file.stat().st_mode & 0o777
         token_state = "ok" if mode == 0o600 else f"bad-permissions:{oct(mode)}"
     disk_free = shutil.disk_usage(home).free
@@ -487,6 +489,25 @@ def preview(*, home: Path, python: str, env: dict[str, str], clients: tuple[str,
             "provision": provision_plan, "clients": plan_clients,
             "downloads_required_bytes": (provision_plan or {}).get("download_bytes", 0),
             "writes": "none (preview)"}
+
+
+def windows_token_state(token_file) -> str:
+    """4.3.0 W7-FIX, Windows only: the state of an existing token file, judged like ``ops/auth.read_secret_file`` and
+    the private client files of W5: ``ok`` only for a regular file (no link, no reparse point) with a single link whose
+    DACL is the private one of ``_winfs`` (owner = this user, protected, exactly one ACE: full access to this user;
+    ``_winfs.owner_fields_private``). Otherwise ``bad-acl:<reason>`` (kind, link count or owner fields: metadata only,
+    never the content). ``absent`` when nothing stands at the path (not even a link). Read through ``target_identity``,
+    the identity the plan digest binds (``write_targets``), so the state and that identity come from the same rule."""
+    identity = target_identity(token_file)
+    if identity is None:
+        return "absent"
+    if identity.get("kind") != "file":
+        return f"bad-acl:{identity.get('kind')}"
+    if identity.get("nlink") != 1:
+        return f"bad-acl:links={identity.get('nlink')}"
+    if not _winfs.owner_fields_private(identity, mode=0o600):
+        return "bad-acl:" + ("owner" if identity.get("acl") == "private" else f"acl={identity.get('acl')}")
+    return "ok"
 
 
 def _is_jsonc(raw: str) -> bool:
@@ -1614,6 +1635,15 @@ def target_identity(path, *, count_entries=False) -> dict | None:
         # rule, its modification date. Declared limit: before Linux 6.13 (no multigrain timestamps) both advance
         # at the kernel tick (1-4 ms), so a recreation within the same tick, same inode and same size stays
         # invisible. Metadata only: the token's content never enters the identity nor the digest.
+        # Windows (4.3.0 W7-FIX, declared limit): st_ctime_ns is there the CREATION date (NTFS, CPython 3.11 of the
+        # cell), not a change date: a write, a rename or an ACL change does not move it, SetFileTime can set it (as
+        # it can set the modification date), and file-system tunneling gives a file created under the name of a file
+        # deleted or renamed in the same directory less than 15 s before (default MaximumTunnelEntryAgeInSeconds)
+        # that file's creation date. So ctime_ns proves no recreation on Windows: a recreation is seen by ino (the
+        # NTFS file reference: another MFT record, or the same record with its sequence number incremented), size
+        # and mtime_ns; an in-place rewrite of the same size whose dates are set back (SetFileTime: this user, given
+        # the private DACL, or an administrator) keeps device, file reference, size and dates, and stays invisible
+        # where the POSIX change date would show it.
         identity.update(size=status.st_size, nlink=status.st_nlink, mtime_ns=status.st_mtime_ns,
                         ctime_ns=status.st_ctime_ns)
     if kind == "directory" and count_entries:
