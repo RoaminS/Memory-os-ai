@@ -3134,7 +3134,8 @@ def test_windows_w7fix_r1_the_bootstrap_anchor_is_the_one_of_install_ps1(tmp_pat
     ``Test-MemoryOsTempPath`` of install.ps1 (as written, under 5.1 and 7) agree on every path of that rule: admitted,
     a plain folder and its 8.3 short name; refused, a junction, a subst drive, a UNC path and a drive letter that
     stands for a folder through a raw device mapping (not listed by subst, its target not a ``\\??\\`` path: only its
-    final path differs, the last clause of the rule). The behavioural consequence, measured on
+    final path differs, the last clause of the rule), and a folder that does not exist yet on that drive (the bootstrap
+    judges the deepest existing folder). The behavioural consequence, measured on
     the usual places: accepted, the folder of the default work directory in this account's real profile (it may not
     exist yet: judged by what the profile passes on), its default %TEMP% and the private root of the W6 step; refused,
     ``C:\\`` itself (owned by TrustedInstaller) and a new folder under it (Authenticated Users would hold modify);
@@ -3205,7 +3206,7 @@ def test_windows_w7fix_r1_the_bootstrap_anchor_is_the_one_of_install_ps1(tmp_pat
     assert "made by subst" in paths["a subst drive"], paths
     assert "network (UNC)" in paths["UNC"], paths
     # W7-FIX r1b: the whole path rule, the bootstrap next to Test-MemoryOsTempPath of install.ps1, path for path.
-    python = _required("MEMORY_OS_W6_PYTHON")
+    python = os.environ.get("MEMORY_OS_W6_PYTHON") or sys.executable     # outside the W6 step: the one running this
     plain = tmp_path / "plain folder with a long name"
     plain.mkdir()
     mapped = tmp_path / "mapped-folder"
@@ -3218,7 +3219,7 @@ def test_windows_w7fix_r1_the_bootstrap_anchor_is_the_one_of_install_ps1(tmp_pat
         try:
             rule = {"plain": str(plain), "short 8.3": short_name(plain), "through a junction": str(junction),
                     "a subst drive": other + "\\", "UNC": "\\\\localhost\\" + str(plain).replace(":", "$", 1),
-                    "a device-mapped drive": letter + "\\"}
+                    "a device-mapped drive": letter + "\\", "a missing folder on that drive": letter + "\\absent"}
             rule_ours = {label: bs.windows_anchor_problem(path) for label, path in rule.items()}
             kind, device_target = bs._WindowsSecurity().drive_facts(letter)
             facts = {"letter": letter, "device": device, "drive_type": kind, "query_dos_device": device_target,
@@ -3247,7 +3248,8 @@ def test_windows_w7fix_r1_the_bootstrap_anchor_is_the_one_of_install_ps1(tmp_pat
         assert "differs" in theirs["a device-mapped drive"], (name, theirs)
     for label in ("plain", "short 8.3"):
         assert rule_ours[label] is None, (label, rule_ours[label])
-    assert rule_ours["a device-mapped drive"].startswith(f"{letter}\\ differs "), rule_ours
+    for label in ("a device-mapped drive", "a missing folder on that drive"):    # judged on the deepest existing folder
+        assert rule_ours[label].startswith(f"{letter}\\ differs "), rule_ours
     # The consequence on the usual places.
     real_profile = default.parents[2]
     places = {"default work dir folder (real profile)": real_profile / ".memory-os", "default %TEMP%": default,
@@ -3268,26 +3270,10 @@ def test_windows_w7fix_r1_the_bootstrap_anchor_is_the_one_of_install_ps1(tmp_pat
     assert " would be created with S-1-5-11 " in usual["new folder under C:\\"]["verdict"], usual
 
 
-def test_windows_w7fix_r1_the_work_dir_anchor_against_another_account(tmp_path, release, monkeypatch):
-    """Codex W7-FIX r1 (D3), native and adversarial. (a) The one-command install with ``--work-dir`` under a folder
-    another account could change (Everyone full control; full control for the adversary account of the W6 step; a
-    folder that does not exist yet under a folder whose inherit-only entry would give Authenticated Users modify on
-    it): after ``y`` the bootstrap refuses by name (``work_dir_unanchored``, naming the account) before creating
-    anything: no venv, no work directory, no folder made on its way, nothing written in the profile. (b) With
-    ``--work-dir`` in a safe anchor outside the profile the install completes; then ANOTHER real account (the local
-    user of the W6 step, by impersonation) fails to rename, delete or replace the work directory, a file in it, the
-    folder that holds it and that folder's parent, and to create a file in the work directory or in its folder.
-    Control (asserted: the refusals are not vacuous): that account does create and remove its own file in a folder open
-    to Everyone. Measured, not asserted: the same attempts on a private directory made under a folder granting that
-    account full control (the case (a) now refuses)."""
-    sid = _required("MEMORY_OS_W6_ADVERSARY_SID")
-    shared = everyone_temp(tmp_path, "F", name="shared-everyone")
-    hostile = everyone_temp(tmp_path, "F", sid=sid, name="shared-adversary")
-    io_modify = tmp_path / "io-modify"
-    io_modify.mkdir()
-    subprocess.run(["icacls", str(io_modify), "/grant", "*S-1-5-11:(OI)(CI)(IO)(M)"], check=True, capture_output=True)
-    cases = {"everyone F": (shared / "work", "S-1-1-0"), "adversary F": (hostile / "work", sid),
-             "missing folder under an inherit-only modify": (io_modify / "new" / "work", "S-1-5-11")}
+def _w7_refused_installs(tmp_path, release, monkeypatch, cases: dict) -> dict:
+    """The one-command install after ``y`` for each ``{label: (work directory, what the refusal names)}``: refused by
+    name (``work_dir_unanchored``) with nothing created (no work directory, no folder made on its way, nothing in the
+    profile, no venv). The measured rows, cleaned of any token an install that was not refused might have made."""
     rows = {}
     for index, (label, (work, named)) in enumerate(cases.items()):
         holder_before = sorted(os.listdir(work.parent)) if work.parent.exists() else None
@@ -3307,6 +3293,42 @@ def test_windows_w7fix_r1_the_work_dir_anchor_against_another_account(tmp_path, 
         assert code == 1 and refused_by_name, rows[label]
         assert not work.exists() and written == [] and not (home / ".memory-os").exists(), rows[label]
         assert rows[label]["holder_after"] == holder_before, rows[label]
+    return rows
+
+
+def test_windows_w7fix_r1_the_work_dir_anchor_against_another_account(tmp_path, release, monkeypatch):
+    """Codex W7-FIX r1 (D3), native and adversarial. (a) The one-command install with ``--work-dir`` under a folder
+    another account could change (Everyone full control; full control for the adversary account of the W6 step; a
+    folder that does not exist yet under a folder whose inherit-only entry would give Authenticated Users modify on
+    it; W7-FIX r1b: a drive letter that stands for a folder through a raw device mapping, whose real chain the r1
+    product did not judge): after ``y`` the bootstrap refuses by name (``work_dir_unanchored``, naming the account, or
+    the final path that differs) before creating anything: no venv, no work directory, no folder made on its way,
+    nothing written in the profile. (b) With
+    ``--work-dir`` in a safe anchor outside the profile the install completes; then ANOTHER real account (the local
+    user of the W6 step, by impersonation) fails to rename, delete or replace the work directory, a file in it, the
+    folder that holds it and that folder's parent, and to create a file in the work directory or in its folder.
+    Control (asserted: the refusals are not vacuous): that account does create and remove its own file in a folder open
+    to Everyone. Measured, not asserted: the same attempts on a private directory made under a folder granting that
+    account full control (the case (a) now refuses)."""
+    sid = _required("MEMORY_OS_W6_ADVERSARY_SID")
+    shared = everyone_temp(tmp_path, "F", name="shared-everyone")
+    hostile = everyone_temp(tmp_path, "F", sid=sid, name="shared-adversary")
+    io_modify = tmp_path / "io-modify"
+    io_modify.mkdir()
+    subprocess.run(["icacls", str(io_modify), "/grant", "*S-1-5-11:(OI)(CI)(IO)(M)"], check=True, capture_output=True)
+    mapped = tmp_path / "mapped-folder"
+    mapped.mkdir()
+    letter = free_drive()
+    device = _w7_device_drive(letter, mapped)
+    cases = {"everyone F": (shared / "work", "S-1-1-0"), "adversary F": (hostile / "work", sid),
+             "missing folder under an inherit-only modify": (io_modify / "new" / "work", "S-1-5-11"),
+             "a device-mapped drive": (Path(letter + "\\") / "work", f"{letter}\\ differs ")}
+    rows = {}
+    try:
+        rows = _w7_refused_installs(tmp_path, release, monkeypatch, cases)
+    finally:
+        _w7_device_drive(letter, mapped, remove=device)
+    assert sorted(rows) == sorted(cases) and os.listdir(mapped) == []
     assert not (io_modify / "new").exists()
     # (b) a safe anchor outside the profile: the real install, then the other account against what it made.
     anchored = tmp_path / "anchored-outside-the-profile"
