@@ -174,6 +174,26 @@ def test_p1_junit_judgement(tmp_path):
     assert tool.judge_p1_junit(junit, skips)["n_failures"] == 1 and not tool.judge_p1_junit(junit, skips)["ok"]
 
 
+def test_p1_junit_judgement_reads_the_file_of_a_module_skipped_at_collection(tmp_path):
+    """4.3.0 W7-P1b, windows-cell 47134794677: pytest writes a module skipped at collection with an empty classname
+    and the dotted module as its name; the listed skip (same file, same reason) admits it, any other file or reason
+    still blocks, and a failure or an error is never admitted."""
+    tool = load("linux_cell")
+    junit = tmp_path / "j.xml"
+    case = ('<testcase classname="" name="v4.tests.test_readonly_open_413" time="0.000"><skipped message="collection '
+            'skipped">(\'D:\\a\\v4\\tests\\test_readonly_open_413.py\', 19, \'Skipped: POSIX read-only open '
+            '(fcntl)\')</skipped></testcase>')
+    junit.write_text('<testsuites><testsuite><testcase classname="v4.tests.test_a" name="t1"/>' + case
+                     + '</testsuite></testsuites>')
+    listed = [{"fichier": "test_readonly_open_413.py", "raison": "POSIX read-only open (fcntl)", "motif": "m"}]
+    verdict = tool.judge_p1_junit(junit, listed)
+    assert verdict["ok"] and verdict["n_blocking_skips"] == 0 and verdict["expected_skips"][0]["matched"] == [0]
+    for other in ([{**listed[0], "fichier": "test_other.py"}], [{**listed[0], "raison": "another reason"}], []):
+        assert tool.judge_p1_junit(junit, other)["n_blocking_skips"] == 1
+    junit.write_text(junit.read_text().replace('<skipped message="collection skipped">', '<error message="x">')
+                     .replace("</skipped>", "</error>"))
+    assert tool.judge_p1_junit(junit, listed)["n_errors"] == 1 and not tool.judge_p1_junit(junit, listed)["ok"]
+
 def test_p1_workdir_exists_in_a_fresh_checkout(tmp_path):
     tool = load("linux_cell")
     basetemp, junit = tool.p1_workdir(tmp_path, "p1-cell")

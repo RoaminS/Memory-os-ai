@@ -234,7 +234,10 @@ def judge_p1_junit(junit: Path, expected_skips) -> dict:
         skip = case.find("skipped")
         if skip is not None:
             reason = ((skip.get("message") or "") + " " + (skip.text or "")).strip()
-            module = next((part for part in (case.get("classname") or "").split(".") if part.startswith("test_")), "")
+            # 4.3.0 W7-P1b (windows-cell 47134794677): a module skipped at collection (``allow_module_level``) is
+            # written with an EMPTY classname and the dotted module as its name: its file is read from that name.
+            dotted = case.get("classname") or case.get("name") or ""
+            module = next((part for part in dotted.split(".") if part.startswith("test_")), "")
             # Codex 4.2.0 r4: the entries that admit the skip are decided on the FULL reason, then recorded (the
             # reason itself is kept truncated in the report).
             matched = [index for index, e in enumerate(expected_skips)
