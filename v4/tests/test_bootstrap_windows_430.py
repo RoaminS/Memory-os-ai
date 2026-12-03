@@ -3751,6 +3751,50 @@ def _p1b_venv_python(home) -> Path:
     return Path(home) / ".memory-os" / "venv" / "Scripts" / "python.exe"
 
 
+def _p1b_shipped_by_a_wheel(installed: dict, home) -> list:
+    """The ``__pycache__`` entries OUTSIDE the venv that a wheel itself ships, unpacked by uv into its cache
+    (W7-P1b r2, W6 run 47134794740: ``uv-cache/archive-v0/<id>/numpy/distutils/__pycache__/conv_template.cpython-311.pyc``
+    with only that one ``__pycache__`` in the venv: no byte compilation ran). A file is admitted ONLY when it is in an
+    archive of uv's cache in the bootstrap work directory, its path in that archive is listed in the RECORD of a
+    distribution installed in the venv WITH ITS SHA-256, and the venv holds the same path with the same bytes; a
+    directory, only when it holds at least one entry and every entry below it is admitted. Anything Python wrote by
+    running is in no RECORD (or not with its bytes) and stays refused."""
+    home = Path(home)
+    venv_root = home.name + os.sep + os.path.join(".memory-os", "venv", "Lib", "site-packages")
+    recorded = set()
+    for record in sorted((home / ".memory-os" / "venv" / "Lib" / "site-packages").glob("*.dist-info/RECORD")):
+        for line in record.read_text(encoding="utf-8").splitlines():
+            path, digest = (line.split(",") + ["", ""])[:2]
+            if digest.startswith("sha256="):
+                recorded.add((path.replace("/", os.sep), digest[len("sha256="):]))
+
+    def archived(name):
+        parts = name.split(os.sep)
+        if (len(parts) > 6 and parts[1] == ".memory-os" and parts[2].startswith("bootstrap-")
+                and parts[3:5] == ["uv-cache", "archive-v0"]):
+            return os.sep.join(parts[6:])
+        return None
+
+    def admitted_file(name):
+        inner, entry = archived(name), installed.get(name)
+        if inner is None or not entry or entry[0] != "file":
+            return False
+        b64 = base64.urlsafe_b64encode(bytes.fromhex(entry[2])).decode("ascii").rstrip("=")
+        return (inner, b64) in recorded and installed.get(venv_root + os.sep + inner) == entry
+
+    admitted = []
+    for name, entry in installed.items():
+        if "__pycache__" not in name or archived(name) is None:
+            continue
+        if entry[0] == "file" and admitted_file(name):
+            admitted.append(name)
+        elif entry[0] == "directory":
+            below = [other for other in installed if other.startswith(name + os.sep)]
+            if below and all(installed[other][0] == "directory" or admitted_file(other) for other in below):
+                admitted.append(name)
+    return sorted(admitted)
+
+
 @pytest.fixture(scope="module")
 def p1b_script_route(tmp_path_factory, release):
     """ONE real run of the bootstrap's script route with both consents (``--apply --acquire-cpython``: real uv, the
@@ -3914,6 +3958,7 @@ def test_windows_f7_install_ps1_after_y_applies_exactly_the_announced_plan_and_a
     verbs = [event["argv"][1:3] for event in children if event["argv"][0] == uv]
     again = [event for event in (runs[1] if len(runs) > 1 else [])]
     pycache = [name for name in installed if "__pycache__" in name]
+    shipped = _p1b_shipped_by_a_wheel(installed, home)
     payload = _w7_measure(
         secret, "p1b_chain_after_y", rc=first["returncode"], prompt_seen_s=first["prompt_seen_s"],
         elapsed_s=first["elapsed_s"], port=port, programs=[os.path.basename(e["argv"][0]) for e in children],
@@ -3924,6 +3969,7 @@ def test_windows_f7_install_ps1_after_y_applies_exactly_the_announced_plan_and_a
         steps=[step.get("step") for step in report.get("steps", [])], ready=report.get("ready"),
         pycache_in_venv=len([name for name in pycache if (os.sep + "venv" + os.sep) in name]),
         pycache_outside=[name for name in pycache if (os.sep + "venv" + os.sep) not in name],
+        pycache_shipped_by_a_wheel=shipped,
         second_rc=second["returncode"], second_prompt_seen_s=second["prompt_seen_s"],
         second_children=[event["argv"][1:3] for event in again if event["event"] == "run"],
         second_changed=_p1b_changed(installed, after), left=leftovers(temp),
@@ -3971,7 +4017,8 @@ def test_windows_f7_install_ps1_after_y_applies_exactly_the_announced_plan_and_a
     assert stamp and f"'--undo' '{stamp}' '--with-service'" in report["next"]["undo"]
     assert "$env:MEMORY_V4_URL = " in report["next"]["doctor"] and f"127.0.0.1:{port}" in report["next"]["doctor"]
     assert "Bearer" not in report_text and "_quickstart_plan" not in report_text and ":8765" not in report_text
-    assert [name for name in pycache if (os.sep + "venv" + os.sep) not in name] == []
+    # nothing byte-compiled outside the venv: a __pycache__ there is only what a wheel itself ships (RECORD, SHA-256)
+    assert [name for name in pycache if (os.sep + "venv" + os.sep) not in name and name not in shipped] == []
     # ---- the same command again: refused before any question, nothing run, nothing changed
     refused = _w7_clean(secret, second["output"])[-3000:]
     assert second["prompt_seen_s"] is None and second["returncode"] == 1, refused
