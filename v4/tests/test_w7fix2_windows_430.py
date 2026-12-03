@@ -18,13 +18,15 @@ Groups, as in the other 4.3.0 Windows modules:
   answers by a fake job; ``windows_create_private`` with the creation of Windows simulated (it follows a link).
 - ``test_windows_*`` (Windows only, collected by the P1 gate of ``windows-cell``, no step variable): real links,
   a junction, the window between the check and the creation simulated on the real file system, and the real
-  auxiliary process in its Job Object. Each prints its measures on a line starting ``W7FIX2-MEASURE``.
+  auxiliary process in its Job Object read by ``_foreground_aux`` (not ``apply_install``: W7-P1b's native F1,
+  ``608637f``, covers the final output and ``install.json``). Each prints its measures on a line starting ``W7FIX2-MEASURE``.
 
 Nothing secret is planted: the planted text is a marker, still never echoed in an assertion. The tests of the OTHER
 system are not collected at all (removed at the end of this module), never skipped.
 """
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import json
 import os
@@ -113,17 +115,22 @@ def test_decision_w7fix2_the_relay_aux_script_reduces_a_foreign_exception_to_the
     """#234, the child: the product's ``RELAY_AUX_SCRIPT`` with a probe that raises a foreign class (and a foreign
     class that merely shares a listed name) answers ``other``; a listed class keeps its name (``TimeoutError`` of
     ``anyio.fail_after``: the W4 ``relay_timeout_error`` case); our own refusal keeps its code and message. Exit 1,
-    one valid line (``_aux_answer``), the planted text nowhere in what the child printed."""
+    one valid line (``_aux_answer``), the planted text nowhere in what the child printed. Codex W7-FIX2 r1: nothing
+    raw of the child (its line, its answer, its output) is ever measured, compared in an assertion message or
+    printed: only booleans and a fingerprint of the answer, computed before the assertions."""
     seen = {}
-    for kind in EXPECTED_AUX:
+    for kind, expected in EXPECTED_AUX.items():
         done = subprocess.run(_aux_argv(kind), env=_child_env(), capture_output=True, timeout=180)
         answer, reason = qs._aux_answer("relay", done.stdout)
-        leaked = PLANTED.encode() in done.stdout + done.stderr or SENTINEL.encode() in done.stdout
-        seen[kind] = {"rc": done.returncode, "reason": reason, "answer": answer, "leaked": leaked}
+        seen[kind] = {"exit_1": done.returncode == 1, "one_valid_line": reason is None,
+                      "expected_answer": answer == expected,
+                      "answer_sha256_12": hashlib.sha256(json.dumps(answer, sort_keys=True).encode()).hexdigest()[:12],
+                      "leaked": PLANTED.encode() in done.stdout + done.stderr or SENTINEL.encode() in done.stdout}
+        del done, answer, reason
     measure("w7fix2_aux_script", **seen)
-    assert {kind: (value["rc"], value["reason"]) for kind, value in seen.items()} == {k: (1, None) for k in EXPECTED_AUX}
-    assert {kind: value["answer"] for kind, value in seen.items()} == EXPECTED_AUX
-    assert not any(value["leaked"] for value in seen.values())
+    assert all(value["exit_1"] and value["one_valid_line"] for value in seen.values()), seen
+    assert all(value["expected_answer"] for value in seen.values()), seen
+    assert not any(value["leaked"] for value in seen.values()), seen
 
 
 class _FakeAux:
@@ -398,10 +405,12 @@ def test_windows_w7fix2_write_new_refuses_a_file_created_through_a_link_in_the_w
 
 
 def test_windows_w7fix2_the_relay_aux_reduces_a_foreign_exception_end_to_end(tmp_path, monkeypatch):
-    """#234 end to end on Windows, below ``apply_install``: the product's ``_foreground_aux`` starts the product's
-    auxiliary script (probe replaced) in its real Job Object (``_winfs.JobChild``) and reads its line. A foreign
-    exception → ``QuickstartError`` ``relay_probe_failed`` whose message and record say ``other``; a listed one →
-    its name; neither the foreign class name nor the planted text anywhere in the message or the record."""
+    """#234 on Windows at the level of ``_foreground_aux`` (NOT ``apply_install``: the final output and
+    ``install.json`` are proven by W7-P1b's native F1 of ``test_service_windows_430.py``, commit ``608637f``): the
+    product's ``_foreground_aux`` starts the product's auxiliary script (probe replaced) in its real Job Object
+    (``_winfs.JobChild``) and reads its line. A foreign exception → ``QuickstartError`` ``relay_probe_failed`` whose
+    message and record say ``other``; a listed one → its name; neither the foreign class name nor the planted text in
+    the message or the record (the auxiliary's raw stdout/stderr files are not judged here)."""
     monkeypatch.setenv("PYTHONPATH", _child_env()["PYTHONPATH"])
     seen = {}
     for kind, expected in (("foreign", "other"), ("shadow", "other"), ("listed", "RuntimeError")):
