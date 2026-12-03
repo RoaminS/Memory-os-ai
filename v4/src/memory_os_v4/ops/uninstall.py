@@ -532,34 +532,12 @@ def plan(settings, *, home, python, run, clients=None, remove_existing=()):
             "python": python, "selection": None if selection is None else list(selection),
             "remove_existing": sorted(remove_existing), "selective": selection is not None,
             "clients": items, "service": service, "blockers": blockers, "blocker_codes": blocker_codes,
-            "nothing_to_do": (_windows_nothing_to_do(removing, service) if _winfs.WINDOWS else
-                              (not removing and service["state"] == "absent"
-                               and service["loaded_state"] == "absent"
-                               and service.get("port_state") == "free")),
+            "nothing_to_do": (not removing and service["state"] == "absent"
+                              and service["loaded_state"] == "absent"
+                              and service.get("port_state") == "free"),
             "retained": retained, "data_deleted": False, "complete": False,
             "scope": _scope(items, service), "manual_removal_required": _manual_removal(),
             "next_steps": _next_steps(remaining)}
-
-
-def _windows_nothing_to_do(removing, service) -> bool:
-    """4.3.0 W7-FIX, Windows (no service manager, D11): nothing to remove AND the service in the state expected there,
-    the equivalent of the POSIX "job attested absent, port free": no foreground ``serve`` of this installation
-    running (the writer lease of its store free or never taken) and its port attested free."""
-    return (not removing and service.get("state") == "foreground"
-            and service.get("loaded_state") in ("lease-free", "lease-absent") and service.get("port_state") == "free")
-
-
-def _windows_nothing_done(current: dict, result: dict, preview: dict) -> dict:
-    """4.3.0 W7-FIX, Windows: an apply whose preview had nothing to do. Its revalidation (``current``, observed now)
-    must still find nothing to remove, no foreground ``serve`` running and the port free, otherwise it is refused
-    (``service_stop_unconfirmed``, nothing written); then the result says so and NO journal is created (as POSIX)."""
-    service = current["service"]
-    if not _windows_nothing_to_do(set(), service) or current.get("nothing_to_do") is not True:
-        raise UninstallError("No running serve or free port not confirmed; nothing reported as stopped",
-                             code="service_stop_unconfirmed")
-    result["service"].update(outcome="foreground-not-running", port="free", writer_lease=service["loaded_state"])
-    result["clients"] = [{"client": item["client"], "status": _kept_status(item["action"])} for item in preview["clients"]]
-    return result
 
 
 def _recorded_resources(home: Path) -> dict:
@@ -639,8 +617,6 @@ def apply(plan, settings, *, home, run, stop_timeout=10.0, sleep=time.sleep):
               "retained": preview["retained"], "data_deleted": False, "complete": False, "scope": preview["scope"],
               "manual_removal_required": preview["manual_removal_required"], "next_steps": []}
     if preview["nothing_to_do"]:
-        if _winfs.WINDOWS:   # 4.3.0 W7-FIX: the Windows state without a manager, no journal either
-            return _windows_nothing_done(current, result, preview)
         if (current["service"].get("state") != "absent" or current["service"].get("loaded_state") != "absent"
                 or current["service"].get("port_state") != "free"):
             raise UninstallError("Service absence or free port not confirmed; nothing reported as absent",
