@@ -3284,15 +3284,19 @@ def _w7_refused_installs(tmp_path, release, monkeypatch, cases: dict) -> dict:
         made_secret = made.read_bytes().decode("ascii", "replace").strip() if made.is_file() else ""
         stop = [line.strip() for line in out.splitlines() if "work_dir_unanchored" in line]
         written = [entry for entry in tree(home) if not entry[0].startswith("AppData")]
-        rows[label] = _w7_clean(made_secret, {
-            "rc": code, "stop": stop[-1:], "work_exists": work.exists(), "written_in_profile": written,
-            "holder_before": holder_before,
-            "holder_after": sorted(os.listdir(work.parent)) if work.parent.exists() else None,
-            "steps": [argv[1:3] for argv in done.calls], "tail": out.splitlines()[-6:]})
+        row = {"rc": code, "stop": stop[-1:], "work_exists": work.exists(), "written_in_profile": written,
+               "holder_before": holder_before,
+               "holder_after": sorted(os.listdir(work.parent)) if work.parent.exists() else None,
+               "steps": [argv[1:3] for argv in done.calls], "tail": out.splitlines()[-6:]}
+        rows[label] = _w7_clean(made_secret, row)
+        # Measured per case BEFORE it is judged, and named in the message (a string: pytest prints it whole), so that
+        # a failure says which install was not refused.
+        _w7_measure(made_secret, "w7fix_r1_refused_install", case=label, work=str(work), names=named, **row)
+        said = f"{label} ({work}): " + json.dumps(rows[label], sort_keys=True, default=str)[:3000]
         refused_by_name = bool(stop) and named in stop[-1]
-        assert code == 1 and refused_by_name, rows[label]
-        assert not work.exists() and written == [] and not (home / ".memory-os").exists(), rows[label]
-        assert rows[label]["holder_after"] == holder_before, rows[label]
+        assert code == 1 and refused_by_name, said
+        assert not work.exists() and written == [] and not (home / ".memory-os").exists(), said
+        assert rows[label]["holder_after"] == holder_before, said
     return rows
 
 
