@@ -253,6 +253,44 @@ def test_windows_f1_uninstall_backs_up_each_file_it_touches_and_its_journal_hold
     assert json.loads(journal.read_text(encoding="utf-8"))["stamp"] == journal.parent.name
 
 
+def test_windows_f1_backup_key_create_prints_the_path_and_id_never_the_key(tmp_path, monkeypatch, capsys):
+    """F1 (W7-P1b r2: the Windows counterpart the marking asked for). POSIX:
+    test_backup_key_420::test_the_cli_prints_the_path_and_id_never_the_key (marked ``posix-modes``: its last line
+    widens the key by ``chmod 0o644``, which changes no DACL on Windows). ``memory-os-admin backup-key create`` (the
+    product's ``cli.main``): the first run creates the key, private by its DACL, and prints ``created:``, the path and
+    the key id, never the key in any form; the second run says it exists and is valid, same id, the key unchanged;
+    once the TEST widens the key's DACL (``icacls /grant``: Authenticated Users may read it) the command refuses
+    (code 1, ``refused`` on the error stream), still without printing the key, and the key is left as it was."""
+    import base64
+    import subprocess
+
+    from memory_os_v4.ops import backup, cli
+    key_path = tmp_path / "k" / "backup.key"
+    monkeypatch.setenv("MEMORY_V4_BACKUP_KEY", str(key_path))
+    runs = []
+    for _ in range(2):
+        rc = cli.main(["backup-key", "create"])
+        runs.append((rc, capsys.readouterr()))
+    key = key_path.read_bytes()
+    forms = {"raw": key.decode("latin-1"), "hex": key.hex(), "hex-prefix": key.hex()[:8],
+             "base64": base64.b64encode(key).decode("ascii"), "base64url": base64.urlsafe_b64encode(key).decode("ascii")}
+    shown = [run.out + run.err for _, run in runs]
+    assert runs[0][0] == 0 and "created:" in runs[0][1].out and str(key_path) in runs[0][1].out
+    assert "key id " + backup.backup_key_id(key) in runs[0][1].out and "Copy this key off" in runs[0][1].out
+    assert len(key) == 32 and private(key_path)
+    assert runs[1][0] == 0 and "exists and is valid" in runs[1][1].out and backup.backup_key_id(key) in runs[1][1].out
+    granted = subprocess.run(["icacls", str(key_path), "/grant", "*S-1-5-11:(R)"], capture_output=True, text=True,
+                             timeout=60)                  # the test widens ITS key; the product never does
+    assert granted.returncode == 0, granted.stdout + granted.stderr
+    assert not private(key_path)
+    rc = cli.main(["backup-key", "create"])
+    refused = capsys.readouterr()
+    shown.append(refused.out + refused.err)
+    assert rc == 1 and "refused" in refused.err
+    assert sha256(key_path.read_bytes()) == sha256(key)
+    assert [name for name, form in forms.items() if any(form in text for text in shown)] == []
+
+
 # ------------------------------------------------------------------------------------------------------- F6
 def test_windows_f6_only_the_selected_client_file_is_touched(tmp_path, monkeypatch):
     """F6. POSIX: test_setup_clients_410_setup::test_only_the_selected_client_file_is_touched (each accepted client
