@@ -997,7 +997,7 @@ def test_windows_a_pseudo_console_is_proven_and_the_question_asked(tmp_path, rel
     assert "CONSOLE WindowsConsole True" in alone["output"] and "ANSWER='yes'" in alone["output"], alone["output"]
 
 
-def _in_process(tmp_path, release, monkeypatch, *, tamper: bool):
+def _in_process(tmp_path, release, monkeypatch, *, tamper: bool, extra=()):
     """The one-command install in process after ``y``: real uv (offline wheelhouse), real product, on a free port."""
     profile = _profile(tmp_path)
     env = _env(profile)
@@ -1020,7 +1020,7 @@ def _in_process(tmp_path, release, monkeypatch, *, tamper: bool):
         return completed
     out, answer = io.StringIO(), Answer("y")
     started = time.monotonic()
-    code = bs.main(_bootstrap_args(), pin=bs.load_pin(json.dumps(release.pin)), run=run, environ=env, out=out,
+    code = bs.main(_bootstrap_args(*extra), pin=bs.load_pin(json.dumps(release.pin)), run=run, environ=env, out=out,
                    terminal=answer)
     return types.SimpleNamespace(code=code, out=out.getvalue(), calls=calls, profile=profile, port=port, answer=answer,
                                  elapsed=round(time.monotonic() - started, 3), results=results, env=env, url=url)
@@ -2480,14 +2480,15 @@ def _w7_acl(*aces) -> bytes:
 
 
 def test_decision_w7fix_the_bootstrap_private_dacl_is_the_one_of_winfs():
-    """Point 3 (bootstrap): the files the bootstrap writes are created with the SDDL of ``_winfs`` for a file, and
-    judged by its predicate (``_Security.private(directory=False)``): owner = this user, DACL protected, exactly one
-    entry, allow full access to this user, no flag. The bootstrap's pure copy agrees with ``_winfs.parse_acl`` on
+    """Point 3 (bootstrap): the work directory and the files the bootstrap writes get the SDDL of ``_winfs`` (directory:
+    ``OICI``; file: no flag) and are judged by its predicate (``_Security.private``): owner = this user, DACL protected,
+    exactly one entry, allow full access to this user. The bootstrap's pure copy agrees with ``_winfs.parse_acl`` on
     every case; a widened, inherited, partial, foreign, unprotected, foreign-owned, NULL or truncated DACL is refused."""
     from memory_os_v4 import _winfs
     winfs_source = (ROOT / "v4/src/memory_os_v4/_winfs.py").read_text(encoding="utf-8")
     assert "return f\"O:{sid}D:P(A;{'OICI' if directory else ''};FA;;;{sid})\"" in winfs_source
     assert bs.PRIVATE_FILE_SDDL.format(sid=W7_SID) == f"O:{W7_SID}D:P(A;;FA;;;{W7_SID})"
+    assert bs.PRIVATE_DIRECTORY_SDDL.format(sid=W7_SID) == f"O:{W7_SID}D:P(A;OICI;FA;;;{W7_SID})"
     assert bs.FILE_ALL_ACCESS == _winfs.FILE_ALL_ACCESS == W7_FILE_ALL_ACCESS
     for sid in (W7_SID, "S-1-1-0", "S-1-5-18", "S-1-5-32-544", "S-1-15-2-1", "S-1-5-21-4294967295-1-2-500"):
         data = _w7_sid_bytes(sid)
@@ -2513,6 +2514,13 @@ def test_decision_w7fix_the_bootstrap_private_dacl_is_the_one_of_winfs():
     assert bs.private_dacl_problem("S-1-5-32-544", True, private, W7_SID) == "owner is not this user"
     assert bs.private_dacl_problem(None, True, private, W7_SID) == "owner is not this user"
     assert bs.private_dacl_problem(W7_SID, True, None, W7_SID) == "no DACL (every access allowed)"
+    # A directory (the work directory): the same entry inherited by files and sub-directories (OICI), nothing else.
+    assert bs.private_dacl_problem(W7_SID, True, cases["directory flags"][0], W7_SID, directory=True) is None
+    assert bs.private_dacl_problem(W7_SID, True, private, W7_SID, directory=True) == \
+        "its entry is not full access for this user alone"
+    assert bs.private_dacl_problem(W7_SID, True, _w7_acl((0, 3, W7_FILE_ALL_ACCESS, W7_SID),
+                                                         (0, 3, 0x001200A9, "S-1-1-0")), W7_SID, directory=True) == \
+        "2 entries instead of one"
 
 
 def test_decision_w7fix_write_new_creates_private_and_checks_after_writing(tmp_path, monkeypatch):
@@ -2650,7 +2658,8 @@ def test_windows_w7fix_a_second_install_reuses_the_existing_token(tmp_path, rele
     installation; then a SECOND one-command install with the existing token: the quickstart preview says ``ok``, the
     bootstrap finds it as announced (acl private, owned by this user, one link), the apply passes, the token is reused
     byte for byte (same bytes, same file reference, still private; compared in memory, never shown), and the token
-    appears in no output, report, journal or log. The files the bootstrap wrote are private (point 3)."""
+    appears in no output, report, journal or log. The second install's work directory is OUTSIDE the profile, under a
+    directory open to Everyone: it and every file the bootstrap wrote (both installs) have the private DACL (point 3)."""
     first = _in_process(tmp_path, release, monkeypatch, tamper=False)
     home = first.profile["home"]
     token = home / ".config" / "memory-os" / "http.token"
@@ -2681,7 +2690,10 @@ def test_windows_w7fix_a_second_install_reuses_the_existing_token(tmp_path, rele
     moved = [_w7_move_aside(home / ".memory-os" / "venv"),
              _w7_move_aside(home / ".local" / "share" / "memory-os" / "store")]
     assert token.read_bytes() == secret_bytes and (home / ".config" / "memory-os" / "backup.key").is_file()
-    second = _in_process(tmp_path, release, monkeypatch, tamper=False)
+    # Point 3 in the same real run: the second install's work directory OUTSIDE the profile, under a directory whose
+    # inheritable DACL grants Everyone full control.
+    outside = everyone_temp(tmp_path, "F", name="outside-the-profile")
+    second = _in_process(tmp_path, release, monkeypatch, tamper=False, extra=("--work-dir", str(outside / "work-2")))
     previewed = _w7_quickstart(second, "preview")
     applied = _w7_quickstart(second, "apply")
     plan = json.loads(previewed[1].stdout) if previewed and previewed[1].returncode == 0 else {}
@@ -2690,8 +2702,9 @@ def test_windows_w7fix_a_second_install_reuses_the_existing_token(tmp_path, rele
     same_bytes = token.read_bytes() == secret_bytes
     from memory_os_v4 import _winfs
     me = _winfs.current_sid()
-    work_files = sorted(path for path in (home / ".memory-os").glob("bootstrap-*/*") if path.is_file())
-    work_owners = {path.name: _w7_owner(path) for path in work_files}
+    work_dirs = [*sorted((home / ".memory-os").glob("bootstrap-*")), outside / "work-2"]
+    work_files = sorted(path for directory in work_dirs for path in directory.iterdir() if path.is_file())
+    work_owners = {str(path.relative_to(tmp_path)): _w7_owner(path) for path in [*work_dirs, *work_files]}
     measure("w7fix_second_install", rc=second.code, elapsed_s=second.elapsed, port=second.port,
             announced_token=[line.strip() for line in second.out.splitlines() if line.strip().startswith("token ")],
             preview_rc=previewed[1].returncode if previewed else None, token_state=(plan.get("token") or {}).get("state"),
@@ -2717,12 +2730,13 @@ def test_windows_w7fix_a_second_install_reuses_the_existing_token(tmp_path, rele
     assert applied[0][applied[0].index("--expect-plan") + 1] == plan["plan_digest"]
     assert same_bytes and (after.st_dev, after.st_ino) == (identity.st_dev, identity.st_ino)
     assert owner == _w7_owner(token) == {"acl": "private", "owner": me}
-    assert work_files and all(fields == {"acl": "private", "owner": me} for fields in work_owners.values())
+    assert len(work_dirs) == 2 and len(work_files) >= 4 and (outside / "work-2" / "interactive-report.json").is_file()
+    assert all(fields == {"acl": "private", "owner": me} for fields in work_owners.values()), work_owners
     texts = {"first": first.out, "second": second.out, "uninstall": removed.stdout + removed.stderr,
              "uninstall again": again_preview.stdout + again.stdout + again.stderr,
              **{f"child {i} {argv[1:4]}": completed.stdout + (completed.stderr or "")
                 for i, (argv, completed) in enumerate(first.results + second.results)}}
-    assert _w7_leaks(secret, texts, [home]) == []
+    assert _w7_leaks(secret, texts, [home, outside]) == []
 
 
 def test_windows_w7fix_a_widened_token_is_refused_by_name_and_nothing_written(tmp_path, release, monkeypatch):
@@ -2778,26 +2792,43 @@ def test_windows_w7fix_a_widened_token_is_refused_by_name_and_nothing_written(tm
 
 
 def test_windows_w7fix_write_new_is_private_outside_the_profile(tmp_path):
-    """Point 3, native: in a work directory outside the profile whose inheritable DACL grants Everyone full control,
-    ``write_new`` creates a file whose DACL is the private one (owner = this user, protected, one entry: full access to
-    this user; no Everyone entry inherited), read back by the product's own layer and as SDDL; an existing file is never
-    opened again (``FileExistsError``, content unchanged)."""
+    """Point 3, native: under a directory outside the profile whose inheritable DACL grants Everyone full control (what
+    ``os.mkdir`` gives there: the control), the bootstrap's work directory is created private (owner = this user,
+    protected, one entry ``OICI``: no Everyone entry inherited) and ``write_new`` creates there a file with the private
+    file DACL (one entry, no flag), read back by the product's own layer and as SDDL; an existing file or directory is
+    never reused (``FileExistsError``); a directory that is not private is refused before anything is created."""
     from memory_os_v4 import _winfs
-    outside = everyone_temp(tmp_path, "F", name="work-dir-outside-the-profile")
-    inherited = outside / "inherited.txt"
-    inherited.write_text("x", encoding="ascii")
-    target = outside / "report.json"
+    outside = everyone_temp(tmp_path, "F", name="outside-the-profile")
+    control = outside / "control"
+    control.mkdir()
+    work = outside / "work"
+    bs.windows_mkdir_private(work)
+    target = work / "report.json"
     bs.write_new(target, '{"ok": true}')
-    sddl = read_sddl(target) or ""
     me = _winfs.current_sid()
-    measure("w7fix_write_new_outside", control=_w7_owner(inherited).get("acl"), owner=_w7_owner(target),
-            owner_is_me=_w7_owner(target).get("owner") == me, everyone="WD" in sddl, protected="D:P" in sddl,
-            entries=len(re.findall(r"\(([^)]*)\)", sddl.split("D:", 1)[-1])))
-    assert _w7_owner(inherited)["acl"] == "other"                   # the control: what the directory gives by default
+    sddl = {"work": read_sddl(work) or "", "file": read_sddl(target) or ""}
+    entries = {name: re.findall(r"\(([^)]*)\)", text.split("D:", 1)[-1]) for name, text in sddl.items()}
+    with pytest.raises(PermissionError, match="the directory is not private"):
+        bs.write_new(outside / "report.json", "x")
+    measure("w7fix_write_new_outside", control=_w7_owner(control).get("acl"), work=_w7_owner(work).get("acl"),
+            file=_w7_owner(target).get("acl"), owners_are_me=[_w7_owner(p).get("owner") == me for p in (work, target)],
+            everyone={name: "WD" in text for name, text in sddl.items()},
+            protected={name: "D:P" in text for name, text in sddl.items()},
+            entries={name: len(found) for name, found in entries.items()},
+            refused_outside=not (outside / "report.json").exists(),
+            problem=bs.windows_private_directory_problem(work), control_problem=bs.windows_private_directory_problem(
+                control))
+    assert _w7_owner(control)["acl"] == "other"                     # the control: what the directory gives by default
+    assert bs.windows_private_directory_problem(control) is not None
+    assert _w7_owner(work) == {"acl": "private", "owner": me} and bs.windows_private_directory_problem(work) is None
     assert _w7_owner(target) == {"acl": "private", "owner": me}
-    assert "D:P" in sddl and "WD" not in sddl and len(re.findall(r"\(([^)]*)\)", sddl.split("D:", 1)[-1])) == 1
+    for name in ("work", "file"):
+        assert "D:P" in sddl[name] and "WD" not in sddl[name] and len(entries[name]) == 1, sddl[name]
+    assert not (outside / "report.json").exists()
     with pytest.raises(FileExistsError):
         bs.write_new(target, "other")
+    with pytest.raises(FileExistsError):
+        bs.windows_mkdir_private(work)
     assert target.read_bytes() == b'{"ok": true}'
 
 

@@ -970,8 +970,8 @@ def path_problem(path, home) -> str | None:
 
 def write_new(path, text: str) -> None:
     """Create ``path`` (0600) and write it; never truncates, follows or shares an existing file."""
-    if WINDOWS:  # W6: binary (no CRT newline translation under Python's own) and not inherited (E2)
-        descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_BINARY | os.O_NOINHERIT, 0o600)
+    if WINDOWS:  # W6: binary (no CRT newline translation under Python's own) and not inherited (E2); W7-FIX: in a
+        descriptor = windows_create_private(path)    # private directory only, given the private DACL of _winfs
     else:
         descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
     with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
@@ -979,6 +979,245 @@ def write_new(path, text: str) -> None:
         if status.st_nlink != 1 or not os.path.isfile(path) or os.path.islink(path):
             raise OSError("destination is not a private regular file")
         handle.write(text)
+        if WINDOWS:  # W7-FIX: the DACL read back through the descriptor once written: still the private one
+            handle.flush()
+            windows_require_private(handle.fileno(), path)
+
+
+# ---- 4.3.0 W7-FIX: the private DACL of ``_winfs`` for what the bootstrap creates on Windows (its work directory and
+# every file ``write_new`` writes there), and the user it reads (the token check of ``compare_preview``). ``_winfs``
+# cannot be imported before the install: its SDDL and its predicate are copied here with the standard library
+# (``ctypes``), as ``windows_machine_facts`` copies ops/cell. The file-opening function of the Windows API is never
+# looked up here (E4, ``test_guard_conin_is_never_opened_nor_createfile_looked_up``): the work directory is created
+# with its private DACL in the creating call (``CreateDirectoryW``, as ``_winfs.mkdir_private``), so a file created
+# in it can be opened by nobody else from its birth; ``write_new`` refuses any other directory, gives the file the
+# explicit private DACL before its first byte, and reads it back through its descriptor before and after writing.
+PRIVATE_FILE_SDDL = "O:{sid}D:P(A;;FA;;;{sid})"             # _winfs._sddl(sid, directory=False), word for word
+PRIVATE_DIRECTORY_SDDL = "O:{sid}D:P(A;OICI;FA;;;{sid})"    # _winfs._sddl(sid, directory=True), word for word
+FILE_ALL_ACCESS = 0x001F01FF
+
+
+def windows_sid_text(data: bytes, offset: int, end: int) -> str:
+    """Copy of ``_winfs._sid_from``: the string form of the binary SID at ``offset`` (``ConvertSidToStringSidW``)."""
+    if offset + 8 > end:
+        raise ValueError("truncated SID")
+    revision, count = data[offset], data[offset + 1]
+    if revision != 1 or count > 15 or offset + 8 + 4 * count > end:
+        raise ValueError("invalid SID")
+    authority = int.from_bytes(data[offset + 2:offset + 8], "big")
+    subs = struct.unpack_from(f"<{count}I", data, offset + 8)
+    text = str(authority) if authority < 1 << 32 else f"0x{authority:012X}"
+    return "-".join(["S", "1", text, *map(str, subs)])
+
+
+def private_dacl_problem(owner, protected: bool, acl, sid: str, *, directory: bool = False):
+    """Why a security descriptor (owner SID, DACL protected or not, binary DACL or None for a NULL DACL) is not the
+    private one of ``_winfs`` (``_Security.private``: owner = ``sid``, protected, exactly one ACE that allows full
+    access to ``sid``, flags ``OICI`` for a directory and none for a file), or None. Pure: tested on every system."""
+    if owner != sid:
+        return "owner is not this user"
+    if not protected:
+        return "DACL not protected (inherited entries)"
+    if acl is None:
+        return "no DACL (every access allowed)"
+    try:
+        _revision, _sbz1, size, count, _sbz2 = struct.unpack_from("<BBHHH", acl, 0)
+        if count != 1:
+            return f"{count} entries instead of one"
+        kind, flags, ace_size, mask = struct.unpack_from("<BBHI", acl, 8)
+        if size > len(acl) or ace_size < 16 or 8 + ace_size > size:
+            raise ValueError("invalid ACE size")
+        who = windows_sid_text(acl, 16, 8 + ace_size)
+    except (struct.error, ValueError):
+        return "unreadable DACL"
+    if (kind, flags, mask, who) != (0, 3 if directory else 0, FILE_ALL_ACCESS, sid):
+        return "its entry is not full access for this user alone"
+    return None
+
+
+class _WindowsSecurity:
+    """``kernel32`` and ``advapi32`` with the security functions typed (``ctypes``, standard library)."""
+
+    def __init__(self):
+        import ctypes
+        from ctypes import wintypes
+
+        class SECURITY_ATTRIBUTES(ctypes.Structure):
+            _fields_ = [("nLength", wintypes.DWORD), ("lpSecurityDescriptor", ctypes.c_void_p),
+                        ("bInheritHandle", wintypes.BOOL)]
+        self.ctypes, self.wintypes, self.SECURITY_ATTRIBUTES = ctypes, wintypes, SECURITY_ATTRIBUTES
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
+
+        def typed(dll, name, restype, *argtypes):
+            function = getattr(dll, name)
+            function.restype, function.argtypes = restype, list(argtypes)
+            return function
+        pointer, void = ctypes.POINTER, ctypes.c_void_p
+        self.CreateDirectoryW = typed(kernel32, "CreateDirectoryW", wintypes.BOOL, wintypes.LPCWSTR, void)
+        self.CloseHandle = typed(kernel32, "CloseHandle", wintypes.BOOL, wintypes.HANDLE)
+        self.GetCurrentProcess = typed(kernel32, "GetCurrentProcess", wintypes.HANDLE)
+        self.LocalFree = typed(kernel32, "LocalFree", void, void)
+        self.OpenProcessToken = typed(advapi32, "OpenProcessToken", wintypes.BOOL, wintypes.HANDLE, wintypes.DWORD,
+                                      pointer(wintypes.HANDLE))
+        self.GetTokenInformation = typed(advapi32, "GetTokenInformation", wintypes.BOOL, wintypes.HANDLE, ctypes.c_int,
+                                         void, wintypes.DWORD, pointer(wintypes.DWORD))
+        self.ConvertSidToStringSidW = typed(advapi32, "ConvertSidToStringSidW", wintypes.BOOL, void,
+                                            pointer(wintypes.LPWSTR))
+        self.ConvertSddl = typed(advapi32, "ConvertStringSecurityDescriptorToSecurityDescriptorW", wintypes.BOOL,
+                                 wintypes.LPCWSTR, wintypes.DWORD, pointer(void), pointer(wintypes.ULONG))
+        self.GetSecurityInfo = typed(advapi32, "GetSecurityInfo", wintypes.DWORD, wintypes.HANDLE, ctypes.c_int,
+                                     wintypes.DWORD, *[pointer(void)] * 5)
+        self.GetNamedSecurityInfoW = typed(advapi32, "GetNamedSecurityInfoW", wintypes.DWORD, wintypes.LPCWSTR,
+                                           ctypes.c_int, wintypes.DWORD, *[pointer(void)] * 5)
+        self.SetFileSecurityW = typed(advapi32, "SetFileSecurityW", wintypes.BOOL, wintypes.LPCWSTR, wintypes.DWORD,
+                                      void)
+        self.GetSecurityDescriptorControl = typed(advapi32, "GetSecurityDescriptorControl", wintypes.BOOL, void,
+                                                  pointer(wintypes.WORD), pointer(wintypes.DWORD))
+
+    def error(self, path=None):
+        code = self.ctypes.get_last_error()
+        return OSError(0, self.ctypes.FormatError(code).strip(), None if path is None else str(path), code)
+
+    def sid_string(self, sid_pointer) -> str:
+        text = self.wintypes.LPWSTR()
+        if not self.ConvertSidToStringSidW(sid_pointer, self.ctypes.byref(text)):
+            raise self.error()
+        try:
+            return text.value
+        finally:
+            self.LocalFree(self.ctypes.cast(text, self.ctypes.c_void_p))
+
+    def user_sid(self) -> str:
+        """``_winfs.current_sid``: the SID of this process's user (``TokenUser``)."""
+        ctypes, wintypes = self.ctypes, self.wintypes
+        token = wintypes.HANDLE()
+        if not self.OpenProcessToken(self.GetCurrentProcess(), 0x8, ctypes.byref(token)):      # TOKEN_QUERY
+            raise self.error()
+        try:
+            size = wintypes.DWORD()
+            self.GetTokenInformation(token, 1, None, 0, ctypes.byref(size))                   # TokenUser
+            buffer = ctypes.create_string_buffer(size.value)
+            if not self.GetTokenInformation(token, 1, buffer, size, ctypes.byref(size)):
+                raise self.error()
+            return self.sid_string(ctypes.c_void_p.from_buffer(buffer).value)
+        finally:
+            self.CloseHandle(token)
+
+    def descriptor(self, sddl: str, path=None):
+        """A self-relative security descriptor built from ``sddl`` (to be freed with ``LocalFree``)."""
+        pointer = self.ctypes.c_void_p()
+        if not self.ConvertSddl(sddl, 1, self.ctypes.byref(pointer), None):
+            raise self.error(path)
+        return pointer
+
+    def mkdir_private(self, path, sid: str) -> None:
+        """``CreateDirectoryW`` with ``PRIVATE_DIRECTORY_SDDL`` in the call (``_winfs.mkdir_private``)."""
+        ctypes = self.ctypes
+        descriptor = self.descriptor(PRIVATE_DIRECTORY_SDDL.format(sid=sid), path)
+        try:
+            attributes = self.SECURITY_ATTRIBUTES(ctypes.sizeof(self.SECURITY_ATTRIBUTES), descriptor.value, False)
+            if not self.CreateDirectoryW(os.fspath(path), ctypes.byref(attributes)):
+                raise self.error(path)
+        finally:
+            self.LocalFree(descriptor)
+
+    def set_private_file(self, path, sid: str) -> None:
+        """Owner and protected DACL of ``PRIVATE_FILE_SDDL`` set on ``path`` (inherited entries removed)."""
+        descriptor = self.descriptor(PRIVATE_FILE_SDDL.format(sid=sid), path)
+        try:      # OWNER | DACL | PROTECTED_DACL_SECURITY_INFORMATION
+            if not self.SetFileSecurityW(os.fspath(path), 0x1 | 0x4 | 0x80000000, descriptor):
+                raise self.error(path)
+        finally:
+            self.LocalFree(descriptor)
+
+    def problem(self, sid: str, *, handle=None, path=None, directory=False):
+        """``private_dacl_problem`` of the security read through ``handle`` (``GetSecurityInfo``) or, without one, by
+        the name ``path`` (``GetNamedSecurityInfoW``)."""
+        ctypes, wintypes = self.ctypes, self.wintypes
+        owner, dacl, descriptor = ctypes.c_void_p(), ctypes.c_void_p(), ctypes.c_void_p()
+        where = (ctypes.byref(owner), None, ctypes.byref(dacl), None, ctypes.byref(descriptor))
+        code = (self.GetSecurityInfo(handle, 1, 0x1 | 0x4, *where) if handle is not None else
+                self.GetNamedSecurityInfoW(os.fspath(path), 1, 0x1 | 0x4, *where))    # SE_FILE_OBJECT; OWNER, DACL
+        if code:
+            return f"security unreadable (error {code})"
+        try:
+            control, revision = wintypes.WORD(), wintypes.DWORD()
+            if not self.GetSecurityDescriptorControl(descriptor, ctypes.byref(control), ctypes.byref(revision)):
+                return "security unreadable"
+            acl = None
+            if dacl.value:
+                size = struct.unpack_from("<H", ctypes.string_at(dacl.value, 4), 2)[0]
+                acl = ctypes.string_at(dacl.value, size)
+            return private_dacl_problem(self.sid_string(owner) if owner.value else None,
+                                        bool(control.value & 0x1000), acl, sid, directory=directory)
+        finally:
+            self.LocalFree(descriptor)
+
+
+def windows_user_sid() -> str:
+    """The SID of the user running the bootstrap (Windows)."""
+    return _WindowsSecurity().user_sid()
+
+
+def windows_identity_private(identity: dict) -> bool:
+    """``_winfs.owner_fields_private`` on Windows, for an identity of the quickstart preview: the private DACL
+    (``acl`` = ``"private"``) owned by the user running the bootstrap (an unreadable user is never private)."""
+    try:
+        me = windows_user_sid()
+    except OSError:
+        return False
+    return identity.get("acl") == "private" and identity.get("owner") == me
+
+
+def windows_mkdir_private(path) -> None:
+    """The work directory on Windows: created exclusively (an existing one raises ``FileExistsError``) with the private
+    DACL of ``_winfs`` given in the creating call (``windows_private_directory_problem`` reads it back)."""
+    api = _WindowsSecurity()
+    api.mkdir_private(path, api.user_sid())
+
+
+def windows_private_directory_problem(path):
+    """Why the directory ``path`` does not have the private DACL of this user, or None (a volume without ACLs, FAT or
+    exFAT, cannot hold it; an unreadable security is a problem)."""
+    try:
+        api = _WindowsSecurity()
+        return api.problem(api.user_sid(), path=path, directory=True)
+    except OSError as exc:
+        return f"security unreadable ({type(exc).__name__})"
+
+
+def windows_create_private(path) -> int:
+    """``write_new``'s creation on Windows: only in a directory whose DACL is the private one of this user (the work
+    directory ``windows_mkdir_private`` created), so nobody else can open the new file at any moment; created
+    exclusively (``O_EXCL``, never an existing file; ``O_BINARY | O_NOINHERIT``, E2); then given the explicit private
+    DACL of ``_winfs`` (``PRIVATE_FILE_SDDL``, protected) before its first byte, read back through its descriptor."""
+    import msvcrt
+    api = _WindowsSecurity()
+    sid = api.user_sid()
+    parent = os.path.dirname(os.path.abspath(path))
+    problem = api.problem(sid, path=parent, directory=True)
+    if problem:
+        raise PermissionError(13, f"the directory is not private to this user ({problem}); nothing written", parent)
+    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_BINARY | os.O_NOINHERIT, 0o600)
+    try:
+        api.set_private_file(path, sid)
+        problem = api.problem(sid, handle=msvcrt.get_osfhandle(descriptor))
+        if problem:
+            raise PermissionError(13, f"the private DACL was not applied ({problem})", str(path))
+    except BaseException:
+        os.close(descriptor)
+        raise
+    return descriptor
+
+
+def windows_require_private(descriptor: int, path) -> None:
+    """``PermissionError`` unless the file of ``descriptor`` still has the private DACL of this user (Windows)."""
+    import msvcrt
+    api = _WindowsSecurity()
+    problem = api.problem(api.user_sid(), handle=msvcrt.get_osfhandle(descriptor))
+    if problem:
+        raise PermissionError(13, f"not private after writing ({problem})", str(path))
 
 
 def check_uv(path, *, run, environ) -> dict:
@@ -1638,17 +1877,24 @@ def apply_plan(plan: dict, options, *, pin=None, run=subprocess.run, environ=Non
         os.makedirs(os.path.dirname(work_dir), mode=0o700, exist_ok=True)
         safe(work_dir, parents_only=True)
         try:
-            os.mkdir(work_dir, 0o700)
+            if WINDOWS:  # W7-FIX: the private DACL of _winfs given in the creating call, wherever --work-dir is
+                windows_mkdir_private(work_dir)
+            else:
+                os.mkdir(work_dir, 0o700)
         except FileExistsError:
             raise Refused("work_dir_exists", f"{work_dir} appeared since the preflight; it is never reused or "
                           "overwritten; nothing written") from None
         created = True
         status = os.lstat(work_dir)
         if WINDOWS:
-            # W6: no uid nor mode bits on Windows; a real directory (no reparse point) created by this very call, whose
-            # DACL is the one inherited from its parent under %USERPROFILE% (declared: not read here, stdlib only).
+            # W6: no uid nor mode bits on Windows; a real directory (no reparse point) created by this very call.
+            # W7-FIX: its DACL is read back and must be the private one of this user (owner, protected, one entry),
+            # even outside %USERPROFILE%; the files write_new puts there get the private file DACL.
             if not stat.S_ISDIR(status.st_mode) or getattr(status, "st_file_attributes", 0) & 0x400:
                 raise Refused("destination_unsafe", f"{work_dir} is not a real directory (reparse point or other)")
+            problem = windows_private_directory_problem(work_dir)
+            if problem:
+                raise Refused("destination_unsafe", f"{work_dir} is not a private directory of this user ({problem})")
         elif os.path.islink(work_dir) or not os.path.isdir(work_dir) or status.st_uid != os.getuid() \
                 or status.st_mode & 0o077:
             raise Refused("destination_unsafe", f"{work_dir} is not a private directory of this user")
@@ -2448,7 +2694,13 @@ def compare_preview(preview, announced, *, cell_id) -> list:
         diffs.append(f"backup key {key!r} instead of {wanted_key!r}")
     targets = preview.get("write_targets") if isinstance(preview.get("write_targets"), dict) else {}
     token_target = targets.get("token")
-    if (token_target is None) == announced["token"]["exists"] or (
+    if WINDOWS:  # W7-FIX: the identity carries acl/owner there (_winfs.owner_fields), never a mode
+        if (token_target is None) == announced["token"]["exists"] or (
+                token_target is not None and (token_target.get("kind") != "file"
+                                              or not windows_identity_private(token_target)
+                                              or token_target.get("nlink") != 1)):
+            diffs.append("token file identity differs from the announcement")
+    elif (token_target is None) == announced["token"]["exists"] or (
             token_target is not None and (token_target.get("kind") != "file" or token_target.get("mode") != 0o600
                                           or token_target.get("nlink") != 1)):
         diffs.append("token file identity differs from the announcement")

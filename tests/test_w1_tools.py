@@ -155,7 +155,7 @@ def test_windows_dev_steps_measure_winfs_then_the_suite_and_keep_the_evidence():
     assert "upload-artifact" in w6_upload and "name: windows-dev-w6" in w6_upload and "!cancelled()" in w6_upload
     w6_cases = load("winfs_report").inventory(ROOT / "v4/tests/test_bootstrap_windows_430.py", "windows")
     assert all(name.startswith(("test_windows_", "test_decision_", "test_guard_")) for name in w6_cases)
-    assert sum(name.startswith("test_windows_") for name in w6_cases) == 23
+    assert sum(name.startswith("test_windows_") for name in w6_cases) == 26     # W7-FIX: +3 natives (23 before)
 
 
 def test_w3_lock_job_resolves_the_windows_lock_with_the_frozen_recipe_and_reads_e1_by_execution():
