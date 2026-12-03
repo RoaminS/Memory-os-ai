@@ -3484,6 +3484,14 @@
      "origine": "W7-P1b"
     },
     {
+     "noeud": "tests/test_service_windows_430.py::test_windows_w7_f1_a_foreign_exception_of_the_relay_check_is_journaled_as_the_constant_only",
+     "categorie": "w",
+     "motif": "cas réel Windows de l'étape dédiée : exige l'environnement de l'étape",
+     "preuve": "statique : _w7_profile -> MEMORY_OS_W3_P4_EXACT requis",
+     "couverture": "windows-dev.yml, étape « W4 service and stop » (inventaire exact, --no-skip)",
+     "origine": "W7-P1b"
+    },
+    {
      "noeud": "tests/test_backup_key_420.py::test_unsafe_ancestors_of_the_key_are_refused_before_creation[missing-parent-in-shared]",
      "categorie": "k",
      "famille": "posix-modes",
@@ -4410,7 +4418,7 @@
      "noeud": "tests/test_setup_clients_410_setup.py::test_a_command_that_merely_mentions_the_relay_is_not_the_strict_form[also-a-url]",
      "categorie": "v",
      "motif": "posix-interpreter : la forme lâche 'also-a-url' garde OLD_PY (/old/venv/bin/python) comme commande ; sous Windows relay_form la rejette déjà par l'interpréteur (quickstart.py:194-196), la propriété visée (argument, clé ou variable en trop) n'est pas ce qui décide. Reste vert à vide : à désélectionner par nœud (ou marquer la fonction).",
-     "preuve": "réussi sous Windows sans rien prouver (JUnit P1 Windows ci-6699791 (résiduel 1175 : 1064 échecs + 111 erreurs)) ; constat de l'étape 2 (decisions-etape2-v1.json)",
+     "preuve": "réussi sous Windows sans rien prouver (JUnit P1 Windows ci-46f7901 (résiduel 1174 : 1063 échecs + 111 erreurs)) ; constat de l'étape 2 (decisions-etape2-v1.json)",
      "couverture": "invariant prouvé sous macOS et Linux (P1 des cellules de référence)",
      "origine": "W7-P1b"
     },
@@ -4418,7 +4426,7 @@
      "noeud": "tests/test_setup_clients_410_setup.py::test_a_command_that_merely_mentions_the_relay_is_not_the_strict_form[extra-argument]",
      "categorie": "v",
      "motif": "posix-interpreter : la forme lâche 'extra-argument' garde OLD_PY (/old/venv/bin/python) comme commande ; sous Windows relay_form la rejette déjà par l'interpréteur (quickstart.py:194-196), la propriété visée (argument, clé ou variable en trop) n'est pas ce qui décide. Reste vert à vide : à désélectionner par nœud (ou marquer la fonction).",
-     "preuve": "réussi sous Windows sans rien prouver (JUnit P1 Windows ci-6699791 (résiduel 1175 : 1064 échecs + 111 erreurs)) ; constat de l'étape 2 (decisions-etape2-v1.json)",
+     "preuve": "réussi sous Windows sans rien prouver (JUnit P1 Windows ci-46f7901 (résiduel 1174 : 1063 échecs + 111 erreurs)) ; constat de l'étape 2 (decisions-etape2-v1.json)",
      "couverture": "invariant prouvé sous macOS et Linux (P1 des cellules de référence)",
      "origine": "W7-P1b"
     },
@@ -4426,7 +4434,7 @@
      "noeud": "tests/test_setup_clients_410_setup.py::test_a_command_that_merely_mentions_the_relay_is_not_the_strict_form[extra-secret-env]",
      "categorie": "v",
      "motif": "posix-interpreter : la forme lâche 'extra-secret-env' garde OLD_PY (/old/venv/bin/python) comme commande ; sous Windows relay_form la rejette déjà par l'interpréteur (quickstart.py:194-196), la propriété visée (argument, clé ou variable en trop) n'est pas ce qui décide. Reste vert à vide : à désélectionner par nœud (ou marquer la fonction).",
-     "preuve": "réussi sous Windows sans rien prouver (JUnit P1 Windows ci-6699791 (résiduel 1175 : 1064 échecs + 111 erreurs)) ; constat de l'étape 2 (decisions-etape2-v1.json)",
+     "preuve": "réussi sous Windows sans rien prouver (JUnit P1 Windows ci-46f7901 (résiduel 1174 : 1063 échecs + 111 erreurs)) ; constat de l'étape 2 (decisions-etape2-v1.json)",
      "couverture": "invariant prouvé sous macOS et Linux (P1 des cellules de référence)",
      "origine": "W7-P1b"
     },
@@ -4434,7 +4442,7 @@
      "noeud": "tests/test_setup_clients_410_setup.py::test_a_command_that_merely_mentions_the_relay_is_not_the_strict_form[leading-option]",
      "categorie": "v",
      "motif": "posix-interpreter : la forme lâche 'leading-option' garde OLD_PY (/old/venv/bin/python) comme commande ; sous Windows relay_form la rejette déjà par l'interpréteur (quickstart.py:194-196), la propriété visée (argument, clé ou variable en trop) n'est pas ce qui décide. Reste vert à vide : à désélectionner par nœud (ou marquer la fonction).",
-     "preuve": "réussi sous Windows sans rien prouver (JUnit P1 Windows ci-6699791 (résiduel 1175 : 1064 échecs + 111 erreurs)) ; constat de l'étape 2 (decisions-etape2-v1.json)",
+     "preuve": "réussi sous Windows sans rien prouver (JUnit P1 Windows ci-46f7901 (résiduel 1174 : 1063 échecs + 111 erreurs)) ; constat de l'étape 2 (decisions-etape2-v1.json)",
      "couverture": "invariant prouvé sous macOS et Linux (P1 des cellules de référence)",
      "origine": "W7-P1b"
     },
@@ -4442,7 +4450,7 @@
      "noeud": "tests/test_setup_clients_410_setup.py::test_a_command_that_merely_mentions_the_relay_is_not_the_strict_form[legacy-script]",
      "categorie": "v",
      "motif": "posix-interpreter : la forme lâche 'legacy-script' garde OLD_PY (/old/venv/bin/python) comme commande ; sous Windows relay_form la rejette déjà par l'interpréteur (quickstart.py:194-196), la propriété visée (argument, clé ou variable en trop) n'est pas ce qui décide. Reste vert à vide : à désélectionner par nœud (ou marquer la fonction).",
-     "preuve": "réussi sous Windows sans rien prouver (JUnit P1 Windows ci-6699791 (résiduel 1175 : 1064 échecs + 111 erreurs)) ; constat de l'étape 2 (decisions-etape2-v1.json)",
+     "preuve": "réussi sous Windows sans rien prouver (JUnit P1 Windows ci-46f7901 (résiduel 1174 : 1063 échecs + 111 erreurs)) ; constat de l'étape 2 (decisions-etape2-v1.json)",
      "couverture": "invariant prouvé sous macOS et Linux (P1 des cellules de référence)",
      "origine": "W7-P1b"
     },
@@ -4450,7 +4458,7 @@
      "noeud": "tests/test_setup_clients_410_setup.py::test_loose_relay_form_is_never_replaced_without_named_consent[also-a-url-claude-code]",
      "categorie": "v",
      "motif": "posix-interpreter : la forme lâche 'also-a-url' garde OLD_PY (/old/venv/bin/python) comme commande ; sous Windows relay_form la rejette déjà par l'interpréteur (quickstart.py:194-196), la propriété visée (argument, clé ou variable en trop) n'est pas ce qui décide. Reste vert à vide : à désélectionner par nœud (ou marquer la fonction).",
-     "preuve": "réussi sous Windows sans rien prouver (JUnit P1 Windows ci-6699791 (résiduel 1175 : 1064 échecs + 111 erreurs)) ; constat de l'étape 2 (decisions-etape2-v1.json)",
+     "preuve": "réussi sous Windows sans rien prouver (JUnit P1 Windows ci-46f7901 (résiduel 1174 : 1063 échecs + 111 erreurs)) ; constat de l'étape 2 (decisions-etape2-v1.json)",
      "couverture": "test_setup_clients_410_setup::test_loose_relay_form_is_never_replaced_without_named_consent[<11 formes>-claude-code] — windows-cell.yml / job windows-p1 / étape « Gate P1 (windows-x86_64-py311) » (P1 réussi en 1cc17c4 et e50468c) (audit p1-audit-portables-v1) ; invariant prouvé sous macOS et Linux (P1 des cellules de référence)",
      "origine": "W7-P1b"
     },
@@ -4458,7 +4466,7 @@
      "noeud": "tests/test_setup_clients_410_setup.py::test_loose_relay_form_is_never_replaced_without_named_consent[extra-argument-claude-code]",
      "categorie": "v",
      "motif": "posix-interpreter : la forme lâche 'extra-argument' garde OLD_PY (/old/venv/bin/python) comme commande ; sous Windows relay_form la rejette déjà par l'interpréteur (quickstart.py:194-196), la propriété visée (argument, clé ou variable en trop) n'est pas ce qui décide. Reste vert à vide : à désélectionner par nœud (ou marquer la fonction).",
-     "preuve": "réussi sous Windows sans rien prouver (JUnit P1 Windows ci-6699791 (résiduel 1175 : 1064 échecs + 111 erreurs)) ; constat de l'étape 2 (decisions-etape2-v1.json)",
+     "preuve": "réussi sous Windows sans rien prouver (JUnit P1 Windows ci-46f7901 (résiduel 1174 : 1063 échecs + 111 erreurs)) ; constat de l'étape 2 (decisions-etape2-v1.json)",
      "couverture": "test_setup_clients_410_setup::test_loose_relay_form_is_never_replaced_without_named_consent[<11 formes>-claude-code] — windows-cell.yml / job windows-p1 / étape « Gate P1 (windows-x86_64-py311) » (P1 réussi en 1cc17c4 et e50468c) (audit p1-audit-portables-v1) ; invariant prouvé sous macOS et Linux (P1 des cellules de référence)",
      "origine": "W7-P1b"
     },
@@ -4466,7 +4474,7 @@
      "noeud": "tests/test_setup_clients_410_setup.py::test_loose_relay_form_is_never_replaced_without_named_consent[extra-secret-env-claude-code]",
      "categorie": "v",
      "motif": "posix-interpreter : la forme lâche 'extra-secret-env' garde OLD_PY (/old/venv/bin/python) comme commande ; sous Windows relay_form la rejette déjà par l'interpréteur (quickstart.py:194-196), la propriété visée (argument, clé ou variable en trop) n'est pas ce qui décide. Reste vert à vide : à désélectionner par nœud (ou marquer la fonction).",
-     "preuve": "réussi sous Windows sans rien prouver (JUnit P1 Windows ci-6699791 (résiduel 1175 : 1064 échecs + 111 erreurs)) ; constat de l'étape 2 (decisions-etape2-v1.json)",
+     "preuve": "réussi sous Windows sans rien prouver (JUnit P1 Windows ci-46f7901 (résiduel 1174 : 1063 échecs + 111 erreurs)) ; constat de l'étape 2 (decisions-etape2-v1.json)",
      "couverture": "test_setup_clients_410_setup::test_loose_relay_form_is_never_replaced_without_named_consent[<11 formes>-claude-code] — windows-cell.yml / job windows-p1 / étape « Gate P1 (windows-x86_64-py311) » (P1 réussi en 1cc17c4 et e50468c) (audit p1-audit-portables-v1) ; invariant prouvé sous macOS et Linux (P1 des cellules de référence)",
      "origine": "W7-P1b"
     },
@@ -4474,7 +4482,7 @@
      "noeud": "tests/test_setup_clients_410_setup.py::test_loose_relay_form_is_never_replaced_without_named_consent[leading-option-claude-code]",
      "categorie": "v",
      "motif": "posix-interpreter : la forme lâche 'leading-option' garde OLD_PY (/old/venv/bin/python) comme commande ; sous Windows relay_form la rejette déjà par l'interpréteur (quickstart.py:194-196), la propriété visée (argument, clé ou variable en trop) n'est pas ce qui décide. Reste vert à vide : à désélectionner par nœud (ou marquer la fonction).",
-     "preuve": "réussi sous Windows sans rien prouver (JUnit P1 Windows ci-6699791 (résiduel 1175 : 1064 échecs + 111 erreurs)) ; constat de l'étape 2 (decisions-etape2-v1.json)",
+     "preuve": "réussi sous Windows sans rien prouver (JUnit P1 Windows ci-46f7901 (résiduel 1174 : 1063 échecs + 111 erreurs)) ; constat de l'étape 2 (decisions-etape2-v1.json)",
      "couverture": "test_setup_clients_410_setup::test_loose_relay_form_is_never_replaced_without_named_consent[<11 formes>-claude-code] — windows-cell.yml / job windows-p1 / étape « Gate P1 (windows-x86_64-py311) » (P1 réussi en 1cc17c4 et e50468c) (audit p1-audit-portables-v1) ; invariant prouvé sous macOS et Linux (P1 des cellules de référence)",
      "origine": "W7-P1b"
     },
@@ -4482,7 +4490,7 @@
      "noeud": "tests/test_setup_clients_410_setup.py::test_loose_relay_form_is_never_replaced_without_named_consent[legacy-script-claude-code]",
      "categorie": "v",
      "motif": "posix-interpreter : la forme lâche 'legacy-script' garde OLD_PY (/old/venv/bin/python) comme commande ; sous Windows relay_form la rejette déjà par l'interpréteur (quickstart.py:194-196), la propriété visée (argument, clé ou variable en trop) n'est pas ce qui décide. Reste vert à vide : à désélectionner par nœud (ou marquer la fonction).",
-     "preuve": "réussi sous Windows sans rien prouver (JUnit P1 Windows ci-6699791 (résiduel 1175 : 1064 échecs + 111 erreurs)) ; constat de l'étape 2 (decisions-etape2-v1.json)",
+     "preuve": "réussi sous Windows sans rien prouver (JUnit P1 Windows ci-46f7901 (résiduel 1174 : 1063 échecs + 111 erreurs)) ; constat de l'étape 2 (decisions-etape2-v1.json)",
      "couverture": "test_setup_clients_410_setup::test_loose_relay_form_is_never_replaced_without_named_consent[<11 formes>-claude-code] — windows-cell.yml / job windows-p1 / étape « Gate P1 (windows-x86_64-py311) » (P1 réussi en 1cc17c4 et e50468c) (audit p1-audit-portables-v1) ; invariant prouvé sous macOS et Linux (P1 des cellules de référence)",
      "origine": "W7-P1b"
     },
@@ -4490,7 +4498,7 @@
      "noeud": "tests/test_setup_clients_410_setup.py::test_preview_and_apply_reports_never_expose_foreign_configuration[antigravity]",
      "categorie": "v",
      "motif": "client-d14 : antigravity refusé sous Windows (clients.py:94-104), son fichier macOS n'est jamais lu ni écrit ; l'assertion relit la fixture intacte. Reste VERT À VIDE après portage (le test n'appelle pas client_path) : à désélectionner par nœud.",
-     "preuve": "réussi sous Windows sans rien prouver (JUnit P1 Windows ci-6699791 (résiduel 1175 : 1064 échecs + 111 erreurs)) ; constat de l'étape 2 (decisions-etape2-v1.json)",
+     "preuve": "réussi sous Windows sans rien prouver (JUnit P1 Windows ci-46f7901 (résiduel 1174 : 1063 échecs + 111 erreurs)) ; constat de l'étape 2 (decisions-etape2-v1.json)",
      "couverture": "invariant prouvé sous macOS et Linux (P1 des cellules de référence)",
      "origine": "W7-P1b"
     },
@@ -4498,7 +4506,7 @@
      "noeud": "tests/test_setup_clients_410_setup.py::test_preview_and_apply_reports_never_expose_foreign_configuration[codex]",
      "categorie": "v",
      "motif": "client-d14 : codex refusé sous Windows (clients.py:94-104), son fichier macOS n'est jamais lu ni écrit ; l'assertion relit la fixture intacte. Reste VERT À VIDE après portage (le test n'appelle pas client_path) : à désélectionner par nœud.",
-     "preuve": "réussi sous Windows sans rien prouver (JUnit P1 Windows ci-6699791 (résiduel 1175 : 1064 échecs + 111 erreurs)) ; constat de l'étape 2 (decisions-etape2-v1.json)",
+     "preuve": "réussi sous Windows sans rien prouver (JUnit P1 Windows ci-46f7901 (résiduel 1174 : 1063 échecs + 111 erreurs)) ; constat de l'étape 2 (decisions-etape2-v1.json)",
      "couverture": "invariant prouvé sous macOS et Linux (P1 des cellules de référence)",
      "origine": "W7-P1b"
     },
@@ -4506,7 +4514,7 @@
      "noeud": "tests/test_setup_clients_410_setup.py::test_preview_and_apply_reports_never_expose_foreign_configuration[cursor]",
      "categorie": "v",
      "motif": "client-d14 : cursor refusé sous Windows (clients.py:94-104), son fichier macOS n'est jamais lu ni écrit ; l'assertion relit la fixture intacte. Reste VERT À VIDE après portage (le test n'appelle pas client_path) : à désélectionner par nœud.",
-     "preuve": "réussi sous Windows sans rien prouver (JUnit P1 Windows ci-6699791 (résiduel 1175 : 1064 échecs + 111 erreurs)) ; constat de l'étape 2 (decisions-etape2-v1.json)",
+     "preuve": "réussi sous Windows sans rien prouver (JUnit P1 Windows ci-46f7901 (résiduel 1174 : 1063 échecs + 111 erreurs)) ; constat de l'étape 2 (decisions-etape2-v1.json)",
      "couverture": "invariant prouvé sous macOS et Linux (P1 des cellules de référence)",
      "origine": "W7-P1b"
     },
@@ -5801,140 +5809,140 @@
    },
    "client-d14": {
     "motif": "le cas porte sur un client que le produit refuse à dessein sous Windows (D14 : acceptés claude-code, claude-desktop, vscode, gemini-cli ; les autres sont refusés) ou sur le chemin macOS/Linux d'un client",
-    "preuve": "« AssertionError: assert ('preflight_refused' == 'ready_check_failed' » (tests/test_bootstrap_oneliner_413.py::test_a_ready_check_that_fails_is_reported_after_its_attempts) ; 14 fonctions, 21 cas en échec, JUnit P1 Windows ci-6699791 (résiduel 1175 : 1064 échecs + 111 erreurs)",
+    "preuve": "« AssertionError: assert ('preflight_refused' == 'ready_check_failed' » (tests/test_bootstrap_oneliner_413.py::test_a_ready_check_that_fails_is_reported_after_its_attempts) ; 14 fonctions, 21 cas en échec, JUnit P1 Windows ci-46f7901 (résiduel 1174 : 1063 échecs + 111 erreurs)",
     "couverture": "macOS et Linux (P1 des cellules de référence, linux-cells) ; sous Windows : clients acceptés (D14) : test_clients_windows_430.py (étape W5) et porte P5W (3 clients D14)",
     "decision": "option (c) de Romain du 2026-12-02 et GO du 2026-12-03 (contrat 4.3.0 §8, « GO sur les 4 recommandations après l'audit P1 », point 4 : « le marquage/exclusion décidés ») : « marque posix_only fonction par fonction les 194 cas POSIX (avec cause) » ; classement W7-P1 (W7P1_mesures.md §3.1), cause par fonction dans fonctions_marquees",
     "origine": "W7-P1b"
    },
    "d11-foreground": {
     "motif": "le cas retire le gestionnaire d'un hôte macOS simulé et attend le refus service_manager_unavailable ; sous Windows l'absence de gestionnaire est le fonctionnement voulu (D11 : premier plan, `state: foreground`), lu sur le vrai _winfs.WINDOWS",
-    "preuve": "« AssertionError: assert ('foreground' == 'absent' » (tests/test_service_411.py::test_uninstall_without_a_service_manager_reports_unknown_and_refuses) ; 2 fonctions, 2 cas en échec, JUnit P1 Windows ci-6699791 (résiduel 1175 : 1064 échecs + 111 erreurs)",
+    "preuve": "« AssertionError: assert ('foreground' == 'absent' » (tests/test_service_411.py::test_uninstall_without_a_service_manager_reports_unknown_and_refuses) ; 2 fonctions, 2 cas en échec, JUnit P1 Windows ci-46f7901 (résiduel 1174 : 1063 échecs + 111 erreurs)",
     "couverture": "macOS et Linux (P1 des cellules de référence, linux-cells) ; sous Windows : désinstallation au premier plan : test_service_windows_430.py (étape W4) et porte P5W",
     "decision": "option (c) de Romain du 2026-12-02 et GO du 2026-12-03 (contrat 4.3.0 §8, « GO sur les 4 recommandations après l'audit P1 », point 4 : « le marquage/exclusion décidés ») : « marque posix_only fonction par fonction les 194 cas POSIX (avec cause) » ; classement W7-P1 (W7P1_mesures.md §3.1), cause par fonction dans fonctions_marquees",
     "origine": "W7-P1b"
    },
    "darwin-guard": {
     "motif": "le cas force sys.platform (darwin ou linux) et traverse la garde d'hôte scripts/test_home_guard.py:62 (import fcntl) ou une branche propre à l'hôte forcé (Linux : systemd, ~/.copilot) ; fcntl n'existe pas sous Windows",
-    "preuve": "« ModuleNotFoundError: No module named 'fcntl' » (tests/test_locks_and_clients_411.py::test_linux_uninstall_can_stop_service_when_only_linux_supported_clients_were_installed) ; 11 fonctions, 17 cas en échec, JUnit P1 Windows ci-6699791 (résiduel 1175 : 1064 échecs + 111 erreurs)",
+    "preuve": "« ModuleNotFoundError: No module named 'fcntl' » (tests/test_locks_and_clients_411.py::test_linux_uninstall_can_stop_service_when_only_linux_supported_clients_were_installed) ; 11 fonctions, 17 cas en échec, JUnit P1 Windows ci-46f7901 (résiduel 1174 : 1063 échecs + 111 erreurs)",
     "couverture": "macOS et Linux (P1 des cellules de référence, linux-cells) ; sous Windows : le chemin Windows du même produit est exercé par test_clients_windows_430.py (étape W5) et test_service_windows_430.py (étape W4)",
     "decision": "option (c) de Romain du 2026-12-02 et GO du 2026-12-03 (contrat 4.3.0 §8, « GO sur les 4 recommandations après l'audit P1 », point 4 : « le marquage/exclusion décidés ») : « marque posix_only fonction par fonction les 194 cas POSIX (avec cause) » ; classement W7-P1 (W7P1_mesures.md §3.1), cause par fonction dans fonctions_marquees",
     "origine": "W7-P1b"
    },
    "e1-windows-probe": {
     "motif": "le cas interdit de lancer un processus quand la cible est l'interpréteur courant ; sous Windows le produit exécute toujours l'interpréteur (décision E1 de W3 : « or os.name == 'nt' », quickstart.py)",
-    "preuve": "« AssertionError: no process for the interpreter running the command » (tests/test_bootstrap_411.py::test_the_running_interpreter_is_not_probed_when_it_is_the_target) ; 1 fonctions, 1 cas en échec, JUnit P1 Windows ci-6699791 (résiduel 1175 : 1064 échecs + 111 erreurs)",
+    "preuve": "« AssertionError: no process for the interpreter running the command » (tests/test_bootstrap_411.py::test_the_running_interpreter_is_not_probed_when_it_is_the_target) ; 1 fonctions, 1 cas en échec, JUnit P1 Windows ci-46f7901 (résiduel 1174 : 1063 échecs + 111 erreurs)",
     "couverture": "macOS et Linux (P1 des cellules de référence, linux-cells) ; sous Windows : décision E1 : sonde de l'interpréteur exécuté, étape W3 de windows-dev.yml",
     "decision": "option (c) de Romain du 2026-12-02 et GO du 2026-12-03 (contrat 4.3.0 §8, « GO sur les 4 recommandations après l'audit P1 », point 4 : « le marquage/exclusion décidés ») : « marque posix_only fonction par fonction les 194 cas POSIX (avec cause) » ; classement W7-P1 (W7P1_mesures.md §3.1), cause par fonction dans fonctions_marquees",
     "origine": "W7-P1b"
    },
    "home-userprofile": {
     "motif": "le cas décrit le plan de la route (i) d'une cellule POSIX à partir de HOME (« ~ » développé en /Users/someone) ; sous Windows os.path.expanduser lit USERPROFILE : le chemin attendu d'une cellule POSIX ne peut pas y être produit",
-    "preuve": "« AssertionError: assert ('~/.memory-os/venv' == '~/.memory-os/venv' » (tests/test_bootstrap_411.py::test_standalone_plan_expands_the_home_and_quotes_paths_with_spaces) ; 3 fonctions, 9 cas en échec, JUnit P1 Windows ci-6699791 (résiduel 1175 : 1064 échecs + 111 erreurs)",
+    "preuve": "« AssertionError: assert ('~/.memory-os/venv' == '~/.memory-os/venv' » (tests/test_bootstrap_411.py::test_standalone_plan_expands_the_home_and_quotes_paths_with_spaces) ; 3 fonctions, 9 cas en échec, JUnit P1 Windows ci-46f7901 (résiduel 1174 : 1063 échecs + 111 erreurs)",
     "couverture": "macOS et Linux (P1 des cellules de référence, linux-cells) ; sous Windows : la route de la cellule Windows est prouvée par les étapes W3 (cellule) et W6 (amorce) de windows-dev.yml",
     "decision": "option (c) de Romain du 2026-12-02 et GO du 2026-12-03 (contrat 4.3.0 §8, « GO sur les 4 recommandations après l'audit P1 », point 4 : « le marquage/exclusion décidés ») : « marque posix_only fonction par fonction les 194 cas POSIX (avec cause) » ; classement W7-P1 (W7P1_mesures.md §3.1), cause par fonction dans fonctions_marquees",
     "origine": "W7-P1b"
    },
    "launchd-sim": {
     "motif": "le cas simule un hôte macOS à gestionnaire launchd (fixture `c` de test_service_411, setup_context : sys.platform=darwin, faux launchctl) ; le produit y observe le job par Launchd._target (gui/<os.getuid()>, service.py) et os.getuid n'existe pas sous Windows, qui n'a pas de gestionnaire de service (D11 : serve au premier plan)",
-    "preuve": "« AttributeError: module 'os' has no attribute 'getuid' » (tests/test_backup_key_420.py::test_the_plan_announces_the_key_and_its_digest_binds_it) ; 131 fonctions, 476 cas en échec, JUnit P1 Windows ci-6699791 (résiduel 1175 : 1064 échecs + 111 erreurs)",
+    "preuve": "« AttributeError: module 'os' has no attribute 'getuid' » (tests/test_backup_key_420.py::test_the_plan_announces_the_key_and_its_digest_binds_it) ; 131 fonctions, 476 cas en échec, JUnit P1 Windows ci-46f7901 (résiduel 1174 : 1063 échecs + 111 erreurs)",
     "couverture": "macOS et Linux (P1 des cellules de référence, linux-cells) ; sous Windows : pas de gestionnaire (D11) ; serve, arrêt et désinstallation au premier plan : test_service_windows_430.py (étape W4 de windows-dev.yml) et porte P5W",
     "decision": "option (c) de Romain du 2026-12-02 et GO du 2026-12-03 (contrat 4.3.0 §8, « GO sur les 4 recommandations après l'audit P1 », point 4 : « le marquage/exclusion décidés ») : « marque posix_only fonction par fonction les 194 cas POSIX (avec cause) » ; classement W7-P1 (W7P1_mesures.md §3.1), cause par fonction dans fonctions_marquees",
     "origine": "W7-P1b"
    },
    "linux-host-sim": {
     "motif": "le cas simule une cellule Linux (systemd attesté par /run/systemd/system et /run/user/1000/systemd) par un faux `exists` qui compare str(path) à des chaînes POSIX ; sous Windows Path('/run/…') s'écrit \\run\\… : la cellule simulée n'a pas de systemd et le produit, qui lit _winfs.WINDOWS, prend la branche premier plan (D11)",
-    "preuve": "« AssertionError: assert {'attestation...systemd-user'} == {'attestation...systemd-user'} » (tests/test_cell_411.py::test_report_fields_of_a_linux_cell) ; 5 fonctions, 5 cas en échec, JUnit P1 Windows ci-6699791 (résiduel 1175 : 1064 échecs + 111 erreurs)",
+    "preuve": "« AssertionError: assert {'attestation...systemd-user'} == {'attestation...systemd-user'} » (tests/test_cell_411.py::test_report_fields_of_a_linux_cell) ; 5 fonctions, 5 cas en échec, JUnit P1 Windows ci-46f7901 (résiduel 1174 : 1063 échecs + 111 erreurs)",
     "couverture": "macOS et Linux (P1 des cellules de référence, linux-cells) ; sous Windows : cellule Windows réelle : étape W3 de windows-dev.yml et porte P4",
     "decision": "option (c) de Romain du 2026-12-02 et GO du 2026-12-03 (contrat 4.3.0 §8, « GO sur les 4 recommandations après l'audit P1 », point 4 : « le marquage/exclusion décidés ») : « marque posix_only fonction par fonction les 194 cas POSIX (avec cause) » ; classement W7-P1 (W7P1_mesures.md §3.1), cause par fonction dans fonctions_marquees",
     "origine": "W7-P1b"
    },
    "macos-cell-sim": {
     "motif": "le cas simule une cellule macOS (launchd attesté par /bin/launchctl) par un faux `exists` qui compare str(path) à une chaîne POSIX ; sous Windows str(cell.LAUNCHCTL) vaut \\bin\\launchctl : launchctl n'est jamais vu",
-    "preuve": "« AssertionError: assert {'attestation...d': 'launchd'} == {'attestation...d': 'launchd'} » (tests/test_cell_411.py::test_report_fields_of_a_macos_cell) ; 1 fonctions, 1 cas en échec, JUnit P1 Windows ci-6699791 (résiduel 1175 : 1064 échecs + 111 erreurs)",
+    "preuve": "« AssertionError: assert {'attestation...d': 'launchd'} == {'attestation...d': 'launchd'} » (tests/test_cell_411.py::test_report_fields_of_a_macos_cell) ; 1 fonctions, 1 cas en échec, JUnit P1 Windows ci-46f7901 (résiduel 1174 : 1063 échecs + 111 erreurs)",
     "couverture": "macOS et Linux (P1 des cellules de référence, linux-cells) ; sous Windows : cellule Windows réelle : étape W3 de windows-dev.yml et porte P4",
     "decision": "option (c) de Romain du 2026-12-02 et GO du 2026-12-03 (contrat 4.3.0 §8, « GO sur les 4 recommandations après l'audit P1 », point 4 : « le marquage/exclusion décidés ») : « marque posix_only fonction par fonction les 194 cas POSIX (avec cause) » ; classement W7-P1 (W7P1_mesures.md §3.1), cause par fonction dans fonctions_marquees",
     "origine": "W7-P1b"
    },
    "portable-couvert-windows": {
     "motif": "invariant PORTABLE dont le test est bâti sur un hôte, un client ou un interpréteur POSIX simulé (il échoue sous Windows par ce mécanisme : cause par fonction dans fonctions_marquees) ; la MÊME garantie est prouvée sous Windows par la contrepartie nommée de chaque fonction (audit P1 : verdict « couverte »)",
-    "preuve": "« assert 1 == 3 » (tests/test_bootstrap_oneliner_413.py::test_without_a_terminal_it_is_the_complete_preview_and_nothing_is_written) ; 34 fonctions, 93 cas en échec, JUnit P1 Windows ci-6699791 (résiduel 1175 : 1064 échecs + 111 erreurs)",
+    "preuve": "« assert 1 == 3 » (tests/test_bootstrap_oneliner_413.py::test_without_a_terminal_it_is_the_complete_preview_and_nothing_is_written) ; 34 fonctions, 93 cas en échec, JUnit P1 Windows ci-46f7901 (résiduel 1174 : 1063 échecs + 111 erreurs)",
     "couverture": "fonctions_marquees[nœud].contrepartie : test Windows nommé (P1 Windows ou étape windows-dev W2–W6, inventaire exact, --no-skip) ou contrôle P5W nommé (revues/w7/P1_AUDIT_v1.md) ; le test POSIX reste exécuté sous macOS et Linux",
     "decision": "option (c) de Romain du 2026-12-02 et GO du 2026-12-03 (contrat 4.3.0 §8, « GO sur les 4 recommandations après l'audit P1 », point 4 : « le marquage/exclusion décidés ») : « les 98 cas déjà couverts (en nommant la contrepartie Windows) » ; GO du 2026-12-03 point 2 (un contrôle P5W nommé compte lorsqu'il vérifie exactement la même garantie)",
     "origine": "W7-P1b"
    },
    "portable-limite-declaree": {
     "motif": "invariant PORTABLE et NON critique (audit P1) dont le test est bâti sur un hôte, un client ou un interpréteur POSIX simulé (cause par fonction dans fonctions_marquees), sans contrepartie Windows complète : limite déclarée",
-    "preuve": "« AssertionError: assert ['uv_unreadable'] == ['uv_not_executable'] » (tests/test_bootstrap_411.py::test_uv_is_never_looked_up_and_uvx_is_never_accepted) ; 83 fonctions, 147 cas en échec, JUnit P1 Windows ci-6699791 (résiduel 1175 : 1064 échecs + 111 erreurs)",
-    "couverture": "macOS et Linux SEULEMENT ; limite par fonction dans fonctions_marquees[nœud].limite, reprise dans P9 et dans les notes 4.3.0 (revues/w7p1b/limites-p9-notes-v1.md)",
+    "preuve": "« AssertionError: assert ['uv_unreadable'] == ['uv_not_executable'] » (tests/test_bootstrap_411.py::test_uv_is_never_looked_up_and_uvx_is_never_accepted) ; 83 fonctions, 147 cas en échec, JUnit P1 Windows ci-46f7901 (résiduel 1174 : 1063 échecs + 111 erreurs)",
+    "couverture": "macOS et Linux SEULEMENT ; limite par fonction dans fonctions_marquees[nœud].limite, reprise dans P9 et dans les notes 4.3.0 (revues/w7p1b/limites-p9-notes-v2.md)",
     "decision": "option (c) de Romain du 2026-12-02 et GO du 2026-12-03 (contrat 4.3.0 §8, « GO sur les 4 recommandations après l'audit P1 », point 4 : « le marquage/exclusion décidés ») : « le reliquat non-critique des 146 (avec limite explicitement déclarée dans P9 et les notes 4.3.0) »",
     "origine": "W7-P1b"
    },
    "portable-natif-windows": {
     "motif": "invariant PORTABLE et CRITIQUE (sécurité, confidentialité, conservation des données : familles F1–F11 de l'audit P1) dont le test est bâti sur un hôte, un client ou un interpréteur POSIX simulé (cause par fonction dans fonctions_marquees) ; la garantie est prouvée sur un vrai Windows par le ou les tests natifs nommés",
-    "preuve": "« AssertionError: assert [{'destinatio...5400000, ...}] == [{'destinatio...5400000, ...}] » (tests/test_bootstrap_411.py::test_route_i_names_the_cpython_and_downloads_nothing_without_the_consent) ; 111 fonctions, 260 cas en échec, JUnit P1 Windows ci-6699791 (résiduel 1175 : 1064 échecs + 111 erreurs)",
-    "couverture": "fonctions_marquees[nœud].contrepartie : natif(s) Windows nommés par les tables revues/w7p1b/map-*.json (test_guarantees_*_windows_430.py, test_bootstrap_windows_430.py::test_windows_f*), exécutés sur le runner Windows, inventaire exact, --no-skip ; le test POSIX reste exécuté sous macOS et Linux",
+    "preuve": "« AssertionError: assert [{'destinatio...5400000, ...}] == [{'destinatio...5400000, ...}] » (tests/test_bootstrap_411.py::test_route_i_names_the_cpython_and_downloads_nothing_without_the_consent) ; 113 fonctions, 262 cas en échec, JUnit P1 Windows ci-46f7901 (résiduel 1174 : 1063 échecs + 111 erreurs)",
+    "couverture": "fonctions_marquees[nœud].contrepartie : natif(s) Windows nommés par les tables revues/w7p1b/map-*.json, exécutés sur le runner Windows : test_guarantees_*_windows_430.py et test_w7fix2_windows_430.py dans la porte P1 de windows-cell (inventaire exact, sauts listés seulement) ; test_service_windows_430.py::test_windows_w7_* (étape W4) et test_bootstrap_windows_430.py::test_windows_f* (étape W6) de windows-dev.yml (inventaire exact, --no-skip ; nœuds w de la liste P1) ; le test POSIX reste exécuté sous macOS et Linux",
     "decision": "option (c) de Romain du 2026-12-02 et GO du 2026-12-03 (contrat 4.3.0 §8, « GO sur les 4 recommandations après l'audit P1 », point 4 : « le marquage/exclusion décidés ») : « Écris de vrais tests Windows natifs […] pour toutes les garanties de sécurité, confidentialité et conservation des données » ; GO du 2026-12-03 points 3 (F7 et F9 critiques) et 4",
     "origine": "W7-P1b"
    },
    "portable-sans-objet-windows": {
     "motif": "invariant portable dans son énoncé mais SANS OBJET sous Windows (audit P1 : la décision qu'il protège n'existe pas sans gestionnaire de service, D11, ou pour un client refusé, D14) ; cause par fonction dans fonctions_marquees",
-    "preuve": "« memory_os_v4.ops.clients.ClientPathError: Cursor (cursor) is not configured automatically on Windows in 4.3.0: its documentation gives only ~/.cursor/mcp.json, no Windows location (contract D14: a path that is not docume » (tests/test_setup_clients_410_setup.py::test_a_4_0_9_journal_is_accepted_as_proof_when_it_holds_the_exact_entry) ; 2 fonctions, 2 cas en échec, JUnit P1 Windows ci-6699791 (résiduel 1175 : 1064 échecs + 111 erreurs)",
+    "preuve": "« memory_os_v4.ops.clients.ClientPathError: Cursor (cursor) is not configured automatically on Windows in 4.3.0: its documentation gives only ~/.cursor/mcp.json, no Windows location (contract D14: a path that is not docume » (tests/test_setup_clients_410_setup.py::test_a_4_0_9_journal_is_accepted_as_proof_when_it_holds_the_exact_entry) ; 2 fonctions, 2 cas en échec, JUnit P1 Windows ci-46f7901 (résiduel 1174 : 1063 échecs + 111 erreurs)",
     "couverture": "macOS et Linux ; sans objet sous Windows : justification par fonction dans fonctions_marquees[nœud].limite",
     "decision": "option (c) de Romain du 2026-12-02 et GO du 2026-12-03 (contrat 4.3.0 §8, « GO sur les 4 recommandations après l'audit P1 », point 4 : « le marquage/exclusion décidés ») ; audit P1 (verdict « sans_objet_windows », 2 fonctions)",
     "origine": "W7-P1b"
    },
    "posix-fake-exec": {
     "motif": "le cas exécute de faux launchctl/systemctl écrits en scripts à shebang par subprocess, PATH réduit à leur dossier : Windows ne lance pas un script `#!` (FileNotFoundError [WinError 2]) ; outillage de test des gestionnaires POSIX",
-    "preuve": "« FileNotFoundError: [WinError 2] The system cannot find the file specified » (tests/test_service_411.py::test_fake_killed_while_saving_leaves_the_old_state_readable) ; 1 fonctions, 2 cas en échec, JUnit P1 Windows ci-6699791 (résiduel 1175 : 1064 échecs + 111 erreurs)",
+    "preuve": "« FileNotFoundError: [WinError 2] The system cannot find the file specified » (tests/test_service_411.py::test_fake_killed_while_saving_leaves_the_old_state_readable) ; 1 fonctions, 2 cas en échec, JUnit P1 Windows ci-46f7901 (résiduel 1174 : 1063 échecs + 111 erreurs)",
     "couverture": "macOS et Linux (P1 des cellules de référence, linux-cells) ; sous Windows : aucun gestionnaire de service (D11)",
     "decision": "option (c) de Romain du 2026-12-02 et GO du 2026-12-03 (contrat 4.3.0 §8, « GO sur les 4 recommandations après l'audit P1 », point 4 : « le marquage/exclusion décidés ») : « marque posix_only fonction par fonction les 194 cas POSIX (avec cause) » ; classement W7-P1 (W7P1_mesures.md §3.1), cause par fonction dans fonctions_marquees",
     "origine": "W7-P1b"
    },
    "posix-modes": {
     "motif": "le cas lit ou pose des bits de mode POSIX (0600/0700, st_mode, chmod) pour juger « privé » (jeton lu par check_ready de l'amorce, clé de sauvegarde et ses répertoires parents) ; sous Windows le produit juge par la DACL (_winfs.is_private), st_mode vaut 0666/0777 et chmod ne change pas la DACL",
-    "preuve": "« AssertionError: assert (438 == 384) » (tests/test_backup_key_420.py::test_create_backup_key_is_exclusive_private_and_idempotent) ; 9 fonctions, 14 cas en échec, JUnit P1 Windows ci-6699791 (résiduel 1175 : 1064 échecs + 111 erreurs)",
-    "couverture": "macOS et Linux (P1 des cellules de référence, linux-cells) ; sous Windows : « privé » par DACL : test_winfs_430.py (P1 Windows et étape « _winfs tests » : jeton, secret, chemin de la clé de sauvegarde) et natifs test_windows_w7fix_* (étape W6) ; contrepartie par fonction dans fonctions_marquees quand elle est nommée",
+    "preuve": "« AssertionError: assert (438 == 384) » (tests/test_backup_key_420.py::test_create_backup_key_is_exclusive_private_and_idempotent) ; 9 fonctions, 14 cas en échec, JUnit P1 Windows ci-46f7901 (résiduel 1174 : 1063 échecs + 111 erreurs)",
+    "couverture": "macOS et Linux (P1 des cellules de référence, linux-cells) ; sous Windows : « privé » par DACL : test_winfs_430.py (P1 Windows et étape « _winfs tests » : jeton, secret, chemin de la clé de sauvegarde), natifs test_windows_w7fix_* (étape W6) et test_guarantees_secrets_windows_430.py::test_windows_f1_backup_key_create_prints_the_path_and_id_never_the_key (P1) ; contrepartie par fonction dans fonctions_marquees quand elle est nommée",
     "decision": "option (c) de Romain du 2026-12-02 et GO du 2026-12-03 (contrat 4.3.0 §8, « GO sur les 4 recommandations après l'audit P1 », point 4 : « le marquage/exclusion décidés ») : « marque posix_only fonction par fonction les 194 cas POSIX (avec cause) » ; classement W7-P1 (W7P1_mesures.md §3.1), cause par fonction dans fonctions_marquees",
     "origine": "W7-P1b"
    },
    "posix-path-literal": {
     "motif": "le cas passe un chemin POSIX littéral (Path('/home/u/…'), '/var/log/…') au rendu de l'unité systemd ou du plist launchd, comparé ligne pour ligne à un texte POSIX ; pathlib le rend \\home\\u\\… sous Windows, où ni l'unité ni le plist n'existent (D11)",
-    "preuve": "« AssertionError: assert ['# Memory OS...ervice]', ...] == ['# Memory OS...ervice]', ...] » (tests/test_service_411.py::test_the_unit_is_generated_line_for_line) ; 3 fonctions, 3 cas en échec, JUnit P1 Windows ci-6699791 (résiduel 1175 : 1064 échecs + 111 erreurs)",
+    "preuve": "« AssertionError: assert ['# Memory OS...ervice]', ...] == ['# Memory OS...ervice]', ...] » (tests/test_service_411.py::test_the_unit_is_generated_line_for_line) ; 3 fonctions, 3 cas en échec, JUnit P1 Windows ci-46f7901 (résiduel 1174 : 1063 échecs + 111 erreurs)",
     "couverture": "macOS et Linux (P1 des cellules de référence, linux-cells) ; sous Windows : aucune définition de service (D11)",
     "decision": "option (c) de Romain du 2026-12-02 et GO du 2026-12-03 (contrat 4.3.0 §8, « GO sur les 4 recommandations après l'audit P1 », point 4 : « le marquage/exclusion décidés ») : « marque posix_only fonction par fonction les 194 cas POSIX (avec cause) » ; classement W7-P1 (W7P1_mesures.md §3.1), cause par fonction dans fonctions_marquees",
     "origine": "W7-P1b"
    },
    "posix-pty": {
     "motif": "le Terminal de l'amorce POSIX lit et écrit /dev/tty (os.openpty, descripteur de socket) : os.openpty n'existe pas sous Windows et un fileno de socket n'y est pas un descripteur CRT (Errno 9)",
-    "preuve": "« OSError: [Errno 9] Bad file descriptor » (tests/test_bootstrap_oneliner_413.py::test_the_terminal_reads_and_writes_its_own_descriptor) ; 2 fonctions, 2 cas en échec, JUnit P1 Windows ci-6699791 (résiduel 1175 : 1064 échecs + 111 erreurs)",
+    "preuve": "« OSError: [Errno 9] Bad file descriptor » (tests/test_bootstrap_oneliner_413.py::test_the_terminal_reads_and_writes_its_own_descriptor) ; 2 fonctions, 2 cas en échec, JUnit P1 Windows ci-46f7901 (résiduel 1174 : 1063 échecs + 111 erreurs)",
     "couverture": "macOS et Linux (P1 des cellules de référence, linux-cells) ; sous Windows : la question est posée par install.ps1 (pseudo-console) : test_bootstrap_windows_430.py (étape W6)",
     "decision": "option (c) de Romain du 2026-12-02 et GO du 2026-12-03 (contrat 4.3.0 §8, « GO sur les 4 recommandations après l'audit P1 », point 4 : « le marquage/exclusion décidés ») : « marque posix_only fonction par fonction les 194 cas POSIX (avec cause) » ; classement W7-P1 (W7P1_mesures.md §3.1), cause par fonction dans fonctions_marquees",
     "origine": "W7-P1b"
    },
    "posix-root-link": {
     "motif": "le cas simule un lien appartenant à root (os.lstat à st_uid=0) sur le chemin de la clé de sauvegarde : règle POSIX « un lien de root est suivi » ; sous Windows tout point de réanalyse du chemin est refusé, sans exception root (backup.py), avec un autre message",
-    "preuve": "« AssertionError: Regex pattern did not match. » (tests/test_backup_key_420.py::test_a_root_link_to_a_shared_directory_is_refused) ; 5 fonctions, 6 cas en échec, JUnit P1 Windows ci-6699791 (résiduel 1175 : 1064 échecs + 111 erreurs)",
+    "preuve": "« AssertionError: Regex pattern did not match. » (tests/test_backup_key_420.py::test_a_root_link_to_a_shared_directory_is_refused) ; 5 fonctions, 6 cas en échec, JUnit P1 Windows ci-46f7901 (résiduel 1174 : 1063 échecs + 111 erreurs)",
     "couverture": "macOS et Linux (P1 des cellules de référence, linux-cells) ; sous Windows : chemin de la clé sous Windows : test_winfs_430.py (test_windows_backup_key_path_walk, test_windows_backup_key_ancestor_owned_by_system_is_judged_by_its_dacl, test_decision_key_directory_refusal_lets_a_root_ancestor_pass_whoever_this_process_is)",
     "decision": "option (c) de Romain du 2026-12-02 et GO du 2026-12-03 (contrat 4.3.0 §8, « GO sur les 4 recommandations après l'audit P1 », point 4 : « le marquage/exclusion décidés ») : « marque posix_only fonction par fonction les 194 cas POSIX (avec cause) » ; classement W7-P1 (W7P1_mesures.md §3.1), cause par fonction dans fonctions_marquees",
     "origine": "W7-P1b"
    },
    "posix-shell": {
     "motif": "le cas exécute install.sh par /bin/sh ou bash : aucun shell POSIX sous Windows (FileNotFoundError [WinError 2]) ; l'installeur Windows est install.ps1",
-    "preuve": "« FileNotFoundError: [WinError 2] The system cannot find the file specified » (tests/test_install_sh_413.py::test_on_macos_a_python_outside_the_cells_gets_the_standalone_cpython_3_13) ; 9 fonctions, 17 cas en échec, JUnit P1 Windows ci-6699791 (résiduel 1175 : 1064 échecs + 111 erreurs)",
+    "preuve": "« FileNotFoundError: [WinError 2] The system cannot find the file specified » (tests/test_install_sh_413.py::test_on_macos_a_python_outside_the_cells_gets_the_standalone_cpython_3_13) ; 9 fonctions, 17 cas en échec, JUnit P1 Windows ci-46f7901 (résiduel 1174 : 1063 échecs + 111 erreurs)",
     "couverture": "macOS et Linux (P1 des cellules de référence, linux-cells) ; sous Windows : install.ps1 : test_bootstrap_windows_430.py (étape W6 de windows-dev.yml)",
     "decision": "option (c) de Romain du 2026-12-02 et GO du 2026-12-03 (contrat 4.3.0 §8, « GO sur les 4 recommandations après l'audit P1 », point 4 : « le marquage/exclusion décidés ») : « marque posix_only fonction par fonction les 194 cas POSIX (avec cause) » ; classement W7-P1 (W7P1_mesures.md §3.1), cause par fonction dans fonctions_marquees",
     "origine": "W7-P1b"
    },
    "posix-statvfs": {
     "motif": "le cas appelle lui-même os.statvfs (absent sous Windows) pour recouper la mesure ; sous Windows le produit mesure par GetDiskFreeSpaceExW (_winfs.free_bytes)",
-    "preuve": "« AttributeError: module 'os' has no attribute 'statvfs' » (tests/test_cell_411.py::test_statvfs_free_bytes_counts_blocks_available_to_the_user) ; 1 fonctions, 1 cas en échec, JUnit P1 Windows ci-6699791 (résiduel 1175 : 1064 échecs + 111 erreurs)",
+    "preuve": "« AttributeError: module 'os' has no attribute 'statvfs' » (tests/test_cell_411.py::test_statvfs_free_bytes_counts_blocks_available_to_the_user) ; 1 fonctions, 1 cas en échec, JUnit P1 Windows ci-46f7901 (résiduel 1174 : 1063 échecs + 111 erreurs)",
     "couverture": "macOS et Linux (P1 des cellules de référence, linux-cells) ; sous Windows : mesure du disque de la cellule Windows : test_service_windows_430.py (test_decision_req5_the_provision_guard_reads_the_windows_cell_disk_and_page_files, étape W4)",
     "decision": "option (c) de Romain du 2026-12-02 et GO du 2026-12-03 (contrat 4.3.0 §8, « GO sur les 4 recommandations après l'audit P1 », point 4 : « le marquage/exclusion décidés ») : « marque posix_only fonction par fonction les 194 cas POSIX (avec cause) » ; classement W7-P1 (W7P1_mesures.md §3.1), cause par fonction dans fonctions_marquees",
     "origine": "W7-P1b"
    },
    "systemd-sim": {
     "motif": "le cas simule un hôte Linux à systemd --user (faux systemctl/loginctl, unité, linger) ; sous Windows il n'y a ni systemd ni gestionnaire de service (D11) et la garde de l'hôte simulé (import fcntl) n'existe pas",
-    "preuve": "« ValueError: a service argument holds whitespace or a quoting character: the running command could not be attested exactly (install under a path without spaces) » (tests/test_service_411.py::test_a_failed_systemd_start_step_is_reported_and_nothing_else_runs) ; 15 fonctions, 49 cas en échec, JUnit P1 Windows ci-6699791 (résiduel 1175 : 1064 échecs + 111 erreurs)",
+    "preuve": "« ValueError: a service argument holds whitespace or a quoting character: the running command could not be attested exactly (install under a path without spaces) » (tests/test_service_411.py::test_a_failed_systemd_start_step_is_reported_and_nothing_else_runs) ; 15 fonctions, 49 cas en échec, JUnit P1 Windows ci-46f7901 (résiduel 1174 : 1063 échecs + 111 erreurs)",
     "couverture": "macOS et Linux (P1 des cellules de référence, linux-cells) ; sous Windows : pas de gestionnaire (D11) ; test_service_windows_430.py (étape W4) et porte P5W",
     "decision": "option (c) de Romain du 2026-12-02 et GO du 2026-12-03 (contrat 4.3.0 §8, « GO sur les 4 recommandations après l'audit P1 », point 4 : « le marquage/exclusion décidés ») : « marque posix_only fonction par fonction les 194 cas POSIX (avec cause) » ; classement W7-P1 (W7P1_mesures.md §3.1), cause par fonction dans fonctions_marquees",
     "origine": "W7-P1b"
@@ -6017,14 +6025,14 @@
     "tests/test_sqlite_runtime_410_setup.py": 10
    },
    "portable-natif-windows": {
-    "tests/test_bootstrap_411.py": 1,
+    "tests/test_bootstrap_411.py": 2,
     "tests/test_bootstrap_oneliner_413.py": 68,
     "tests/test_ops.py": 1,
     "tests/test_service_411.py": 23,
     "tests/test_setup_clients_410_setup.py": 69,
     "tests/test_setup_lifecycle_410_setup.py": 53,
     "tests/test_setup_recovery_410_setup.py": 16,
-    "tests/test_setup_secrets_410_setup.py": 17
+    "tests/test_setup_secrets_410_setup.py": 18
    },
    "portable-sans-objet-windows": {
     "tests/test_setup_clients_410_setup.py": 1,
@@ -6069,7 +6077,7 @@
   "ignore": 61,
   "ignore_cellule": 2,
   "deselect_commun": 160,
-  "deselect_cellule": 240,
+  "deselect_cellule": 241,
   "deselect_cellule_par_categorie": {
    "g": 25,
    "h": 20,
@@ -6077,12 +6085,12 @@
    "j": 1,
    "k": 87,
    "v": 13,
-   "w": 44,
+   "w": 45,
    "x": 19
   },
   "sauts_prevus": 18,
-  "marqueurs_posix_only": 1188,
-  "fonctions_marquees_w7p1b": 426,
+  "marqueurs_posix_only": 1190,
+  "fonctions_marquees_w7p1b": 428,
   "marqueurs_posix_only_avant_w7p1b": 121
  },
  "fonctions_marquees": {
@@ -6091,7 +6099,7 @@
    "items": 1,
    "cas_en_echec_windows": 1,
    "cause": "invariant POSIX, aucun défaut produit soupçonné. launchd-sim : setup_context présente un hôte macOS (qs.sys.platform = darwin) ; le gestionnaire launchd appelle os.getuid, absent sous Windows [message JUnit : AttributeError: module 'os' has no attribute 'getuid']",
-   "contrepartie": "",
+   "contrepartie": "aucune contrepartie Windows qui vérifie exactement cette garantie ; limite déclarée (P9, notes 4.3.0) : la revalidation de la clé entre l'aperçu et l'apply (preflight_changed) n'est prouvée que sous macOS et Linux (même code, hôte launchd simulé)",
    "limite": "",
    "nature": "posix",
    "mecanisme": "launchd-sim"
@@ -6101,7 +6109,7 @@
    "items": 1,
    "cas_en_echec_windows": 1,
    "cause": "invariant POSIX, aucun défaut produit soupçonné. launchd-sim : setup_context présente un hôte macOS (qs.sys.platform = darwin) ; le gestionnaire launchd appelle os.getuid, absent sous Windows [message JUnit : AttributeError: module 'os' has no attribute 'getuid']",
-   "contrepartie": "",
+   "contrepartie": "test_service_windows_430.py::test_windows_w7_f1_f6_a_real_install_shows_no_secret_and_undo_and_uninstall_keep_every_byte (étape W4 de windows-dev.yml) : clé créée par l'apply (steps.backup-key.created), privée par DACL, gardée par undo (retained backup-key, changed_by_undo == [] : empreinte, taille, date) — l'identifiant key_id du journal n'y est pas relu (limite)",
    "limite": "",
    "nature": "posix",
    "mecanisme": "launchd-sim"
@@ -6111,7 +6119,7 @@
    "items": 1,
    "cas_en_echec_windows": 1,
    "cause": "invariant POSIX, aucun défaut produit soupçonné. launchd-sim : setup_context présente un hôte macOS (qs.sys.platform = darwin) ; le gestionnaire launchd appelle os.getuid, absent sous Windows [message JUnit : AttributeError: module 'os' has no attribute 'getuid']",
-   "contrepartie": "",
+   "contrepartie": "aucune contrepartie Windows qui vérifie exactement cette garantie ; limite déclarée (P9, notes 4.3.0) : une reconfiguration d'une installation existante ne crée jamais de clé (action none, notice backup_key_missing) : prouvé sous macOS et Linux seulement (le gestionnaire launchd simulé définit « existante »)",
    "limite": "",
    "nature": "posix",
    "mecanisme": "launchd-sim"
@@ -6161,7 +6169,7 @@
    "items": 1,
    "cas_en_echec_windows": 1,
    "cause": "invariant POSIX, aucun défaut produit soupçonné. posix-modes : le test lit ou pose des bits de mode (0600/0700, chmod) ; sous Windows le produit juge par la DACL (_winfs.is_private), st_mode vaut 0666/0777 et chmod ne change pas la DACL : la précondition du test lui-même échoue (os.path.lexists reste True après chmod(0)) [message JUnit : AssertionError: assert True is False  +  where True = <function lexists at 0x000001E669350F40>((WindowsPath('C]",
-   "contrepartie": "",
+   "contrepartie": "aucune contrepartie Windows qui vérifie exactement cette garantie ; limite déclarée (P9, notes 4.3.0) : EACCES sur lstat (dossier non traversable par mode 000) n'a pas d'équivalent par chmod sous Windows ; prouvé sous macOS et Linux seulement",
    "limite": "",
    "nature": "posix",
    "mecanisme": "posix-modes"
@@ -6181,7 +6189,7 @@
    "items": 1,
    "cas_en_echec_windows": 1,
    "cause": "invariant POSIX, aucun défaut produit soupçonné. launchd-sim : setup_context présente un hôte macOS (qs.sys.platform = darwin) ; le gestionnaire launchd appelle os.getuid, absent sous Windows [message JUnit : AttributeError: module 'os' has no attribute 'getuid']",
-   "contrepartie": "",
+   "contrepartie": "partielle : test_service_windows_430.py::test_windows_req6_a_widened_parent_dacl_is_refused_with_a_readable_reason (étape W4) (clé sous un dossier à DACL élargie : refus nommé, backup_key_failed) ; test_winfs_430.py::test_windows_token_and_secret_checks ; test_winfs_430.py::test_windows_backup_key_path_walk (windows-dev W1) ; test_guarantees_secrets_windows_430.py::test_windows_f1_backup_key_create_prints_the_path_and_id_never_the_key (clé existante valide réutilisée, clé élargie refusée, porte P1) — aucune contrepartie Windows qui vérifie exactement cette garantie ; limite déclarée (P9, notes 4.3.0) : l'action reuse/refuse du plan de quickstart sur une clé existante n'est prouvée que sous macOS et Linux",
    "limite": "",
    "nature": "posix",
    "mecanisme": "launchd-sim"
@@ -6191,7 +6199,7 @@
    "items": 1,
    "cas_en_echec_windows": 1,
    "cause": "invariant POSIX, aucun défaut produit soupçonné. posix-modes : le test lit ou pose des bits de mode (0600/0700, chmod) ; sous Windows le produit juge par la DACL (_winfs.is_private), st_mode vaut 0666/0777 et chmod ne change pas la DACL : chmod(0) ne rend pas un répertoire illisible sous Windows, l'inspection du magasin réussit et la sauvegarde continue jusqu'au gestionnaire (pytest.fail du test) [message JUnit : Failed: no service may be inspected or stopped]",
-   "contrepartie": "",
+   "contrepartie": "aucune contrepartie Windows qui vérifie exactement cette garantie ; limite déclarée (P9, notes 4.3.0) : un magasin illisible par mode 000 (chmod 0) n'a pas d'équivalent exact par chmod sous Windows ; le refus store_inspection_failed avant toute clé n'est prouvé que sous macOS et Linux",
    "limite": "",
    "nature": "posix",
    "mecanisme": "posix-modes"
@@ -6221,7 +6229,7 @@
    "items": 1,
    "cas_en_echec_windows": 1,
    "cause": "invariant POSIX, aucun défaut produit soupçonné. posix-modes : le test lit ou pose des bits de mode (0600/0700, chmod) ; sous Windows le produit juge par la DACL (_winfs.is_private), st_mode vaut 0666/0777 et chmod ne change pas la DACL : seule la dernière ligne échoue (chmod(0o644) puis rc 1 attendu ; la clé reste privée par DACL, rc 0) ; la partie « clé jamais affichée » passe avant cette ligne [message JUnit : AssertionError: assert (0 == 1)  +  where 0 = <function main at 0x000001E6702F20C0>(['backup-key', 'create']) ]",
-   "contrepartie": "à nommer par l'agent F1 (test_guarantees_secrets_windows_430.py) ; test_winfs_430.py::test_windows_token_and_secret_checks pour le refus d'un secret à DACL héritée",
+   "contrepartie": "test_guarantees_secrets_windows_430.py::test_windows_f1_backup_key_create_prints_the_path_and_id_never_the_key (porte P1 de windows-cell : chemin et identifiant affichés, la clé jamais, sous aucune forme ; refus d'une clé à DACL élargie par le test, clé inchangée)",
    "limite": "",
    "nature": "posix",
    "mecanisme": "posix-modes"
@@ -6231,7 +6239,7 @@
    "items": 1,
    "cas_en_echec_windows": 1,
    "cause": "invariant POSIX, aucun défaut produit soupçonné. launchd-sim : setup_context présente un hôte macOS (qs.sys.platform = darwin) ; le gestionnaire launchd appelle os.getuid, absent sous Windows [message JUnit : AttributeError: module 'os' has no attribute 'getuid']",
-   "contrepartie": "",
+   "contrepartie": "partielle : test_service_windows_430.py::test_windows_w7_f1_f6_a_real_install_shows_no_secret_and_undo_and_uninstall_keep_every_byte (étape W4 de windows-dev.yml) (aperçu accepté puis apply : steps.backup-key.created vrai, clé privée par DACL) ; test_bootstrap_windows_430.py::test_windows_f7_the_plan_digest_binds_the_apply_to_the_accepted_plan (étape W6) (l'empreinte du plan lie l'apply ; 13 propriétés, backup_key hors liste) — aucune contrepartie Windows qui vérifie exactement cette garantie ; limite déclarée (P9, notes 4.3.0) : le champ backup_key de plan_digest (fonction pure commune) n'est prouvé que sous macOS et Linux",
    "limite": "",
    "nature": "posix",
    "mecanisme": "launchd-sim"
@@ -6241,7 +6249,7 @@
    "items": 1,
    "cas_en_echec_windows": 1,
    "cause": "invariant POSIX, aucun défaut produit soupçonné. launchd-sim : setup_context présente un hôte macOS (qs.sys.platform = darwin) ; le gestionnaire launchd appelle os.getuid, absent sous Windows [message JUnit : AttributeError: module 'os' has no attribute 'getuid']",
-   "contrepartie": "",
+   "contrepartie": "aucune contrepartie Windows qui vérifie exactement cette garantie ; limite déclarée (P9, notes 4.3.0) : l'étape backup-key qui refuse une clé disparue après la revalidation n'est prouvée que sous macOS et Linux",
    "limite": "",
    "nature": "posix",
    "mecanisme": "launchd-sim"
@@ -6251,7 +6259,7 @@
    "items": 1,
    "cas_en_echec_windows": 1,
    "cause": "invariant POSIX, aucun défaut produit soupçonné. launchd-sim : setup_context présente un hôte macOS (qs.sys.platform = darwin) ; le gestionnaire launchd appelle os.getuid, absent sous Windows [message JUnit : AttributeError: module 'os' has no attribute 'getuid']",
-   "contrepartie": "",
+   "contrepartie": "aucune contrepartie Windows qui vérifie exactement cette garantie ; limite déclarée (P9, notes 4.3.0) : l'étape backup-key qui refuse une autre clé valide posée après la revalidation n'est prouvée que sous macOS et Linux",
    "limite": "",
    "nature": "posix",
    "mecanisme": "launchd-sim"
@@ -6261,7 +6269,7 @@
    "items": 1,
    "cas_en_echec_windows": 1,
    "cause": "invariant POSIX, aucun défaut produit soupçonné. launchd-sim : setup_context présente un hôte macOS (qs.sys.platform = darwin) ; le gestionnaire launchd appelle os.getuid, absent sous Windows [message JUnit : AttributeError: module 'os' has no attribute 'getuid']",
-   "contrepartie": "",
+   "contrepartie": "aucune contrepartie Windows qui vérifie exactement cette garantie ; limite déclarée (P9, notes 4.3.0) : la revalidation qui voit une clé remplacée (même état, autre identité) n'est prouvée que sous macOS et Linux",
    "limite": "",
    "nature": "posix",
    "mecanisme": "launchd-sim"
@@ -6563,6 +6571,18 @@
    "verdict": "non_critique",
    "mecanisme": "posix-modes",
    "contrepartie_partielle": "test_bootstrap_411::test_an_old_or_unreadable_uv_is_refused_with_a_remedy (windows-cell.yml / job windows-p1 / étape « Gate P1 (windows-x86_64-py311) ») prouve le refus d'un uv trop vieux ou illisible ; pas l'absence de recherche sur PATH ni le refus de uvx. Les tests P1 réussis de test_bootstrap_411/oneliner_413 posent HOME seul : sous Windows l'amorce lit USERPROFILE (memory_os_bootstrap.py:514-516), donc leurs assertions « rien écrit dans HOME » portent sur un répertoire que l'amorce n'utilise pas (vides de sens), et l'hôte est simulé MAC."
+  },
+  "tests/test_bootstrap_411.py::test_write_new_never_truncates_follows_or_shares": {
+   "famille": "portable-natif-windows",
+   "items": 1,
+   "cas_en_echec_windows": 1,
+   "cause": "deux mécanismes POSIX, aucun défaut produit (correctif #154 : W7-FIX2 46f7901) : (1) mesuré sous Windows (windows-cell 47116207187, P1) : le dossier tmp_path de pytest n'est pas privé à cet utilisateur au sens de sa DACL (« owner is not this user ») et windows_create_private n'écrit que dans le dossier de travail privé (windows_mkdir_private sous une ancre sûre) : PermissionError « the directory is not private to this user », rien écrit ; (2) le test attend ensuite S_IMODE == 0o600, alors que sous Windows la confidentialité vient de la DACL (st_mode 0o666). Le porter exigerait de retirer l'assertion de mode : interdit (ne jamais affaiblir)",
+   "contrepartie": "test_bootstrap_windows_430.py::test_windows_f6_write_new_never_truncates_follows_or_shares ; test_w7fix2_windows_430.py::test_windows_w7fix2_write_new_refuses_every_existing_name_before_creating ; test_w7fix2_windows_430.py::test_windows_w7fix2_write_new_refuses_a_file_created_through_a_link_in_the_window — point d'entrée : bs.write_new reel dans son dossier de travail prive (windows_mkdir_private sous une ancre sure) | bs.write_new -> windows_create_private réel (W7-FIX2, 46f7901), porte P1 sans variable d'étape",
+   "limite": "",
+   "nature": "portable",
+   "verdict": "critique",
+   "mecanisme": "posix-modes",
+   "famille_native": "F6-conservation-donnees"
   },
   "tests/test_bootstrap_oneliner_413.py::test_a_blocker_of_the_quickstart_preview_after_y_stops_before_apply": {
    "famille": "portable-limite-declaree",
@@ -10532,6 +10552,18 @@
    "mecanisme": "launchd-sim",
    "famille_native": "F1-secrets-sorties-journaux"
   },
+  "tests/test_setup_secrets_410_setup.py::test_install_journal_reduces_an_unknown_foreign_exception_to_the_constant": {
+   "famille": "portable-natif-windows",
+   "items": 1,
+   "cas_en_echec_windows": 1,
+   "cause": "Via install -> prepare : setup_context force sys.platform='darwin' : quickstart.prepare observe le job par l'adaptateur launchd (_job_state -> Launchd.observe -> status_argv -> Launchd._target, service.py:183) qui lit os.getuid, absent sous Windows (le plan échoue avant même l'apply).",
+   "contrepartie": "test_service_windows_430.py::test_windows_w7_f1_a_foreign_exception_of_the_relay_check_is_journaled_as_the_constant_only ; test_w7fix2_windows_430.py::test_windows_w7fix2_the_relay_aux_reduces_a_foreign_exception_end_to_end — point d'entrée : apply_install au premier plan (venv de la cellule, serveur temporaire réel, doctor réel) -> auxiliaire du relais (préfixe de quickstart.RELAY_AUX_SCRIPT : sonde levant une classe hors liste) | quickstart._foreground_aux réel (Job Object) et script auxiliaire du produit, porte P1 sans variable d'étape",
+   "limite": "",
+   "nature": "portable",
+   "verdict": "critique",
+   "mecanisme": "launchd-sim",
+   "famille_native": "F1-secrets-sorties-journaux"
+  },
   "tests/test_setup_secrets_410_setup.py::test_process_state_is_a_closed_shape_never_free_text_of_the_command_output": {
    "famille": "launchd-sim",
    "items": 1,
@@ -10853,21 +10885,21 @@
   }
  ],
  "revision_w7p1b": {
-  "generateur": "revues/w7/gen_p1_windows_v2.py",
+  "generateur": "revues/w7/gen_p1_windows_v3.py",
   "base_liste": {
-   "sha256": "478424e6a7e4da14dfd1a2ca44ffbe0d63618d415e2ef08dc9cf97f6b847c504"
+   "sha256": "1fcfbacfe69090e7550e9ae92c502458be5cf1f14115dc4a4103f314dd078b0f"
   },
   "table": {
-   "fichier": "p1-marquage-v2.json",
-   "sha256": "798a4e271dc792b7ec73ad9ed738b3c7855a8576bbb3f52268cf27ca7458d354"
+   "fichier": "p1-marquage-v3.json",
+   "sha256": "605ccf84fa58cbc8e0c9f24ea4db052d27ead16d651c3e006ee73fbd1f8f4e89"
   },
   "junit": {
-   "fichier": "/Users/romain/memory-os-local/dev430/ci-6699791/windows-cell/w7-report-p1/p1-junit.xml",
-   "sha256": "f312f015111b6e8f21917ebf54427a8eb71f49009a53c51dde4e7c17b7d6da5a",
+   "fichier": "ci-46f7901/windows-cell/w7-report-p1/p1-junit.xml",
+   "sha256": "a20330f937a5fbadeab7baa99c86e4e05585a4f74f24d67c42cb3eb34bd652a1",
    "error": 111,
    "skipped": 18,
-   "passed": 3167,
-   "failure": 1064
+   "passed": 3175,
+   "failure": 1063
   },
   "decision": "option (c) de Romain du 2026-12-02 et GO du 2026-12-03 (contrat 4.3.0 §8, « GO sur les 4 recommandations après l'audit P1 », point 4 : « le marquage/exclusion décidés »)",
   "conserve": {
@@ -10882,17 +10914,7 @@
     "tzset-d17"
    ]
   },
-  "hors_liste": {
-   "gele": {
-    "fonctions": 3,
-    "cas": 3,
-    "noeuds": [
-     "tests/test_bootstrap_411.py::test_write_new_never_truncates_follows_or_shares",
-     "tests/test_bootstrap_windows_430.py::test_windows_f6_write_new_never_truncates_follows_or_shares",
-     "tests/test_setup_secrets_410_setup.py::test_install_journal_reduces_an_unknown_foreign_exception_to_the_constant"
-    ]
-   }
-  },
+  "hors_liste": {},
   "ecarts_inventaire": []
  }
 }

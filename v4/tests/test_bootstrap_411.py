@@ -1505,6 +1505,7 @@ def test_an_existing_work_directory_is_refused_and_its_files_are_never_truncated
     assert m.verbs() == ["--version"] and victim.read_text().startswith("user data")
 
 
+@pytest.mark.posix_only("portable-natif-windows")
 def test_write_new_never_truncates_follows_or_shares(tmp_path):
     target = tmp_path / "new.txt"
     bs.write_new(str(target), "first")

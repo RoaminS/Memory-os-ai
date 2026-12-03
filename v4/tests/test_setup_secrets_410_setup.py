@@ -313,6 +313,7 @@ def test_log_classification_never_echoes_an_unknown_class_name(text, expected):
     assert diagnostics().exception_types(text) == expected
 
 
+@pytest.mark.posix_only("portable-natif-windows")
 def test_install_journal_reduces_an_unknown_foreign_exception_to_the_constant(c):
     async def probe(python, env, **kwargs):
         raise Leak5c6d7e8fSentinelError("body " + LEAK_SECRET)
