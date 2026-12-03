@@ -32,8 +32,13 @@ wc = _load("windows_cell")
 SHA = "0123456789abcdef0123456789abcdef01234567"
 OTHER_SHA = "fedcba9876543210fedcba9876543210fedcba98"
 REPO = "RoaminS/Memory-os-ai"
+# B-4 r1: the authorized repository's numeric identity, read by `gh api repos/RoaminS/Memory-os-ai` on 2026-12-03
+# (written here as literals: the tests do not take them from the tool they judge)
+REPO_ID, OWNER_ID = "952458446", "197639244"
+REPO_URL = "https://github.com/RoaminS/Memory-os-ai.git"
 QUALIFYING = {"GITHUB_ACTIONS": "true", "GITHUB_EVENT_NAME": "push", "GITHUB_REF": "refs/heads/qualify/4.3.0",
-              "GITHUB_RUN_ATTEMPT": "1", "GITHUB_SHA": SHA, "GITHUB_REPOSITORY": REPO, "GITHUB_RUN_ID": "7"}
+              "GITHUB_RUN_ATTEMPT": "1", "GITHUB_SHA": SHA, "GITHUB_REPOSITORY": REPO, "GITHUB_RUN_ID": "7",
+              "GITHUB_REPOSITORY_ID": REPO_ID, "GITHUB_REPOSITORY_OWNER_ID": OWNER_ID}
 DEV_WORKFLOW = ROOT / ".github/workflows/windows-dev.yml"
 ARGV = ["--cell", wc.CELL, "--dist", "dist", "--cpython", "3.11.18", "--gates", "P3"]
 
@@ -59,6 +64,10 @@ REFUSED_ENVIRONMENTS = [
     # commit
     *[{"GITHUB_SHA": s} for s in (SHA[:7], SHA.upper(), SHA + "0", "", None)],
     {"GITHUB_ACTIONS": None}, {"GITHUB_ACTIONS": "false"}, {"GITHUB_REPOSITORY": None},
+    # B-4 r1: a fork (another name, another repository id or owner id, even under the same name) or a missing identity
+    *[{"GITHUB_REPOSITORY": r} for r in ("evil/Memory-os-ai", "RoaminS/Memory-os-ai-fork", "roamins/memory-os-ai", "")],
+    *[{"GITHUB_REPOSITORY_ID": i} for i in ("1", "952458447", " 952458446", "", None)],
+    *[{"GITHUB_REPOSITORY_OWNER_ID": i} for i in ("2", "197639245", "", None)],
     # the former path (workflow_dispatch + explicit input) is gone: refused
     {"GITHUB_EVENT_NAME": "workflow_dispatch", "MEMORY_OS_W7_QUALIFYING_INPUT": "true"},
 ]
@@ -86,7 +95,11 @@ class Sentinel:
         raise AssertionError("Run reached: the refusal must come before any action")
 
 
+ACTIONS = []        # every git or API action a sentinel saw (the tool may catch the sentinel's exception: counted here)
+
+
 def _never(*args, **kwargs):
+    ACTIONS.append(args)
     raise AssertionError("an action (git, API) was taken before the refusal")
 
 
@@ -101,9 +114,10 @@ def test_the_tool_refuses_a_qualifying_run_before_doing_anything(tmp_path, capsy
     monkeypatch.setattr(wc, "Run", Sentinel)
     monkeypatch.setattr(wc, "on_windows", lambda: True)
     environ = {**_env(change), wc.TOKEN_VARIABLE: "tok-sentinel"}
+    ACTIONS.clear()
     rc = wc.main([*ARGV, "--output", str(output), "--mode", "qualifying"], environ=environ, git=_never,
                  api=NeverApi())
-    assert rc == 2 and not output.exists()
+    assert ACTIONS == [] and rc == 2 and not output.exists()
     err = capsys.readouterr().err
     refusal = json.loads(err)
     assert refusal["ok"] is False and refusal["mode"] == "qualifying" and refusal["refused"]
@@ -135,7 +149,8 @@ def test_b4_the_feature_head_is_fetched_explicitly_and_compared_by_equality():
     got = wc.git_candidate(git)
     assert got["head"] == got["feature_head"] == SHA
     fetch = next(c for c in git.calls if c[0] == "fetch")
-    assert "origin" in fetch and f"+refs/heads/feature/4.3.0:{wc.FEATURE_FETCHED}" in fetch
+    # B-4 r1: from the URL of the authorized repository, never origin (a fork's checkout points at the fork)
+    assert REPO_URL in fetch and "origin" not in fetch and f"+refs/heads/feature/4.3.0:{wc.FEATURE_FETCHED}" in fetch
     assert wc.candidate_problems(QUALIFYING, SHA, SHA) == []
 
 
@@ -201,13 +216,23 @@ def _zip(members):
     return buffer.getvalue()
 
 
+def T(minute):
+    """An instant of the API, ``minute`` minutes after 2026-12-02T10:00:00Z."""
+    return f"2026-12-02T{10 + minute // 60:02d}:{minute % 60:02d}:00Z"
+
+
 class DevApi:
-    """A simulated GitHub API with ONE green windows-dev run of SHA (W4/W5/W6, artifacts, digests), to be degraded."""
+    """A simulated GitHub API: windows-dev.yml runs of SHA, EVERY attempt of each (``/attempts/{n}`` and its jobs), the
+    artifacts of a run; by default ONE green run 41 (attempt 1, 10:00 to 11:00, its windows-dev job 10:01 to 10:59,
+    artifacts made at 10:30 and 10:50), to be degraded. It also answers the former ``jobs?filter=latest`` call (the
+    jobs of the run's latest attempt), so that the same scenario can be played against an older tool."""
 
     def __init__(self, sha=SHA, *, runs=None, cases=None, verdicts=None, digest=True, drop=(), job_conclusion="success",
-                 step_conclusion=None, total=None, members_drop=(), error=None):
-        self.calls = []
-        self.error = error
+                 step_conclusion=None, total=None, members_drop=(), error=None, repo=REPO, artifacts_run=41,
+                 artifact_minutes=(30, 50), after_downloads=None):
+        self.calls, self.downloads = [], 0
+        self.error, self.repo, self.sha, self.after_downloads = error, repo, sha, after_downloads
+        self.job_conclusion, self.step_conclusion = job_conclusion, step_conclusion or {}
         cases = cases or {k: [(W_NODES[k], ""), (f"test_decision_{k.lower()}", "")] for k in MODULES}
         verdicts = verdicts or {k: _verdict(2) for k in MODULES}
         files = {"windows-dev-w1": {"service.xml": _junit(MODULES["W4"], cases["W4"]),
@@ -219,45 +244,82 @@ class DevApi:
             for members in files.values():
                 members.pop(name, None)
         self.blobs = {100: _zip(files["windows-dev-w1"]), 101: _zip(files["windows-dev-w6"])}
-        self.runs = runs if runs is not None else [self.run(41, sha)]
+        self.attempts = runs if runs is not None else [self.run(41, sha)]
         self.total = total
         self.artifacts = [{"id": aid, "name": name, "size_in_bytes": len(self.blobs[aid]), "expired": False,
+                           "created_at": T(minute), "updated_at": T(minute),
                            "digest": ("sha256:" + hashlib.sha256(self.blobs[aid]).hexdigest()) if digest is True
-                           else digest, "workflow_run": {"id": 41, "head_sha": sha}}
-                          for aid, name in ((100, "windows-dev-w1"), (101, "windows-dev-w6")) if name not in drop]
-        steps = [{"name": "Lexical environment", "conclusion": "success", "number": 3}]
-        steps += [{"name": f"{wc.DEV_STEPS[k]['step']} (every Windows case passes; exact inventory, no skip)",
-                   "conclusion": (step_conclusion or {}).get(k, "success"), "number": 12 + i}
-                  for i, k in enumerate(MODULES)]
-        self.jobs = [{"id": 9, "name": "w3-build", "conclusion": "success", "head_sha": sha, "steps": []},
-                     {"id": 10, "name": "windows-dev", "conclusion": job_conclusion, "status": "completed",
-                      "head_sha": sha, "run_attempt": 1, "steps": steps}]
+                           else digest,
+                           "workflow_run": {"id": artifacts_run, "head_sha": sha, "head_branch": "feature/4.3.0",
+                                            "repository_id": int(REPO_ID), "head_repository_id": int(REPO_ID)}}
+                          for (aid, name), minute in zip(((100, "windows-dev-w1"), (101, "windows-dev-w6")),
+                                                         artifact_minutes) if name not in drop]
 
     @staticmethod
     def run(run_id, sha, status="completed", conclusion="success", event="push", branch="feature/4.3.0",
-            path=".github/workflows/windows-dev.yml"):
+            path=".github/workflows/windows-dev.yml", attempt=1, start=0, end=60, repository_id=int(REPO_ID)):
+        """ONE attempt of a run (a run is the list of its attempts; the listing shows its latest)."""
         return {"id": run_id, "head_sha": sha, "status": status, "conclusion": conclusion, "event": event,
-                "head_branch": branch, "path": path, "run_attempt": 1, "run_number": 5}
+                "head_branch": branch, "path": path, "run_attempt": attempt, "run_number": 5,
+                "created_at": T(start), "run_started_at": T(start), "updated_at": T(end),
+                "repository": {"id": repository_id}, "head_repository": {"id": repository_id}}
+
+    def _latest(self):
+        latest = {}
+        for a in self.attempts:
+            if a["id"] not in latest or a["run_attempt"] > latest[a["id"]]["run_attempt"]:
+                latest[a["id"]] = a
+        return latest
+
+    def _jobs(self, run_id, n):
+        a = next(x for x in self.attempts if x["id"] == run_id and x["run_attempt"] == n)
+        start, end = (int(a[k][11:13]) * 60 + int(a[k][14:16]) - 600 if a[k] else 0
+                      for k in ("run_started_at", "updated_at"))
+        steps = [{"name": "Lexical environment", "conclusion": "success", "number": 3}]
+        steps += [{"name": f"{wc.DEV_STEPS[k]['step']} (every Windows case passes; exact inventory, no skip)",
+                   "conclusion": self.step_conclusion.get(k, "success"), "number": 12 + i}
+                  for i, k in enumerate(MODULES)]
+        conclusion = self.job_conclusion if a["conclusion"] == "success" else a["conclusion"]
+        return [{"id": 9, "name": "w3-build", "conclusion": "success", "status": "completed", "head_sha": a["head_sha"],
+                 "run_id": run_id, "run_attempt": n, "started_at": T(start), "completed_at": T(start + 1), "steps": []},
+                {"id": 1000 * run_id + n, "name": "windows-dev", "conclusion": conclusion, "status": a["status"],
+                 "head_sha": a["head_sha"], "run_id": run_id, "run_attempt": n, "started_at": T(start + 1),
+                 "completed_at": T(end - 1), "steps": steps}]
 
     def get_json(self, path):
         self.calls.append(path)
         if self.error:
             raise self.error
-        if "/actions/workflows/windows-dev.yml/runs?head_sha=" in path:
-            assert path.startswith(f"/repos/{REPO}/") and f"head_sha={SHA}" in path
-            return {"total_count": self.total if self.total is not None else len(self.runs),
-                    "workflow_runs": self.runs}
-        if path.endswith("/jobs?filter=latest&per_page=100"):
-            assert "/actions/runs/41/" in path
-            return {"total_count": len(self.jobs), "jobs": self.jobs}
-        if path.endswith("/artifacts?per_page=100"):
-            assert "/actions/runs/41/" in path
-            return {"total_count": len(self.artifacts), "artifacts": self.artifacts}
+        prefix = f"/repos/{self.repo}/actions/"
+        assert path.startswith(prefix), path
+        rest = path[len(prefix):]
+        if rest == f"workflows/windows-dev.yml/runs?head_sha={self.sha}&per_page=100":
+            runs = [json.loads(json.dumps(r)) for r in sorted(self._latest().values(), key=lambda r: -r["id"])]
+            return {"total_count": self.total if self.total is not None else len(runs), "workflow_runs": runs}
+        m = re.fullmatch(r"runs/(\d+)/attempts/(\d+)", rest)
+        if m:
+            return json.loads(json.dumps(next(a for a in self.attempts if a["id"] == int(m.group(1))
+                                              and a["run_attempt"] == int(m.group(2)))))
+        m = re.fullmatch(r"runs/(\d+)/attempts/(\d+)/jobs\?per_page=100", rest)
+        if m:
+            jobs = self._jobs(int(m.group(1)), int(m.group(2)))
+            return {"total_count": len(jobs), "jobs": jobs}
+        m = re.fullmatch(r"runs/(\d+)/jobs\?filter=latest&per_page=100", rest)
+        if m:
+            jobs = self._jobs(int(m.group(1)), self._latest()[int(m.group(1))]["run_attempt"])
+            return {"total_count": len(jobs), "jobs": jobs}
+        m = re.fullmatch(r"runs/(\d+)/artifacts\?per_page=100", rest)
+        if m:
+            mine = [json.loads(json.dumps(a)) for a in self.artifacts if a["workflow_run"]["id"] == int(m.group(1))]
+            return {"total_count": len(mine), "artifacts": mine}
         raise AssertionError(path)
 
     def get_bytes(self, path):
         self.calls.append(path)
-        aid = int(re.fullmatch(rf"/repos/{REPO}/actions/artifacts/(\d+)/zip", path).group(1))
+        aid = int(re.fullmatch(rf"/repos/{self.repo}/actions/artifacts/(\d+)/zip", path).group(1))
+        self.downloads += 1
+        if self.after_downloads and self.downloads == 2:      # between the first reading and the verdict
+            self.after_downloads(self)
         return self.blobs[aid]
 
 
@@ -269,7 +331,7 @@ def test_b6_a_green_windows_dev_of_the_same_commit_is_recorded_node_by_node(tmp_
     record, files, problems = _evidence(tmp_path, DevApi())
     assert problems == [] and record["verdict"] == "ok"
     assert record["run"]["id"] == 41 and record["run"]["conclusion"] == "success" and record["run"]["run_attempt"] == 1
-    assert record["job"]["id"] == 10
+    assert record["job"]["id"] == 41001 and record["retained_attempt"] == "41/1"
     assert set(record["steps"]) == {"W4", "W5", "W6"}
     for key in MODULES:
         step = record["steps"][key]
@@ -280,6 +342,7 @@ def test_b6_a_green_windows_dev_of_the_same_commit_is_recorded_node_by_node(tmp_
     assert {r["step"] for r in record["w_nodes"]["nodes"]} == {"W4", "W5", "W6"}
     assert sorted(files) == ["W4-service-report.json", "W4-service.xml", "W5-clients-report.json", "W5-clients.xml",
                              "W6-w6-report.json", "W6-w6.xml"]
+    assert record["read_again"] == {"identical": True, "changed": []}
 
 
 @pytest.mark.parametrize("runs, expected", [
@@ -292,8 +355,10 @@ def test_b6_a_green_windows_dev_of_the_same_commit_is_recorded_node_by_node(tmp_
     ([DevApi.run(41, SHA, conclusion="skipped")], "concluded 'skipped'"),
     ([DevApi.run(41, OTHER_SHA)], "only other commits"),                                             # other SHA
     ([DevApi.run(41, SHA, path=".github/workflows/windows-cell.yml")], "no windows-dev.yml run"),    # other workflow
-    ([DevApi.run(40, SHA), DevApi.run(41, SHA, conclusion="failure")], "concluded 'failure'"),       # latest fails
-    ([DevApi.run(41, SHA), DevApi.run(42, SHA, status="in_progress", conclusion=None)], "not completed"),
+    ([DevApi.run(40, SHA), DevApi.run(41, SHA, conclusion="failure", start=100, end=160)],
+     "concluded 'failure'"),                                                                       # latest fails
+    ([DevApi.run(41, SHA), DevApi.run(42, SHA, status="in_progress", conclusion=None, start=100, end=110)],
+     "not completed"),
     ([DevApi.run(41, SHA, event="workflow_dispatch")], "not a push of feature/4.3.0"),
     ([DevApi.run(41, SHA, branch="qualify/4.3.0")], "not a push of feature/4.3.0"),
 ], ids=["absent", "in_progress", "queued", "cancelled", "failure", "timed_out", "skipped", "other_sha",
@@ -302,6 +367,79 @@ def test_b6_every_state_but_a_completed_success_of_the_same_commit_is_refused(tm
     record, files, problems = _evidence(tmp_path, DevApi(runs=runs))
     assert record["verdict"] == "refused" and any(expected in p for p in problems), problems
     assert files == {}
+
+
+# B-6 r1 (Codex r1): the chronology of EVERY attempt of EVERY run of the commit, the evidence bound to the attempt
+# retained, and the whole state read again just before the verdict. Each scenario below was ACCEPTED by c7cc899.
+def _later_failed_rerun(api):
+    api.attempts.append(DevApi.run(41, SHA, conclusion="failure", attempt=2, start=200, end=230))
+
+
+def _later_rerun_in_progress(api):
+    api.attempts.append(DevApi.run(41, SHA, status="in_progress", conclusion=None, attempt=2, start=200, end=201))
+
+
+def _artifact_replaced(api):
+    api.artifacts[0] = {**api.artifacts[0], "id": 102}
+    api.blobs[102] = api.blobs[100]
+
+
+@pytest.mark.parametrize("api, expected", [
+    # an OLDER run (lower id) re-run after the success of a newer one, and failed: the highest id hid it
+    (lambda: DevApi(runs=[DevApi.run(41, SHA, attempt=1, start=0, end=60),
+                          DevApi.run(41, SHA, conclusion="failure", attempt=2, start=200, end=260),
+                          DevApi.run(42, SHA, start=100, end=160)], artifacts_run=42, artifact_minutes=(130, 150)),
+     "the latest attempt 41/2 is 'completed', concluded 'failure'"),
+    # the same older run re-run and still in progress
+    (lambda: DevApi(runs=[DevApi.run(41, SHA, attempt=1, start=0, end=60),
+                          DevApi.run(41, SHA, status="in_progress", conclusion=None, attempt=2, start=200, end=201),
+                          DevApi.run(42, SHA, start=100, end=160)], artifacts_run=42, artifact_minutes=(130, 150)),
+     "attempt(s) not completed: [('41/2', 'in_progress')]"),
+    # an older run, still running, that fails AFTER the start of the newer success (overlap)
+    (lambda: DevApi(runs=[DevApi.run(41, SHA, conclusion="failure", start=0, end=150),
+                          DevApi.run(42, SHA, start=100, end=160)], artifacts_run=42, artifact_minutes=(130, 150)),
+     "not successful that end at or after the start of 42/1"),
+    # a failed re-run between the first reading and the verdict
+    (lambda: DevApi(after_downloads=_later_failed_rerun), "changed between the first reading and the verdict"),
+    # a re-run started between the first reading and the verdict
+    (lambda: DevApi(after_downloads=_later_rerun_in_progress), "changed between the first reading and the verdict"),
+    # an artifact replaced between the first reading and the verdict
+    (lambda: DevApi(after_downloads=_artifact_replaced), "changed between the first reading and the verdict"),
+    # the artifacts of ANOTHER attempt of the retained run (made during the failed attempt 1)
+    (lambda: DevApi(runs=[DevApi.run(41, SHA, conclusion="failure", attempt=1, start=0, end=60),
+                          DevApi.run(41, SHA, attempt=2, start=100, end=160)], artifact_minutes=(30, 130)),
+     "artifact windows-dev-w1: created 2026-12-02T10:30:00Z, outside the job windows-dev of attempt 41/2"),
+    # two attempts that start at the same second: no single latest attempt
+    (lambda: DevApi(runs=[DevApi.run(41, SHA, conclusion="failure", start=0, end=60),
+                          DevApi.run(42, SHA, start=0, end=60)], artifacts_run=42), "no single latest attempt in time"),
+    # an unreadable date never orders an attempt
+    (lambda: DevApi(runs=[{**DevApi.run(41, SHA), "run_started_at": None}]), "attempt dates"),
+    # a run of another repository (a fork's run)
+    (lambda: DevApi(runs=[DevApi.run(41, SHA, repository_id=1)]), "not 952458446"),
+    # no digest given by GitHub: refused, closed by default (Codex r1, point 3)
+    (lambda: DevApi(digest=None), "no digest given by GitHub"),
+], ids=["older_run_rerun_failed_after_newer_success", "older_run_rerun_in_progress", "overlapping_failure",
+        "failed_rerun_between_reading_and_verdict", "rerun_started_between_reading_and_verdict",
+        "artifact_replaced_between_reading_and_verdict", "artifacts_of_another_attempt", "tie", "unreadable_date",
+        "fork_run", "missing_digest"])
+def test_b6_r1_the_chronology_of_every_attempt_decides_and_is_read_again_before_the_verdict(tmp_path, api, expected):
+    record, files, problems = _evidence(tmp_path, api())
+    assert record["verdict"] == "refused" and any(expected in p for p in problems), problems
+
+
+def test_b6_r1_an_older_run_re_run_with_success_after_a_newer_one_is_the_one_retained(tmp_path):
+    api = DevApi(runs=[DevApi.run(41, SHA, conclusion="failure", attempt=1, start=0, end=60),
+                       DevApi.run(41, SHA, attempt=2, start=200, end=260),
+                       DevApi.run(42, SHA, start=100, end=160)], artifacts_run=41, artifact_minutes=(230, 250))
+    record, files, problems = _evidence(tmp_path, api)
+    assert problems == [] and record["retained_attempt"] == "41/2" and record["run"]["run_attempt"] == 2
+    assert record["job"] == {"id": 41002, "run_id": 41, "run_attempt": 2, "status": "completed",
+                             "conclusion": "success", "head_sha": SHA, "started_at": T(201), "completed_at": T(259)}
+    assert {a["inside_job_of_attempt"] for a in record["artifacts"].values()} == {"41/2"}
+    assert sorted(record["attempts_seen"]) == ["41/1", "41/2", "42/1"]
+    # the jobs of exactly that attempt, never filter=latest
+    assert any(c.endswith("/runs/41/attempts/2/jobs?per_page=100") for c in api.calls)
+    assert not any("filter=latest" in c for c in api.calls)
 
 
 @pytest.mark.parametrize("api, expected", [
@@ -340,11 +478,6 @@ def test_b6_a_w_node_outside_w4_w6_or_a_count_that_differs_is_refused(tmp_path):
     listed["comptes"]["deselect_cellule_par_categorie"]["w"] = 31
     record, files, problems = _evidence(tmp_path, DevApi(), listed)
     assert any("3 listed, comptes say 31" in p for p in problems)
-
-
-def test_b6_a_missing_digest_is_recorded_not_invented(tmp_path):
-    record, files, problems = _evidence(tmp_path, DevApi(digest=None))
-    assert problems == [] and {a["digest_verified"] for a in record["artifacts"].values()} == {"no digest given"}
 
 
 def _main(tmp_path, monkeypatch, mode, environ, api, git=None):
@@ -394,6 +527,44 @@ def test_b6_a_qualifying_run_with_a_green_windows_dev_reaches_the_gates_with_its
     assert record["windows_dev"]["verdict"] == "ok" and record["windows_dev"]["run"]["id"] == 41
     assert wc.TOKEN_VARIABLE not in seen["environ"] and "tok-xyz" not in json.dumps(record)
     assert "tok-xyz" not in capsys.readouterr().out
+    assert record["observed"]["GITHUB_REPOSITORY_ID"] == REPO_ID and record["observed"]["GITHUB_REPOSITORY_OWNER_ID"] == OWNER_ID
+
+
+# B-4 r1 (Codex r1): a fork with Actions enabled, both branches at the same commit and its OWN green windows-dev (the
+# simulated API answers for the fork's repository) was accepted by c7cc899. Refused now before any git or API action.
+@pytest.mark.parametrize("change, fork_repo", [
+    ({"GITHUB_REPOSITORY": "evil/Memory-os-ai", "GITHUB_REPOSITORY_ID": "1", "GITHUB_REPOSITORY_OWNER_ID": "2"},
+     "evil/Memory-os-ai"),
+    ({"GITHUB_REPOSITORY": "evil/Memory-os-ai"}, "evil/Memory-os-ai"),            # another name, ids copied
+    ({"GITHUB_REPOSITORY_ID": "1"}, REPO),                                        # same name, another repository id
+    ({"GITHUB_REPOSITORY_OWNER_ID": "2"}, REPO),                                  # same name, another owner id
+    ({"GITHUB_REPOSITORY_ID": None, "GITHUB_REPOSITORY_OWNER_ID": None}, REPO),   # identity not given
+], ids=["fork", "fork_name", "fork_repository_id", "fork_owner_id", "identity_missing"])
+def test_b4_r1_a_fork_is_refused_before_any_git_or_api_action(tmp_path, capsys, monkeypatch, change, fork_repo):
+    git, api = Git(), DevApi(repo=fork_repo)
+    rc, seen = _main(tmp_path, monkeypatch, "qualifying", {**_env(change), wc.TOKEN_VARIABLE: "tok-xyz"}, api, git=git)
+    assert git.calls == [] and api.calls == []
+    assert rc == 2 and seen == {} and not (tmp_path / "report").exists()
+    refused = json.loads(capsys.readouterr().err)["refused"]
+    assert "RoaminS/Memory-os-ai only" in refused
+
+
+def test_b4_r1_git_and_api_name_the_authorized_repository_never_the_one_of_the_run(tmp_path, monkeypatch):
+    """In a trial of a fork (or anywhere), the fetch targets the authorized URL and B-6 reads the authorized
+    repository's runs: never origin, never GITHUB_REPOSITORY."""
+    git, api = Git(), DevApi()
+    environ = {**QUALIFYING, "GITHUB_REF": "refs/heads/feature/4.3.0", "GITHUB_REPOSITORY": "evil/Memory-os-ai",
+               "GITHUB_REPOSITORY_ID": "1", wc.TOKEN_VARIABLE: "t"}
+    rc, seen = _main(tmp_path, monkeypatch, "trial", environ, api, git=git)
+    assert rc == 0 and api.calls and all(c.startswith(f"/repos/{REPO}/") for c in api.calls)
+    fetch = [c for c in git.calls if c[0] == "fetch"]
+    assert len(fetch) == 1 and REPO_URL in fetch[0] and "origin" not in fetch[0]
+    assert seen["qualification"]["windows_dev"]["verdict"] == "ok"
+
+
+def test_b4_r1_the_authorized_identity_is_the_one_read_from_github():
+    assert (wc.AUTHORIZED_REPOSITORY, wc.AUTHORIZED_REPOSITORY_ID, wc.AUTHORIZED_OWNER_ID) == (REPO, REPO_ID, OWNER_ID)
+    assert wc.AUTHORIZED_REPOSITORY_URL == REPO_URL
 
 
 @pytest.mark.parametrize("environ, api", [
@@ -482,6 +653,12 @@ def test_the_workflow_qualifies_only_on_a_push_of_qualify_430():
     jobs = re.split(r"\n  (?=[\w-]+:\n)", code.split("\njobs:\n", 1)[1])
     by_name = {job.split(":", 1)[0].strip(): job for job in jobs}
     assert sorted(by_name) == ["build", "p8bw-store", "windows-gates", "windows-p1"]
+    # B-4 r1: the two jobs that can qualify run for a push of qualify/4.3.0 in the authorized repository only
+    fork_guard = ("    if: github.ref != 'refs/heads/qualify/4.3.0' || (github.repository == 'RoaminS/Memory-os-ai' && "
+                  "github.repository_id == '952458446' && github.repository_owner_id == '197639244')\n")
+    for name, job in by_name.items():
+        assert (fork_guard in job) == (name in ("windows-gates", "windows-p1")), name
+    assert code.count(fork_guard) == 2
     for name, job in by_name.items():
         assert ("actions: read" in job) == (name in ("windows-gates", "windows-p1")), name
     assert code.count("actions: read") == 2 and "write" not in code.split("\njobs:\n")[0]

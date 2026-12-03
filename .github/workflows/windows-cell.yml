@@ -14,9 +14,12 @@ name: Windows cell (windows-x86_64-py311)
 # feature/4.3.0 runs the gates in mode TRIAL (report "trial": true, "qualifying": false). W7_MODE is "qualifying" if
 # and only if the event is a push AND the ref is refs/heads/qualify/4.3.0: the only qualifying path (no
 # workflow_dispatch any more). The tool checks it AGAIN itself before doing anything (exit 2, no report otherwise):
-# push of that ref, first attempt only (a re-run is refused: not a new decision), GITHUB_SHA = the HEAD checked out =
-# the head of feature/4.3.0 fetched explicitly, and a windows-dev.yml run completed with success for exactly that
-# head_sha (W4/W5/W6 inventories from its artifacts, every w node of the P1 list passed). It reads the GitHub API with
+# push of that ref, first attempt only (a re-run is refused: not a new decision), in RoaminS/Memory-os-ai only (name,
+# repository id, owner id: a fork is refused; the two Windows jobs are not even run for a fork's qualify/4.3.0),
+# GITHUB_SHA = the HEAD checked out = the head of feature/4.3.0 fetched explicitly from that repository's URL, and a
+# windows-dev.yml run of that repository completed with success for exactly that head_sha (the latest attempt in time,
+# W4/W5/W6 inventories from the artifacts of that attempt, every w node of the P1 list passed, read again before the
+# verdict). It reads the GitHub API with
 # the GITHUB_TOKEN of the run (actions: read, the only permission added, on the two Windows jobs), handed over in the
 # environment of the gates step only and removed by the tool at once. A guard of the workflow, not an authentication
 # of Romain's decision. One qualifying run at a time (concurrency group, never cancelled in progress).
@@ -100,6 +103,10 @@ jobs:
 
   windows-gates:
     needs: [build, p8bw-store]
+    # B-4 r1 (Codex r1, fork): a push of qualify/4.3.0 runs this job in the authorized repository only (name, repository
+    # id and owner id of RoaminS/Memory-os-ai, read by `gh api repos/RoaminS/Memory-os-ai` on 2026-12-03); the tool
+    # refuses a fork again itself, before any git or API action.
+    if: github.ref != 'refs/heads/qualify/4.3.0' || (github.repository == 'RoaminS/Memory-os-ai' && github.repository_id == '952458446' && github.repository_owner_id == '197639244')
     runs-on: windows-2025
     permissions:
       contents: read
@@ -183,6 +190,10 @@ jobs:
 
   windows-p1:
     needs: build
+    # B-4 r1 (Codex r1, fork): a push of qualify/4.3.0 runs this job in the authorized repository only (name, repository
+    # id and owner id of RoaminS/Memory-os-ai, read by `gh api repos/RoaminS/Memory-os-ai` on 2026-12-03); the tool
+    # refuses a fork again itself, before any git or API action.
+    if: github.ref != 'refs/heads/qualify/4.3.0' || (github.repository == 'RoaminS/Memory-os-ai' && github.repository_id == '952458446' && github.repository_owner_id == '197639244')
     runs-on: windows-2025
     permissions:
       contents: read

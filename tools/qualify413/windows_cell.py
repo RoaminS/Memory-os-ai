@@ -33,11 +33,16 @@ Trial or qualifying (4.3.0, B-4 option (b) and B-6 of Point B, D22 extended to `
 TRIAL (``"trial": true, "qualifying": false``) except a PUSH of the dedicated branch ``qualify/4.3.0``. A qualifying
 report needs ``--mode qualifying`` and the tool checks AGAIN, before doing anything (exit code 2, no output, no
 report): a GitHub Actions ``push`` of ``refs/heads/qualify/4.3.0``, first attempt only (a re-run is not a new
-decision), ``GITHUB_SHA`` = the HEAD checked out = the head of ``feature/4.3.0`` fetched explicitly (equality), and a
-``windows-dev.yml`` run COMPLETED WITH SUCCESS for exactly this ``head_sha`` (its latest run; its W4/W5/W6 steps, their
-exact inventories without any skip read from its artifacts, digests checked, and every ``w`` node of the P1 list
-passed there). This is a guard of the workflow, NOT an authentication of Romain's decision (Codex W7 r1). In a trial
-the same lookups are made and recorded as information only, without any effect on the mode.
+decision), in the AUTHORIZED repository only (``RoaminS/Memory-os-ai``: its name, repository id and owner id, from the
+environment, before any git or API action: a fork is refused), ``GITHUB_SHA`` = the HEAD checked out = the head of
+``feature/4.3.0`` fetched explicitly from the URL of that repository (equality), and a ``windows-dev.yml`` run of that
+repository COMPLETED WITH SUCCESS for exactly this ``head_sha`` (the latest attempt in time of all its runs and
+attempts, none in progress nor failed after it; its W4/W5/W6 steps, their exact inventories without any skip read from
+the artifacts of that attempt, digests required and checked, every ``w`` node of the P1 list passed there; everything
+read again and identical just before the verdict). This is a guard of the workflow, NOT an authentication of Romain's
+decision (Codex W7 r1); the workflow and this guard come from the triggering commit, and the head of feature/4.3.0 is
+the one observed by the fetch (Codex B-4/B-6 r1, a limit kept). In a trial the same lookups are made and recorded as
+information only, without any effect on the mode.
 
 The runner is disposable: the firewall rules of P3 are removed by the gate itself; everything else lives under the
 private root ``MEMORY_OS_W7_ROOT`` (``C:\\mos-w7``, made by the workflow with a profile-like DACL) because the product
@@ -49,6 +54,7 @@ import argparse
 import ast
 import collections
 import csv
+import datetime
 import hashlib
 import importlib.util
 import io
@@ -90,6 +96,15 @@ MODES = ("trial", "qualifying")
 QUALIFY_REF = "refs/heads/qualify/4.3.0"      # B-4 (b): the ONLY qualifying trigger is a push of this branch
 FEATURE_BRANCH = "feature/4.3.0"               # the candidate must be its head (equality, fetched explicitly)
 FEATURE_FETCHED = "refs/remotes/qualify-check/feature-4.3.0"
+# B-4 r1 (Codex r1: a fork could qualify): the qualification is anchored to THIS repository, by its name AND its numeric
+# identity, checked from the environment before any git or API action; the fetch of feature/4.3.0 and every B-6 call
+# name it explicitly (never ``origin``, never GITHUB_REPOSITORY). Source of the numbers: ``gh api
+# repos/RoaminS/Memory-os-ai`` read on 2026-12-03 (``id`` 952458446, ``owner.login`` RoaminS, ``owner.id`` 197639244,
+# ``fork`` false). A fork has another repository id, even under the same name, and another owner id.
+AUTHORIZED_REPOSITORY = "RoaminS/Memory-os-ai"
+AUTHORIZED_REPOSITORY_ID = "952458446"
+AUTHORIZED_OWNER_ID = "197639244"
+AUTHORIZED_REPOSITORY_URL = f"https://github.com/{AUTHORIZED_REPOSITORY}.git"
 TOKEN_VARIABLE = "MEMORY_OS_W7_GITHUB_TOKEN"   # the GITHUB_TOKEN (actions: read), removed from the environment at once
 GITHUB_API = "https://api.github.com"
 DEV_WORKFLOW = "windows-dev.yml"
@@ -146,6 +161,14 @@ def qualifying_refusal(mode: str, environ) -> str | None:
         return None
     if environ.get("GITHUB_ACTIONS") != "true":
         return "a qualifying report is produced on a GitHub-hosted runner only"
+    if environ.get("GITHUB_REPOSITORY") != AUTHORIZED_REPOSITORY:
+        return (f"a qualifying report is produced in {AUTHORIZED_REPOSITORY} only "
+                f"(repository {environ.get('GITHUB_REPOSITORY')!r})")
+    if (environ.get("GITHUB_REPOSITORY_ID") != AUTHORIZED_REPOSITORY_ID
+            or environ.get("GITHUB_REPOSITORY_OWNER_ID") != AUTHORIZED_OWNER_ID):
+        return (f"a qualifying report is produced in {AUTHORIZED_REPOSITORY} only (repository id "
+                f"{environ.get('GITHUB_REPOSITORY_ID')!r}, owner id {environ.get('GITHUB_REPOSITORY_OWNER_ID')!r}: "
+                f"not {AUTHORIZED_REPOSITORY_ID} / {AUTHORIZED_OWNER_ID}, a fork)")
     if environ.get("GITHUB_EVENT_NAME") != "push":
         return f"a qualifying report needs a push of {QUALIFY_REF} (event {environ.get('GITHUB_EVENT_NAME')!r})"
     if environ.get("GITHUB_REF") != QUALIFY_REF:
@@ -155,8 +178,6 @@ def qualifying_refusal(mode: str, environ) -> str | None:
                 "is produced by the first attempt only")
     if not re.fullmatch(r"[0-9a-f]{40}", environ.get("GITHUB_SHA") or ""):
         return f"GITHUB_SHA is not a full commit SHA ({environ.get('GITHUB_SHA')!r})"
-    if not re.fullmatch(r"[\w.-]+/[\w.-]+", environ.get("GITHUB_REPOSITORY") or ""):
-        return "GITHUB_REPOSITORY missing"
     return None
 
 
@@ -178,15 +199,17 @@ def candidate_problems(environ, head, feature_head) -> list:
 
 
 def git_candidate(git=None) -> dict:
-    """HEAD of the checkout and the head of ``feature/4.3.0``, fetched explicitly from ``origin`` (a public repository:
-    no credential; ``persist-credentials: false``)."""
+    """HEAD of the checkout and the head of ``feature/4.3.0``, fetched explicitly from the URL of the AUTHORIZED
+    repository (never ``origin``, which a fork's checkout points at its own copy; a public repository: no credential,
+    ``persist-credentials: false``)."""
     git = git or (lambda *argv: subprocess.run(["git", *argv], cwd=ROOT, capture_output=True, text=True,
                                                stdin=subprocess.DEVNULL, timeout=180,
                                                env={**os.environ, "GIT_TERMINAL_PROMPT": "0"}))
     out = {"feature_branch": FEATURE_BRANCH, "fetched_into": FEATURE_FETCHED}
     head = git("rev-parse", "--verify", "HEAD^{commit}")
     out["head"] = head.stdout.strip() if head.returncode == 0 else None
-    fetch = git("fetch", "--no-tags", "--no-recurse-submodules", "--depth=1", "origin",
+    out["fetched_from"] = AUTHORIZED_REPOSITORY_URL
+    fetch = git("fetch", "--no-tags", "--no-recurse-submodules", "--depth=1", AUTHORIZED_REPOSITORY_URL,
                 f"+refs/heads/{FEATURE_BRANCH}:{FEATURE_FETCHED}")
     out["fetch_rc"] = fetch.returncode
     feature = git("rev-parse", "--verify", f"{FEATURE_FETCHED}^{{commit}}") if fetch.returncode == 0 else None
@@ -296,105 +319,249 @@ def w_node_evidence(listed, step_cases: dict) -> tuple:
             "nodes": rows}, problems
 
 
+RUN_FIELDS = ("id", "run_attempt", "run_number", "status", "conclusion", "event", "head_branch", "head_sha", "path",
+              "created_at", "run_started_at", "updated_at")
+
+
+def api_instant(value):
+    """An instant of the GitHub API (``2026-12-02T21:38:27Z``, UTC, to the second), comparable; anything else raises:
+    an unreadable date never orders an attempt."""
+    if not (isinstance(value, str) and re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", value)):
+        raise ValueError(f"not an instant of the API: {value!r}")
+    return datetime.datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ")
+
+
+def _attempt_view(run) -> dict:
+    view = {k: run.get(k) for k in RUN_FIELDS}
+    view["repository_id"] = (run.get("repository") or {}).get("id")
+    view["head_repository_id"] = (run.get("head_repository") or {}).get("id")
+    return view
+
+
+def dev_runs_state(api, repository: str, sha: str) -> tuple:
+    """Every ``windows-dev.yml`` run of ``sha`` and EVERY attempt of each (``/runs/{id}/attempts/{n}``, n = 1..its
+    ``run_attempt``), as read now. Returns (state, problems); the state is what the verdict compares again."""
+    problems = []
+    listing = api.get_json(f"/repos/{repository}/actions/workflows/{DEV_WORKFLOW}/runs?head_sha={sha}&per_page=100")
+    runs = listing.get("workflow_runs") or []
+    if (listing.get("total_count") or 0) != len(runs):
+        problems.append(f"{listing.get('total_count')} runs for this commit, {len(runs)} read: not every run judged")
+    state = {"runs": sorted((_attempt_view(r) for r in runs), key=lambda r: str(r.get("id"))), "attempts": {},
+             "ignored_other_sha_or_workflow": sorted(str(r.get("id")) for r in runs if r.get("head_sha") != sha
+                                                     or r.get("path") != DEV_WORKFLOW_PATH)}
+    for run in state["runs"]:
+        if run.get("head_sha") != sha or run.get("path") != DEV_WORKFLOW_PATH:
+            continue
+        count = run.get("run_attempt")
+        if not (isinstance(count, int) and 1 <= count <= 50):
+            problems.append(f"run {run.get('id')}: attempt count {count!r} unreadable")
+            continue
+        for n in range(1, count + 1):
+            attempt = _attempt_view(api.get_json(f"/repos/{repository}/actions/runs/{run['id']}/attempts/{n}"))
+            state["attempts"][f"{run['id']}/{n}"] = attempt
+            if attempt.get("id") != run["id"] or attempt.get("run_attempt") != n or attempt.get("head_sha") != sha:
+                problems.append(f"attempt {run['id']}/{n}: answered as {attempt.get('id')}/{attempt.get('run_attempt')} "
+                                f"of {attempt.get('head_sha')}")
+        last = state["attempts"].get(f"{run['id']}/{count}") or {}
+        if any(last.get(k) != run.get(k) for k in ("status", "conclusion", "run_started_at")):
+            problems.append(f"run {run['id']}: its listing and its attempt {count} differ (changed while read)")
+    if not state["attempts"] and not problems:
+        problems.append(f"no {DEV_WORKFLOW} run for {sha}" + (f" (only other commits or workflows: "
+                                                              f"{state['ignored_other_sha_or_workflow']})"
+                                                              if state["ignored_other_sha_or_workflow"] else ""))
+    return state, problems
+
+
+def dev_chronology(attempts: dict) -> tuple:
+    """B-6 r1 (Codex r1): the attempt retained is the LATEST IN TIME of all the attempts of all the runs of the commit
+    (never the highest run id, never ``filter=latest``): the single latest by start (``run_started_at``) that is also
+    the single latest by end (``updated_at``); every attempt completed (none in progress or queued anywhere); the
+    retained one a success; and no attempt that is not a success ended at or after its start. Any unreadable date or
+    tie refuses. Returns (key of the retained attempt or None, problems)."""
+    problems = []
+    if not attempts:
+        return None, ["no attempt"]
+    try:
+        times = {key: (api_instant(a.get("run_started_at")), api_instant(a.get("updated_at")))
+                 for key, a in attempts.items()}
+    except ValueError as exc:
+        return None, [f"attempt dates: {exc}"]
+    running = sorted(key for key, a in attempts.items() if a.get("status") != "completed")
+    if running:
+        problems.append(f"attempt(s) not completed: {[(k, attempts[k].get('status')) for k in running]}")
+    latest_start = max(start for start, _ in times.values())
+    latest_end = max(end for _, end in times.values())
+    by_start = sorted(k for k, (start, _) in times.items() if start == latest_start)
+    by_end = sorted(k for k, (_, end) in times.items() if end == latest_end)
+    if len(by_start) != 1 or by_start != by_end:
+        return None, problems + [f"no single latest attempt in time (latest start {by_start}, latest end {by_end})"]
+    key = by_start[0]
+    retained = attempts[key]
+    if retained.get("status") != "completed" or retained.get("conclusion") != "success":
+        problems.append(f"the latest attempt {key} is {retained.get('status')!r}, concluded "
+                        f"{retained.get('conclusion')!r}, not a completed success")
+    later = sorted(k for k, a in attempts.items() if k != key and a.get("conclusion") != "success"
+                   and times[k][1] >= times[key][0])
+    if later:
+        problems.append(f"attempt(s) not successful that end at or after the start of {key}: "
+                        f"{[(k, attempts[k].get('conclusion')) for k in later]}")
+    return key, problems
+
+
+def dev_attempt_state(api, repository: str, run_id, attempt: int) -> dict:
+    """The jobs of exactly that attempt (``/attempts/{n}/jobs``) and the artifacts of its run, as read now."""
+    jobs = api.get_json(f"/repos/{repository}/actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100")
+    artifacts = api.get_json(f"/repos/{repository}/actions/runs/{run_id}/artifacts?per_page=100")
+    return {"jobs_total": jobs.get("total_count"),
+            "jobs": [{**{k: j.get(k) for k in ("id", "name", "run_id", "run_attempt", "status", "conclusion",
+                                                 "head_sha", "started_at", "completed_at")},
+                      "steps": [{k: s.get(k) for k in ("name", "number", "status", "conclusion")}
+                                for s in j.get("steps") or []]} for j in jobs.get("jobs") or []],
+            "artifacts_total": artifacts.get("total_count"),
+            "artifacts": sorted(({**{k: a.get(k) for k in ("id", "name", "size_in_bytes", "digest", "expired",
+                                                             "created_at", "updated_at", "expires_at")},
+                                  "workflow_run": {k: (a.get("workflow_run") or {}).get(k)
+                                                   for k in ("id", "head_sha", "head_branch", "repository_id",
+                                                             "head_repository_id")}}
+                                 for a in artifacts.get("artifacts") or []), key=lambda a: str(a.get("id")))}
+
+
 def windows_dev_evidence(api, repository: str, sha: str, listed, tests_root: Path | None = None) -> tuple:
-    """B-6: the windows-dev.yml run of exactly ``sha``. Its LATEST run (the highest id: a later failure of the same
-    commit is never hidden by an earlier success) must be a push of feature/4.3.0, completed, conclusion success; its
-    ``windows-dev`` job and W4/W5/W6 steps success; the artifacts windows-dev-w1 and windows-dev-w6 of THAT run read
-    by id, each once, unexpired, their SHA-256 equal to their digest when GitHub gives one; the verdict and JUnit of
-    each step judged (exact inventory, no skip); every ``w`` node of the P1 list passed. Closed by default: any
-    absence, state or error is a problem. Returns (record, files {name: bytes}, problems)."""
+    """B-6 (r1): the windows-dev.yml run of exactly ``sha``, judged on the chronology of ALL its attempts. Every run of
+    this ``head_sha`` and every attempt of each is read; the attempt retained is the latest in time (``dev_chronology``)
+    and must be a completed success, a push of feature/4.3.0 in the authorized repository; its ``windows-dev`` job is
+    the one of THAT attempt (``/attempts/{n}/jobs``) with W4/W5/W6 success; the artifacts windows-dev-w1 and
+    windows-dev-w6 of its run, each once, unexpired, created INSIDE that job's time span (an artifact of another attempt
+    is refused), with a digest given by GitHub (absent: refused, closed by default) equal to the SHA-256 of the zip read
+    by id; the verdict and JUnit of each step judged (exact inventory, no skip); every ``w`` node of the P1 list
+    passed. Then, just before the verdict, the runs, their attempts, the jobs and the artifacts are READ AGAIN and must
+    be identical to the first reading (attempt numbers, dates, conclusions, artifact ids and digests): a re-run started
+    or ended meanwhile refuses. Closed by default. Returns (record, files {name: bytes}, problems)."""
     tests_root = tests_root or ROOT / "v4/tests"
-    record = {"workflow": DEV_WORKFLOW_PATH, "head_sha": sha, "selection": "latest run of this head_sha (highest id)"}
+    record = {"workflow": DEV_WORKFLOW_PATH, "repository": repository, "head_sha": sha,
+              "selection": "the latest attempt in time (start and end) of all the attempts of all the runs of this "
+                           "head_sha; none in progress, none unsuccessful ending after its start; read again before "
+                           "the verdict"}
     files, problems = {}, []
 
     def fail(message):
-        problems.append(message)
+        problems.append(message) if isinstance(message, str) else problems.extend(message)
         record["problems"], record["verdict"] = problems, "refused"
         return record, files, problems
 
     try:
-        listing = api.get_json(f"/repos/{repository}/actions/workflows/{DEV_WORKFLOW}/runs?head_sha={sha}&per_page=100")
-        runs = listing.get("workflow_runs") or []
-        record["runs_seen"] = [{k: r.get(k) for k in ("id", "head_sha", "head_branch", "event", "status",
-                                                       "conclusion", "run_attempt", "path")} for r in runs]
-        if (listing.get("total_count") or 0) > len(runs):
-            return fail(f"{listing.get('total_count')} runs for this commit, {len(runs)} read: not every run judged")
-        other = [r.get("id") for r in runs if r.get("head_sha") != sha or r.get("path") != DEV_WORKFLOW_PATH]
-        if other:
-            record["ignored_other_sha_or_workflow"] = other
-        mine = [r for r in runs if r.get("head_sha") == sha and r.get("path") == DEV_WORKFLOW_PATH]
-        if not mine:
-            return fail(f"no {DEV_WORKFLOW} run for {sha}" + (f" (only other commits: {other})" if other else ""))
-        run = max(mine, key=lambda r: int(r.get("id") or 0))
-        record["run"] = {k: run.get(k) for k in ("id", "run_attempt", "run_number", "status", "conclusion", "event",
-                                                 "head_branch", "head_sha", "created_at", "updated_at", "html_url")}
-        if run.get("status") != "completed":
-            return fail(f"run {run.get('id')} not completed (status {run.get('status')!r})")
-        if run.get("conclusion") != "success":
-            return fail(f"run {run.get('id')} concluded {run.get('conclusion')!r}, not success")
+        state, state_problems = dev_runs_state(api, repository, sha)
+        record["runs_seen"] = state["runs"]
+        record["attempts_seen"] = {k: {f: a.get(f) for f in ("status", "conclusion", "run_started_at", "updated_at")}
+                                   for k, a in state["attempts"].items()}
+        if state["ignored_other_sha_or_workflow"]:
+            record["ignored_other_sha_or_workflow"] = state["ignored_other_sha_or_workflow"]
+        if state_problems:
+            return fail(state_problems)
+        key, chronology_problems = dev_chronology(state["attempts"])
+        record["retained_attempt"] = key
+        if chronology_problems:
+            return fail(chronology_problems)
+        run = state["attempts"][key]
+        record["run"] = {k: run.get(k) for k in (*RUN_FIELDS, "repository_id", "head_repository_id")}
         if run.get("event") != "push" or run.get("head_branch") != FEATURE_BRANCH:
-            return fail(f"run {run.get('id')}: {run.get('event')!r} of {run.get('head_branch')!r}, "
-                        f"not a push of {FEATURE_BRANCH}")
-        run_id = run["id"]
-        jobs = api.get_json(f"/repos/{repository}/actions/runs/{run_id}/jobs?filter=latest&per_page=100")
-        dev_jobs = [j for j in jobs.get("jobs") or [] if j.get("name") == DEV_JOB]
+            return fail(f"attempt {key}: {run.get('event')!r} of {run.get('head_branch')!r}, not a push of "
+                        f"{FEATURE_BRANCH}")
+        if str(run.get("repository_id")) != AUTHORIZED_REPOSITORY_ID or \
+                str(run.get("head_repository_id")) != AUTHORIZED_REPOSITORY_ID:
+            return fail(f"attempt {key}: repository {run.get('repository_id')} / head repository "
+                        f"{run.get('head_repository_id')}, not {AUTHORIZED_REPOSITORY_ID}")
+        run_id, attempt = run["id"], run["run_attempt"]
+        detail = dev_attempt_state(api, repository, run_id, attempt)
+        if (detail["jobs_total"] or 0) != len(detail["jobs"]):
+            return fail(f"not every job of attempt {key} listed")
+        dev_jobs = [j for j in detail["jobs"] if j.get("name") == DEV_JOB]
         if len(dev_jobs) != 1:
-            return fail(f"{len(dev_jobs)} job(s) {DEV_JOB} in run {run_id}")
+            return fail(f"{len(dev_jobs)} job(s) {DEV_JOB} in attempt {key}")
         job = dev_jobs[0]
-        record["job"] = {k: job.get(k) for k in ("id", "run_attempt", "status", "conclusion", "head_sha",
+        record["job"] = {k: job.get(k) for k in ("id", "run_id", "run_attempt", "status", "conclusion", "head_sha",
                                                  "started_at", "completed_at")}
-        if job.get("conclusion") != "success" or job.get("head_sha") != sha:
-            return fail(f"job {DEV_JOB} of run {run_id}: {job.get('conclusion')!r} on {job.get('head_sha')}")
+        if (job.get("run_id") != run_id or job.get("run_attempt") != attempt or job.get("status") != "completed"
+                or job.get("conclusion") != "success" or job.get("head_sha") != sha):
+            return fail(f"job {DEV_JOB} of run {run_id} attempt {attempt}: answered as run {job.get('run_id')} "
+                        f"attempt {job.get('run_attempt')}, {job.get('status')!r} / {job.get('conclusion')!r} on "
+                        f"{job.get('head_sha')}")
+        job_start, job_end = api_instant(job.get("started_at")), api_instant(job.get("completed_at"))
         steps = {}
-        for key, spec in DEV_STEPS.items():
-            found = [s for s in job.get("steps") or [] if (s.get("name") or "").startswith(spec["step"])]
+        for step_key, spec in DEV_STEPS.items():
+            found = [s for s in job["steps"] if (s.get("name") or "").startswith(spec["step"])]
             if len(found) != 1 or found[0].get("conclusion") != "success":
-                return fail(f"step {key} ({spec['step']}): {[(s.get('name'), s.get('conclusion')) for s in found]}")
-            steps[key] = {"name": found[0]["name"], "number": found[0].get("number"),
-                          "conclusion": found[0]["conclusion"]}
-        artifacts = api.get_json(f"/repos/{repository}/actions/runs/{run_id}/artifacts?per_page=100")
-        if (artifacts.get("total_count") or 0) > len(artifacts.get("artifacts") or []):
+                return fail(f"step {step_key} ({spec['step']}): {[(s.get('name'), s.get('conclusion')) for s in found]}")
+            steps[step_key] = {"name": found[0]["name"], "number": found[0].get("number"),
+                               "conclusion": found[0]["conclusion"]}
+        if (detail["artifacts_total"] or 0) != len(detail["artifacts"]):
             return fail("not every artifact of the run listed")
         record["artifacts"] = {}
         archives = {}
         for name in sorted({spec["artifact"] for spec in DEV_STEPS.values()}):
-            found = [a for a in artifacts.get("artifacts") or [] if a.get("name") == name]
+            found = [a for a in detail["artifacts"] if a.get("name") == name]
             if len(found) != 1:
                 return fail(f"artifact {name}: {len(found)} in run {run_id}")
             artifact = found[0]
-            origin = artifact.get("workflow_run") or {}
-            if artifact.get("expired") or origin.get("id") != run_id or origin.get("head_sha") != sha:
-                return fail(f"artifact {name}: expired or not of run {run_id} / {sha} ({origin})")
+            origin = artifact["workflow_run"]
+            if artifact.get("expired") or origin.get("id") != run_id or origin.get("head_sha") != sha or \
+                    str(origin.get("repository_id")) != AUTHORIZED_REPOSITORY_ID or \
+                    str(origin.get("head_repository_id")) != AUTHORIZED_REPOSITORY_ID:
+                return fail(f"artifact {name}: expired or not of run {run_id} / {sha} / {AUTHORIZED_REPOSITORY} "
+                            f"({origin})")
+            created = api_instant(artifact.get("created_at"))
+            if not job_start <= created <= job_end:
+                return fail(f"artifact {name}: created {artifact.get('created_at')}, outside the job {DEV_JOB} of "
+                            f"attempt {key} ({job.get('started_at')} .. {job.get('completed_at')}): another attempt")
+            digest = artifact.get("digest")
+            if not (isinstance(digest, str) and re.fullmatch(r"sha256:[0-9a-f]{64}", digest)):
+                return fail(f"artifact {name}: no digest given by GitHub ({digest!r}): closed by default")
             data = api.get_bytes(f"/repos/{repository}/actions/artifacts/{artifact['id']}/zip")
             measured = "sha256:" + hashlib.sha256(data).hexdigest()
-            digest = artifact.get("digest")
             record["artifacts"][name] = {"id": artifact["id"], "size_in_bytes": artifact.get("size_in_bytes"),
-                                         "digest": digest, "measured": measured,
-                                         "digest_verified": digest == measured if digest else "no digest given"}
-            if digest and digest != measured:
+                                         "created_at": artifact.get("created_at"), "digest": digest,
+                                         "measured": measured, "digest_verified": digest == measured,
+                                         "inside_job_of_attempt": key}
+            if digest != measured:
                 return fail(f"artifact {name}: SHA-256 {measured} is not its digest {digest}")
             archives[name] = zipfile.ZipFile(io.BytesIO(data))
         step_cases = {}
-        for key, spec in DEV_STEPS.items():
+        for step_key, spec in DEV_STEPS.items():
             archive = archives[spec["artifact"]]
             try:
                 junit = archive.read(spec["junit"])
                 verdict_bytes = archive.read(spec["report"])
             except KeyError as exc:
-                return fail(f"{key}: {exc} missing from {spec['artifact']}")
-            files[f"{key}-{spec['junit']}"], files[f"{key}-{spec['report']}"] = junit, verdict_bytes
+                return fail(f"{step_key}: {exc} missing from {spec['artifact']}")
+            files[f"{step_key}-{spec['junit']}"], files[f"{step_key}-{spec['report']}"] = junit, verdict_bytes
             verdict = json.loads(verdict_bytes.decode("utf-8"))
             cases = junit_cases(junit)
             inventory = module_inventory(tests_root / spec["module"])
-            step_problems = dev_step_problems(key, verdict, cases, inventory)
+            step_problems = dev_step_problems(step_key, verdict, cases, inventory)
             problems += step_problems
-            step_cases[key] = cases
-            steps[key].update(artifact=spec["artifact"], junit=spec["junit"], verdict=verdict.get("verdict"),
-                              skips=verdict.get("skips"), pytest_rc=verdict.get("pytest_rc"), inventory=len(inventory),
-                              cases=[f"{c['name']}: {c['outcome']}" for c in cases], problems=step_problems)
+            step_cases[step_key] = cases
+            steps[step_key].update(artifact=spec["artifact"], junit=spec["junit"], verdict=verdict.get("verdict"),
+                                   skips=verdict.get("skips"), pytest_rc=verdict.get("pytest_rc"),
+                                   inventory=len(inventory), cases=[f"{c['name']}: {c['outcome']}" for c in cases],
+                                   problems=step_problems)
         record["steps"] = steps
         record["w_nodes"], w_problems = w_node_evidence(listed, step_cases)
         problems += w_problems
+        # just before the verdict: everything read again, identical to the first reading or refused
+        again, again_problems = dev_runs_state(api, repository, sha)
+        detail_again = dev_attempt_state(api, repository, run_id, attempt)
+        changed = [part for part, first, second in (("runs", state["runs"], again["runs"]),
+                                                    ("attempts", state["attempts"], again["attempts"]),
+                                                    ("jobs", detail["jobs"], detail_again["jobs"]),
+                                                    ("artifacts", detail["artifacts"], detail_again["artifacts"]))
+                   if first != second] + (["reading"] if again_problems else [])
+        record["read_again"] = {"identical": not changed, "changed": changed,
+                                **({"attempts": {k: {f: a.get(f) for f in ("status", "conclusion", "run_started_at",
+                                                                           "updated_at")}
+                                                 for k, a in again["attempts"].items()}} if changed else {})}
+        if changed:
+            problems.append(f"the windows-dev runs changed between the first reading and the verdict ({changed}): "
+                            "a re-run or a change of its attempts or artifacts")
     except Exception as exc:  # closed by default: an unreadable answer is a refusal, never a pass
         return fail(f"{type(exc).__name__}: {str(exc)[:500]}")
     record["problems"], record["verdict"] = problems, ("ok" if not problems else "refused")
@@ -408,8 +575,14 @@ def qualification_preflight(mode: str, environ, token, *, git=None, api=None, li
     record = {"effect": "required (qualifying)" if mode == "qualifying" else "information only (trial): no effect",
               "guard": "a guard of the workflow, not an authentication of Romain's decision",
               "observed": {k: environ.get(k) for k in ("GITHUB_EVENT_NAME", "GITHUB_REF", "GITHUB_SHA",
-                                                       "GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT", "GITHUB_REPOSITORY")},
+                                                       "GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT", "GITHUB_REPOSITORY",
+                                                       "GITHUB_REPOSITORY_ID", "GITHUB_REPOSITORY_OWNER_ID")},
+              "authorized_repository": {"name": AUTHORIZED_REPOSITORY, "id": AUTHORIZED_REPOSITORY_ID,
+                                        "owner_id": AUTHORIZED_OWNER_ID, "url": AUTHORIZED_REPOSITORY_URL},
               "qualify_ref": QUALIFY_REF}
+    refusal = qualifying_refusal(mode, environ)         # main() checked it already; again here, before git and API
+    if refusal:
+        return record, {}, refusal
     files = {}
     try:
         candidate = git_candidate(git)
@@ -427,11 +600,11 @@ def qualification_preflight(mode: str, environ, token, *, git=None, api=None, li
         dev = {"problems": [f"GITHUB_API_URL {base!r} is not {GITHUB_API}"], "verdict": "refused"}
     elif not token:
         dev = {"problems": [f"no token ({TOKEN_VARIABLE}): windows-dev not looked up"], "verdict": "refused"}
-    elif not environ.get("GITHUB_REPOSITORY") or not sha:
-        dev = {"problems": ["GITHUB_REPOSITORY or the commit unknown"], "verdict": "refused"}
-    else:
-        dev, files, _ = windows_dev_evidence(api or GitHubApi(token, base), environ["GITHUB_REPOSITORY"], sha,
-                                             listed, tests_root)
+    elif not sha:
+        dev = {"problems": ["the commit is unknown"], "verdict": "refused"}
+    else:       # the AUTHORIZED repository, named explicitly (never GITHUB_REPOSITORY: a fork would read its own runs)
+        dev, files, _ = windows_dev_evidence(api or GitHubApi(token, base), AUTHORIZED_REPOSITORY, sha, listed,
+                                             tests_root)
     record["windows_dev"] = dev
     if mode == "qualifying" and dev.get("problems"):
         return record, files, "windows-dev: " + "; ".join(dev["problems"])[:3000]
