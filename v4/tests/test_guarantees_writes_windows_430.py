@@ -1,7 +1,8 @@
 """4.3.0, W7-P1b: native Windows proofs of the write guarantees (P1 audit, families F8, F9, F10, F11).
 
-Every ``test_windows_*`` runs on a real Windows host only (``windows-dev.yml``, step "W7 guarantees", exact
-inventory, no skip; the P1 gate of ``windows-cell.yml`` runs them too): the accepted Windows clients (D14) under a
+Every ``test_windows_*`` runs on a real Windows host only: the P1 gate of ``windows-cell.yml`` (from the sources,
+with the whole suite: exact inventory, listed skips only; no step of ``windows-dev.yml`` runs this module): the
+accepted Windows clients (D14) under a
 test ``%USERPROFILE%``, the product reached by its command (``memory-os-admin quickstart [--undo STAMP]``,
 ``memory-os-admin uninstall [--apply]``, a child process) and, where a third party must write at an exact moment, by
 the function that command calls (the client part of ``quickstart --apply``: ``quickstart.preview`` then
@@ -18,6 +19,11 @@ the function that command calls (the client part of ``quickstart --apply``: ``qu
   symbolic link nor junction on the path).
 
 The tests of the other system are not collected at all (removed at the end of this module), never skipped.
+
+PYTEST_DONT_REWRITE (W7-P1b r3, Codex r1 point 4): pytest does not rewrite the assertions of this module, so a
+failing assertion shows its explicit message only (names, codes, digests, booleans), never the values of its
+expression (a raw output, a planted value). Planted values (none here) would be registered (``plant``); the documents of the
+command come back cleaned (``Install.cli``: ``out``), the raw streams serve ``leaks`` only.
 """
 from __future__ import annotations
 

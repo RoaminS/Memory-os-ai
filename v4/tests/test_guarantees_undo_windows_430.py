@@ -1,7 +1,8 @@
 """4.3.0, W7-P1b: native Windows proofs of the undo / uninstall guarantees (P1 audit, families F2, F3, F4).
 
-Every ``test_windows_*`` runs on a real Windows host only (``windows-dev.yml``, step "W7 guarantees", exact
-inventory, no skip; the P1 gate of ``windows-cell.yml`` runs them too): the accepted Windows clients (D14) under a
+Every ``test_windows_*`` runs on a real Windows host only: the P1 gate of ``windows-cell.yml`` (from the sources,
+with the whole suite: exact inventory, listed skips only; no step of ``windows-dev.yml`` runs this module): the
+accepted Windows clients (D14) under a
 test ``%USERPROFILE%``, the product reached by its command (``memory-os-admin quickstart --undo STAMP``,
 ``memory-os-admin uninstall [--apply]``, a child process) and, where a third party must write at an exact moment, by
 the function that command calls. Each docstring names the POSIX test functions whose guarantee it proves on Windows
@@ -13,6 +14,11 @@ the function that command calls. Each docstring names the POSIX test functions w
 - F4: the proof is revoked, durably, before the entry is removed.
 
 The tests of the other system are not collected at all (removed at the end of this module), never skipped.
+
+PYTEST_DONT_REWRITE (W7-P1b r3, Codex r1 point 4): pytest does not rewrite the assertions of this module, so a
+failing assertion shows its explicit message only (names, codes, digests, booleans), never the values of its
+expression (a raw output, a planted value). Every planted value is registered (``plant``); the documents of the
+command come back cleaned (``Install.cli``: ``out``), the raw streams serve ``leaks`` only.
 """
 from __future__ import annotations
 
@@ -26,6 +32,7 @@ import pytest
 from memory_os_v4 import _winfs
 from memory_os_v4.ops import clients, quickstart as qs, uninstall
 from windows_guarantees_430 import (
+    plant,
     ACCEPTED, FOREIGN_ENTRY, JSON_CLIENTS, OLD_PYTHON, SERVER, WINDOWS, Install, changed, client, leaks, private,
     sha256,
 )
@@ -33,6 +40,7 @@ from windows_guarantees_430 import (
 # A planted value standing for a secret of someone else's entry; compared by presence only, never printed.
 PLANTED = "w7-planted-" + sha256(b"w7p1b-f2")[:24]
 DIRECT_HTTP = {"type": "http", "url": "http://127.0.0.1:1/mcp/", "headers": {"Authorization": "Bearer " + PLANTED}}
+plant(PLANTED)
 LEGACY = {"command": "C:\\old\\python.exe", "args": ["-m", "memory_os_ai.server"]}
 CLAUDE_ORIGINAL = json.dumps({"numStartups": 3, "mcpServers": {"other": {"command": "x"}}}, indent=2).encode("ascii")
 

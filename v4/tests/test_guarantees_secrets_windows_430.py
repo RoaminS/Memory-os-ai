@@ -1,9 +1,9 @@
 """4.3.0, W7-P1b: native Windows proofs of the secrecy and data-keeping guarantees that need no server (P1 audit,
 families F1 and F6, client level).
 
-Every ``test_windows_*`` runs on a real Windows host only (``windows-dev.yml``, step "W7 guarantees", exact
-inventory, no skip; the P1 gate of ``windows-cell.yml`` runs them too, from the sources): the accepted Windows clients
-(D14) under a test ``%USERPROFILE%``, the product reached by its command (``memory-os-admin quickstart --undo STAMP``,
+Every ``test_windows_*`` runs on a real Windows host only: the P1 gate of ``windows-cell.yml`` (from the sources,
+with the whole suite: exact inventory, listed skips only; no step of ``windows-dev.yml`` runs this module): the
+accepted Windows clients (D14) under a test ``%USERPROFILE%``, the product reached by its command (``memory-os-admin quickstart --undo STAMP``,
 ``memory-os-admin uninstall [--apply]``, a child process) and by the client part of ``quickstart --apply``
 (``quickstart.preview`` then ``apply_clients``, the functions the command calls). The whole ``quickstart`` command
 (``prepare``, the temporary server) needs the wheel of the commit: those proofs are in ``test_service_windows_430.py``
@@ -16,6 +16,11 @@ inventory, no skip; the P1 gate of ``windows-cell.yml`` runs them too, from the 
 
 Planted values are test strings built here; they are compared by presence only (``leaks`` gives names of places),
 never printed. The tests of the other system are not collected at all (removed at the end of this module).
+
+PYTEST_DONT_REWRITE (W7-P1b r3, Codex r1 point 4): pytest does not rewrite the assertions of this module, so a
+failing assertion shows its explicit message only (names, codes, digests, booleans), never the values of its
+expression (a raw output, a planted value). Every planted value is registered (``plant``); the documents of the
+command come back cleaned (``Install.cli``: ``out``), the raw streams serve ``leaks`` only.
 """
 from __future__ import annotations
 
@@ -26,6 +31,7 @@ import pytest
 
 from memory_os_v4.ops import clients, quickstart as qs
 from windows_guarantees_430 import (
+    plant,
     JSON_CLIENTS, SERVER, WINDOWS, Install, changed, client, files_below, leaks, private, sha256,
 )
 
@@ -72,6 +78,7 @@ def _statuses(result) -> dict:
 
 
 SECRETS = [BEARER, NEIGHBOUR, SAID, TOKEN_STAND_IN, KEY_STAND_IN]
+plant(*SECRETS)
 
 
 # ------------------------------------------------------------------------------------------------------- F1
@@ -271,24 +278,37 @@ def test_windows_f1_backup_key_create_prints_the_path_and_id_never_the_key(tmp_p
     for _ in range(2):
         rc = cli.main(["backup-key", "create"])
         runs.append((rc, capsys.readouterr()))
+    # r3 (Codex r1, point 4): the key and the raw outputs never reach an assertion: the leak check (names of forms)
+    # and every fact (booleans, return codes, digests) are computed first; the key itself is then dropped.
     key = key_path.read_bytes()
     forms = {"raw": key.decode("latin-1"), "hex": key.hex(), "hex-prefix": key.hex()[:8],
-             "base64": base64.b64encode(key).decode("ascii"), "base64url": base64.urlsafe_b64encode(key).decode("ascii")}
+             "base64": base64.b64encode(key).decode("ascii"),
+             "base64url": base64.urlsafe_b64encode(key).decode("ascii")}
     shown = [run.out + run.err for _, run in runs]
-    assert runs[0][0] == 0 and "created:" in runs[0][1].out and str(key_path) in runs[0][1].out
-    assert "key id " + backup.backup_key_id(key) in runs[0][1].out and "Copy this key off" in runs[0][1].out
-    assert len(key) == 32 and private(key_path)
-    assert runs[1][0] == 0 and "exists and is valid" in runs[1][1].out and backup.backup_key_id(key) in runs[1][1].out
+    first, second = runs[0][1].out, runs[1][1].out
+    key_id, key_digest = backup.backup_key_id(key), sha256(key)
+    facts = {"first_rc": runs[0][0], "created": "created:" in first, "path": str(key_path) in first,
+             "id": "key id " + key_id in first, "advice": "Copy this key off" in first, "size": len(key),
+             "private": private(key_path), "second_rc": runs[1][0], "valid": "exists and is valid" in second,
+             "same_id": key_id in second}
+    del key, first, second
+    leaked = [name for name, form in forms.items() if any(form in text for text in shown)]
+    assert leaked == [], leaked
+    assert facts == {"first_rc": 0, "created": True, "path": True, "id": True, "advice": True, "size": 32,
+                     "private": True, "second_rc": 0, "valid": True, "same_id": True}, facts
     granted = subprocess.run(["icacls", str(key_path), "/grant", "*S-1-5-11:(R)"], capture_output=True, text=True,
                              timeout=60)                  # the test widens ITS key; the product never does
-    assert granted.returncode == 0, granted.stdout + granted.stderr
+    assert granted.returncode == 0, granted.stdout + granted.stderr      # icacls's own words: a path, no secret
     assert not private(key_path)
     rc = cli.main(["backup-key", "create"])
     refused = capsys.readouterr()
     shown.append(refused.out + refused.err)
-    assert rc == 1 and "refused" in refused.err
-    assert sha256(key_path.read_bytes()) == sha256(key)
-    assert [name for name, form in forms.items() if any(form in text for text in shown)] == []
+    leaked = [name for name, form in forms.items() if any(form in text for text in shown)]
+    del forms, shown
+    assert leaked == [], leaked
+    facts = {"rc": rc, "refused": "refused" in refused.err, "kept": sha256(key_path.read_bytes()) == key_digest}
+    del refused
+    assert facts == {"rc": 1, "refused": True, "kept": True}, facts
 
 
 # ------------------------------------------------------------------------------------------------------- F6

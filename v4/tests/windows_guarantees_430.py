@@ -12,6 +12,13 @@ through a fake ``claude.cmd`` found by ``PATH``), and the REAL entry points of t
 
 Nothing here reads or prints a secret: ``Install.snapshot`` gives digests, ``leaks`` gives the NAMES of the places
 where a planted value was found, never the value.
+
+W7-P1b r3 (Codex r1, point 4): the test modules register EVERY value they plant (``plant``); ``Install.cli`` gives
+its JSON document (``out``) already cleaned (``scrub``: each planted value, the content of the installation's token
+file and the textual forms of its backup key replaced by ``[planted]`` or ``[secret]``) BEFORE any assertion
+or message reads it; the raw streams (``stdout``, ``stderr``) are kept for ``leaks`` only, which returns names. The
+test modules disable pytest's assertion rewriting (``PYTEST_DONT_REWRITE``): a failing assertion shows its explicit
+message only, never the values of its expression.
 """
 from __future__ import annotations
 
@@ -94,6 +101,24 @@ def foreign_crlf(key) -> bytes:
     table, another top-level key (the layout json.dumps gives, which the semantic removal reproduces byte for byte)."""
     document = {"theme": "dark", qs._json_key(client(key)): {"other": {"command": "x", "args": ["--flag"]}}}
     return (json.dumps(document, indent=2) + "\n").replace("\n", "\r\n").encode("ascii")
+
+
+# Every value a test module plants (a stand-in for a secret), registered at import by ``plant``; never printed.
+PLANTED: set = set()
+
+
+def plant(*values: str) -> None:
+    PLANTED.update(value for value in values if value)
+
+
+def scrub(value, *, secrets=()):
+    """``value`` as a test may show it: every planted value and every one of ``secrets`` replaced by a placeholder
+    (``[planted]``, ``[secret]``; longest first; a JSON round trip, a text cleaned whole)."""
+    text = json.dumps(value, default=str)
+    pairs = [(item, "[planted]") for item in PLANTED] + [(item, "[secret]") for item in secrets if item]
+    for needle, placeholder in sorted(pairs, key=lambda pair: -len(pair[0])):
+        text = text.replace(needle, placeholder)
+    return json.loads(text)
 
 
 def free_port() -> int:
@@ -238,8 +263,27 @@ class Install:
             out = json.loads(stdout)
         except ValueError:
             out = None
-        return SimpleNamespace(rc=done.returncode, out=out, stdout=stdout,
+        # ``out`` is cleaned before anything reads it; the raw streams serve ``leaks`` only (names)
+        return SimpleNamespace(rc=done.returncode, out=scrub(out, secrets=self.own_secrets()), stdout=stdout,
                                stderr=done.stderr.decode("utf-8", "replace"))
+
+    def own_secrets(self) -> list:
+        """The content of this installation's token file and the textual forms of its backup key, when they exist
+        (to CLEAN what a test shows; never shown)."""
+        import base64
+        found = []
+        for path in (self.settings.token_file, self.settings.backup_key):
+            try:
+                data = path.read_bytes()
+            except OSError:
+                continue
+            text = data.decode("ascii", "replace").strip()
+            if text and "\ufffd" not in text:
+                found.append(text)
+            if len(data) == 32:
+                found += [data.hex(), base64.b64encode(data).decode("ascii"),
+                          base64.urlsafe_b64encode(data).decode("ascii")]
+        return found
 
     def undo(self, stamp, *options) -> SimpleNamespace:
         return self.cli("quickstart", "--undo", stamp, *options)
