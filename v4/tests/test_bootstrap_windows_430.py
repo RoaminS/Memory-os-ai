@@ -30,7 +30,10 @@ Three groups, as in ``test_clients_windows_430.py``:
 - ``test_decision_*`` and ``test_guard_*``: the pure parts and the static guards, on every system.
 - 4.3.0 W7-FIX (``*_w7fix_*``, block at the end): the existing token judged by its private DACL on Windows (quickstart
   and bootstrap), proven by a real second install that reuses it and by a widened token refused by name; ``uninstall``
-  with nothing to do on Windows (no journal); the private DACL of every file the bootstrap writes.
+  with nothing to do on Windows (no journal); the private DACL of every file the bootstrap writes. W7-FIX r1 (Codex,
+  D3): the work directory is created only under a safe anchor, the rule of install.ps1 (``Test-MemoryOsTempAnchor``)
+  applied before anything is created; the same verdicts as install.ps1 on real folders, a named refusal with nothing
+  created, and another real account unable to move what the bootstrap made; no token in what the tests print.
 
 The tests of the OTHER system are not collected at all (removed at the end of this module), never skipped.
 """
@@ -2592,6 +2595,110 @@ def test_decision_w7fix_the_bootstrap_compares_the_token_by_acl_and_owner_on_win
     assert token_diffs({**posix, "mode": 0o644}) == [identity] and token_diffs(windows) == [identity]
 
 
+# ---- W7-FIX r1 (Codex W7-FIX r1, D3): the anchor of the work directory, the rule of install.ps1
+W7_TI = "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464"
+W7_EVERYONE, W7_AUTHENTICATED, W7_OTHER = "S-1-1-0", "S-1-5-11", "S-1-5-21-1000-2000-3000-1002"
+W7_PROFILE = ((0, 0x13, W7_FILE_ALL_ACCESS, "S-1-5-18"), (0, 0x13, W7_FILE_ALL_ACCESS, "S-1-5-32-544"),
+              (0, 0x13, W7_FILE_ALL_ACCESS, W7_SID))       # OICI|INHERITED: what the default %TEMP% carries
+
+
+def _w7_callback_acl(*aces) -> bytes:
+    """A binary ACL whose LAST entry is a callback (conditional) allow entry (type 9: mask, SID, application data)."""
+    plain = _w7_acl(*aces)
+    sid = _w7_sid_bytes(W7_EVERYONE)
+    entry = bytes([9, 3]) + (8 + len(sid) + 4).to_bytes(2, "little") + W7_FILE_ALL_ACCESS.to_bytes(4, "little") + sid \
+        + b"artx"
+    body = plain[8:] + entry
+    return bytes([2, 0]) + (8 + len(body)).to_bytes(2, "little") + (len(aces) + 1).to_bytes(2, "little") + b"\0\0" + body
+
+
+def test_decision_w7fix_r1_the_anchor_rule_is_the_one_of_install_ps1():
+    """Codex W7-FIX r1 (D3): before anything is created, the bootstrap applies to the folder that holds the work
+    directory and to each of its ancestors the anchor rule of install.ps1 (``Test-MemoryOsTempAnchor``, Codex W6 r2/r3):
+    same risky mask, same trusted accounts (this user, SYSTEM, Administrators; TrustedInstaller on the ancestors only),
+    same raw-DACL reading. Judged on simulated descriptors, case for case those of the native W6 tests of install.ps1
+    (``test_windows_b1r2_the_anchor_rule``: Everyone F/M/DC/WD/WA/WEA refused, RX/AD accepted, a callback entry refused,
+    inherit-only and CREATOR OWNER accepted, a parent granting delete-child refused, a Deny never counted), plus the
+    owner, NULL DACL, OWNER RIGHTS and TrustedInstaller rules; and a folder os.makedirs would create, judged by the
+    entries its existing parent passes on (``C:\\`` passes Authenticated Users modify on: refused)."""
+    text = INSTALL_PS1.read_text(encoding="ascii")
+    assert re.search(r"\$Risky = 0x([0-9A-F]{8})\n", text)[1] == f"{bs.ANCHOR_RISKY:08X}" == "500D0152"
+    assert f"$Installer = '{W7_TI}'" in text and bs.TRUSTED_INSTALLER == W7_TI
+    assert "$Strict = @($Me, 'S-1-5-18', 'S-1-5-32-544')" in text and bs.ANCHOR_TRUSTED == ("S-1-5-18", "S-1-5-32-544")
+
+    def folder(*aces, owner="S-1-5-32-544", first=True, acl=b""):
+        return bs.anchor_folder_problem("F", owner, _w7_acl(*W7_PROFILE, *aces) if acl == b"" else acl, W7_SID,
+                                        first=first)
+
+    def everyone(mask, flags=0x13):
+        return folder((0, flags, mask, W7_EVERYONE))
+    refused = {"everyone F": W7_FILE_ALL_ACCESS, "everyone M": 0x001301BF, "everyone DC": 0x40, "everyone WD": 0x2,
+               "everyone WA": 0x100, "everyone WEA": 0x10, "generic write": 0x40000000, "generic all": 0x10000000,
+               "write DAC": 0x40000, "write owner": 0x80000, "delete": 0x10000}
+    for label, mask in refused.items():
+        assert everyone(mask) == (f"F grants S-1-1-0 the rights 0x{mask:08X}, enough to delete, rename, replace or "
+                                  "change it or what it holds"), label
+    for label, mask in {"everyone RX": 0x001200A9, "everyone AD": 0x4, "generic read and execute": 0xA0000000}.items():
+        assert everyone(mask) is None, label
+    assert folder() is None                                                       # the default %TEMP%
+    assert everyone(W7_FILE_ALL_ACCESS, flags=0x1B) is None                       # inherit-only: its children only
+    assert folder((0, 0x03, W7_FILE_ALL_ACCESS, "S-1-3-0")) is None              # CREATOR OWNER
+    assert folder((0, 0x03, W7_FILE_ALL_ACCESS, "S-1-3-1")) is None              # CREATOR GROUP
+    assert folder((1, 0x03, 0x10000, W7_EVERYONE), (0, 0x03, W7_FILE_ALL_ACCESS, W7_EVERYONE)).startswith(
+        "F grants S-1-1-0")                                                       # a Deny never counts for safety
+    assert folder((0, 0, W7_FILE_ALL_ACCESS, "S-1-3-4")) is None                 # OWNER RIGHTS = the owner (trusted)
+    assert folder((0, 0, W7_FILE_ALL_ACCESS, "S-1-3-4"), owner=W7_OTHER) == \
+        f"F is owned by {W7_OTHER}, who may rewrite its access list"
+    assert "unsupported type (9)" in folder(acl=_w7_callback_acl(*W7_PROFILE))   # never ignored
+    assert folder(acl=_w7_acl(*W7_PROFILE)[:-3]) == "the access list of F cannot be read"
+    assert folder(acl=None) == "F has no access list (a null DACL grants everything to everyone)"
+    assert folder(owner=None) == "F is owned by (none), who may rewrite its access list"
+    for owner in ("S-1-5-18", "S-1-5-32-544", W7_SID):
+        assert folder(owner=owner) is None
+    # TrustedInstaller: trusted on the ancestors only (owner of C:\, as install.ps1 says), never on the holding folder
+    assert folder(owner=W7_TI) == f"F is owned by {W7_TI}, who may rewrite its access list"
+    assert folder(owner=W7_TI, first=False) is None
+    assert folder((0, 0, W7_FILE_ALL_ACCESS, W7_TI)).startswith(f"F grants {W7_TI} the rights 0x001F01FF")
+    assert folder((0, 0, W7_FILE_ALL_ACCESS, W7_TI), first=False) is None
+    assert folder((0, 0, W7_FILE_ALL_ACCESS, "S-1-3-4"), owner=W7_TI, first=False) is None
+
+    # The chain: the holding folder first, then its ancestors up to the root.
+    profile = (W7_SID, _w7_acl(*W7_PROFILE))
+    drive = (W7_TI, _w7_acl((0, 0x0B, 0xE0010000, W7_AUTHENTICATED), (0, 0, 0x4, W7_AUTHENTICATED),
+                            (0, 0x03, W7_FILE_ALL_ACCESS, "S-1-5-18"), (0, 0x03, W7_FILE_ALL_ACCESS, "S-1-5-32-544"),
+                            (0, 0x03, 0x001200A9, "S-1-5-32-545")))              # C:\ as measured on the runner
+    chain = bs.anchor_chain_problem
+    assert chain([("C:\\Users\\me\\.memory-os", profile), ("C:\\Users\\me", profile), ("C:\\", drive)], W7_SID) is None
+    shared = (W7_SID, _w7_acl(*W7_PROFILE, (0, 0x03, 0x40, W7_EVERYONE)))
+    assert chain([("T\\temp", profile), ("T", shared), ("C:\\", drive)], W7_SID) == \
+        "T grants S-1-1-0 the rights 0x00000040, enough to delete, rename, replace or change it or what it holds"
+    assert chain([("C:\\", drive)], W7_SID) == f"C:\\ is owned by {W7_TI}, who may rewrite its access list"
+    # Folders that do not exist yet: judged by what their existing parent passes on to a new sub-folder.
+    assert chain([("C:\\Users\\me\\.memory-os", None), ("C:\\Users\\me", profile), ("C:\\", drive)], W7_SID) is None
+    assert chain([("C:\\new", None), ("C:\\", drive)], W7_SID) == (
+        "C:\\new would be created with S-1-5-11 holding the rights 0xE0010000, inherited from C:\\: enough to delete, "
+        "rename, replace or change it or what it holds")
+    assert chain([("C:\\new\\deeper", None), ("C:\\new", None), ("C:\\", drive)], W7_SID).startswith("C:\\new would")
+    no_propagation = (W7_SID, _w7_acl(*W7_PROFILE, (0, 0x06, W7_FILE_ALL_ACCESS, W7_TI)))   # CI|NO_PROPAGATE
+    assert chain([("E\\a", None), ("E", no_propagation)], W7_SID).startswith(f"E\\a would be created with {W7_TI}")
+    assert chain([("E\\a\\b", None), ("E\\a", None), ("E", no_propagation)], W7_SID) is None   # ancestor; not below
+    propagated = (W7_SID, _w7_acl(*W7_PROFILE, (0, 0x02, W7_FILE_ALL_ACCESS, W7_TI)))
+    assert chain([("E\\a\\b", None), ("E\\a", None), ("E", propagated)], W7_SID).startswith(
+        f"E\\a\\b would be created with {W7_TI}")                                 # the holding folder: strict
+    files_only = (W7_SID, _w7_acl(*W7_PROFILE, (0, 0x09, W7_FILE_ALL_ACCESS, W7_EVERYONE)))     # OI|IO: files
+    assert chain([("E\\a", None), ("E", files_only)], W7_SID) is None
+    creator = (W7_SID, _w7_acl(*W7_PROFILE, (0, 0x0B, W7_FILE_ALL_ACCESS, "S-1-3-0")))
+    assert chain([("E\\a", None), ("E", creator)], W7_SID) is None               # CREATOR OWNER -> the creator
+    group = (W7_SID, _w7_acl(*W7_PROFILE, (0, 0x0B, W7_FILE_ALL_ACCESS, "S-1-3-1")))
+    assert chain([("E\\a", None), ("E", group)], W7_SID).startswith("E\\a would be created with S-1-3-1")
+    bare = (W7_SID, _w7_acl((0, 0, W7_FILE_ALL_ACCESS, W7_SID)))                  # nothing inheritable
+    assert chain([("E\\a", None), ("E", bare)], W7_SID) == (
+        "E\\a would get the creator's default access list (E passes no entry on to a new folder), which is not analysed")
+    assert chain([("E\\a", profile), ("E", None), ("C:\\", drive)], W7_SID) == "E does not exist above an existing folder"
+    assert chain([("Z:\\a", None), ("Z:\\", None)], W7_SID) == "no folder on the way to Z:\\a exists"
+    assert bs.windows_unanchored("P", "W", "nothing written").startswith("P: the work directory W is only created")
+
+
 # ---- W7-FIX natives
 def _w7_owner(path) -> dict:
     """``_winfs.owner_fields`` of ``path`` read by the product's own layer (``acl``: private or other; ``owner``)."""
@@ -2599,7 +2706,31 @@ def _w7_owner(path) -> dict:
     return _winfs.owner_fields(os.lstat(path), path=path)
 
 
-def _w7_cli(python, args, *, env, url):
+class _W7Run(types.SimpleNamespace):
+    """A run of the product's CLI: ``rc``, ``out`` (its JSON report, cleaned of the token) and the raw ``stdout`` and
+    ``stderr``, kept for the leak sweep only: never in its repr, which pytest prints when an assertion fails (Codex
+    W7-FIX r1)."""
+
+    def __repr__(self):
+        return f"_W7Run(rc={self.rc!r}, out={self.out!r})"
+
+
+def _w7_clean(secret: str, value):
+    """``value`` as a test may print it (a measure, an assertion message): every occurrence of the token replaced by
+    ``[token]`` (a JSON round trip; the token is URL-safe base64, which JSON never escapes)."""
+    if not secret:
+        return value
+    return json.loads(json.dumps(value, default=str).replace(secret, "[token]"))
+
+
+def _w7_measure(secret: str, name: str, **values) -> str:
+    """``measure`` cleaned of the token (Codex W7-FIX r1: the raw outputs are filtered before the test prints them);
+    returns the RAW payload, which the leak sweep then reads (what the product gave the test, before the filter)."""
+    measure(name, **_w7_clean(secret, values))
+    return json.dumps(values, sort_keys=True, default=str)
+
+
+def _w7_cli(python, args, *, env, url, secret=""):
     """The product's CLI from a venv of an in-process install, in the installation's environment (``MEMORY_V4_URL``
     of that install, as the follow-up commands set it)."""
     done = subprocess.run([str(python), "-I", "-B", "-m", "memory_os_v4.ops.cli", *args],
@@ -2609,7 +2740,7 @@ def _w7_cli(python, args, *, env, url):
         payload = json.loads(done.stdout)
     except ValueError:
         payload = None
-    return types.SimpleNamespace(rc=done.returncode, out=payload, stdout=done.stdout, stderr=done.stderr)
+    return _W7Run(rc=done.returncode, out=_w7_clean(secret, payload), stdout=done.stdout, stderr=done.stderr)
 
 
 def _w7_move_aside(path: Path) -> Path:
@@ -2658,46 +2789,56 @@ def test_windows_w7fix_a_second_install_reuses_the_existing_token(tmp_path, rele
     installation; then a SECOND one-command install with the existing token: the quickstart preview says ``ok``, the
     bootstrap finds it as announced (acl private, owned by this user, one link), the apply passes, the token is reused
     byte for byte (same bytes, same file reference, still private; compared in memory, never shown), and the token
-    appears in no output, report, journal or log. The second install's work directory is OUTSIDE the profile, under a
-    directory open to Everyone: it and every file the bootstrap wrote (both installs) have the private DACL (point 3)."""
+    appears in no output, report, journal or log. The second install's work directory is OUTSIDE the profile, in a
+    folder that is a safe anchor (W7-FIX r1: made by ``os.mkdir`` under the private root of the W6 step, whose DACL is
+    the one of a profile): it and every file the bootstrap wrote (both installs) have the private DACL (point 3).
+    Codex W7-FIX r1: no assertion compares the token's bytes (booleans computed first), every output a measure or an
+    assertion message prints is cleaned of the token, and the sweep reads the raw outputs and payloads."""
     first = _in_process(tmp_path, release, monkeypatch, tamper=False)
     home = first.profile["home"]
     token = home / ".config" / "memory-os" / "http.token"
-    measure("w7fix_first_install", rc=first.code, elapsed_s=first.elapsed, port=first.port)
-    assert first.code == 0, first.out[-4000:]
-    secret_bytes = token.read_bytes()
+    secret_bytes = token.read_bytes() if token.is_file() else b""
     secret = secret_bytes.decode("ascii").strip()
+    has_token, first_code = bool(secret), first.code
+    payloads = [_w7_measure(secret, "w7fix_first_install", rc=first_code, elapsed_s=first.elapsed, port=first.port)]
+    assert first_code == 0 and has_token, _w7_clean(secret, first.out[-4000:])
     identity = os.lstat(token)
     owner = _w7_owner(token)
     venv_python = home / ".memory-os" / "venv" / "Scripts" / "python.exe"
     journals = home / ".local" / "state" / "memory-os" / "uninstall"
-    removed = _w7_cli(venv_python, ["uninstall", "--apply"], env=first.env, url=first.url)
+    removed = _w7_cli(venv_python, ["uninstall", "--apply"], env=first.env, url=first.url, secret=secret)
     after_first = sorted(os.listdir(journals)) if journals.is_dir() else []
-    again_preview = _w7_cli(venv_python, ["uninstall"], env=first.env, url=first.url)
-    again = _w7_cli(venv_python, ["uninstall", "--apply"], env=first.env, url=first.url)
+    again_preview = _w7_cli(venv_python, ["uninstall"], env=first.env, url=first.url, secret=secret)
+    again = _w7_cli(venv_python, ["uninstall", "--apply"], env=first.env, url=first.url, secret=secret)
     after_again = sorted(os.listdir(journals)) if journals.is_dir() else []
-    measure("w7fix_uninstall_twice", first_rc=removed.rc,
-            first={k: (removed.out or {}).get(k) for k in ("ok", "nothing_to_do", "stamp", "service", "code")},
-            clients=[(c.get("client"), c.get("status")) for c in (removed.out or {}).get("clients", [])
-                     if c.get("status") not in ("absent", "missing-config", "kept-absent")],
-            again_preview={k: (again_preview.out or {}).get(k) for k in ("ok", "nothing_to_do", "blocker_codes")},
-            again_rc=again.rc, again={k: (again.out or {}).get(k) for k in ("ok", "nothing_to_do", "stamp", "journal",
-                                                                             "service", "code")},
-            journals_after_first=len(after_first), journals_after_again=len(after_again),
-            stderr=(removed.stderr + again.stderr)[-1500:])
+    payloads.append(_w7_measure(
+        secret, "w7fix_uninstall_twice", first_rc=removed.rc,
+        first={k: (removed.out or {}).get(k) for k in ("ok", "nothing_to_do", "stamp", "service", "code")},
+        clients=[(c.get("client"), c.get("status")) for c in (removed.out or {}).get("clients", [])
+                 if c.get("status") not in ("absent", "missing-config", "kept-absent")],
+        again_preview={k: (again_preview.out or {}).get(k) for k in ("ok", "nothing_to_do", "blocker_codes")},
+        again_rc=again.rc, again={k: (again.out or {}).get(k) for k in ("ok", "nothing_to_do", "stamp", "journal",
+                                                                         "service", "code")},
+        journals_after_first=len(after_first), journals_after_again=len(after_again),
+        stderr=(removed.stderr + again.stderr)[-1500:]))
     assert removed.rc == 0 and removed.out["ok"] is True and removed.out["nothing_to_do"] is False
     assert not (home / ".copilot" / "mcp-config.json").exists() and len(after_first) == 1
     moved = [_w7_move_aside(home / ".memory-os" / "venv"),
              _w7_move_aside(home / ".local" / "share" / "memory-os" / "store")]
-    assert token.read_bytes() == secret_bytes and (home / ".config" / "memory-os" / "backup.key").is_file()
-    # Point 3 in the same real run: the second install's work directory OUTSIDE the profile, under a directory whose
-    # inheritable DACL grants Everyone full control.
-    outside = everyone_temp(tmp_path, "F", name="outside-the-profile")
+    kept_before = token.read_bytes() == secret_bytes
+    assert kept_before and (home / ".config" / "memory-os" / "backup.key").is_file()
+    # Point 3 in the same real run: the second install's work directory OUTSIDE the profile, in a safe anchor.
+    outside = tmp_path / "outside-the-profile"
+    outside.mkdir()
     second = _in_process(tmp_path, release, monkeypatch, tamper=False, extra=("--work-dir", str(outside / "work-2")))
+    second_code, second_out = second.code, second.out
     previewed = _w7_quickstart(second, "preview")
     applied = _w7_quickstart(second, "apply")
-    plan = json.loads(previewed[1].stdout) if previewed and previewed[1].returncode == 0 else {}
+    preview_rc = previewed[1].returncode if previewed else None
+    plan = _w7_clean(secret, json.loads(previewed[1].stdout)) if preview_rc == 0 else {}
     target = (plan.get("write_targets") or {}).get("token") or {}
+    apply_rc = applied[1].returncode if applied else None
+    expect_plan = applied[0][applied[0].index("--expect-plan") + 1] if applied else None
     after = os.lstat(token)
     same_bytes = token.read_bytes() == secret_bytes
     from memory_os_v4 import _winfs
@@ -2705,38 +2846,39 @@ def test_windows_w7fix_a_second_install_reuses_the_existing_token(tmp_path, rele
     work_dirs = [*sorted((home / ".memory-os").glob("bootstrap-*")), outside / "work-2"]
     work_files = sorted(path for directory in work_dirs for path in directory.iterdir() if path.is_file())
     work_owners = {str(path.relative_to(tmp_path)): _w7_owner(path) for path in [*work_dirs, *work_files]}
-    measure("w7fix_second_install", rc=second.code, elapsed_s=second.elapsed, port=second.port,
-            announced_token=[line.strip() for line in second.out.splitlines() if line.strip().startswith("token ")],
-            preview_rc=previewed[1].returncode if previewed else None, token_state=(plan.get("token") or {}).get("state"),
-            token_target={k: target.get(k) for k in ("kind", "acl", "nlink")}, token_owner_is_me=target.get("owner") == me,
-            plan_digest=plan.get("plan_digest"),
-            expect_plan=applied[0][applied[0].index("--expect-plan") + 1] if applied else None,
-            apply_rc=applied[1].returncode if applied else None, same_bytes=same_bytes,
-            same_file=(after.st_dev, after.st_ino) == (identity.st_dev, identity.st_ino),
-            owner_before=owner.get("acl"), owner_after=_w7_owner(token).get("acl"),
-            work_files={name: fields.get("acl") for name, fields in work_owners.items()},
-            work_owner_is_me=all(fields.get("owner") == me for fields in work_owners.values()),
-            moved=[str(path.relative_to(home)) for path in moved], tail=second.out.splitlines()[-12:])
+    reused_line = any("exists: validated and reused, never printed" in line for line in second_out.splitlines())
+    payloads.append(_w7_measure(
+        secret, "w7fix_second_install", rc=second_code, elapsed_s=second.elapsed, port=second.port,
+        announced_token=[line.strip() for line in second_out.splitlines() if line.strip().startswith("token ")],
+        preview_rc=preview_rc, token_state=(plan.get("token") or {}).get("state"),
+        token_target={k: target.get(k) for k in ("kind", "acl", "nlink")}, token_owner_is_me=target.get("owner") == me,
+        plan_digest=plan.get("plan_digest"), expect_plan=expect_plan, apply_rc=apply_rc, same_bytes=same_bytes,
+        same_file=(after.st_dev, after.st_ino) == (identity.st_dev, identity.st_ino),
+        owner_before=owner.get("acl"), owner_after=_w7_owner(token).get("acl"),
+        work_files={name: fields.get("acl") for name, fields in work_owners.items()},
+        work_owner_is_me=all(fields.get("owner") == me for fields in work_owners.values()),
+        moved=[str(path.relative_to(home)) for path in moved], tail=second_out.splitlines()[-12:]))
     # Point 2 (judged once both installs are measured): the repeated uninstall had nothing to do, wrote no journal.
     assert again_preview.out["ok"] is True and again_preview.out["nothing_to_do"] is True
     assert again.rc == 0 and again.out["ok"] is True and again.out["nothing_to_do"] is True
     assert again.out["journal"] is None and again.out["service"]["outcome"] == "foreground-not-running"
     assert after_again == after_first
-    assert second.code == 0, second.out[-6000:]
-    assert any("exists: validated and reused, never printed" in line for line in second.out.splitlines())
+    assert second_code == 0, _w7_clean(secret, second_out[-6000:])
+    assert reused_line
     assert plan["token"] == {"path": str(token), "state": "ok"}
     assert (target["kind"], target["acl"], target["owner"], target["nlink"]) == ("file", "private", me, 1)
-    assert applied and applied[1].returncode == 0
-    assert applied[0][applied[0].index("--expect-plan") + 1] == plan["plan_digest"]
+    assert apply_rc == 0 and expect_plan == plan["plan_digest"]
     assert same_bytes and (after.st_dev, after.st_ino) == (identity.st_dev, identity.st_ino)
     assert owner == _w7_owner(token) == {"acl": "private", "owner": me}
     assert len(work_dirs) == 2 and len(work_files) >= 4 and (outside / "work-2" / "interactive-report.json").is_file()
     assert all(fields == {"acl": "private", "owner": me} for fields in work_owners.values()), work_owners
-    texts = {"first": first.out, "second": second.out, "uninstall": removed.stdout + removed.stderr,
+    texts = {"first": first.out, "second": second_out, "uninstall": removed.stdout + removed.stderr,
              "uninstall again": again_preview.stdout + again.stdout + again.stderr,
+             **{f"measure {i}": payload for i, payload in enumerate(payloads)},
              **{f"child {i} {argv[1:4]}": completed.stdout + (completed.stderr or "")
                 for i, (argv, completed) in enumerate(first.results + second.results)}}
-    assert _w7_leaks(secret, texts, [home, outside]) == []
+    leaks = _w7_leaks(secret, texts, [home, outside])
+    assert leaks == []
 
 
 def test_windows_w7fix_a_widened_token_is_refused_by_name_and_nothing_written(tmp_path, release, monkeypatch):
@@ -2744,7 +2886,9 @@ def test_windows_w7fix_a_widened_token_is_refused_by_name_and_nothing_written(tm
     ``y`` at the quickstart preview of the venv (``quickstart_blocked``; that preview refused it: ``SecretFileError``),
     never runs ``quickstart --apply``, writes no store, client entry nor backup key, and leaves the token as it was (same
     bytes, its DACL not repaired); the product run directly names the Windows state ``bad-acl:acl=other`` (preview
-    without a profile) and refuses preview and apply with a profile (``SecretFileError``), nothing written."""
+    without a profile) and refuses preview and apply with a profile (``SecretFileError``), nothing written. Codex W7-FIX
+    r1: no assertion compares the token's bytes; what the test prints is cleaned of the token; the sweep reads the raw
+    outputs and payloads."""
     from memory_os_v4.ops.auth import write_secret_file
     profile = _profile(tmp_path)
     home = profile["home"]
@@ -2752,30 +2896,32 @@ def test_windows_w7fix_a_widened_token_is_refused_by_name_and_nothing_written(tm
     import secrets as random_tokens
     write_secret_file(token, (random_tokens.token_urlsafe(32) + "\n").encode("ascii"))
     secret_bytes = token.read_bytes()
+    secret = secret_bytes.decode("ascii").strip()
     private_before = _w7_owner(token)
     subprocess.run(["icacls", str(token), "/grant", "*S-1-1-0:(R)"], check=True, capture_output=True)
     widened = _w7_owner(token)
     before = tree(home)
     done = _in_process(tmp_path, release, monkeypatch, tamper=False)
+    code, out = done.code, done.out
     previewed = _w7_quickstart(done, "preview")
-    refusal = json.loads(previewed[1].stdout) if previewed else {}
+    refusal = _w7_clean(secret, json.loads(previewed[1].stdout)) if previewed else {}
     written = [entry for entry in tree(home) if not entry[0].startswith((".memory-os", "AppData"))]
     venv_python = home / ".memory-os" / "venv" / "Scripts" / "python.exe"
     product_before = tree(home)
-    unprofiled = _w7_cli(venv_python, ["quickstart", "--clients", "vscode"], env=done.env, url=done.url)
+    unprofiled = _w7_cli(venv_python, ["quickstart", "--clients", "vscode"], env=done.env, url=done.url, secret=secret)
     profiled = _w7_cli(venv_python, ["quickstart", "--profile", "lexical", "--clients", "vscode"], env=done.env,
-                       url=done.url)
+                       url=done.url, secret=secret)
     apply = _w7_cli(venv_python, ["quickstart", "--profile", "lexical", "--clients", "vscode", "--apply",
-                                  "--expect-plan", "0" * 64], env=done.env, url=done.url)
-    measure("w7fix_widened_token", private_before=private_before.get("acl"), widened=widened.get("acl"),
-            bootstrap_rc=done.code, stop=[line for line in done.out.splitlines() if "quickstart_blocked" in line][-1:],
-            quickstart_preview=refusal, applied=any("--apply" in argv for argv in done.calls),
-            written_outside_venv=written,
-            unprofiled={"rc": unprofiled.rc, "token": (unprofiled.out or {}).get("token"),
-                        "blocker_codes": (unprofiled.out or {}).get("blocker_codes")},
-            profiled={"rc": profiled.rc, "out": profiled.out}, apply={"rc": apply.rc, "out": apply.out})
+                                  "--expect-plan", "0" * 64], env=done.env, url=done.url, secret=secret)
+    payload = _w7_measure(
+        secret, "w7fix_widened_token", private_before=private_before.get("acl"), widened=widened.get("acl"),
+        bootstrap_rc=code, stop=[line for line in out.splitlines() if "quickstart_blocked" in line][-1:],
+        quickstart_preview=refusal, applied=any("--apply" in argv for argv in done.calls), written_outside_venv=written,
+        unprofiled={"rc": unprofiled.rc, "token": (unprofiled.out or {}).get("token"),
+                    "blocker_codes": (unprofiled.out or {}).get("blocker_codes")},
+        profiled={"rc": profiled.rc, "out": profiled.out}, apply={"rc": apply.rc, "out": apply.out})
     assert private_before == {"acl": "private", "owner": private_before["owner"]} and widened["acl"] == "other"
-    assert done.code == 1 and "quickstart_blocked" in done.out, done.out[-4000:]
+    assert code == 1 and "quickstart_blocked" in out, _w7_clean(secret, out[-4000:])
     assert refusal == {"ok": False, "code": "quickstart_refused", "error": "SecretFileError",
                        **({"sqlite_attestation": refusal["sqlite_attestation"]} if "sqlite_attestation" in refusal else {})}
     assert not any("--apply" in argv for argv in done.calls)
@@ -2784,23 +2930,36 @@ def test_windows_w7fix_a_widened_token_is_refused_by_name_and_nothing_written(tm
     assert unprofiled.out["blocker_codes"] == ["setup_profile_required"]
     for refused in (profiled, apply):
         assert refused.rc == 1 and (refused.out["code"], refused.out["error"]) == ("quickstart_refused", "SecretFileError")
-    assert tree(home) == product_before and token.read_bytes() == secret_bytes and _w7_owner(token) == widened
-    texts = {"bootstrap": done.out, "unprofiled": unprofiled.stdout + unprofiled.stderr,
-             "profiled": profiled.stdout + profiled.stderr, "apply": apply.stdout + apply.stderr,
+    unchanged, kept, still_widened = tree(home) == product_before, token.read_bytes() == secret_bytes, \
+        _w7_owner(token) == widened
+    assert unchanged and kept and still_widened
+    texts = {"bootstrap": out, "unprofiled": unprofiled.stdout + unprofiled.stderr,
+             "profiled": profiled.stdout + profiled.stderr, "apply": apply.stdout + apply.stderr, "measure": payload,
              **{f"child {i}": completed.stdout + (completed.stderr or "") for i, (_, completed) in enumerate(done.results)}}
-    assert _w7_leaks(secret_bytes.decode("ascii").strip(), texts, [home]) == []
+    leaks = _w7_leaks(secret, texts, [home])
+    assert leaks == []
 
 
 def test_windows_w7fix_write_new_is_private_outside_the_profile(tmp_path):
     """Point 3, native: under a directory outside the profile whose inheritable DACL grants Everyone full control (what
-    ``os.mkdir`` gives there: the control), the bootstrap's work directory is created private (owner = this user,
-    protected, one entry ``OICI``: no Everyone entry inherited) and ``write_new`` creates there a file with the private
-    file DACL (one entry, no flag), read back by the product's own layer and as SDDL; an existing file or directory is
-    never reused (``FileExistsError``); a directory that is not private is refused before anything is created."""
+    ``os.mkdir`` gives there: the control), ``write_new`` refuses a directory made by ``os.mkdir`` (what the base
+    bootstrap made: an inherited DACL; nothing is created in it: run FIRST, it uses no function the base lacks), the
+    bootstrap's work directory is created private (owner = this user, protected, one entry ``OICI``: no Everyone entry
+    inherited) and ``write_new`` creates there a file with the private file DACL (one entry, no flag), read back by the
+    product's own layer and as SDDL; an existing file or directory is never reused (``FileExistsError``)."""
     from memory_os_v4 import _winfs
     outside = everyone_temp(tmp_path, "F", name="outside-the-profile")
     control = outside / "control"
-    control.mkdir()
+    control.mkdir()                                                 # what the base bootstrap made: os.mkdir
+    refused = None
+    try:
+        bs.write_new(control / "report.json", '{"ok": true}')
+    except PermissionError as exc:
+        refused = str(exc)
+    created_in_control = (control / "report.json").exists()
+    measure("w7fix_write_new_in_an_os_mkdir_directory", refused=refused, created=created_in_control,
+            acl=_w7_owner(control / "report.json").get("acl") if created_in_control else None)
+    assert refused and "the directory is not private" in refused and not created_in_control
     work = outside / "work"
     bs.windows_mkdir_private(work)
     target = work / "report.json"
@@ -2808,28 +2967,200 @@ def test_windows_w7fix_write_new_is_private_outside_the_profile(tmp_path):
     me = _winfs.current_sid()
     sddl = {"work": read_sddl(work) or "", "file": read_sddl(target) or ""}
     entries = {name: re.findall(r"\(([^)]*)\)", text.split("D:", 1)[-1]) for name, text in sddl.items()}
-    with pytest.raises(PermissionError, match="the directory is not private"):
-        bs.write_new(outside / "report.json", "x")
     measure("w7fix_write_new_outside", control=_w7_owner(control).get("acl"), work=_w7_owner(work).get("acl"),
             file=_w7_owner(target).get("acl"), owners_are_me=[_w7_owner(p).get("owner") == me for p in (work, target)],
             everyone={name: "WD" in text for name, text in sddl.items()},
             protected={name: "D:P" in text for name, text in sddl.items()},
             entries={name: len(found) for name, found in entries.items()},
-            refused_outside=not (outside / "report.json").exists(),
-            problem=bs.windows_private_directory_problem(work), control_problem=bs.windows_private_directory_problem(
-                control))
+            problem=bs.windows_private_directory_problem(work),
+            control_problem=bs.windows_private_directory_problem(control))
     assert _w7_owner(control)["acl"] == "other"                     # the control: what the directory gives by default
     assert bs.windows_private_directory_problem(control) is not None
     assert _w7_owner(work) == {"acl": "private", "owner": me} and bs.windows_private_directory_problem(work) is None
     assert _w7_owner(target) == {"acl": "private", "owner": me}
     for name in ("work", "file"):
         assert "D:P" in sddl[name] and "WD" not in sddl[name] and len(entries[name]) == 1, sddl[name]
-    assert not (outside / "report.json").exists()
     with pytest.raises(FileExistsError):
         bs.write_new(target, "other")
     with pytest.raises(FileExistsError):
         bs.windows_mkdir_private(work)
     assert target.read_bytes() == b'{"ok": true}'
+
+
+# ---- W7-FIX r1 natives (Codex W7-FIX r1, D3): the anchor of the work directory
+def _w7_rights(message):
+    """``(folder, account, rights)`` named by an anchor refusal ("<folder> grants <sid> the rights 0x…"), or None."""
+    found = re.search(r"^(.*) grants (\S+) the rights 0x([0-9A-Fa-f]{8})", message or "")
+    return (found[1], found[2], found[3].upper()) if found else None
+
+
+def test_windows_w7fix_r1_the_bootstrap_anchor_is_the_one_of_install_ps1(tmp_path):
+    """Codex W7-FIX r1 (D3), native. On the real folders of ``test_windows_b1r2_the_anchor_rule`` (Everyone F, M, DC,
+    RX, WD, WA, WEA, AD; a callback entry; an inherit-only Everyone F; CREATOR OWNER F; a parent granting Everyone
+    delete-child; Everyone F next to a Deny; the default %TEMP%), the bootstrap's ``windows_anchor_problem`` and
+    ``Test-MemoryOsTempAnchor`` of install.ps1 (as written, under 5.1 and 7) give the same verdict and name the same
+    folder, account and rights. The path rule of install.ps1 (``test_windows_b1r3_the_real_chain_is_the_logical_one``):
+    a junction on the way, a drive made by subst and a UNC path are refused. The behavioural consequence, measured on
+    the usual places: accepted, the folder of the default work directory in this account's real profile (it may not
+    exist yet: judged by what the profile passes on), its default %TEMP% and the private root of the W6 step; refused,
+    ``C:\\`` itself (owned by TrustedInstaller) and a new folder under it (Authenticated Users would hold modify);
+    measured only: ``D:\\``, the workspace, %PUBLIC%, %ProgramData%, the Default profile."""
+    default = default_temp()
+    folders = {
+        "everyone F": everyone_temp(tmp_path, "F", name="t-f"), "everyone M": everyone_temp(tmp_path, "M", name="t-m"),
+        "everyone DC": everyone_temp(tmp_path, "DC", name="t-dc"),
+        "everyone RX": everyone_temp(tmp_path, "RX", name="t-rx"),
+        "everyone WD": everyone_temp(tmp_path, "WD", name="t-wd"),
+        "everyone WA": everyone_temp(tmp_path, "WA", name="t-wa"),
+        "everyone WEA": everyone_temp(tmp_path, "WEA", name="t-wea"),
+        "everyone AD": everyone_temp(tmp_path, "AD", name="t-ad"), "default": default}
+    callback = tmp_path / "t-callback"
+    callback.mkdir()
+    set_dacl(callback, f"D:P(A;OICI;FA;;;{my_sid()})(XA;OICI;FA;;;WD;(Member_of {{SID(BA)}}))")
+    folders["callback entry"] = callback
+    inherit_only = tmp_path / "t-io"
+    inherit_only.mkdir()
+    subprocess.run(["icacls", str(inherit_only), "/grant", "*S-1-1-0:(OI)(CI)(IO)(F)"], check=True, capture_output=True)
+    folders["everyone inherit-only F"] = inherit_only
+    creator = tmp_path / "t-co"
+    creator.mkdir()
+    subprocess.run(["icacls", str(creator), "/grant", "*S-1-3-0:(OI)(CI)(F)"], check=True, capture_output=True)
+    folders["creator owner F"] = creator
+    parent = everyone_temp(tmp_path, "DC", name="p-dc")
+    (parent / "temp").mkdir()
+    subprocess.run(["icacls", str(parent / "temp"), "/inheritance:r", "/grant", f"*{my_sid()}:(OI)(CI)(F)"],
+                   check=True, capture_output=True)
+    folders["parent grants delete-child"] = parent / "temp"
+    denied = everyone_temp(tmp_path, "F", name="t-deny")
+    subprocess.run(["icacls", str(denied), "/deny", "*S-1-1-0:(DE)"], check=True, capture_output=True)
+    folders["everyone F with a Deny"] = denied
+    ours = {label: bs.windows_anchor_problem(path) for label, path in folders.items()}
+    results = {"bootstrap": ours}
+    for shell in shells():
+        script_dir = tmp_path / f"ps-{shell_name(shell)}"
+        script_dir.mkdir()
+        verdicts, _chain = run_anchor(shell, anchor_script(script_dir), *folders.values())
+        theirs = {label: verdicts[str(path)] for label, path in folders.items()}
+        results[shell_name(shell)] = theirs
+        for label in folders:
+            assert (theirs[label] == "") == (ours[label] is None), (shell_name(shell), label, theirs[label], ours[label])
+            assert _w7_rights(theirs[label]) == _w7_rights(ours[label]), (label, theirs[label], ours[label])
+            if "unsupported type" in theirs[label]:
+                assert "unsupported type" in ours[label], ours[label]
+    for label in ("everyone F", "everyone M", "everyone DC", "everyone WD", "everyone WA", "everyone WEA",
+                  "parent grants delete-child", "everyone F with a Deny"):
+        assert ours[label] and "S-1-1-0" in ours[label], (label, ours[label])
+    assert ours["parent grants delete-child"].startswith(str(parent) + " grants S-1-1-0")
+    for label in ("default", "everyone RX", "everyone AD", "everyone inherit-only F", "creator owner F"):
+        assert ours[label] is None, (label, ours[label])
+    # The path rule: the chain judged is the real one.
+    target = tmp_path / "junction-target"
+    target.mkdir()
+    junction = tmp_path / "junction"
+    subprocess.run(["cmd", "/c", "mklink", "/J", str(junction), str(target)], check=True, capture_output=True)
+    drive = free_drive()
+    subprocess.run(["subst", drive, str(tmp_path)], check=True, capture_output=True)
+    try:
+        paths = {"through a junction": bs.windows_anchor_problem(junction / "inside"),
+                 "a subst drive": bs.windows_anchor_problem(drive + "\\anchored"),
+                 "UNC": bs.windows_anchor_problem("\\\\localhost\\C$\\Windows\\Temp")}
+    finally:
+        subprocess.run(["subst", drive, "/D"], capture_output=True)
+    results["path rule"] = paths
+    assert "reparse point" in paths["through a junction"], paths
+    assert "made by subst" in paths["a subst drive"], paths
+    assert "network (UNC)" in paths["UNC"], paths
+    # The consequence on the usual places.
+    real_profile = default.parents[2]
+    places = {"default work dir folder (real profile)": real_profile / ".memory-os", "default %TEMP%": default,
+              "W6 private root (test folder)": tmp_path, "C:\\": Path("C:\\"),
+              "new folder under C:\\": Path(f"C:\\mos-w7fix-r1-absent-{os.getpid()}"), "D:\\": Path("D:\\"),
+              "workspace": Path(os.environ.get("GITHUB_WORKSPACE") or ROOT),
+              "%PUBLIC%": Path(os.environ.get("PUBLIC") or "C:\\Users\\Public"),
+              "%ProgramData%": Path(os.environ.get("ProgramData") or "C:\\ProgramData"),
+              "Default profile": real_profile.parent / "Default"}
+    usual = {label: {"path": str(path), "exists": path.exists(), "verdict": bs.windows_anchor_problem(path)}
+             for label, path in places.items() if label != "D:\\" or path.exists()}
+    results["usual places"] = usual
+    measure("w7fix_r1_anchor_rule", **results)
+    for label in ("default work dir folder (real profile)", "default %TEMP%", "W6 private root (test folder)"):
+        assert usual[label]["verdict"] is None, (label, usual[label])
+    assert usual["C:\\"]["verdict"] == f"C:\\ is owned by {W7_TI}, who may rewrite its access list", usual["C:\\"]
+    assert not usual["new folder under C:\\"]["exists"]
+    assert " would be created with S-1-5-11 " in usual["new folder under C:\\"]["verdict"], usual
+
+
+def test_windows_w7fix_r1_the_work_dir_anchor_against_another_account(tmp_path, release, monkeypatch):
+    """Codex W7-FIX r1 (D3), native and adversarial. (a) The one-command install with ``--work-dir`` under a folder
+    another account could change (Everyone full control; full control for the adversary account of the W6 step; a
+    folder that does not exist yet under a folder whose inherit-only entry would give Authenticated Users modify on
+    it): after ``y`` the bootstrap refuses by name (``work_dir_unanchored``, naming the account) before creating
+    anything: no venv, no work directory, no folder made on its way, nothing written in the profile. (b) With
+    ``--work-dir`` in a safe anchor outside the profile the install completes; then ANOTHER real account (the local
+    user of the W6 step, by impersonation) fails to rename, delete or replace the work directory, a file in it, the
+    folder that holds it and that folder's parent, and to create a file in the work directory or in its folder.
+    Control (asserted: the refusals are not vacuous): that account does create and remove its own file in a folder open
+    to Everyone. Measured, not asserted: the same attempts on a private directory made under a folder granting that
+    account full control (the case (a) now refuses)."""
+    sid = _required("MEMORY_OS_W6_ADVERSARY_SID")
+    shared = everyone_temp(tmp_path, "F", name="shared-everyone")
+    hostile = everyone_temp(tmp_path, "F", sid=sid, name="shared-adversary")
+    io_modify = tmp_path / "io-modify"
+    io_modify.mkdir()
+    subprocess.run(["icacls", str(io_modify), "/grant", "*S-1-5-11:(OI)(CI)(IO)(M)"], check=True, capture_output=True)
+    cases = {"everyone F": (shared / "work", "S-1-1-0"), "adversary F": (hostile / "work", sid),
+             "missing folder under an inherit-only modify": (io_modify / "new" / "work", "S-1-5-11")}
+    rows = {}
+    for index, (label, (work, named)) in enumerate(cases.items()):
+        holder_before = sorted(os.listdir(work.parent)) if work.parent.exists() else None
+        done = _in_process(tmp_path / f"case-{index}", release, monkeypatch, tamper=False,
+                           extra=("--work-dir", str(work)))
+        code, out, home = done.code, done.out, done.profile["home"]
+        stop = [line.strip() for line in out.splitlines() if "work_dir_unanchored" in line]
+        written = [entry for entry in tree(home) if not entry[0].startswith("AppData")]
+        rows[label] = {"rc": code, "stop": stop[-1:], "work_exists": work.exists(), "written_in_profile": written,
+                       "holder_before": holder_before,
+                       "holder_after": sorted(os.listdir(work.parent)) if work.parent.exists() else None,
+                       "steps": [argv[1:3] for argv in done.calls], "tail": out.splitlines()[-6:]}
+        assert code == 1 and stop and named in stop[-1], rows[label]
+        assert not work.exists() and written == [] and not (home / ".memory-os").exists(), rows[label]
+        assert rows[label]["holder_after"] == holder_before, rows[label]
+    assert not (io_modify / "new").exists()
+    # (b) a safe anchor outside the profile: the real install, then the other account against what it made.
+    anchored = tmp_path / "anchored-outside-the-profile"
+    anchored.mkdir()
+    anchor = bs.windows_anchor_problem(anchored)
+    work = anchored / "work"
+    done = _in_process(tmp_path / "case-anchored", release, monkeypatch, tamper=False, extra=("--work-dir", str(work)))
+    token = done.profile["home"] / ".config" / "memory-os" / "http.token"
+    secret = token.read_bytes().decode("ascii").strip() if token.is_file() else ""
+    code = done.code
+    files = sorted(path for path in work.iterdir() if path.is_file()) if work.is_dir() else []
+    assert anchor is None and code == 0 and files, (anchor, _w7_clean(secret, done.out[-4000:]))
+    inside = files[0]
+    listing_before = sorted(os.listdir(work))
+    attack = adversary([
+        ["rename", str(work), str(anchored / "taken")], ["nt_rename", str(work), str(anchored / "taken")],
+        ["nt_delete", str(work), None], ["rmdir", str(work), None],
+        ["remove", str(inside), None], ["nt_delete", str(inside), None],
+        ["nt_rename", str(inside), str(anchored / "taken.json")], ["write", str(work / "planted"), None],
+        ["list", str(work), None],
+        ["rename", str(anchored), str(tmp_path / "anchored-taken")],
+        ["nt_rename", str(anchored), str(tmp_path / "anchored-taken")], ["nt_delete", str(anchored), None],
+        ["write", str(anchored / "planted"), None],
+        ["rename", str(tmp_path), str(tmp_path) + "-taken"]])
+    listing = sorted(os.listdir(work))
+    control = adversary([["write", str(shared / "planted"), None], ["remove", str(shared / "planted"), None]])
+    measured = hostile / "private"
+    bs.windows_mkdir_private(measured)
+    exposed = adversary([["nt_open", str(measured), None], ["rename", str(measured), str(hostile / "taken")],
+                         ["nt_rename", str(measured), str(hostile / "taken")], ["nt_delete", str(measured), None]])
+    _w7_measure(secret, "w7fix_r1_anchor_adversary", sid=sid, refused=rows, anchored=str(anchored), anchor=anchor,
+                work_files=[path.name for path in files], attack=attack, listing_after_attack=listing,
+                control=control, exposed_measured=exposed)
+    assert all(result[2] != "ok" for result in attack["results"]), attack
+    assert listing == listing_before and work.is_dir() and anchored.is_dir()
+    assert [result[2] for result in control["results"]] == ["ok", "ok"], control
 
 
 # The branch of the other system is not collected (a skip would block P1/TZ on the cells): see the module docstring.
