@@ -348,7 +348,7 @@ def test_new_key_never_replaces_and_reuse_never_creates(tmp_path):
     assert backup.existing_backup_key_id(path) == key_id
 
 
-@pytest.mark.posix_only("launchd-sim")
+@pytest.mark.posix_only("portable-natif-windows")
 def test_a_key_lost_after_the_preview_stops_the_apply(c):
     """Codex 4.2.0 r2 (point 4): a reconfiguration planned as ``reuse`` never creates a key; the revalidation
     sees the change, and the apply step itself refuses a missing key."""
@@ -361,7 +361,7 @@ def test_a_key_lost_after_the_preview_stops_the_apply(c):
     assert refused.value.code == "preflight_changed" and not c.settings.backup_key.exists()
 
 
-@pytest.mark.posix_only("launchd-sim")
+@pytest.mark.posix_only("portable-natif-windows")
 def test_the_reuse_step_refuses_a_key_gone_after_the_revalidation(c, monkeypatch):
     from memory_os_v4.ops import auth
     backup.create_backup_key(c.settings.backup_key)
@@ -378,7 +378,7 @@ def test_the_reuse_step_refuses_a_key_gone_after_the_revalidation(c, monkeypatch
     assert not c.settings.backup_key.exists()
 
 
-@pytest.mark.posix_only("launchd-sim")
+@pytest.mark.posix_only("portable-natif-windows")
 def test_the_reuse_step_refuses_a_key_replaced_after_the_revalidation(c, monkeypatch):
     """Codex 4.2.0 r3 (point 3): another VALID key put in place after the revalidation is refused by the step."""
     from memory_os_v4.ops import auth
@@ -410,7 +410,7 @@ def test_existing_key_identity_is_checked_on_the_opened_file(tmp_path):
         backup.existing_backup_key_id(path, expected_identity=recorded)
 
 
-@pytest.mark.posix_only("launchd-sim")
+@pytest.mark.posix_only("portable-natif-windows")
 def test_the_revalidation_sees_a_replaced_key(c):
     backup.create_backup_key(c.settings.backup_key)
     plan = prepare(c, profile="lexical")

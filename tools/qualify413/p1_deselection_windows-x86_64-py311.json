@@ -3492,6 +3492,14 @@
      "origine": "W7-P1b"
     },
     {
+     "noeud": "tests/test_service_windows_430.py::test_windows_w7_f6_a_backup_key_lost_or_replaced_after_the_preview_or_the_revalidation_is_refused",
+     "categorie": "w",
+     "motif": "cas réel Windows de l'étape dédiée : exige l'environnement de l'étape",
+     "preuve": "statique : _w7_profile -> MEMORY_OS_W3_P4_EXACT requis (même harnais que les natifs W4 test_windows_w7_*)",
+     "couverture": "windows-dev.yml, étape « W4 service and stop » (inventaire exact, --no-skip)",
+     "origine": "W7-P1b"
+    },
+    {
      "noeud": "tests/test_backup_key_420.py::test_unsafe_ancestors_of_the_key_are_refused_before_creation[missing-parent-in-shared]",
      "categorie": "k",
      "famille": "posix-modes",
@@ -5844,7 +5852,7 @@
    },
    "launchd-sim": {
     "motif": "le cas simule un hôte macOS à gestionnaire launchd (fixture `c` de test_service_411, setup_context : sys.platform=darwin, faux launchctl) ; le produit y observe le job par Launchd._target (gui/<os.getuid()>, service.py) et os.getuid n'existe pas sous Windows, qui n'a pas de gestionnaire de service (D11 : serve au premier plan)",
-    "preuve": "« AttributeError: module 'os' has no attribute 'getuid' » (tests/test_backup_key_420.py::test_the_plan_announces_the_key_and_its_digest_binds_it) ; 131 fonctions, 476 cas en échec, JUnit P1 Windows ci-46f7901 (résiduel 1174 : 1063 échecs + 111 erreurs)",
+    "preuve": "« AttributeError: module 'os' has no attribute 'getuid' » (tests/test_backup_key_420.py::test_the_plan_announces_the_key_and_its_digest_binds_it) ; 127 fonctions, 472 cas en échec, JUnit P1 Windows ci-46f7901 (résiduel 1174 : 1063 échecs + 111 erreurs)",
     "couverture": "macOS et Linux (P1 des cellules de référence, linux-cells) ; sous Windows : pas de gestionnaire (D11) ; serve, arrêt et désinstallation au premier plan : test_service_windows_430.py (étape W4 de windows-dev.yml) et porte P5W",
     "decision": "option (c) de Romain du 2026-12-02 et GO du 2026-12-03 (contrat 4.3.0 §8, « GO sur les 4 recommandations après l'audit P1 », point 4 : « le marquage/exclusion décidés ») : « marque posix_only fonction par fonction les 194 cas POSIX (avec cause) » ; classement W7-P1 (W7P1_mesures.md §3.1), cause par fonction dans fonctions_marquees",
     "origine": "W7-P1b"
@@ -5873,13 +5881,13 @@
    "portable-limite-declaree": {
     "motif": "invariant PORTABLE et NON critique (audit P1) dont le test est bâti sur un hôte, un client ou un interpréteur POSIX simulé (cause par fonction dans fonctions_marquees), sans contrepartie Windows complète : limite déclarée",
     "preuve": "« AssertionError: assert ['uv_unreadable'] == ['uv_not_executable'] » (tests/test_bootstrap_411.py::test_uv_is_never_looked_up_and_uvx_is_never_accepted) ; 83 fonctions, 147 cas en échec, JUnit P1 Windows ci-46f7901 (résiduel 1174 : 1063 échecs + 111 erreurs)",
-    "couverture": "macOS et Linux SEULEMENT ; limite par fonction dans fonctions_marquees[nœud].limite, reprise dans P9 et dans les notes 4.3.0 (revues/w7p1b/limites-p9-notes-v2.md)",
+    "couverture": "macOS et Linux SEULEMENT ; limite par fonction dans fonctions_marquees[nœud].limite, reprise dans P9 et dans les notes 4.3.0 (revues/w7p1b/limites-p9-notes-v3.md)",
     "decision": "option (c) de Romain du 2026-12-02 et GO du 2026-12-03 (contrat 4.3.0 §8, « GO sur les 4 recommandations après l'audit P1 », point 4 : « le marquage/exclusion décidés ») : « le reliquat non-critique des 146 (avec limite explicitement déclarée dans P9 et les notes 4.3.0) »",
     "origine": "W7-P1b"
    },
    "portable-natif-windows": {
     "motif": "invariant PORTABLE et CRITIQUE (sécurité, confidentialité, conservation des données : familles F1–F11 de l'audit P1) dont le test est bâti sur un hôte, un client ou un interpréteur POSIX simulé (cause par fonction dans fonctions_marquees) ; la garantie est prouvée sur un vrai Windows par le ou les tests natifs nommés",
-    "preuve": "« AssertionError: assert [{'destinatio...5400000, ...}] == [{'destinatio...5400000, ...}] » (tests/test_bootstrap_411.py::test_route_i_names_the_cpython_and_downloads_nothing_without_the_consent) ; 113 fonctions, 262 cas en échec, JUnit P1 Windows ci-46f7901 (résiduel 1174 : 1063 échecs + 111 erreurs)",
+    "preuve": "« AttributeError: module 'os' has no attribute 'getuid' » (tests/test_backup_key_420.py::test_a_key_lost_after_the_preview_stops_the_apply) ; 117 fonctions, 266 cas en échec, JUnit P1 Windows ci-46f7901 (résiduel 1174 : 1063 échecs + 111 erreurs)",
     "couverture": "fonctions_marquees[nœud].contrepartie : natif(s) Windows nommés par les tables revues/w7p1b/map-*.json, exécutés sur le runner Windows : test_guarantees_*_windows_430.py et test_w7fix2_windows_430.py dans la porte P1 de windows-cell (inventaire exact, sauts listés seulement) ; test_service_windows_430.py::test_windows_w7_* (étape W4) et test_bootstrap_windows_430.py::test_windows_f* (étape W6) de windows-dev.yml (inventaire exact, --no-skip ; nœuds w de la liste P1) ; le test POSIX reste exécuté sous macOS et Linux",
     "decision": "option (c) de Romain du 2026-12-02 et GO du 2026-12-03 (contrat 4.3.0 §8, « GO sur les 4 recommandations après l'audit P1 », point 4 : « le marquage/exclusion décidés ») : « Écris de vrais tests Windows natifs […] pour toutes les garanties de sécurité, confidentialité et conservation des données » ; GO du 2026-12-03 points 3 (F7 et F9 critiques) et 4",
     "origine": "W7-P1b"
@@ -5974,7 +5982,7 @@
     "tests/test_bootstrap_oneliner_413.py": 19
    },
    "launchd-sim": {
-    "tests/test_backup_key_420.py": 8,
+    "tests/test_backup_key_420.py": 4,
     "tests/test_cell_411.py": 4,
     "tests/test_locks_and_clients_411.py": 1,
     "tests/test_ops.py": 8,
@@ -6025,6 +6033,7 @@
     "tests/test_sqlite_runtime_410_setup.py": 10
    },
    "portable-natif-windows": {
+    "tests/test_backup_key_420.py": 4,
     "tests/test_bootstrap_411.py": 2,
     "tests/test_bootstrap_oneliner_413.py": 68,
     "tests/test_ops.py": 1,
@@ -6077,7 +6086,7 @@
   "ignore": 61,
   "ignore_cellule": 2,
   "deselect_commun": 160,
-  "deselect_cellule": 241,
+  "deselect_cellule": 242,
   "deselect_cellule_par_categorie": {
    "g": 25,
    "h": 20,
@@ -6085,7 +6094,7 @@
    "j": 1,
    "k": 87,
    "v": 13,
-   "w": 45,
+   "w": 46,
    "x": 19
   },
   "sauts_prevus": 18,
@@ -6095,14 +6104,16 @@
  },
  "fonctions_marquees": {
   "tests/test_backup_key_420.py::test_a_key_lost_after_the_preview_stops_the_apply": {
-   "famille": "launchd-sim",
+   "famille": "portable-natif-windows",
    "items": 1,
    "cas_en_echec_windows": 1,
-   "cause": "invariant POSIX, aucun défaut produit soupçonné. launchd-sim : setup_context présente un hôte macOS (qs.sys.platform = darwin) ; le gestionnaire launchd appelle os.getuid, absent sous Windows [message JUnit : AttributeError: module 'os' has no attribute 'getuid']",
-   "contrepartie": "aucune contrepartie Windows qui vérifie exactement cette garantie ; limite déclarée (P9, notes 4.3.0) : la revalidation de la clé entre l'aperçu et l'apply (preflight_changed) n'est prouvée que sous macOS et Linux (même code, hôte launchd simulé)",
+   "cause": "invariant PORTABLE et CRITIQUE (F6, conservation de la clé de sauvegarde : jamais recréée à la place d'une clé perdue, jamais remplacée, jamais utilisée si ce n'est pas la clé vérifiée), RECLASSÉ en r3 (Codex W7-P1b r1, point 3 : la fixture launchd explique l'échec sous Windows, pas une absence de pertinence). Le test échoue sous Windows par le mécanisme launchd-sim : setup_context présente un hôte macOS (qs.sys.platform = darwin) ; le gestionnaire launchd appelle os.getuid, absent sous Windows [message JUnit : AttributeError: module 'os' has no attribute 'getuid']",
+   "contrepartie": "test_service_windows_430.py::test_windows_w7_f6_a_backup_key_lost_or_replaced_after_the_preview_or_the_revalidation_is_refused (étape « W4 service and stop » de windows-dev.yml, inventaire exact, --no-skip ; nœud w de la liste P1) — point d'entrée : apply_install de la roue du commit dans le venv de la cellule, au premier plan (D11), sur un profil dont la clé valide existe (aperçu : reuse) ; moment « lost-after-the-preview » : preflight_changed levé avant toute écriture (seule la clé que le test a créée puis supprimée diffère), aucune clé recréée",
    "limite": "",
-   "nature": "posix",
-   "mecanisme": "launchd-sim"
+   "nature": "portable",
+   "verdict": "critique",
+   "mecanisme": "launchd-sim",
+   "famille_native": "F6-conservation-donnees"
   },
   "tests/test_backup_key_420.py::test_a_new_sqlite_install_creates_the_key_and_undo_keeps_it": {
    "famille": "launchd-sim",
@@ -6245,34 +6256,40 @@
    "mecanisme": "launchd-sim"
   },
   "tests/test_backup_key_420.py::test_the_reuse_step_refuses_a_key_gone_after_the_revalidation": {
-   "famille": "launchd-sim",
+   "famille": "portable-natif-windows",
    "items": 1,
    "cas_en_echec_windows": 1,
-   "cause": "invariant POSIX, aucun défaut produit soupçonné. launchd-sim : setup_context présente un hôte macOS (qs.sys.platform = darwin) ; le gestionnaire launchd appelle os.getuid, absent sous Windows [message JUnit : AttributeError: module 'os' has no attribute 'getuid']",
-   "contrepartie": "aucune contrepartie Windows qui vérifie exactement cette garantie ; limite déclarée (P9, notes 4.3.0) : l'étape backup-key qui refuse une clé disparue après la revalidation n'est prouvée que sous macOS et Linux",
+   "cause": "invariant PORTABLE et CRITIQUE (F6, conservation de la clé de sauvegarde : jamais recréée à la place d'une clé perdue, jamais remplacée, jamais utilisée si ce n'est pas la clé vérifiée), RECLASSÉ en r3 (Codex W7-P1b r1, point 3 : la fixture launchd explique l'échec sous Windows, pas une absence de pertinence). Le test échoue sous Windows par le mécanisme launchd-sim : setup_context présente un hôte macOS (qs.sys.platform = darwin) ; le gestionnaire launchd appelle os.getuid, absent sous Windows [message JUnit : AttributeError: module 'os' has no attribute 'getuid']",
+   "contrepartie": "test_service_windows_430.py::test_windows_w7_f6_a_backup_key_lost_or_replaced_after_the_preview_or_the_revalidation_is_refused (étape « W4 service and stop » de windows-dev.yml, inventaire exact, --no-skip ; nœud w de la liste P1) — point d'entrée : apply_install de la roue du commit dans le venv de la cellule, au premier plan (D11), sur un profil dont la clé valide existe (aperçu : reuse) ; moment « lost-after-the-revalidation » : backup_key_failed, aucune création de clé enregistrée (backup-key sans « created »), rien démarré (pas d'étape service, ni magasin ni journal du serveur), aucune clé recréée",
    "limite": "",
-   "nature": "posix",
-   "mecanisme": "launchd-sim"
+   "nature": "portable",
+   "verdict": "critique",
+   "mecanisme": "launchd-sim",
+   "famille_native": "F6-conservation-donnees"
   },
   "tests/test_backup_key_420.py::test_the_reuse_step_refuses_a_key_replaced_after_the_revalidation": {
-   "famille": "launchd-sim",
+   "famille": "portable-natif-windows",
    "items": 1,
    "cas_en_echec_windows": 1,
-   "cause": "invariant POSIX, aucun défaut produit soupçonné. launchd-sim : setup_context présente un hôte macOS (qs.sys.platform = darwin) ; le gestionnaire launchd appelle os.getuid, absent sous Windows [message JUnit : AttributeError: module 'os' has no attribute 'getuid']",
-   "contrepartie": "aucune contrepartie Windows qui vérifie exactement cette garantie ; limite déclarée (P9, notes 4.3.0) : l'étape backup-key qui refuse une autre clé valide posée après la revalidation n'est prouvée que sous macOS et Linux",
+   "cause": "invariant PORTABLE et CRITIQUE (F6, conservation de la clé de sauvegarde : jamais recréée à la place d'une clé perdue, jamais remplacée, jamais utilisée si ce n'est pas la clé vérifiée), RECLASSÉ en r3 (Codex W7-P1b r1, point 3 : la fixture launchd explique l'échec sous Windows, pas une absence de pertinence). Le test échoue sous Windows par le mécanisme launchd-sim : setup_context présente un hôte macOS (qs.sys.platform = darwin) ; le gestionnaire launchd appelle os.getuid, absent sous Windows [message JUnit : AttributeError: module 'os' has no attribute 'getuid']",
+   "contrepartie": "test_service_windows_430.py::test_windows_w7_f6_a_backup_key_lost_or_replaced_after_the_preview_or_the_revalidation_is_refused (étape « W4 service and stop » de windows-dev.yml, inventaire exact, --no-skip ; nœud w de la liste P1) — point d'entrée : apply_install de la roue du commit dans le venv de la cellule, au premier plan (D11), sur un profil dont la clé valide existe (aperçu : reuse) ; moment « replaced-after-the-revalidation » : backup_key_failed, étape non complete, pas d'étape service, la clé de remplacement laissée telle quelle (son identifiant relu), non utilisée",
    "limite": "",
-   "nature": "posix",
-   "mecanisme": "launchd-sim"
+   "nature": "portable",
+   "verdict": "critique",
+   "mecanisme": "launchd-sim",
+   "famille_native": "F6-conservation-donnees"
   },
   "tests/test_backup_key_420.py::test_the_revalidation_sees_a_replaced_key": {
-   "famille": "launchd-sim",
+   "famille": "portable-natif-windows",
    "items": 1,
    "cas_en_echec_windows": 1,
-   "cause": "invariant POSIX, aucun défaut produit soupçonné. launchd-sim : setup_context présente un hôte macOS (qs.sys.platform = darwin) ; le gestionnaire launchd appelle os.getuid, absent sous Windows [message JUnit : AttributeError: module 'os' has no attribute 'getuid']",
-   "contrepartie": "aucune contrepartie Windows qui vérifie exactement cette garantie ; limite déclarée (P9, notes 4.3.0) : la revalidation qui voit une clé remplacée (même état, autre identité) n'est prouvée que sous macOS et Linux",
+   "cause": "invariant PORTABLE et CRITIQUE (F6, conservation de la clé de sauvegarde : jamais recréée à la place d'une clé perdue, jamais remplacée, jamais utilisée si ce n'est pas la clé vérifiée), RECLASSÉ en r3 (Codex W7-P1b r1, point 3 : la fixture launchd explique l'échec sous Windows, pas une absence de pertinence). Le test échoue sous Windows par le mécanisme launchd-sim : setup_context présente un hôte macOS (qs.sys.platform = darwin) ; le gestionnaire launchd appelle os.getuid, absent sous Windows [message JUnit : AttributeError: module 'os' has no attribute 'getuid']",
+   "contrepartie": "test_service_windows_430.py::test_windows_w7_f6_a_backup_key_lost_or_replaced_after_the_preview_or_the_revalidation_is_refused (étape « W4 service and stop » de windows-dev.yml, inventaire exact, --no-skip ; nœud w de la liste P1) — point d'entrée : apply_install de la roue du commit dans le venv de la cellule, au premier plan (D11), sur un profil dont la clé valide existe (aperçu : reuse) ; moment « replaced-after-the-preview » : preflight_changed levé avant toute écriture, la clé de remplacement laissée telle quelle",
    "limite": "",
-   "nature": "posix",
-   "mecanisme": "launchd-sim"
+   "nature": "portable",
+   "verdict": "critique",
+   "mecanisme": "launchd-sim",
+   "famille_native": "F6-conservation-donnees"
   },
   "tests/test_backup_key_420.py::test_the_token_parents_are_created_private_too": {
    "famille": "posix-modes",
@@ -10885,13 +10902,26 @@
   }
  ],
  "revision_w7p1b": {
-  "generateur": "revues/w7/gen_p1_windows_v3.py",
+  "generateur": "revues/w7/gen_p1_windows_v4.py",
   "base_liste": {
-   "sha256": "1fcfbacfe69090e7550e9ae92c502458be5cf1f14115dc4a4103f314dd078b0f"
+   "sha256": "6b30d771a763c3cd96aa00f2e4fd6ab4dd56b7c39725d37a9e88bf6854bd1102"
   },
   "table": {
    "fichier": "p1-marquage-v3.json",
    "sha256": "605ccf84fa58cbc8e0c9f24ea4db052d27ead16d651c3e006ee73fbd1f8f4e89"
+  },
+  "decisions_r3": {
+   "fichier": "decisions-r3-v1.json",
+   "sha256": "f4af34be6d0cb0c7c658e755919d2b8dfc8684693b920a9316c31c94eef62a4c",
+   "reclasses": [
+    "tests/test_backup_key_420.py::test_a_key_lost_after_the_preview_stops_the_apply",
+    "tests/test_backup_key_420.py::test_the_reuse_step_refuses_a_key_gone_after_the_revalidation",
+    "tests/test_backup_key_420.py::test_the_reuse_step_refuses_a_key_replaced_after_the_revalidation",
+    "tests/test_backup_key_420.py::test_the_revalidation_sees_a_replaced_key"
+   ],
+   "natifs_w": [
+    "tests/test_service_windows_430.py::test_windows_w7_f6_a_backup_key_lost_or_replaced_after_the_preview_or_the_revalidation_is_refused"
+   ]
   },
   "junit": {
    "fichier": "ci-46f7901/windows-cell/w7-report-p1/p1-junit.xml",
