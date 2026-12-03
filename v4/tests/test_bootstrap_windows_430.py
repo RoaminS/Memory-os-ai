@@ -33,7 +33,9 @@ Three groups, as in ``test_clients_windows_430.py``:
   with nothing to do on Windows (no journal); the private DACL of every file the bootstrap writes. W7-FIX r1 (Codex,
   D3): the work directory is created only under a safe anchor, the rule of install.ps1 (``Test-MemoryOsTempAnchor``)
   applied before anything is created; the same verdicts as install.ps1 on real folders, a named refusal with nothing
-  created, and another real account unable to move what the bootstrap made; no token in what the tests print.
+  created, and another real account unable to move what the bootstrap made; no token in what the tests print. W7-FIX
+  r1b: the path rule of install.ps1 whole (the final path is the logical one: a drive letter standing for a folder is
+  refused), and ``write_new`` itself writes only in a private directory under a safe anchor, judged at each write.
 
 The tests of the OTHER system are not collected at all (removed at the end of this module), never skipped.
 """
@@ -2697,6 +2699,84 @@ def test_decision_w7fix_r1_the_anchor_rule_is_the_one_of_install_ps1():
     assert chain([("E\\a", profile), ("E", None), ("C:\\", drive)], W7_SID) == "E does not exist above an existing folder"
     assert chain([("Z:\\a", None), ("Z:\\", None)], W7_SID) == "no folder on the way to Z:\\a exists"
     assert bs.windows_unanchored("P", "W", "nothing written").startswith("P: the work directory W is only created")
+    # W7-FIX r1b: the last clause of install.ps1's path rule (Test-MemoryOsTempPath, Codex W6 r3), word for word: the
+    # final path (os.path.realpath) is the logical path in long form (GetLongPathNameW), the \\?\ prefix, the trailing
+    # separators and the case set aside; anything else (a junction, a link, a mounted folder, a drive letter standing
+    # for a folder: subst, or a device mapping subst does not list) is refused, and so is an unreadable long form.
+    assert "n=ctypes.windll.kernel32.GetLongPathNameW(sys.argv[1],b,32768);f=os.path.realpath(sys.argv[1]);" in text
+    assert "f=f[4:] if f.startswith(s+s+''?''+s) else f;c=os.path.normcase;" in text
+    assert "print(''same'' if n and c(f.rstrip(s))==c(b.value.rstrip(s)) else ''differs ''+ascii(f))" in text
+    real = bs.anchor_real_path_problem
+    assert real("C:\\Users\\me", "C:\\Users\\me", "C:\\Users\\me") is None
+    assert real("c:\\users\\ME\\", "\\\\?\\C:\\Users\\me", "c:\\users\\ME\\") is None    # prefix, case, separator
+    assert real("C:\\PROGRA~1", "C:\\Program Files", "C:\\Program Files") is None          # 8.3: the long form decides
+    assert real("C:\\", "\\\\?\\C:\\", "C:\\") is None
+    assert real("W:\\", "C:\\some\\folder", "W:\\") == (
+        "W:\\ differs 'C:\\\\some\\\\folder' (a junction, a link, a mounted folder or a substituted drive on its "
+        "way): the folders judged would not be the ones crossed")                 # a drive letter standing for a folder
+    assert real("C:\\linked", "C:\\elsewhere", "C:\\linked").startswith("C:\\linked differs 'C:\\\\elsewhere' ")
+    assert real("C:\\x", "\\\\server\\share\\x", "C:\\x").startswith("C:\\x differs ")
+    assert real("C:\\x", "C:\\x", None) == real("C:\\x", "C:\\x", "") == "the final path of C:\\x cannot be read"
+
+
+def test_decision_w7fix_r1b_write_new_writes_only_under_a_safe_anchor(tmp_path, monkeypatch):
+    """Codex W7-FIX r1 (D3), by construction at the place of the write: on Windows (simulated: the security layer and
+    the anchor rule are replaced, the creation is the real ``windows_create_private``) ``write_new`` judges, at EACH
+    write and in this order, the folder that holds the directory (the anchor rule of install.ps1), then the directory
+    (private to this user), and only then creates the file. Under an unsafe anchor it refuses by name and creates
+    nothing, without even reading the directory (a private directory there could be replaced between the checks and
+    the creation: the r1 product wrote in it); in a directory that is not private it refuses and creates nothing; the
+    anchor is judged again at the next write."""
+    events, verdict = [], {"anchor": None, "private": None}
+
+    class Security:
+        def user_sid(self):
+            return W7_SID
+
+        def problem(self, sid, *, handle=None, path=None, directory=False):
+            events.append(("private", "handle" if handle is not None else str(path)))
+            return None if handle is not None else verdict["private"]
+
+        def set_private_file(self, path, sid):
+            events.append(("dacl", str(path)))
+
+    def anchor(folder):
+        events.append(("anchor", str(folder)))
+        return verdict["anchor"]
+    monkeypatch.setattr(bs, "WINDOWS", True)
+    # raising=False: on the base product these names do not exist and its own Windows branch runs (behaviour judged)
+    monkeypatch.setattr(bs, "_WindowsSecurity", Security, raising=False)
+    monkeypatch.setattr(bs, "windows_anchor_problem", anchor, raising=False)
+    monkeypatch.setattr(bs, "windows_require_private", lambda descriptor, path: events.append(("require", str(path))),
+                        raising=False)
+    monkeypatch.setitem(sys.modules, "msvcrt", types.SimpleNamespace(get_osfhandle=lambda descriptor: descriptor))
+    for flag in ("O_BINARY", "O_NOINHERIT"):                        # what os.open accepts there, 0 elsewhere
+        monkeypatch.setattr(os, flag, getattr(os, flag, 0), raising=False)
+    holder = tmp_path / "holder"
+    work = holder / "work"
+    work.mkdir(parents=True)
+    target = work / "report.json"
+    verdict["anchor"] = f"{holder} grants S-1-1-0 the rights 0x001F01FF, enough to delete, rename, replace or change it"
+    with pytest.raises(PermissionError, match="the directory is not under a safe anchor") as refusal:
+        bs.write_new(target, '{"ok": true}')
+    assert "grants S-1-1-0 the rights 0x001F01FF" in str(refusal.value) and "nothing written" in str(refusal.value)
+    assert events == [("anchor", str(holder))] and os.listdir(work) == []     # the directory is not even read
+    events.clear()
+    verdict.update(anchor=None, private="owner is not this user")
+    with pytest.raises(PermissionError, match="the directory is not private to this user"):
+        bs.write_new(target, '{"ok": true}')
+    assert events == [("anchor", str(holder)), ("private", str(work))] and os.listdir(work) == []
+    events.clear()
+    verdict["private"] = None
+    bs.write_new(target, '{"ok": true}')
+    assert events == [("anchor", str(holder)), ("private", str(work)), ("dacl", str(target)), ("private", "handle"),
+                      ("require", str(target))]
+    assert target.read_bytes() == b'{"ok": true}'
+    events.clear()
+    verdict["anchor"] = f"{holder} is owned by {W7_OTHER}, who may rewrite its access list"    # changed since
+    with pytest.raises(PermissionError, match="the directory is not under a safe anchor"):
+        bs.write_new(work / "interactive-report.json", "{}")
+    assert events == [("anchor", str(holder))] and os.listdir(work) == ["report.json"]
 
 
 # ---- W7-FIX natives
@@ -2921,7 +3001,8 @@ def test_windows_w7fix_a_widened_token_is_refused_by_name_and_nothing_written(tm
                     "blocker_codes": (unprofiled.out or {}).get("blocker_codes")},
         profiled={"rc": profiled.rc, "out": profiled.out}, apply={"rc": apply.rc, "out": apply.out})
     assert private_before == {"acl": "private", "owner": private_before["owner"]} and widened["acl"] == "other"
-    assert code == 1 and "quickstart_blocked" in out, _w7_clean(secret, out[-4000:])
+    blocked = "quickstart_blocked" in out      # computed first: an assertion never holds a raw output (Codex r1)
+    assert code == 1 and blocked, _w7_clean(secret, out[-4000:])
     assert refusal == {"ok": False, "code": "quickstart_refused", "error": "SecretFileError",
                        **({"sqlite_attestation": refusal["sqlite_attestation"]} if "sqlite_attestation" in refusal else {})}
     assert not any("--apply" in argv for argv in done.calls)
@@ -2941,26 +3022,50 @@ def test_windows_w7fix_a_widened_token_is_refused_by_name_and_nothing_written(tm
 
 
 def test_windows_w7fix_write_new_is_private_outside_the_profile(tmp_path):
-    """Point 3, native: under a directory outside the profile whose inheritable DACL grants Everyone full control (what
-    ``os.mkdir`` gives there: the control), ``write_new`` refuses a directory made by ``os.mkdir`` (what the base
-    bootstrap made: an inherited DACL; nothing is created in it: run FIRST, it uses no function the base lacks), the
-    bootstrap's work directory is created private (owner = this user, protected, one entry ``OICI``: no Everyone entry
-    inherited) and ``write_new`` creates there a file with the private file DACL (one entry, no flag), read back by the
-    product's own layer and as SDDL; an existing file or directory is never reused (``FileExistsError``)."""
+    """Point 3, native. FIRST, with no function the base lacks: ``write_new`` refuses a directory made by ``os.mkdir``
+    (what the base bootstrap made: an inherited DACL), under a folder whose inheritable DACL grants Everyone full
+    control and under a safe anchor outside the profile; nothing is created in it (the base writes there). W7-FIX r1b
+    (by construction, Codex W7-FIX r1 D3): ``write_new`` also refuses a PRIVATE directory (``windows_mkdir_private``)
+    that sits under the folder open to Everyone (it could be replaced between the checks and the creation): refused by
+    name (the folder, the account), nothing created (the r1 product wrote there). Then, under the safe anchor outside
+    the profile: the bootstrap's work directory is created private (owner = this user, protected, one entry ``OICI``)
+    and ``write_new`` creates there a file with the private file DACL (one entry, no flag), read back by the product's
+    own layer and as SDDL; an existing file or directory is never reused (``FileExistsError``)."""
     from memory_os_v4 import _winfs
     outside = everyone_temp(tmp_path, "F", name="outside-the-profile")
-    control = outside / "control"
-    control.mkdir()                                                 # what the base bootstrap made: os.mkdir
-    refused = None
-    try:
-        bs.write_new(control / "report.json", '{"ok": true}')
-    except PermissionError as exc:
-        refused = str(exc)
-    created_in_control = (control / "report.json").exists()
-    measure("w7fix_write_new_in_an_os_mkdir_directory", refused=refused, created=created_in_control,
-            acl=_w7_owner(control / "report.json").get("acl") if created_in_control else None)
-    assert refused and "the directory is not private" in refused and not created_in_control
-    work = outside / "work"
+    anchored = tmp_path / "anchored-outside-the-profile"
+    anchored.mkdir()
+    control = anchored / "control"
+
+    def attempt(directory):
+        refused = None
+        try:
+            bs.write_new(directory / "report.json", '{"ok": true}')
+        except PermissionError as exc:
+            refused = str(exc)
+        created = (directory / "report.json").exists()
+        return {"refused": refused, "created": created,
+                "acl": _w7_owner(directory / "report.json").get("acl") if created else None}
+    rows = {}
+    for label, directory in (("os.mkdir under Everyone F", outside / "control"),
+                             ("os.mkdir under a safe anchor", control)):
+        directory.mkdir()                                           # what the base bootstrap made: os.mkdir
+        rows[label] = attempt(directory)
+    measure("w7fix_write_new_in_an_os_mkdir_directory", **rows)
+    assert all(row["refused"] and not row["created"] for row in rows.values()), rows
+    exposed = outside / "private"                                   # r1b: private, but under a folder open to Everyone
+    bs.windows_mkdir_private(exposed)
+    rows["private under Everyone F"] = attempt(exposed)
+    measure("w7fix_r1b_write_new_in_an_unanchored_private_directory", exposed=_w7_owner(exposed).get("acl"),
+            **rows["private under Everyone F"])
+    assert _w7_owner(exposed)["acl"] == "private" and bs.windows_private_directory_problem(exposed) is None
+    assert rows["private under Everyone F"]["refused"] and not rows["private under Everyone F"]["created"], rows
+    for label in ("private under Everyone F", "os.mkdir under Everyone F"):
+        assert "the directory is not under a safe anchor" in rows[label]["refused"], rows
+        assert f"{outside} grants S-1-1-0 the rights 0x001F01FF" in rows[label]["refused"], rows
+    assert "the directory is not private to this user" in rows["os.mkdir under a safe anchor"]["refused"], rows
+    assert os.listdir(exposed) == [] and os.listdir(outside / "control") == [] and os.listdir(control) == []
+    work = anchored / "work"
     bs.windows_mkdir_private(work)
     target = work / "report.json"
     bs.write_new(target, '{"ok": true}')
@@ -2973,9 +3078,10 @@ def test_windows_w7fix_write_new_is_private_outside_the_profile(tmp_path):
             protected={name: "D:P" in text for name, text in sddl.items()},
             entries={name: len(found) for name, found in entries.items()},
             problem=bs.windows_private_directory_problem(work),
-            control_problem=bs.windows_private_directory_problem(control))
+            control_problem=bs.windows_private_directory_problem(control), anchor=bs.windows_anchor_problem(anchored))
     assert _w7_owner(control)["acl"] == "other"                     # the control: what the directory gives by default
     assert bs.windows_private_directory_problem(control) is not None
+    assert bs.windows_anchor_problem(anchored) is None
     assert _w7_owner(work) == {"acl": "private", "owner": me} and bs.windows_private_directory_problem(work) is None
     assert _w7_owner(target) == {"acl": "private", "owner": me}
     for name in ("work", "file"):
@@ -2994,13 +3100,41 @@ def _w7_rights(message):
     return (found[1], found[2], found[3].upper()) if found else None
 
 
+def _w7_device_drive(letter: str, folder, *, remove: str = "") -> str:
+    """W7-FIX r1b. ``letter`` made to stand for ``folder`` by a RAW device mapping (``DefineDosDeviceW`` with the NT
+    device path of the folder, for this logon session, no broadcast): what subst does without being a subst drive
+    (subst does not list it; its ``QueryDosDeviceW`` target is a ``\\Device\\...`` path, not a ``\\??\\`` one). Only the
+    final path shows that the letter is not the root of a volume. Returns the target; with ``remove`` (that target),
+    removes the mapping instead."""
+    import ctypes
+    from ctypes import wintypes
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.QueryDosDeviceW.argtypes = [wintypes.LPCWSTR, wintypes.LPWSTR, wintypes.DWORD]
+    kernel32.DefineDosDeviceW.argtypes = [wintypes.DWORD, wintypes.LPCWSTR, wintypes.LPCWSTR]
+    if remove:    # DDD_RAW_TARGET_PATH | DDD_REMOVE_DEFINITION | DDD_EXACT_MATCH_ON_REMOVE | DDD_NO_BROADCAST_SYSTEM
+        kernel32.DefineDosDeviceW(0x1 | 0x2 | 0x4 | 0x8, letter, remove)
+        return remove
+    drive, tail = os.path.splitdrive(str(folder))
+    buffer = ctypes.create_unicode_buffer(32768)
+    if not kernel32.QueryDosDeviceW(drive, buffer, 32768):
+        raise ctypes.WinError(ctypes.get_last_error())
+    target = buffer.value + tail
+    if not kernel32.DefineDosDeviceW(0x1 | 0x8, letter, target):   # DDD_RAW_TARGET_PATH | DDD_NO_BROADCAST_SYSTEM
+        raise ctypes.WinError(ctypes.get_last_error())
+    return target
+
+
 def test_windows_w7fix_r1_the_bootstrap_anchor_is_the_one_of_install_ps1(tmp_path):
     """Codex W7-FIX r1 (D3), native. On the real folders of ``test_windows_b1r2_the_anchor_rule`` (Everyone F, M, DC,
     RX, WD, WA, WEA, AD; a callback entry; an inherit-only Everyone F; CREATOR OWNER F; a parent granting Everyone
     delete-child; Everyone F next to a Deny; the default %TEMP%), the bootstrap's ``windows_anchor_problem`` and
     ``Test-MemoryOsTempAnchor`` of install.ps1 (as written, under 5.1 and 7) give the same verdict and name the same
     folder, account and rights. The path rule of install.ps1 (``test_windows_b1r3_the_real_chain_is_the_logical_one``):
-    a junction on the way, a drive made by subst and a UNC path are refused. The behavioural consequence, measured on
+    a junction on the way, a drive made by subst and a UNC path are refused. W7-FIX r1b: the bootstrap and
+    ``Test-MemoryOsTempPath`` of install.ps1 (as written, under 5.1 and 7) agree on every path of that rule: admitted,
+    a plain folder and its 8.3 short name; refused, a junction, a subst drive, a UNC path and a drive letter that
+    stands for a folder through a raw device mapping (not listed by subst, its target not a ``\\??\\`` path: only its
+    final path differs, the last clause of the rule). The behavioural consequence, measured on
     the usual places: accepted, the folder of the default work directory in this account's real profile (it may not
     exist yet: judged by what the profile passes on), its default %TEMP% and the private root of the W6 step; refused,
     ``C:\\`` itself (owned by TrustedInstaller) and a new folder under it (Authenticated Users would hold modify);
@@ -3070,6 +3204,50 @@ def test_windows_w7fix_r1_the_bootstrap_anchor_is_the_one_of_install_ps1(tmp_pat
     assert "reparse point" in paths["through a junction"], paths
     assert "made by subst" in paths["a subst drive"], paths
     assert "network (UNC)" in paths["UNC"], paths
+    # W7-FIX r1b: the whole path rule, the bootstrap next to Test-MemoryOsTempPath of install.ps1, path for path.
+    python = _required("MEMORY_OS_W6_PYTHON")
+    plain = tmp_path / "plain folder with a long name"
+    plain.mkdir()
+    mapped = tmp_path / "mapped-folder"
+    mapped.mkdir()
+    letter = free_drive()
+    device = _w7_device_drive(letter, mapped)
+    try:
+        other = free_drive()
+        subprocess.run(["subst", other, str(target)], check=True, capture_output=True)
+        try:
+            rule = {"plain": str(plain), "short 8.3": short_name(plain), "through a junction": str(junction),
+                    "a subst drive": other + "\\", "UNC": "\\\\localhost\\" + str(plain).replace(":", "$", 1),
+                    "a device-mapped drive": letter + "\\"}
+            rule_ours = {label: bs.windows_anchor_problem(path) for label, path in rule.items()}
+            kind, device_target = bs._WindowsSecurity().drive_facts(letter)
+            facts = {"letter": letter, "device": device, "drive_type": kind, "query_dos_device": device_target,
+                     "realpath": os.path.realpath(letter + "\\"), "mapped": str(mapped)}
+            rule_theirs = {}
+            for shell in shells():
+                case = tmp_path / f"path-{shell_name(shell)}"
+                case.mkdir()
+                done = subprocess.run([shell, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
+                                       str(path_script(case)), python, *rule.values()], capture_output=True, text=True,
+                                      timeout=120, stdin=subprocess.DEVNULL, env=_env(_profile(case / "p")))
+                verdicts = dict(line[len("PATH "):].split("|", 1) for line in done.stdout.splitlines()
+                                if line.startswith("PATH "))
+                assert done.returncode == 0 and len(verdicts) == len(rule), done.stderr
+                rule_theirs[shell_name(shell)] = {label: verdicts[path] for label, path in rule.items()}
+        finally:
+            subprocess.run(["subst", other, "/D"], capture_output=True)
+    finally:
+        _w7_device_drive(letter, mapped, remove=device)
+    results["path rule r1b"] = {"bootstrap": rule_ours, **rule_theirs, "device-mapped drive": facts}
+    measure("w7fix_r1b_path_rule", **results["path rule r1b"])
+    assert (kind, device_target.startswith("\\??\\")) == (3, False), facts   # a local fixed drive, not a subst one
+    for name, theirs in rule_theirs.items():
+        for label in rule:
+            assert (theirs[label] == "") == (rule_ours[label] is None), (name, label, theirs[label], rule_ours[label])
+        assert "differs" in theirs["a device-mapped drive"], (name, theirs)
+    for label in ("plain", "short 8.3"):
+        assert rule_ours[label] is None, (label, rule_ours[label])
+    assert rule_ours["a device-mapped drive"].startswith(f"{letter}\\ differs "), rule_ours
     # The consequence on the usual places.
     real_profile = default.parents[2]
     places = {"default work dir folder (real profile)": real_profile / ".memory-os", "default %TEMP%": default,
@@ -3116,13 +3294,17 @@ def test_windows_w7fix_r1_the_work_dir_anchor_against_another_account(tmp_path, 
         done = _in_process(tmp_path / f"case-{index}", release, monkeypatch, tamper=False,
                            extra=("--work-dir", str(work)))
         code, out, home = done.code, done.out, done.profile["home"]
+        made = home / ".config" / "memory-os" / "http.token"      # absent when refused; cleaned from the row if not
+        made_secret = made.read_bytes().decode("ascii", "replace").strip() if made.is_file() else ""
         stop = [line.strip() for line in out.splitlines() if "work_dir_unanchored" in line]
         written = [entry for entry in tree(home) if not entry[0].startswith("AppData")]
-        rows[label] = {"rc": code, "stop": stop[-1:], "work_exists": work.exists(), "written_in_profile": written,
-                       "holder_before": holder_before,
-                       "holder_after": sorted(os.listdir(work.parent)) if work.parent.exists() else None,
-                       "steps": [argv[1:3] for argv in done.calls], "tail": out.splitlines()[-6:]}
-        assert code == 1 and stop and named in stop[-1], rows[label]
+        rows[label] = _w7_clean(made_secret, {
+            "rc": code, "stop": stop[-1:], "work_exists": work.exists(), "written_in_profile": written,
+            "holder_before": holder_before,
+            "holder_after": sorted(os.listdir(work.parent)) if work.parent.exists() else None,
+            "steps": [argv[1:3] for argv in done.calls], "tail": out.splitlines()[-6:]})
+        refused_by_name = bool(stop) and named in stop[-1]
+        assert code == 1 and refused_by_name, rows[label]
         assert not work.exists() and written == [] and not (home / ".memory-os").exists(), rows[label]
         assert rows[label]["holder_after"] == holder_before, rows[label]
     assert not (io_modify / "new").exists()
