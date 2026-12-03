@@ -4039,7 +4039,9 @@ def test_windows_w7_f6_a_backup_key_lost_or_replaced_after_the_preview_or_the_re
     for moment in ("lost-after-the-preview", "replaced-after-the-preview", "lost-after-the-revalidation",
                    "replaced-after-the-revalidation"):
         profile = _w7_profile(tmp_path / moment)
-        r = _w7_host(tmp_path, "w7_key_" + moment, profile)
+        # the injected script takes a planted text as its fourth argument (unused by the key moments; W4 run
+        # 47220981640: KeyError 'planted' in the host without it)
+        r = _w7_host(tmp_path, "w7_key_" + moment, profile, planted={"planted": W7_PLANTED})
         key_name = _w7_rel(profile, profile.key)
         store, log = _w7_rel(profile, profile.store), _w7_rel(profile, profile.log)
         rows[moment] = {k: r.get(k) for k in ("rc", "key_created", "preview", "apply", "steps", "backup_key_step",
