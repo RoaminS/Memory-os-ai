@@ -990,9 +990,8 @@ def write_new(path, text: str) -> None:
 # (``ctypes``), as ``windows_machine_facts`` copies ops/cell. The file-opening function of the Windows API is never
 # looked up here (E4, ``test_guard_conin_is_never_opened_nor_createfile_looked_up``): the work directory is created
 # with its private DACL in the creating call (``CreateDirectoryW``, as ``_winfs.mkdir_private``), so a file created
-# in it can be opened by nobody else from its birth; ``write_new`` refuses any other directory (and, W7-FIX r1b, a
-# private one that is not under a safe anchor: see the anchor rule below), gives the file the explicit private DACL
-# before its first byte, and reads it back through its descriptor before and after writing.
+# in it can be opened by nobody else from its birth; ``write_new`` refuses any other directory, gives the file the
+# explicit private DACL before its first byte, and reads it back through its descriptor before and after writing.
 PRIVATE_FILE_SDDL = "O:{sid}D:P(A;;FA;;;{sid})"             # _winfs._sddl(sid, directory=False), word for word
 PRIVATE_DIRECTORY_SDDL = "O:{sid}D:P(A;OICI;FA;;;{sid})"    # _winfs._sddl(sid, directory=True), word for word
 FILE_ALL_ACCESS = 0x001F01FF
@@ -1078,8 +1077,6 @@ class _WindowsSecurity:
         self.GetDriveTypeW = typed(kernel32, "GetDriveTypeW", wintypes.UINT, wintypes.LPCWSTR)
         self.QueryDosDeviceW = typed(kernel32, "QueryDosDeviceW", wintypes.DWORD, wintypes.LPCWSTR, wintypes.LPWSTR,
                                      wintypes.DWORD)
-        self.GetLongPathNameW = typed(kernel32, "GetLongPathNameW", wintypes.DWORD, wintypes.LPCWSTR, wintypes.LPWSTR,
-                                      wintypes.DWORD)
 
     def error(self, path=None):
         code = self.ctypes.get_last_error()
@@ -1185,13 +1182,6 @@ class _WindowsSecurity:
         found = self.QueryDosDeviceW(drive, target, 32768)
         return self.GetDriveTypeW(drive + "\\"), (target.value if found else None)
 
-    def long_path(self, path):
-        """W7-FIX r1b: the logical path ``path`` in long form (``GetLongPathNameW``: 8.3 names expanded, nothing
-        resolved), or None when it cannot be read."""
-        buffer = self.ctypes.create_unicode_buffer(32768)
-        found = self.GetLongPathNameW(os.fspath(path), buffer, 32768)
-        return buffer.value if 0 < found < 32768 else None
-
 
 def windows_user_sid() -> str:
     """The SID of the user running the bootstrap (Windows)."""
@@ -1236,10 +1226,8 @@ def windows_private_directory_problem(path):
 # does not exist yet is judged by the DACL os.makedirs will give it (the entries its existing parent passes on to a
 # new sub-folder), and judged again once made, before the work directory. As install.ps1's path rule (Codex W6 r3,
 # Test-MemoryOsTempPath), the chain judged must be the real one: a network path, a drive that is not a local fixed
-# one, a drive made by subst, a reparse point on the way and (W7-FIX r1b) a final path that is not the logical one (a
-# drive letter standing for a folder through a device mapping that subst does not list) are refused. Then, as long as
-# those access lists stay as judged, nobody but those accounts can remove, rename or replace the work directory,
-# created with its private DACL in the creating call, nor what it holds.
+# one, a drive made by subst and a reparse point on the way are refused. Then nobody but those accounts can remove,
+# rename or replace the work directory, created with its private DACL in the creating call, nor what it holds.
 ANCHOR_RISKY = 0x500D0152            # install.ps1 $Risky: GENERIC_WRITE, GENERIC_ALL, WRITE_OWNER, WRITE_DAC, DELETE,
                                      # FILE_WRITE_ATTRIBUTES, FILE_DELETE_CHILD, FILE_WRITE_EA, FILE_WRITE_DATA
 ANCHOR_TRUSTED = ("S-1-5-18", "S-1-5-32-544")                      # SYSTEM, the Administrators (with this user)
@@ -1354,30 +1342,11 @@ def anchor_chain_problem(chain, me: str):
     return None
 
 
-def anchor_real_path_problem(folder, final, long):
-    """W7-FIX r1b: the last clause of ``Test-MemoryOsTempPath`` of install.ps1 (Codex W6 r3) for the EXISTING folder
-    ``folder``: its final path (``final``: ``os.path.realpath``, the folder the system reaches) must be its logical
-    path in long form (``long``: ``GetLongPathNameW``; an 8.3 name is not a difference), compared as install.ps1
-    compares them (the ``\\\\?\\`` prefix of the final path, the trailing separators and the case set aside). A
-    difference is a junction, a link, a mounted folder or a drive letter that stands for a folder (subst, or a device
-    mapping that names one): the folders judged by name would not be the ones crossed. The reason, or None. Pure."""
-    import ntpath
-    final = final[4:] if final.startswith("\\\\?\\") else final
-    if not long:
-        return f"the final path of {folder} cannot be read"
-    if ntpath.normcase(final.rstrip("\\")) != ntpath.normcase(long.rstrip("\\")):
-        return (f"{folder} differs {ascii(final)} (a junction, a link, a mounted folder or a substituted drive on its "
-                "way): the folders judged would not be the ones crossed")
-    return None
-
-
 def windows_anchor_problem(folder):
     """Why the folder ``folder`` (where the work directory is created, existing or not) is not a safe anchor on
-    Windows, or None: the path rule of install.ps1 (``Test-MemoryOsTempPath``: no network path; a local fixed drive,
-    not made by subst; the final path of the deepest existing folder is its logical one, ``anchor_real_path_problem``;
-    and no reparse point on the way), then ``anchor_chain_problem`` on the owner and raw DACL of each existing folder up
-    to the root (read by name, ``GetNamedSecurityInfoW``; nothing created). Anything that cannot be read is a
-    problem."""
+    Windows, or None: the path rule (a local fixed drive, not made by subst; no network path; no reparse point on the
+    way), then ``anchor_chain_problem`` on the owner and raw DACL of each existing folder up to the root (read by name,
+    ``GetNamedSecurityInfoW``; nothing opened, nothing created). Anything that cannot be read is a problem."""
     folder = os.path.abspath(folder)
     drive = os.path.splitdrive(folder)[0]
     if folder.startswith("\\\\") or len(drive) != 2 or drive[1] != ":":
@@ -1413,15 +1382,6 @@ def windows_anchor_problem(folder):
         if parent == cursor:
             break
         cursor = parent
-    existing = next((item for item, security in chain if security is not None), None)
-    if existing is not None:  # W7-FIX r1b: the final path, as install.ps1 reads it (what is not made yet hides nothing)
-        try:
-            final = os.path.realpath(existing)
-        except (OSError, ValueError):
-            return f"the final path of {existing} cannot be read"
-        problem = anchor_real_path_problem(existing, final, api.long_path(existing))
-        if problem:
-            return problem
     return anchor_chain_problem(chain, me)
 
 
@@ -1434,19 +1394,13 @@ def windows_unanchored(problem: str, work_dir, written: str) -> str:
 
 def windows_create_private(path) -> int:
     """``write_new``'s creation on Windows: only in a directory whose DACL is the private one of this user (the work
-    directory ``windows_mkdir_private`` created), so nobody else can open the new file at any moment, and (W7-FIX r1b,
-    by construction, judged again at EACH write and before that directory is read) only when the folder holding that
-    directory is a safe anchor (``windows_anchor_problem``, the rule of install.ps1): a private directory under a
-    folder another account may change could be replaced between this check and the creation; created exclusively
-    (``O_EXCL``, never an existing file; ``O_BINARY | O_NOINHERIT``, E2); then given the explicit private DACL of
-    ``_winfs`` (``PRIVATE_FILE_SDDL``, protected) before its first byte, read back through its descriptor."""
+    directory ``windows_mkdir_private`` created), so nobody else can open the new file at any moment; created
+    exclusively (``O_EXCL``, never an existing file; ``O_BINARY | O_NOINHERIT``, E2); then given the explicit private
+    DACL of ``_winfs`` (``PRIVATE_FILE_SDDL``, protected) before its first byte, read back through its descriptor."""
     import msvcrt
     api = _WindowsSecurity()
     sid = api.user_sid()
     parent = os.path.dirname(os.path.abspath(path))
-    problem = windows_anchor_problem(os.path.dirname(parent))
-    if problem:
-        raise PermissionError(13, f"the directory is not under a safe anchor ({problem}); nothing written", parent)
     problem = api.problem(sid, path=parent, directory=True)
     if problem:
         raise PermissionError(13, f"the directory is not private to this user ({problem}); nothing written", parent)

@@ -2696,9 +2696,23 @@ def test_decision_w7fix_r1_the_anchor_rule_is_the_one_of_install_ps1():
     bare = (W7_SID, _w7_acl((0, 0, W7_FILE_ALL_ACCESS, W7_SID)))                  # nothing inheritable
     assert chain([("E\\a", None), ("E", bare)], W7_SID) == (
         "E\\a would get the creator's default access list (E passes no entry on to a new folder), which is not analysed")
+    # r1b: the default access list applies whenever NO entry reaches the new folder: an OBJECT_INHERIT|NO_PROPAGATE
+    # entry stops at the files of the parent; past the first level a CONTAINER_INHERIT|NO_PROPAGATE one is gone.
+    default = "would get the creator's default access list"
+    files_here_only = (W7_SID, _w7_acl((0, 0x05, W7_FILE_ALL_ACCESS, W7_SID), (0, 0, W7_FILE_ALL_ACCESS, W7_SID)))
+    assert default in (chain([("E\\a", None), ("E", files_here_only)], W7_SID) or "accepted")
+    first_level_only = (W7_SID, _w7_acl((0, 0x06, W7_FILE_ALL_ACCESS, W7_SID),
+                                        (0, 0x07, W7_FILE_ALL_ACCESS, "S-1-5-18")))       # CI|NP, OI|CI|NP
+    assert chain([("E\\a", None), ("E", first_level_only)], W7_SID) is None
+    assert (chain([("E\\a\\b", None), ("E\\a", None), ("E", first_level_only)], W7_SID) or "accepted").startswith(
+        "E\\a\\b would get the creator's default access list")
+    for_files = (W7_SID, _w7_acl((0, 0x01, W7_FILE_ALL_ACCESS, W7_SID)))        # kept, inherit-only, at every level
+    assert chain([("E\\a\\b", None), ("E\\a", None), ("E", for_files)], W7_SID) is None
     assert chain([("E\\a", profile), ("E", None), ("C:\\", drive)], W7_SID) == "E does not exist above an existing folder"
     assert chain([("Z:\\a", None), ("Z:\\", None)], W7_SID) == "no folder on the way to Z:\\a exists"
-    assert bs.windows_unanchored("P", "W", "nothing written").startswith("P: the work directory W is only created")
+    message = bs.windows_unanchored("P", "W", "nothing written")
+    assert message.startswith("P: the work directory W is only created") and message.endswith("; nothing written")
+    assert "or change" not in message and "the default one" not in message      # r1b: nothing it cannot hold to
     # W7-FIX r1b: the last clause of install.ps1's path rule (Test-MemoryOsTempPath, Codex W6 r3), word for word: the
     # final path (os.path.realpath) is the logical path in long form (GetLongPathNameW), the \\?\ prefix, the trailing
     # separators and the case set aside; anything else (a junction, a link, a mounted folder, a drive letter standing
@@ -2723,8 +2737,8 @@ def test_decision_w7fix_r1b_write_new_writes_only_under_a_safe_anchor(tmp_path, 
     """Codex W7-FIX r1 (D3), by construction at the place of the write: on Windows (simulated: the security layer and
     the anchor rule are replaced, the creation is the real ``windows_create_private``) ``write_new`` judges, at EACH
     write and in this order, the folder that holds the directory (the anchor rule of install.ps1), then the directory
-    (private to this user), and only then creates the file. Under an unsafe anchor it refuses by name and creates
-    nothing, without even reading the directory (a private directory there could be replaced between the checks and
+    (a real one, private to this user), and only then creates the file. Under an unsafe anchor it refuses by name and
+    creates nothing, without even reading the directory (a private directory there could be replaced between the checks and
     the creation: the r1 product wrote in it); in a directory that is not private it refuses and creates nothing; the
     anchor is judged again at the next write."""
     events, verdict = [], {"anchor": None, "private": None}
@@ -2768,6 +2782,12 @@ def test_decision_w7fix_r1b_write_new_writes_only_under_a_safe_anchor(tmp_path, 
     assert events == [("anchor", str(holder)), ("private", str(work))] and os.listdir(work) == []
     events.clear()
     verdict["private"] = None
+    link = holder / "link"
+    link.symlink_to(work, target_is_directory=True)                 # a link to a private directory is not one
+    with pytest.raises(PermissionError, match="the directory is not a real directory"):
+        bs.write_new(link / "report.json", '{"ok": true}')
+    assert events == [("anchor", str(holder))] and os.listdir(work) == []
+    events.clear()
     bs.write_new(target, '{"ok": true}')
     assert events == [("anchor", str(holder)), ("private", str(work)), ("dacl", str(target)), ("private", "handle"),
                       ("require", str(target))]
@@ -2797,7 +2817,8 @@ class _W7Run(types.SimpleNamespace):
 
 def _w7_clean(secret: str, value):
     """``value`` as a test may print it (a measure, an assertion message): every occurrence of the token replaced by
-    ``[token]`` (a JSON round trip; the token is URL-safe base64, which JSON never escapes)."""
+    ``[token]`` (a JSON round trip; the token is URL-safe base64, which JSON never escapes). A text is cleaned WHOLE
+    and cut afterwards (a cut first could leave a piece of the token at its edge)."""
     if not secret:
         return value
     return json.loads(json.dumps(value, default=str).replace(secret, "[token]"))
@@ -2881,7 +2902,7 @@ def test_windows_w7fix_a_second_install_reuses_the_existing_token(tmp_path, rele
     secret = secret_bytes.decode("ascii").strip()
     has_token, first_code = bool(secret), first.code
     payloads = [_w7_measure(secret, "w7fix_first_install", rc=first_code, elapsed_s=first.elapsed, port=first.port)]
-    assert first_code == 0 and has_token, _w7_clean(secret, first.out[-4000:])
+    assert first_code == 0 and has_token, _w7_clean(secret, first.out)[-4000:]
     identity = os.lstat(token)
     owner = _w7_owner(token)
     venv_python = home / ".memory-os" / "venv" / "Scripts" / "python.exe"
@@ -2900,7 +2921,7 @@ def test_windows_w7fix_a_second_install_reuses_the_existing_token(tmp_path, rele
         again_rc=again.rc, again={k: (again.out or {}).get(k) for k in ("ok", "nothing_to_do", "stamp", "journal",
                                                                          "service", "code")},
         journals_after_first=len(after_first), journals_after_again=len(after_again),
-        stderr=(removed.stderr + again.stderr)[-1500:]))
+        stderr=_w7_clean(secret, removed.stderr + again.stderr)[-1500:]))
     assert removed.rc == 0 and removed.out["ok"] is True and removed.out["nothing_to_do"] is False
     assert not (home / ".copilot" / "mcp-config.json").exists() and len(after_first) == 1
     moved = [_w7_move_aside(home / ".memory-os" / "venv"),
@@ -2943,7 +2964,7 @@ def test_windows_w7fix_a_second_install_reuses_the_existing_token(tmp_path, rele
     assert again.rc == 0 and again.out["ok"] is True and again.out["nothing_to_do"] is True
     assert again.out["journal"] is None and again.out["service"]["outcome"] == "foreground-not-running"
     assert after_again == after_first
-    assert second_code == 0, _w7_clean(secret, second_out[-6000:])
+    assert second_code == 0, _w7_clean(secret, second_out)[-6000:]
     assert reused_line
     assert plan["token"] == {"path": str(token), "state": "ok"}
     assert (target["kind"], target["acl"], target["owner"], target["nlink"]) == ("file", "private", me, 1)
@@ -3002,7 +3023,7 @@ def test_windows_w7fix_a_widened_token_is_refused_by_name_and_nothing_written(tm
         profiled={"rc": profiled.rc, "out": profiled.out}, apply={"rc": apply.rc, "out": apply.out})
     assert private_before == {"acl": "private", "owner": private_before["owner"]} and widened["acl"] == "other"
     blocked = "quickstart_blocked" in out      # computed first: an assertion never holds a raw output (Codex r1)
-    assert code == 1 and blocked, _w7_clean(secret, out[-4000:])
+    assert code == 1 and blocked, _w7_clean(secret, out)[-4000:]
     assert refusal == {"ok": False, "code": "quickstart_refused", "error": "SecretFileError",
                        **({"sqlite_attestation": refusal["sqlite_attestation"]} if "sqlite_attestation" in refusal else {})}
     assert not any("--apply" in argv for argv in done.calls)
@@ -3344,7 +3365,7 @@ def test_windows_w7fix_r1_the_work_dir_anchor_against_another_account(tmp_path, 
     secret = token.read_bytes().decode("ascii").strip() if token.is_file() else ""
     code = done.code
     files = sorted(path for path in work.iterdir() if path.is_file()) if work.is_dir() else []
-    assert anchor is None and code == 0 and files, (anchor, _w7_clean(secret, done.out[-4000:]))
+    assert anchor is None and code == 0 and files, (anchor, _w7_clean(secret, done.out)[-4000:])
     inside = files[0]
     listing_before = sorted(os.listdir(work))
     attack = adversary([

@@ -652,7 +652,7 @@ PINNED = {
 }
 PINNED_MODULE = {
     "product": "30b63817c0e97f46a18102019bb567f00a3fc3a8255769ec9f1cdb86c6a58b88",
-    "bootstrap": "1a4f433a74428953ac5ba96826be394a964a5f75e083324bb22f147d8549411a",
+    "bootstrap": "04e2ce737f55780ca7881193e21ba010556c018c65c96ce0bae456d7c9bd42e7",
 }
 PINNED_SKELETON = {
     "product": [
@@ -863,7 +863,7 @@ PINNED_SKELETON = {
         ('assign FILE_ALL_ACCESS', "0a8f614c1c7178d7"),
         ('def windows_sid_text', "0dc32434281ddf9c"),
         ('def private_dacl_problem', "b43fe00195767fde"),
-        ('class _WindowsSecurity', "48dac78e5b354fac"),
+        ('class _WindowsSecurity', "969c6dcbe6b1d872"),
         ('def windows_user_sid', "171aa118123ff271"),
         ('def windows_identity_private', "39678264ff944fca"),
         ('def windows_mkdir_private', "2e981644bdbc29fc"),
@@ -875,10 +875,9 @@ PINNED_SKELETON = {
         ('def anchor_folder_problem', "65a8dc1cbc23335c"),
         ('def anchor_created_problem', "0ce9eb24933ea823"),
         ('def anchor_chain_problem', "6591b858abcc00e6"),
-        ('def anchor_real_path_problem', "4932eb884d96e5c5"),
-        ('def windows_anchor_problem', "3036abc8c0a2c960"),
+        ('def windows_anchor_problem', "1e4acce01652cd1c"),
         ('def windows_unanchored', "ce5d71989c09baab"),
-        ('def windows_create_private', "0b56a1467622402f"),
+        ('def windows_create_private', "f4b19ae511e899ef"),
         ('def windows_require_private', "2fd14d0130b449df"),
         ('def check_uv', "8afd37a92e826338"),
         ('def probe_python', "7741fdd4fb2fd2a6"),
@@ -1050,19 +1049,19 @@ def test_guard_w5r7_the_frontier_is_closed():
         "a conditional reassignment of the package prefix": (
             (product + tail, bootstrap + tail),
             ["product module changed", "product module statement n°62: statement If added",
-             "bootstrap module statement n°221: statement If added"]),
+             "bootstrap module statement n°220: statement If added"]),
         "WINDOWS_PATHS.update at module level": (
             (product + "\nWINDOWS_PATHS.update({'codex': ('USERPROFILE', '.codex\\\\config.toml')})\n",
              bootstrap + "\nWINDOWS_CLIENT_TABLE.update({'codex': ('USERPROFILE', '.codex\\\\config.toml')})\n"),
-            ["product module statement n°62: statement Expr added", "bootstrap module statement n°221: statement Expr added"]),
+            ["product module statement n°62: statement Expr added", "bootstrap module statement n°220: statement Expr added"]),
         "an augmented assignment of a constant of the perimeter": (
             (product + "\nCLAUDE_DESKTOP_PACKAGE_PREFIX += 'x'\n", bootstrap + "\nCLAUDE_DESKTOP_PACKAGE_PREFIX += 'x'\n"),
             ["product module statement n°62: augassign CLAUDE_DESKTOP_PACKAGE_PREFIX added",
-             "bootstrap module statement n°221: augassign CLAUDE_DESKTOP_PACKAGE_PREFIX added"]),
+             "bootstrap module statement n°220: augassign CLAUDE_DESKTOP_PACKAGE_PREFIX added"]),
         "a conditional import": (
             (product + "\ntry:\n    import ctypes\nexcept ImportError:\n    pass\n",
              bootstrap + "\ntry:\n    import ctypes\nexcept ImportError:\n    pass\n"),
-            ["product module statement n°62: statement Try added", "bootstrap module statement n°221: statement Try added"]),
+            ["product module statement n°62: statement Try added", "bootstrap module statement n°220: statement Try added"]),
         "a decorator on a bootstrap function outside the perimeter": (
             (product, bootstrap.replace("\ndef canonical_name(name: str) -> str:",
                                         "\n@functools.lru_cache\ndef canonical_name(name: str) -> str:", 1)),
