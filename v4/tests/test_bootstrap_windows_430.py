@@ -3454,6 +3454,23 @@ def _p1b_changed(before: dict, after: dict, *, outside=()) -> list:
     return [name for name in names if not any(name == prefix or name.startswith(prefix + os.sep) for prefix in outside)]
 
 
+def _p1b_unexpected(before: dict, after: dict, home, *, venv=True) -> list:
+    """W7-P1b r3 (Codex r1, point 1): the NAMES of every change of the inventory outside what the bootstrap must
+    write, each exemption named: the folder ``%USERPROFILE%\\.memory-os`` itself, its ``venv`` (when the run may
+    create one) and its work directories ``bootstrap-<UTC stamp>-<pid>`` (the bootstrap's own name, l.1858; only
+    direct children of ``.memory-os`` with exactly that form). Nothing else is exempt: ``AppData`` (Claude Desktop's
+    ``Claude\\claude_desktop_config.json`` included), TEMP, the other client files, the token, the store, the
+    journals, the historical store all count."""
+    base = Path(home).name + os.sep + ".memory-os"
+    work = re.compile(re.escape(base + os.sep) + r"bootstrap-\d{8}T\d{6}Z-\d+")
+    allowed = ([base + os.sep + "venv"] if venv else []) + sorted(
+        name for name in set(before) | set(after) if work.fullmatch(name))
+    return [name for name in _p1b_changed(before, after, outside=allowed) if name != base]
+
+
+P1B_CLAUDE_DESKTOP = "AppData" + os.sep + "Roaming" + os.sep + "Claude"
+
+
 def _p1b_secret(home) -> str:
     """The token an install may have created under ``home`` (read to CLEAN what a test prints and to sweep for leaks;
     never shown), or an empty string."""
@@ -3462,6 +3479,57 @@ def _p1b_secret(home) -> str:
         return token.read_bytes().decode("ascii", "replace").strip() if token.is_file() else ""
     except OSError:
         return ""
+
+
+def _p1b_secrets(home) -> dict:
+    """W7-P1b r3 (Codex r1, point 4): EVERY secret an install may have created under ``home``, by name: the token and
+    the textual forms of the backup key (hex, base64, base64url); read to clean what a test shows and to sweep for
+    leaks, never shown. ``key-raw`` (bytes) is swept in the files only."""
+    import base64
+    found = {}
+    token = _p1b_secret(home)
+    if token:
+        found["token"] = token
+    key = Path(home) / ".config" / "memory-os" / "backup.key"
+    try:
+        data = key.read_bytes() if key.is_file() else b""
+    except OSError:
+        data = b""
+    if len(data) == 32:
+        found.update({"key-hex": data.hex(), "key-base64": base64.b64encode(data).decode("ascii"),
+                      "key-base64url": base64.urlsafe_b64encode(data).decode("ascii"), "key-raw": data})
+    return found
+
+
+def _p1b_clean(secrets: dict, value):
+    """``value`` as a test may show it: every textual secret of ``secrets`` replaced by ``[name]`` (longest first; a
+    JSON round trip, a text cleaned whole). The cleaning is done BEFORE any assertion or measure reads ``value``."""
+    text = json.dumps(value, default=str)
+    for name, secret in sorted(secrets.items(), key=lambda item: -len(item[1])):
+        if isinstance(secret, str) and secret:
+            text = text.replace(secret, "[" + name + "]")
+    return json.loads(text)
+
+
+def _p1b_leaks(secrets: dict, texts: dict, roots) -> list:
+    """Where a secret of ``secrets`` appears, as ``<secret name>: <label or relative path>`` (never a value): in
+    ``texts`` and in every file under ``roots`` but the token and key files themselves, the venvs and uv's cache."""
+    found = []
+    for name, secret in secrets.items():
+        if isinstance(secret, str):
+            found += [f"{name}: {label}" for label, text in texts.items() if secret in (text or "")]
+    needles = {name: (secret.encode("ascii") if isinstance(secret, str) else secret)
+               for name, secret in secrets.items()}
+    for root in roots:
+        for directory, names, files in os.walk(root):
+            names[:] = [name for name in names if not name.startswith("venv") and name != "uv-cache"]
+            for file in files:
+                path = Path(directory) / file
+                if file in ("http.token", "backup.key") or path.stat().st_size > 64 * 1024 * 1024:
+                    continue
+                data = path.read_bytes()
+                found += [f"{name}: {path.relative_to(root)}" for name, needle in needles.items() if needle in data]
+    return sorted(found)
 
 
 def _p1b_tail(home, text: str, size: int = 4000) -> str:
@@ -3927,8 +3995,9 @@ def test_windows_f7_install_ps1_after_y_applies_exactly_the_announced_plan_and_a
       before any question (``venv_exists``; the prompt never appears), runs nothing but ``uv --version``, and changes
       nothing: the whole profile and TEMP are identical (names and SHA-256), the venv neither cleared nor reused.
 
-    F1: the token the apply created appears in no output of the chain, in the record of the children, in the report
-    nor in any file of the profile but its own."""
+    F1: the token and the backup key the apply created appear in no output of the chain, in the record of the
+    children, in the report nor in any file of the profile but their own (W7-P1b r3: the key too; the sweep reads the
+    raw texts first, then every text is cleaned of both before any assertion or measure)."""
     shell = shells()[0]                                             # Windows PowerShell 5.1: the README command's
     profile = _profile(tmp_path)
     home, temp = profile["home"], profile["temp"]
@@ -3949,6 +4018,7 @@ def test_windows_f7_install_ps1_after_y_applies_exactly_the_announced_plan_and_a
     finally:
         server.close()
     secret = _p1b_secret(home)
+    secrets = _p1b_secrets(home)
     runs = _p1b_chain_runs(log)
     events = runs[0] if runs else []
     children = [event for event in events if event["event"] == "run"]
@@ -3968,8 +4038,8 @@ def test_windows_f7_install_ps1_after_y_applies_exactly_the_announced_plan_and_a
     again = [event for event in (runs[1] if len(runs) > 1 else [])]
     pycache = [name for name in installed if "__pycache__" in name]
     shipped = _p1b_shipped_by_a_wheel(installed, home)
-    payload = _w7_measure(
-        secret, "p1b_chain_after_y", rc=first["returncode"], prompt_seen_s=first["prompt_seen_s"],
+    values = dict(
+        rc=first["returncode"], prompt_seen_s=first["prompt_seen_s"],
         elapsed_s=first["elapsed_s"], port=port, programs=[os.path.basename(e["argv"][0]) for e in children],
         uv_verbs=verbs, quickstart=[event["argv"][5:] for event in quickstart],
         quickstart_rc=[event["rc"] for event in quickstart], differences=[event["differences"] for event in compared],
@@ -3984,7 +4054,19 @@ def test_windows_f7_install_ps1_after_y_applies_exactly_the_announced_plan_and_a
         second_changed=_p1b_changed(installed, after), left=leftovers(temp),
         tail=[line for line in first["output"].splitlines() if line.strip()][-6:],
         second_tail=[line for line in second["output"].splitlines() if line.strip()][-4:])
-    said = _w7_clean(secret, first["output"])[-4000:]
+    payload = json.dumps(values, sort_keys=True, default=str)
+    # r3 (Codex r1, point 4): the leak sweep reads the RAW texts first (names only); then every text, document and
+    # measure is cleaned of the token AND of the key forms BEFORE any assertion or measure reads it.
+    raw_texts = {"first run": first["output"], "second run": second["output"], "report": report_text,
+                 "measure": payload, "record of the children": log.read_text(encoding="utf-8")}
+    leaks = _p1b_leaks(secrets, raw_texts, [home, temp])
+    del raw_texts
+    first = {**first, "output": _p1b_clean(secrets, first["output"])}
+    second = {**second, "output": _p1b_clean(secrets, second["output"])}
+    report_text, report = _p1b_clean(secrets, report_text), _p1b_clean(secrets, report)
+    measure("p1b_chain_after_y", **_p1b_clean(secrets, values), leaks=leaks,
+            secrets_swept=sorted(secrets))
+    said = first["output"][-4000:]
     assert first["prompt_seen_s"] is not None and first["returncode"] == 0, said
     assert "Memory OS AI is installed" in _p1b_flat(first["output"]), said
     # ---- every step in order, exactly the announced clients, the apply bound to the preview's own digest
@@ -4029,7 +4111,7 @@ def test_windows_f7_install_ps1_after_y_applies_exactly_the_announced_plan_and_a
     # nothing byte-compiled outside the venv: a __pycache__ there is only what a wheel itself ships (RECORD, SHA-256)
     assert [name for name in pycache if (os.sep + "venv" + os.sep) not in name and name not in shipped] == []
     # ---- the same command again: refused before any question, nothing run, nothing changed
-    refused = _w7_clean(secret, second["output"])[-3000:]
+    refused = second["output"][-3000:]
     assert second["prompt_seen_s"] is None and second["returncode"] == 1, refused
     assert "venv_exists" in _p1b_flat(second["output"]), refused
     assert "refused before any question" in _p1b_flat(second["output"]), refused
@@ -4037,11 +4119,10 @@ def test_windows_f7_install_ps1_after_y_applies_exactly_the_announced_plan_and_a
     assert not [event for event in again if event["event"] == "compare"]
     assert _p1b_changed(installed, after) == [] and leftovers(temp) == []
     assert os.path.isfile(python)
-    # ---- F1: the token of this installation, nowhere but in its own file
-    texts = {"first run": first["output"], "second run": second["output"], "report": report_text, "measure": payload,
-             "record of the children": log.read_text(encoding="utf-8")}
-    leaks = _w7_leaks(secret, texts, [home, temp]) if secret else ["no token was created"]
-    assert leaks == []
+    # ---- F1: the token and the key of this installation, nowhere but in their own files (swept above, on the raw
+    # texts, before any cleaning; r3: the key forms too)
+    assert secret and {"token", "key-hex", "key-base64", "key-base64url", "key-raw"} <= set(secrets), sorted(secrets)
+    assert leaks == [], leaks
 
 
 def test_windows_f7_a_preview_that_differs_from_the_announcement_never_reaches_the_apply(tmp_path, release):
@@ -4084,8 +4165,8 @@ def test_windows_f7_a_preview_that_differs_from_the_announcement_never_reaches_t
         done = _p1b_main(_bootstrap_args(), pin=release.pin, env=_env(profile), port=free_port(), terminal=terminal,
                          alter=alter)
         after = _p1b_inventory(home, temp)
-        outside = _p1b_changed(before, after, outside=(home.name + os.sep + ".memory-os",
-                                                       home.name + os.sep + "AppData", temp.name))
+        # r3: only the venv and the work directory are exempt (AppData, TEMP and every client file count)
+        outside = _p1b_unexpected(before, after, home)
         found = done.compared[0]["differences"] if done.compared else None
         rows[label] = {"rc": done.code, "elapsed_s": done.elapsed, "differences": found,
                        "stopped": "interactive_preview_mismatch" in done.out,
@@ -4093,13 +4174,16 @@ def test_windows_f7_a_preview_that_differs_from_the_announcement_never_reaches_t
                        "quickstart": [argv[5:] for argv in _p1b_quickstart_calls(done.calls)],
                        "written_outside_venv": outside, "prompts": len(terminal.prompts),
                        "changed_in_temp_or_appdata": _p1b_changed(before, after, outside=(
-                           home.name + os.sep + ".memory-os",))}
+                           home.name + os.sep + ".memory-os",)),
+                       "claude_desktop": sorted(name for name in after if name.startswith(
+                           home.name + os.sep + P1B_CLAUDE_DESKTOP))}
         said = f"{label}: " + json.dumps(_w7_clean(_p1b_secret(home), rows[label]), default=str)[:3000]
         assert done.code == 1 and rows[label]["stopped"] and rows[label]["said_not_run"], said
         assert len(done.compared) == 1 and any(words in item for item in found), said
         assert any("plan_digest" in item for item in found) is digest_named, said
         assert len(_p1b_quickstart_calls(done.calls)) == 1 and not any("--apply" in call["argv"] for call in done.calls)
         assert outside == [] and _p1b_venv_python(home).is_file(), said
+        assert rows[label]["changed_in_temp_or_appdata"] == [] and rows[label]["claude_desktop"] == [], said
         assert terminal.opened == 1 and terminal.prompts == [bs.CONFIRM_PROMPT]
         if base is None:
             base = (done.previews[0], done.compared[0]["announced"], done.compared[0]["cell_id"], home)
@@ -4362,8 +4446,8 @@ def test_windows_f5_the_script_route_acquires_nothing_without_consent_and_never_
     assert all(call["argv"][0] == uv for call in refused.calls), [call["argv"][0] for call in refused.calls]
     assert report["sqlite_attestation"]["venv"]["state"] == "not_created" and acquired == []
     assert not (home / ".memory-os" / "venv").exists() and not _p1b_quickstart_calls(refused.calls)
-    assert _p1b_changed(before, _p1b_inventory(home, temp), outside=(
-        home.name + os.sep + ".memory-os", home.name + os.sep + "AppData" + os.sep + "Roaming" + os.sep + "uv")) == []
+    # r3: no venv may exist here; only the work directory is exempt (uv's folder under AppData counts too)
+    assert _p1b_unexpected(before, _p1b_inventory(home, temp), home, venv=False) == []
     # ---- the complete script route never applies quickstart
     route = p1b_script_route
     done, home = route.done, route.profile["home"]
@@ -4372,9 +4456,8 @@ def test_windows_f5_the_script_route_acquires_nothing_without_consent_and_never_
     programs = sorted({call["argv"][0] for call in done.calls})
     seen = [call["argv"] for call in done.calls]
     steps = [step["command"] for step in report.get("steps", [])]
-    outside = _p1b_changed(route.before, route.after, outside=(home.name + os.sep + ".memory-os",
-                                                               home.name + os.sep + "AppData",
-                                                               route.profile["temp"].name))
+    # r3: only the venv and the work directory are exempt (AppData, TEMP and every client file count)
+    outside = _p1b_unexpected(route.before, route.after, home)
     measure("p1b_script_route_complete", rc=done.code, elapsed_s=done.elapsed, code=report.get("code"),
             programs=[os.path.basename(program) for program in programs], verbs=_p1b_verbs(done.calls, uv),
             quickstart=[argv[5:] for argv in _p1b_quickstart_calls(done.calls)],
@@ -4392,6 +4475,7 @@ def test_windows_f5_the_script_route_acquires_nothing_without_consent_and_never_
     assert report["quickstart"]["ok"] is True
     assert report["next"].startswith("# PowerShell\n& '") and "'--apply'" in report["next"]    # shown, never launched
     assert outside == [] and os.path.isfile(python)
+    assert not [name for name in route.after if name.startswith(home.name + os.sep + P1B_CLAUDE_DESKTOP)]
     for absent in (".config", ".copilot", ".local", ".memory-os-v4"):
         assert not (home / absent).exists(), absent
 
