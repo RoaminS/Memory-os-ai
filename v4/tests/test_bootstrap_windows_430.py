@@ -1692,11 +1692,12 @@ def test_windows_b1_the_private_directory_function_refuses_and_creates(tmp_path)
     protected with one rule from the creation; refused, nothing created or changed: an existing directory, an existing
     file, a dangling junction at the path, a base that is or traverses a junction."""
     sid = my_sid()
-    results = {}
+    results, seconds = {}, {}
     for shell in shells():
         case = tmp_path / shell_name(shell)
         case.mkdir()
         script = private_function_script(case)
+        timed = seconds[shell_name(shell)] = []        # W7-P1b r2: per call, to characterise the P1 slowness
         base = everyone_temp(case)
         elsewhere = case / "elsewhere"
         elsewhere.mkdir()
@@ -1707,9 +1708,14 @@ def test_windows_b1_the_private_directory_function_refuses_and_creates(tmp_path)
         before = {name: read_sddl(base / name) for name in ("existing-dir", "existing-file")}
 
         def run(base_dir, path):
-            done = subprocess.run([shell, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script),
-                                   str(base_dir), str(path)], capture_output=True, text=True, timeout=120,
-                                  stdin=subprocess.DEVNULL, env=_env(_profile(case)))
+            began = time.monotonic()
+            try:
+                done = subprocess.run([shell, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script),
+                                       str(base_dir), str(path)], capture_output=True, text=True, timeout=120,
+                                      stdin=subprocess.DEVNULL, env=_env(_profile(case)))
+            finally:
+                timed.append(round(time.monotonic() - began, 3))
+                measure("b1_private_directory_function_call", shell=shell_name(shell), seconds=timed[-1])
             line = next((l for l in done.stdout.splitlines() if l.startswith("RESULT ")), "RESULT ?|" + done.stderr)
             return line[len("RESULT "):].split("|", 1)
         rows = {}
@@ -1728,7 +1734,7 @@ def test_windows_b1_the_private_directory_function_refuses_and_creates(tmp_path)
             assert rows[label][0] == "False" and "reparse point" in rows[label][1], (label, rows[label])
         assert not (case / "gone").exists() and not (base / "x").exists() and not (base / "existing-dir" / "y").exists()
         assert {name: read_sddl(base / name) for name in before} == before
-    measure("b1_private_directory_function", sid=sid, **results)
+    measure("b1_private_directory_function", sid=sid, seconds=seconds, **results)
 
 
 CONTROL = r"""
