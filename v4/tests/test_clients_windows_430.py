@@ -652,7 +652,7 @@ PINNED = {
 }
 PINNED_MODULE = {
     "product": "30b63817c0e97f46a18102019bb567f00a3fc3a8255769ec9f1cdb86c6a58b88",
-    "bootstrap": "adc35769b65739d9456b2d05a07597c27c5aaf4a1ea4894909f0017955e0cc2a",
+    "bootstrap": "ee4ef5310e502b93e418a559a6aba6e75e8121a706a5bb817a8019c9ff6940d6",
 }
 PINNED_SKELETON = {
     "product": [
@@ -878,7 +878,7 @@ PINNED_SKELETON = {
         ('def anchor_real_path_problem', "4932eb884d96e5c5"),
         ('def windows_anchor_problem', "41b63030c8850613"),
         ('def windows_unanchored', "3d7ba0720e7c9138"),
-        ('def windows_create_private', "ed7484ffafbb433a"),
+        ('def windows_create_private', "e7bbbd1a0625a0d7"),
         ('def windows_require_private', "2fd14d0130b449df"),
         ('def check_uv', "8afd37a92e826338"),
         ('def probe_python', "7741fdd4fb2fd2a6"),

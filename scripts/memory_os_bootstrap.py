@@ -1448,7 +1448,15 @@ def windows_create_private(path) -> int:
     folder another account may change could be replaced between this check and the creation; the directory itself
     must be a real one (no link, no reparse point: its access list is then read by name); created exclusively
     (``O_EXCL``, never an existing file; ``O_BINARY | O_NOINHERIT``, E2); then given the explicit private DACL of
-    ``_winfs`` (``PRIVATE_FILE_SDDL``, protected) before its first byte, read back through its descriptor."""
+    ``_winfs`` (``PRIVATE_FILE_SDDL``, protected) before its first byte, read back through its descriptor.
+
+    W7-FIX2 (#154): the exclusive creation of Windows FOLLOWS a symbolic link standing at the name (no ``O_NOFOLLOW``)
+    and creates its target, even outside this directory. So any existing name (``lstat``: a dangling link, a link, a
+    junction or any reparse point included) is refused BEFORE the creation (``FileExistsError``, as the exclusive
+    creation of POSIX refuses a link); and once created, the file of the descriptor must be the regular file now at
+    the name (``fstat`` = ``lstat``: volume and file index; no link, no reparse point), checked before anything is
+    done by name and before its first byte, else it is closed and refused, nothing written. The remaining window
+    (between the ``lstat`` and the creation) is open only to an account that may write in this private directory."""
     import msvcrt
     api = _WindowsSecurity()
     sid = api.user_sid()
@@ -1463,8 +1471,16 @@ def windows_create_private(path) -> int:
     problem = api.problem(sid, path=parent, directory=True)
     if problem:
         raise PermissionError(13, f"the directory is not private to this user ({problem}); nothing written", parent)
+    if os.path.lexists(path):
+        raise FileExistsError(17, "the name exists (a file, a link even dangling, or a reparse point); nothing written",
+                              str(path))
     descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_BINARY | os.O_NOINHERIT, 0o600)
     try:
+        opened, named = os.fstat(descriptor), os.lstat(path)
+        if (not stat.S_ISREG(named.st_mode) or getattr(named, "st_file_attributes", 0) & 0x400
+                or (opened.st_dev, opened.st_ino) != (named.st_dev, named.st_ino)):
+            raise PermissionError(13, "the created file is not the regular file at the name (a link or a reparse "
+                                  "point stood there); nothing written", str(path))
         api.set_private_file(path, sid)
         problem = api.problem(sid, handle=msvcrt.get_osfhandle(descriptor))
         if problem:

@@ -2480,9 +2480,10 @@ try:
     line, code = {"ok": True, "result": result}, 0
 except BaseException as exc:
     from memory_os_v4.ops import quickstart
+    from memory_os_v4.ops.diagnostics import exception_label
     ours = isinstance(exc, quickstart.QuickstartError)
     line = {"ok": False, "code": getattr(exc, "code", None) if ours else None,
-            "error": str(exc) if ours else type(exc).__name__}
+            "error": str(exc) if ours else exception_label(exc)}
     code = 1
 sys.stdout.buffer.write((json.dumps(line, default=str, ensure_ascii=True) + "\n").encode("ascii"))
 sys.stdout.buffer.flush()
@@ -2686,7 +2687,11 @@ def _foreground_aux(foreground, phase, argv, *, workdir, step=FOREGROUND_STEP, d
                               'be seen empty); journal retained, connection not proven', code='relay_probe_failed')
     answer, reason = _aux_answer(phase, _read_bounded(out_path, AUX_OUTPUT_MAX))
     if record['code'] != 0 or answer is None or answer.get('ok') is not True:
-        error = reason or (answer or {}).get('error') or f'exit code {record["code"]}'
+        from .diagnostics import EXCEPTION_TYPES, OTHER
+        foreign = (answer or {}).get('error')
+        if foreign and (answer or {}).get('code') is None and foreign not in EXCEPTION_TYPES | {OTHER}:
+            foreign = OTHER     # W7-FIX2 (#234): without our code, only a listed class name or the constant passes
+        error = reason or foreign or f'exit code {record["code"]}'
         record['error'] = error
         raise QuickstartError(f'The {phase} check failed ({error}); journal retained, connection not proven',
                               code=(answer or {}).get('code') or 'relay_probe_failed')
