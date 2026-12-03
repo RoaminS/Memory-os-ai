@@ -28,6 +28,9 @@ Three groups, as in ``test_clients_windows_430.py``:
     run), redirected to HTTP (not run); its directory removed every time.
 - ``test_posix_*``: none (POSIX keeps ``/dev/tty``; its tests are unchanged).
 - ``test_decision_*`` and ``test_guard_*``: the pure parts and the static guards, on every system.
+- 4.3.0 W7-FIX (``*_w7fix_*``, block at the end): the existing token judged by its private DACL on Windows (quickstart
+  and bootstrap), proven by a real second install that reuses it and by a widened token refused by name; ``uninstall``
+  with nothing to do on Windows (no journal); the private DACL of every file the bootstrap writes.
 
 The tests of the OTHER system are not collected at all (removed at the end of this module), never skipped.
 """
@@ -1003,7 +1006,7 @@ def _in_process(tmp_path, release, monkeypatch, *, tamper: bool):
     monkeypatch.setattr(bs, "SERVICE_PORT", port)
     monkeypatch.setattr(bs, "SERVICE_URL", url)
     monkeypatch.setattr(bs, "READY_URL", f"http://127.0.0.1:{port}/ready")
-    calls = []
+    calls, results = [], []
 
     def run(argv, **kwargs):
         argv = [str(part) for part in argv]
@@ -1012,13 +1015,15 @@ def _in_process(tmp_path, release, monkeypatch, *, tamper: bool):
             if tamper and "--expect-plan" in argv:
                 argv[argv.index("--expect-plan") + 1] = "0" * 64
         calls.append(argv)
-        return subprocess.run(argv, **kwargs)
+        completed = subprocess.run(argv, **kwargs)
+        results.append((argv, completed))          # W7-FIX: what each child printed (never shown whole)
+        return completed
     out, answer = io.StringIO(), Answer("y")
     started = time.monotonic()
     code = bs.main(_bootstrap_args(), pin=bs.load_pin(json.dumps(release.pin)), run=run, environ=env, out=out,
                    terminal=answer)
     return types.SimpleNamespace(code=code, out=out.getvalue(), calls=calls, profile=profile, port=port, answer=answer,
-                                 elapsed=round(time.monotonic() - started, 3))
+                                 elapsed=round(time.monotonic() - started, 3), results=results, env=env, url=url)
 
 
 def test_windows_after_y_the_install_completes_on_a_free_port(tmp_path, release, monkeypatch):
@@ -2295,6 +2300,505 @@ def test_windows_b1r3_a_bootstrap_replaced_after_its_checks_never_runs(tmp_path)
         assert done.returncode == 1 and not foreign.exists() and not probe_out.exists(), results[shell_name(shell)]
         assert "is not the verified bootstrap any more" in done.stderr and leftovers(profile["temp"]) == []
     measure("b1r3_swapped_bootstrap", **results)
+
+
+# --------------------------------------------------------------------------------------------- W7-FIX (4.3.0)
+# Audit P1 §5 (revues/w7/P1_AUDIT_v1.md), points 1-4, corrected in the product: the existing token judged by its
+# private DACL on Windows (quickstart and bootstrap), ``uninstall`` with nothing to do on Windows, the private DACL of
+# the files the bootstrap writes, ``ctime_ns`` declared. ``test_decision_w7fix_*`` run on every system (Windows
+# simulated where named); ``test_windows_w7fix_*`` are the native proofs (real uv, real product, real DACLs).
+W7_SID = "S-1-5-21-1000-2000-3000-1001"
+W7_FILE_ALL_ACCESS = 0x001F01FF
+
+
+class _W7Windows:
+    """``_winfs`` as ONE module under test sees it on Windows (``WINDOWS`` true); every function the real one of this
+    system (the other modules keep the real layer)."""
+    WINDOWS = True
+
+    def __getattr__(self, name):
+        from memory_os_v4 import _winfs
+        return getattr(_winfs, name)
+
+
+class _W7Posix(_W7Windows):
+    WINDOWS = False
+
+
+class _W7Owner(_W7Windows):
+    """Windows seen by ``ops/quickstart``: the owner fields of a file are what ``_winfs.owner_fields`` gives there
+    (``acl``: ``private`` for the private DACL of this user, else ``other``, None when unreadable; ``owner``: a SID),
+    set per file name in ``fields`` (default: private, this user); ``owner_fields_private`` and ``describe_owner`` are
+    the Windows branches of ``_winfs``, word for word."""
+
+    def __init__(self):
+        self.fields = {}
+
+    def owner_fields(self, info, *, fd=None, path=None):
+        return dict(self.fields.get(Path(path).name, {"acl": "private", "owner": W7_SID}))
+
+    def current_sid(self):
+        return W7_SID
+
+    def owner_fields_private(self, identity, *, mode, effective=True):
+        return identity.get("acl") == "private" and identity.get("owner") == self.current_sid()
+
+    def describe_owner(self, identity):
+        return f"acl={identity.get('acl')}"
+
+
+def test_decision_w7fix_the_windows_token_is_judged_by_its_private_dacl(tmp_path, monkeypatch):
+    """Point 1 (quickstart): on Windows (simulated) an existing token is ``ok`` only for a regular file, one link,
+    with the private DACL of this user, whatever its mode bits (Windows shows 0o666 for every regular file); otherwise
+    ``bad-acl:<reason>`` (kind, link count, owner fields), never its content. The preview, ``report()`` and the plan
+    digest carry that state (two different states, two different digests; the same state, the same digest). POSIX:
+    ``mode == 0o600``, unchanged."""
+    from memory_os_v4.ops import quickstart as qs
+    secret = "w7fix" + "Q" * 43
+    token = tmp_path / "http.token"
+    token.write_text(secret + "\n", encoding="ascii")
+    token.chmod(0o666)
+    view = _W7Owner()
+    monkeypatch.setattr(qs, "_winfs", view)
+    monkeypatch.setattr(qs, "_port_state", lambda port: "free")
+    env = {"MEMORY_V4_URL": "http://127.0.0.1:41999/mcp/", "MEMORY_V4_TOKEN_FILE": str(token)}
+
+    def preview(**fields):
+        view.fields = fields
+        plan = qs.preview(home=tmp_path, python=sys.executable, env=env, clients=(), port=41999, token_file=token)
+        leaked = [name for name, text in (("plan", json.dumps(plan)), ("report", json.dumps(qs.report(plan))))
+                  if secret in text]
+        assert leaked == [] and qs.report(plan)["token"] == plan["token"]["state"]
+        return plan
+    ok = preview()
+    assert ok["token"] == {"path": str(token), "state": "ok"} and qs.windows_token_state(token) == "ok"
+    assert qs.plan_digest(ok) == qs.plan_digest(preview())
+    states = {"other": preview(**{"http.token": {"acl": "other", "owner": W7_SID}})["token"]["state"],
+              "unreadable": preview(**{"http.token": {"acl": None, "owner": None}})["token"]["state"],
+              "foreign owner": preview(**{"http.token": {"acl": "private", "owner": "S-1-5-21-9-9-9-500"}})["token"][
+                  "state"]}
+    assert states == {"other": "bad-acl:acl=other", "unreadable": "bad-acl:acl=None", "foreign owner": "bad-acl:owner"}
+    assert qs.plan_digest(preview(**{"http.token": {"acl": "other", "owner": W7_SID}})) != qs.plan_digest(ok)
+    second = tmp_path / "second-link"
+    os.link(token, second)
+    assert preview()["token"]["state"] == "bad-acl:links=2"
+    second.unlink()
+    token.chmod(0o600)
+    assert preview(**{"http.token": {"acl": "other", "owner": W7_SID}})["token"]["state"] == "bad-acl:acl=other"
+    token.unlink()
+    assert preview()["token"]["state"] == "absent" == qs.windows_token_state(token)
+    token.mkdir()
+    assert preview()["token"]["state"] == "bad-acl:directory"
+    token.rmdir()
+    (tmp_path / "elsewhere").write_text(secret + "\n", encoding="ascii")
+    token.symlink_to(tmp_path / "elsewhere")
+    assert preview()["token"]["state"] == "bad-acl:link"
+    token.unlink()
+    (tmp_path / "elsewhere").unlink()
+    if not WINDOWS:                         # POSIX, unchanged: the mode bits decide (a real POSIX view of the layer)
+        monkeypatch.setattr(qs, "_winfs", _W7Posix())
+        token.write_text(secret + "\n", encoding="ascii")
+        token.chmod(0o644)
+        assert preview()["token"]["state"] == "bad-permissions:0o644"
+        token.chmod(0o600)
+        assert preview()["token"]["state"] == "ok"
+
+
+def test_decision_w7fix_uninstall_has_nothing_to_do_without_a_running_serve(tmp_path, monkeypatch):
+    """Point 2 (uninstall): on Windows (simulated, no service manager: the ``foreground`` service) with nothing to
+    remove, no running ``serve`` (writer lease absent or free) and the port free, the plan has nothing to do and its
+    apply writes NO journal, repeated as often as wanted; a held lease or a busy port is never "nothing to do"; a port
+    taken between the preview and the apply refuses, nothing written. POSIX without a manager: unchanged (refused)."""
+    from memory_os_v4.ops import quickstart, service as managers, uninstall
+    from memory_os_v4.ops.settings import OpsSettings
+    from memory_os_v4.writer_lock import WriterLock
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("MEMORY_V4_URL", "http://127.0.0.1:41997/mcp/")
+    monkeypatch.setenv("MEMORY_V4_DIR", str(home / "store"))
+    monkeypatch.setattr(managers, "host_manager", lambda: None)
+    monkeypatch.setattr(uninstall, "_winfs", _W7Windows())
+    monkeypatch.setattr(uninstall, "clients_for_platform", lambda: ())
+    port = {"state": "free"}
+    monkeypatch.setattr(quickstart, "_port_state", lambda number: port["state"])
+    settings = OpsSettings.from_env()
+    journals = home / uninstall.JOURNAL_SUBDIR
+
+    def plan():
+        return uninstall.plan(settings, home=home, python=sys.executable, run=None)
+    first = plan()
+    assert first["ok"] is True and first["nothing_to_do"] is True, first
+    assert (first["service"]["state"], first["service"]["loaded_state"], first["service"]["port_state"]) == (
+        "foreground", "lease-absent", "free")
+    for _ in range(3):                                              # a repeated apply: never a journal
+        done = uninstall.apply(plan(), settings, home=home, run=None)
+        assert done["ok"] is True and done["nothing_to_do"] is True and done["journal"] is None
+        assert done["service"]["outcome"] == "foreground-not-running" and done["service"]["port"] == "free"
+        assert not journals.exists()
+    (home / "store").mkdir()
+    lease = WriterLock(home / "store")
+    try:
+        held = plan()
+        assert held["nothing_to_do"] is False and held["blocker_codes"] == ["uninstall_serve_running"]
+        with pytest.raises(uninstall.UninstallError):
+            uninstall.apply(held, settings, home=home, run=None)
+    finally:
+        lease.close()
+    free = plan()
+    assert free["nothing_to_do"] is True and free["service"]["loaded_state"] == "lease-free"
+    port["state"] = "listening"                                     # taken between the preview and the apply
+    with pytest.raises(uninstall.UninstallError) as refused:
+        uninstall.apply(free, settings, home=home, run=None)
+    assert refused.value.code == "uninstall_changed_since_preview"
+    busy = plan()
+    assert busy["nothing_to_do"] is False and busy["blocker_codes"] == ["service_stop_unconfirmed"]
+    assert not journals.exists()
+    service = {"state": "foreground", "loaded_state": "lease-free", "port_state": "free"}
+    assert uninstall._windows_nothing_to_do(set(), service) is True
+    assert uninstall._windows_nothing_to_do({"vscode"}, service) is False
+    assert uninstall._windows_nothing_to_do(set(), {**service, "loaded_state": "lease-unknown"}) is False
+    assert uninstall._windows_nothing_to_do(set(), {**service, "state": "absent"}) is False
+    if not WINDOWS:                                                 # POSIX without a manager: unchanged
+        port["state"] = "free"
+        monkeypatch.setattr(uninstall, "_winfs", _W7Posix())
+        posix = plan()
+        assert posix["ok"] is False and posix["nothing_to_do"] is False
+        assert posix["blocker_codes"] == ["service_manager_unavailable"]
+
+
+def _w7_sid_bytes(sid: str) -> bytes:
+    parts = sid.split("-")
+    subs = [int(part) for part in parts[3:]]
+    return bytes([1, len(subs)]) + int(parts[2]).to_bytes(6, "big") + b"".join(s.to_bytes(4, "little") for s in subs)
+
+
+def _w7_acl(*aces) -> bytes:
+    """A binary ACL of ``(type, flags, mask, sid)`` entries, as ``GetSecurityInfo`` returns one."""
+    body = b"".join(bytes([kind, flags]) + (8 + len(_w7_sid_bytes(sid))).to_bytes(2, "little")
+                    + mask.to_bytes(4, "little") + _w7_sid_bytes(sid) for kind, flags, mask, sid in aces)
+    return bytes([2, 0]) + (8 + len(body)).to_bytes(2, "little") + len(aces).to_bytes(2, "little") + b"\0\0" + body
+
+
+def test_decision_w7fix_the_bootstrap_private_dacl_is_the_one_of_winfs():
+    """Point 3 (bootstrap): the files the bootstrap writes are created with the SDDL of ``_winfs`` for a file, and
+    judged by its predicate (``_Security.private(directory=False)``): owner = this user, DACL protected, exactly one
+    entry, allow full access to this user, no flag. The bootstrap's pure copy agrees with ``_winfs.parse_acl`` on
+    every case; a widened, inherited, partial, foreign, unprotected, foreign-owned, NULL or truncated DACL is refused."""
+    from memory_os_v4 import _winfs
+    winfs_source = (ROOT / "v4/src/memory_os_v4/_winfs.py").read_text(encoding="utf-8")
+    assert "return f\"O:{sid}D:P(A;{'OICI' if directory else ''};FA;;;{sid})\"" in winfs_source
+    assert bs.PRIVATE_FILE_SDDL.format(sid=W7_SID) == f"O:{W7_SID}D:P(A;;FA;;;{W7_SID})"
+    assert bs.FILE_ALL_ACCESS == _winfs.FILE_ALL_ACCESS == W7_FILE_ALL_ACCESS
+    for sid in (W7_SID, "S-1-1-0", "S-1-5-18", "S-1-5-32-544", "S-1-15-2-1", "S-1-5-21-4294967295-1-2-500"):
+        data = _w7_sid_bytes(sid)
+        assert bs.windows_sid_text(data, 0, len(data)) == _winfs._sid_from(data, 0, len(data)) == sid
+    me = (0, 0, W7_FILE_ALL_ACCESS, W7_SID)
+    cases = {
+        "private": (_w7_acl(me), None),
+        "widened": (_w7_acl(me, (0, 0, 0x001200A9, "S-1-1-0")), "2 entries instead of one"),
+        "empty": (_w7_acl(), "0 entries instead of one"),
+        "inherited": (_w7_acl((0, 0x10, W7_FILE_ALL_ACCESS, W7_SID)), "its entry is not full access for this user alone"),
+        "directory flags": (_w7_acl((0, 3, W7_FILE_ALL_ACCESS, W7_SID)), "its entry is not full access for this user alone"),
+        "read only": (_w7_acl((0, 0, 0x001200A9, W7_SID)), "its entry is not full access for this user alone"),
+        "another user": (_w7_acl((0, 0, W7_FILE_ALL_ACCESS, "S-1-1-0")), "its entry is not full access for this user alone"),
+        "deny": (_w7_acl((1, 0, W7_FILE_ALL_ACCESS, W7_SID)), "its entry is not full access for this user alone"),
+        "truncated": (_w7_acl(me)[:-3], "unreadable DACL"),
+    }
+    for name, (acl, expected) in cases.items():
+        assert bs.private_dacl_problem(W7_SID, True, acl, W7_SID) == expected, name
+        if name != "truncated":
+            assert (expected is None) == (_winfs.parse_acl(acl) == [me]), name
+    private = cases["private"][0]
+    assert bs.private_dacl_problem(W7_SID, False, private, W7_SID) == "DACL not protected (inherited entries)"
+    assert bs.private_dacl_problem("S-1-5-32-544", True, private, W7_SID) == "owner is not this user"
+    assert bs.private_dacl_problem(None, True, private, W7_SID) == "owner is not this user"
+    assert bs.private_dacl_problem(W7_SID, True, None, W7_SID) == "no DACL (every access allowed)"
+
+
+def test_decision_w7fix_write_new_creates_private_and_checks_after_writing(tmp_path, monkeypatch):
+    """Point 3 (bootstrap): on Windows (simulated) ``write_new`` creates through ``windows_create_private`` (the private
+    DACL in the creating call, never an existing file) and, once the text is written and flushed, reads the DACL back
+    through its descriptor (``windows_require_private``): a file found not private there is refused (the error
+    propagates); POSIX keeps ``os.open`` 0600."""
+    events, fail = [], {"now": False}
+
+    def create(path):
+        events.append(("create", str(path)))
+        return os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600)
+
+    def require(descriptor, path):
+        events.append(("require", str(path), Path(path).read_bytes()))
+        if fail["now"]:
+            raise PermissionError(13, "not private after writing (2 entries instead of one)", str(path))
+    monkeypatch.setattr(bs, "WINDOWS", True)
+    # raising=False: on the base product these names do not exist and its own Windows branch runs (behaviour judged)
+    monkeypatch.setattr(bs, "windows_create_private", create, raising=False)
+    monkeypatch.setattr(bs, "windows_require_private", require, raising=False)
+    for flag in ("O_BINARY", "O_NOINHERIT"):                        # what os.open accepts there, 0 elsewhere
+        monkeypatch.setattr(os, flag, getattr(os, flag, 0), raising=False)
+    outside = tmp_path / "work-dir-outside-the-profile"
+    outside.mkdir()
+    target = outside / "report.json"
+    bs.write_new(target, '{"ok": true}')
+    assert events == [("create", str(target)), ("require", str(target), b'{"ok": true}')]
+    events.clear()
+    with pytest.raises(FileExistsError):
+        bs.write_new(target, "other")
+    assert events == [("create", str(target))] and target.read_bytes() == b'{"ok": true}'
+    events.clear()
+    fail["now"] = True
+    with pytest.raises(PermissionError, match="not private after writing"):
+        bs.write_new(outside / "requirements-x.txt", "pinned\n")
+    assert [event[0] for event in events] == ["create", "require"]
+
+
+def test_decision_w7fix_the_bootstrap_compares_the_token_by_acl_and_owner_on_windows(monkeypatch):
+    """Point 1 (bootstrap): the token identity the quickstart preview gives on Windows carries ``acl``/``owner``, never
+    a mode: it is the announced one only for a regular file, one link, ``acl`` private, owned by the user running the
+    bootstrap. POSIX: kind file, mode 0o600, one link, unchanged."""
+    def token_diffs(target, *, exists=True):
+        preview = {"ok": True, "stage": "preview", "writes": "none (preview)",
+                   "token": {"path": "t", "state": "ok" if exists else "absent"}, "write_targets": {"token": target}}
+        announced = {**_announced_stub(), "token": {"path": "t", "exists": exists},
+                     "service": {"label": "l", "definition": None, "manager": None, "port": 1}}
+        return [diff for diff in bs.compare_preview(preview, announced, cell_id=CELL) if diff.startswith("token")]
+    windows = {"kind": "file", "acl": "private", "owner": W7_SID, "dev": 1, "ino": 2, "size": 44, "nlink": 1,
+               "mtime_ns": 3, "ctime_ns": 4}
+    identity = "token file identity differs from the announcement"
+    monkeypatch.setattr(bs, "WINDOWS", True)
+    monkeypatch.setattr(bs, "windows_user_sid", lambda: W7_SID, raising=False)   # base: behaviour judged
+    assert token_diffs(windows) == []
+    assert token_diffs(None, exists=False) == []
+    for change in ({"acl": "other"}, {"acl": None}, {"owner": "S-1-5-21-9-9-9-500"}, {"nlink": 2}, {"kind": "link"}):
+        assert token_diffs({**windows, **change}) == [identity], change
+    assert token_diffs(None) == [identity]
+    assert token_diffs(windows, exists=False) == [identity]
+
+    def unreadable():
+        raise OSError(5, "access denied")
+    monkeypatch.setattr(bs, "windows_user_sid", unreadable, raising=False)
+    assert token_diffs(windows) == [identity]                       # an unreadable user is never "private"
+    monkeypatch.setattr(bs, "WINDOWS", False)
+    posix = {"kind": "file", "mode": 0o600, "uid": 501, "dev": 1, "ino": 2, "size": 44, "nlink": 1}
+    assert token_diffs(posix) == []
+    assert token_diffs({**posix, "mode": 0o644}) == [identity] and token_diffs(windows) == [identity]
+
+
+# ---- W7-FIX natives
+def _w7_owner(path) -> dict:
+    """``_winfs.owner_fields`` of ``path`` read by the product's own layer (``acl``: private or other; ``owner``)."""
+    from memory_os_v4 import _winfs
+    return _winfs.owner_fields(os.lstat(path), path=path)
+
+
+def _w7_cli(python, args, *, env, url):
+    """The product's CLI from a venv of an in-process install, in the installation's environment (``MEMORY_V4_URL``
+    of that install, as the follow-up commands set it)."""
+    done = subprocess.run([str(python), "-I", "-B", "-m", "memory_os_v4.ops.cli", *args],
+                          env={**bs.quickstart_environment(env), "MEMORY_V4_URL": url}, capture_output=True, text=True,
+                          timeout=900, stdin=subprocess.DEVNULL)
+    try:
+        payload = json.loads(done.stdout)
+    except ValueError:
+        payload = None
+    return types.SimpleNamespace(rc=done.returncode, out=payload, stdout=done.stdout, stderr=done.stderr)
+
+
+def _w7_move_aside(path: Path) -> Path:
+    """What a person does by hand before a new one-command install: the venv and the store moved away (never deleted)."""
+    target = path.with_name(path.name + "-w7fix-before")
+    for _ in range(40):
+        try:
+            os.rename(path, target)
+            return target
+        except PermissionError:
+            time.sleep(0.25)
+    os.rename(path, target)
+    return target
+
+
+def _w7_leaks(token: str, texts: dict, roots) -> list:
+    """Where the token appears (labels and relative paths only, never the value): in ``texts`` and in every file under
+    ``roots`` but the token file itself, the venvs and uv's cache."""
+    found = [label for label, text in texts.items() if token in (text or "")]
+    needle = token.encode("ascii")
+    for root in roots:
+        for directory, names, files in os.walk(root):
+            names[:] = [name for name in names if not name.startswith("venv") and name != "uv-cache"]
+            for name in files:
+                path = Path(directory) / name
+                if name == "http.token" or path.stat().st_size > 64 * 1024 * 1024:
+                    continue
+                if needle in path.read_bytes():
+                    found.append(str(path.relative_to(root)))
+    return found
+
+
+def _w7_quickstart(done, mode: str):
+    """The (argv, completed process) of the quickstart preview or apply a bootstrap run started, or None."""
+    for argv, completed in done.results:
+        if "quickstart" in argv and ("--apply" in argv) == (mode == "apply"):
+            return argv, completed
+    return None
+
+
+def test_windows_w7fix_a_second_install_reuses_the_existing_token(tmp_path, release, monkeypatch):
+    """Point 1, native (the proof the audit asked for): a first REAL one-command install (bootstrap after ``y`` ->
+    venv -> quickstart preview -> ``quickstart --apply --expect-plan``), then ``uninstall --apply`` (the client file the
+    install created leaves; token, store and backup key stay) and a REPEATED ``uninstall --apply`` (point 2: nothing to
+    do, no new journal); the venv and the store moved away by hand, as the one-command install requires for a new
+    installation; then a SECOND one-command install with the existing token: the quickstart preview says ``ok``, the
+    bootstrap finds it as announced (acl private, owned by this user, one link), the apply passes, the token is reused
+    byte for byte (same bytes, same file reference, still private; compared in memory, never shown), and the token
+    appears in no output, report, journal or log. The files the bootstrap wrote are private (point 3)."""
+    first = _in_process(tmp_path, release, monkeypatch, tamper=False)
+    home = first.profile["home"]
+    token = home / ".config" / "memory-os" / "http.token"
+    measure("w7fix_first_install", rc=first.code, elapsed_s=first.elapsed, port=first.port)
+    assert first.code == 0, first.out[-4000:]
+    secret_bytes = token.read_bytes()
+    secret = secret_bytes.decode("ascii").strip()
+    identity = os.lstat(token)
+    owner = _w7_owner(token)
+    venv_python = home / ".memory-os" / "venv" / "Scripts" / "python.exe"
+    journals = home / ".local" / "state" / "memory-os" / "uninstall"
+    removed = _w7_cli(venv_python, ["uninstall", "--apply"], env=first.env, url=first.url)
+    after_first = sorted(os.listdir(journals)) if journals.is_dir() else []
+    again_preview = _w7_cli(venv_python, ["uninstall"], env=first.env, url=first.url)
+    again = _w7_cli(venv_python, ["uninstall", "--apply"], env=first.env, url=first.url)
+    after_again = sorted(os.listdir(journals)) if journals.is_dir() else []
+    measure("w7fix_uninstall_twice", first_rc=removed.rc,
+            first={k: (removed.out or {}).get(k) for k in ("ok", "nothing_to_do", "stamp", "service", "code")},
+            clients=[(c.get("client"), c.get("status")) for c in (removed.out or {}).get("clients", [])
+                     if c.get("status") not in ("absent", "missing-config", "kept-absent")],
+            again_preview={k: (again_preview.out or {}).get(k) for k in ("ok", "nothing_to_do", "blocker_codes")},
+            again_rc=again.rc, again={k: (again.out or {}).get(k) for k in ("ok", "nothing_to_do", "stamp", "journal",
+                                                                             "service", "code")},
+            journals_after_first=len(after_first), journals_after_again=len(after_again),
+            stderr=(removed.stderr + again.stderr)[-1500:])
+    assert removed.rc == 0 and removed.out["ok"] is True and removed.out["nothing_to_do"] is False
+    assert not (home / ".copilot" / "mcp-config.json").exists() and len(after_first) == 1
+    moved = [_w7_move_aside(home / ".memory-os" / "venv"),
+             _w7_move_aside(home / ".local" / "share" / "memory-os" / "store")]
+    assert token.read_bytes() == secret_bytes and (home / ".config" / "memory-os" / "backup.key").is_file()
+    second = _in_process(tmp_path, release, monkeypatch, tamper=False)
+    previewed = _w7_quickstart(second, "preview")
+    applied = _w7_quickstart(second, "apply")
+    plan = json.loads(previewed[1].stdout) if previewed and previewed[1].returncode == 0 else {}
+    target = (plan.get("write_targets") or {}).get("token") or {}
+    after = os.lstat(token)
+    same_bytes = token.read_bytes() == secret_bytes
+    from memory_os_v4 import _winfs
+    me = _winfs.current_sid()
+    work_files = sorted(path for path in (home / ".memory-os").glob("bootstrap-*/*") if path.is_file())
+    work_owners = {path.name: _w7_owner(path) for path in work_files}
+    measure("w7fix_second_install", rc=second.code, elapsed_s=second.elapsed, port=second.port,
+            announced_token=[line.strip() for line in second.out.splitlines() if line.strip().startswith("token ")],
+            preview_rc=previewed[1].returncode if previewed else None, token_state=(plan.get("token") or {}).get("state"),
+            token_target={k: target.get(k) for k in ("kind", "acl", "nlink")}, token_owner_is_me=target.get("owner") == me,
+            plan_digest=plan.get("plan_digest"),
+            expect_plan=applied[0][applied[0].index("--expect-plan") + 1] if applied else None,
+            apply_rc=applied[1].returncode if applied else None, same_bytes=same_bytes,
+            same_file=(after.st_dev, after.st_ino) == (identity.st_dev, identity.st_ino),
+            owner_before=owner.get("acl"), owner_after=_w7_owner(token).get("acl"),
+            work_files={name: fields.get("acl") for name, fields in work_owners.items()},
+            work_owner_is_me=all(fields.get("owner") == me for fields in work_owners.values()),
+            moved=[str(path.relative_to(home)) for path in moved], tail=second.out.splitlines()[-12:])
+    # Point 2 (judged once both installs are measured): the repeated uninstall had nothing to do, wrote no journal.
+    assert again_preview.out["ok"] is True and again_preview.out["nothing_to_do"] is True
+    assert again.rc == 0 and again.out["ok"] is True and again.out["nothing_to_do"] is True
+    assert again.out["journal"] is None and again.out["service"]["outcome"] == "foreground-not-running"
+    assert after_again == after_first
+    assert second.code == 0, second.out[-6000:]
+    assert any("exists: validated and reused, never printed" in line for line in second.out.splitlines())
+    assert plan["token"] == {"path": str(token), "state": "ok"}
+    assert (target["kind"], target["acl"], target["owner"], target["nlink"]) == ("file", "private", me, 1)
+    assert applied and applied[1].returncode == 0
+    assert applied[0][applied[0].index("--expect-plan") + 1] == plan["plan_digest"]
+    assert same_bytes and (after.st_dev, after.st_ino) == (identity.st_dev, identity.st_ino)
+    assert owner == _w7_owner(token) == {"acl": "private", "owner": me}
+    assert work_files and all(fields == {"acl": "private", "owner": me} for fields in work_owners.values())
+    texts = {"first": first.out, "second": second.out, "uninstall": removed.stdout + removed.stderr,
+             "uninstall again": again_preview.stdout + again.stdout + again.stderr,
+             **{f"child {i} {argv[1:4]}": completed.stdout + (completed.stderr or "")
+                for i, (argv, completed) in enumerate(first.results + second.results)}}
+    assert _w7_leaks(secret, texts, [home]) == []
+
+
+def test_windows_w7fix_a_widened_token_is_refused_by_name_and_nothing_written(tmp_path, release, monkeypatch):
+    """Variant: an existing token whose DACL was widened (Everyone may read it): the one-command install stops after
+    ``y`` at the quickstart preview of the venv (``quickstart_blocked``; that preview refused it: ``SecretFileError``),
+    never runs ``quickstart --apply``, writes no store, client entry nor backup key, and leaves the token as it was (same
+    bytes, its DACL not repaired); the product run directly names the Windows state ``bad-acl:acl=other`` (preview
+    without a profile) and refuses preview and apply with a profile (``SecretFileError``), nothing written."""
+    from memory_os_v4.ops.auth import write_secret_file
+    profile = _profile(tmp_path)
+    home = profile["home"]
+    token = home / ".config" / "memory-os" / "http.token"
+    import secrets as random_tokens
+    write_secret_file(token, (random_tokens.token_urlsafe(32) + "\n").encode("ascii"))
+    secret_bytes = token.read_bytes()
+    private_before = _w7_owner(token)
+    subprocess.run(["icacls", str(token), "/grant", "*S-1-1-0:(R)"], check=True, capture_output=True)
+    widened = _w7_owner(token)
+    before = tree(home)
+    done = _in_process(tmp_path, release, monkeypatch, tamper=False)
+    previewed = _w7_quickstart(done, "preview")
+    refusal = json.loads(previewed[1].stdout) if previewed else {}
+    written = [entry for entry in tree(home) if not entry[0].startswith((".memory-os", "AppData"))]
+    venv_python = home / ".memory-os" / "venv" / "Scripts" / "python.exe"
+    product_before = tree(home)
+    unprofiled = _w7_cli(venv_python, ["quickstart", "--clients", "vscode"], env=done.env, url=done.url)
+    profiled = _w7_cli(venv_python, ["quickstart", "--profile", "lexical", "--clients", "vscode"], env=done.env,
+                       url=done.url)
+    apply = _w7_cli(venv_python, ["quickstart", "--profile", "lexical", "--clients", "vscode", "--apply",
+                                  "--expect-plan", "0" * 64], env=done.env, url=done.url)
+    measure("w7fix_widened_token", private_before=private_before.get("acl"), widened=widened.get("acl"),
+            bootstrap_rc=done.code, stop=[line for line in done.out.splitlines() if "quickstart_blocked" in line][-1:],
+            quickstart_preview=refusal, applied=any("--apply" in argv for argv in done.calls),
+            written_outside_venv=written,
+            unprofiled={"rc": unprofiled.rc, "token": (unprofiled.out or {}).get("token"),
+                        "blocker_codes": (unprofiled.out or {}).get("blocker_codes")},
+            profiled={"rc": profiled.rc, "out": profiled.out}, apply={"rc": apply.rc, "out": apply.out})
+    assert private_before == {"acl": "private", "owner": private_before["owner"]} and widened["acl"] == "other"
+    assert done.code == 1 and "quickstart_blocked" in done.out, done.out[-4000:]
+    assert refusal == {"ok": False, "code": "quickstart_refused", "error": "SecretFileError",
+                       **({"sqlite_attestation": refusal["sqlite_attestation"]} if "sqlite_attestation" in refusal else {})}
+    assert not any("--apply" in argv for argv in done.calls)
+    assert written == [entry for entry in before if not entry[0].startswith((".memory-os", "AppData"))]
+    assert unprofiled.out["token"] == {"path": str(token), "state": "bad-acl:acl=other"}
+    assert unprofiled.out["blocker_codes"] == ["setup_profile_required"]
+    for refused in (profiled, apply):
+        assert refused.rc == 1 and (refused.out["code"], refused.out["error"]) == ("quickstart_refused", "SecretFileError")
+    assert tree(home) == product_before and token.read_bytes() == secret_bytes and _w7_owner(token) == widened
+    texts = {"bootstrap": done.out, "unprofiled": unprofiled.stdout + unprofiled.stderr,
+             "profiled": profiled.stdout + profiled.stderr, "apply": apply.stdout + apply.stderr,
+             **{f"child {i}": completed.stdout + (completed.stderr or "") for i, (_, completed) in enumerate(done.results)}}
+    assert _w7_leaks(secret_bytes.decode("ascii").strip(), texts, [home]) == []
+
+
+def test_windows_w7fix_write_new_is_private_outside_the_profile(tmp_path):
+    """Point 3, native: in a work directory outside the profile whose inheritable DACL grants Everyone full control,
+    ``write_new`` creates a file whose DACL is the private one (owner = this user, protected, one entry: full access to
+    this user; no Everyone entry inherited), read back by the product's own layer and as SDDL; an existing file is never
+    opened again (``FileExistsError``, content unchanged)."""
+    from memory_os_v4 import _winfs
+    outside = everyone_temp(tmp_path, "F", name="work-dir-outside-the-profile")
+    inherited = outside / "inherited.txt"
+    inherited.write_text("x", encoding="ascii")
+    target = outside / "report.json"
+    bs.write_new(target, '{"ok": true}')
+    sddl = read_sddl(target) or ""
+    me = _winfs.current_sid()
+    measure("w7fix_write_new_outside", control=_w7_owner(inherited).get("acl"), owner=_w7_owner(target),
+            owner_is_me=_w7_owner(target).get("owner") == me, everyone="WD" in sddl, protected="D:P" in sddl,
+            entries=len(re.findall(r"\(([^)]*)\)", sddl.split("D:", 1)[-1])))
+    assert _w7_owner(inherited)["acl"] == "other"                   # the control: what the directory gives by default
+    assert _w7_owner(target) == {"acl": "private", "owner": me}
+    assert "D:P" in sddl and "WD" not in sddl and len(re.findall(r"\(([^)]*)\)", sddl.split("D:", 1)[-1])) == 1
+    with pytest.raises(FileExistsError):
+        bs.write_new(target, "other")
+    assert target.read_bytes() == b'{"ok": true}'
 
 
 # The branch of the other system is not collected (a skip would block P1/TZ on the cells): see the module docstring.
