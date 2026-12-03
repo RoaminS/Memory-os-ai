@@ -3039,7 +3039,7 @@ with open(out_path, "w", encoding="utf-8") as handle:
 # host is near the Windows limit). It runs the bare command, compares its raw outputs and the files of the profile
 # with the secrets, and gives back names and cleaned documents only.
 W7_HOST = r"""
-import base64, ctypes, hashlib, json, os, signal, socket, stat, subprocess, sys, time
+import base64, ctypes, hashlib, json, os, signal, socket, stat, subprocess, sys, threading, time
 spec = json.load(open(sys.argv[1], encoding="utf-8"))
 d = spec["dir"]
 k32 = ctypes.WinDLL("kernel32", use_last_error=True)
@@ -3181,9 +3181,19 @@ def w7_cases():
     for case in W7["cases"]:
         listener = None
         if case.get("listen"):
+            # A LIVING listener: it accepts every connection, as a server does. Run 47116207067 (6699791): with a
+            # listener that never accepted (backlog 1), the preview's probe filled the queue, Windows then refused
+            # the next connection and the probe of the apply read "free" (apply not refused at the preflight).
             listener = socket.socket()
             listener.bind(("127.0.0.1", case["listen"]))
-            listener.listen(1)
+            listener.listen(16)
+            def serve_connections(sock=listener):
+                while True:
+                    try:
+                        sock.accept()[0].close()
+                    except OSError:
+                        return
+            threading.Thread(target=serve_connections, daemon=True).start()
         try:
             W7["home"] = case["home"]
             before = w7_tree(case["home"], case["temp"])
@@ -3708,7 +3718,8 @@ def test_windows_w7_f1_f6_a_real_install_shows_no_secret_and_undo_and_uninstall_
         "claude-desktop": "restored", "vscode": "nothing-to-undo", "gemini-cli": "restored"}
     assert undone["service"] == {"undo": "not-created-by-this-install"}        # no service was created (D11)
     retained = {item["kind"]: item for item in undone["retained"]}
-    assert {"store", "backups", "backup-key", "token", "resources"} <= set(retained)
+    # "resources" is listed only when the profile has some (retained_items skips an empty kind): none in lexical.
+    assert {"store", "backups", "backup-key", "token"} <= set(retained)
     assert Path(retained["store"]["path"]) == profile.store and retained["store"]["exists"] is True
     assert r["clients_after_undo"] == r["originals"] and r["created_dir_after_undo"] is False
     everything = r["uninstall_all"]["out"]
