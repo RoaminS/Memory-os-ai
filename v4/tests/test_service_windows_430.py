@@ -3019,6 +3019,40 @@ if mode == "static":
         answer, reason = quickstart._aux_answer("relay", done.stdout)
         out["classes"][name] = {"rc": done.returncode, "reason": reason, "answer": answer,
                                 "leak": planted.encode("ascii") in done.stdout + done.stderr}
+elif mode.startswith("key-"):
+    # W7-P1b r3 (Codex r1, point 3): the backup key lost or replaced between the preview, the revalidation and the
+    # step of the apply, by the real apply_install (only the test acts on the key, at the named moment).
+    from memory_os_v4.ops import auth, backup
+    key = settings.backup_key
+    out["key_created"], out["first_id"] = backup.create_backup_key(key)
+    plan = quickstart.prepare(settings, clients=(), backend=backend, profile="lexical")
+    out["preview"] = {"ok": plan["ok"], "blocker_codes": plan.get("blocker_codes"),
+                      "key_action": (plan.get("backup_key") or {}).get("action")}
+    if mode in ("key-lost-after-the-preview", "key-replaced-after-the-preview"):
+        key.unlink()
+        if mode == "key-replaced-after-the-preview":
+            out["replaced_id"] = backup.create_backup_key(key)[1]
+    else:
+        real_create_token = auth.create_token
+        def create_token_then(path):            # between the revalidation and the backup-key step
+            created = real_create_token(path)
+            key.unlink()
+            if mode == "key-replaced-after-the-revalidation":
+                out["replaced_id"] = backup.create_backup_key(key)[1]
+            out["acted_after_the_token"] = True
+            return created
+        auth.create_token = create_token_then
+    try:
+        result = quickstart.apply_install(plan, settings)
+    except quickstart.QuickstartError as exc:
+        result = {"ok": False, "code": exc.code, "raised": type(exc).__name__}
+    except Exception as exc:
+        result = {"ok": False, "code": None, "raised": type(exc).__name__}
+    out["apply"] = {k: result.get(k) for k in ("ok", "code", "stage", "stamp", "raised")}
+    out["steps"] = sorted(result.get("steps") or {})
+    out["backup_key_step"] = sorted((result.get("steps") or {}).get("backup-key") or {})
+    out["key_exists"] = key.exists()
+    out["key_id_after"] = backup.existing_backup_key_id(key) if key.exists() else None
 else:
     plan = quickstart.prepare(settings, clients=(), backend=backend, profile="lexical")
     out["preview"] = {"ok": plan["ok"], "blocker_codes": plan.get("blocker_codes")}
@@ -3029,10 +3063,11 @@ else:
             return [Check("server", "PASS", "ok " + planted),
                     Check("store", status, "strict check failed: " + planted, "see " + planted)]
         if mode == "doctor-relay":
+            # the class the probe raises: RuntimeError, or (W7-P1b r3, #232) ValueError, OSError, KeyError
             def aux_argv(python, env, *, demo, expected):
                 out["aux_built"] = True
-                return aux_command("RuntimeError", json.dumps({"python": python, "env": env, "demo": demo,
-                                                               "expected": expected}, default=str))
+                return aux_command(foreign or "RuntimeError", json.dumps({"python": python, "env": env, "demo": demo,
+                                                                          "expected": expected}, default=str))
             quickstart._relay_aux_argv = aux_argv
         if mode == "relay-foreign":
             # the real doctor; only the probe of the relay auxiliary is replaced (its script, never its mechanism)
@@ -3089,15 +3124,29 @@ def listening(port):
 W7 = spec["w7"]
 W7_SHOWN = []
 
-def w7_cli(label, *args, environment, flags=0, timeout=900):
-    done = subprocess.run([spec["exact_python"], "-I", "-B", "-m", "memory_os_v4.ops.cli", *args], env=environment,
+# The command from the SOURCE TREE of this commit (not the wheel): the interpreter of the venv, the sources first on
+# its path (W7-P1b r3, #26: what every ``quickstart`` of a checkout gets).
+W7_FROM_SOURCES = ("import sys; sys.path.insert(0, sys.argv.pop(1)); from memory_os_v4.ops import cli; "
+                   "import memory_os_v4; print('W7-SOURCE ' + memory_os_v4.__file__, file=sys.stderr); "
+                   "raise SystemExit(cli.main(sys.argv[1:]))")
+
+def w7_cli(label, *args, environment, flags=0, timeout=900, source=None):
+    command = ["-m", "memory_os_v4.ops.cli"] if source is None else ["-c", W7_FROM_SOURCES, source]
+    done = subprocess.run([spec["exact_python"], "-I", "-B", *command, *args], env=environment,
                           cwd=d, capture_output=True, timeout=timeout, creationflags=flags)
     W7_SHOWN.append((label, done.stdout, done.stderr))
     try:
         document = json.loads(done.stdout.decode("utf-8", "replace"))
     except ValueError:
         document = None
-    return {"rc": done.returncode, "out": document}
+    result = {"rc": done.returncode, "out": document}
+    if source is not None:
+        # the module the command imported: a path below the given sources (never the wheel of the venv)
+        said = [line[len("W7-SOURCE "):] for line in done.stderr.decode("utf-8", "replace").splitlines()
+                if line.startswith("W7-SOURCE ")]
+        result["from_sources"] = bool(said) and os.path.normcase(os.path.abspath(said[0])).startswith(
+            os.path.normcase(os.path.abspath(source)) + os.sep)
+    return result
 
 def w7_helper(code, *args, environment, timeout=900):
     done = subprocess.run([spec["exact_python"], "-I", "-B", "-c", code, *args], env=environment, cwd=d,
@@ -3190,10 +3239,18 @@ def w7_scan(*roots):
             "commands": [label for label, _, _ in W7_SHOWN]}
 
 def w7_clean(value):
+    # W7-P1b r3 (Codex r1, point 4): EVERY secret of the scenario is replaced by its name in brackets before anything
+    # leaves this process: the planted values (bearer, neighbour, planted text, foreign class name), the token and
+    # the textual forms of the key (longest first, so that no piece of one is left by another). The test then reads
+    # the presence of a secret as the presence of its placeholder (``[planted]``), never as the value. The raw key
+    # is bytes: a JSON document never holds it as text (ensure_ascii escapes it); the scan compares it as bytes.
     text = json.dumps(value, default=str)
-    for name, raw in w7_patterns().items():
-        if name in ("token", "key-hex", "key-base64", "key-base64url"):
-            text = text.replace(raw.decode("ascii"), "[" + name + "]")
+    for name, raw in sorted(w7_patterns().items(), key=lambda item: -len(item[1])):
+        try:
+            needle = raw.decode("ascii")
+        except UnicodeDecodeError:
+            continue
+        text = text.replace(needle, "[" + name + "]")
     return json.loads(text)
 
 def w7_cases():
@@ -3205,22 +3262,25 @@ def w7_cases():
             # A LIVING listener: it accepts every connection, as a server does. Run 47116207067 (6699791): with a
             # listener that never accepted (backlog 1), the preview's probe filled the queue, Windows then refused
             # the next connection and the probe of the apply read "free" (apply not refused at the preflight).
+            # ``saturated`` (W7-P1b r3, the distinct reproducer of that run): a listener that NEVER accepts, backlog 1.
             listener = socket.socket()
             listener.bind(("127.0.0.1", case["listen"]))
-            listener.listen(16)
+            listener.listen(1 if case.get("saturated") else 16)
             def serve_connections(sock=listener):
                 while True:
                     try:
                         sock.accept()[0].close()
                     except OSError:
                         return
-            threading.Thread(target=serve_connections, daemon=True).start()
+            if not case.get("saturated"):
+                threading.Thread(target=serve_connections, daemon=True).start()
         try:
             W7["home"] = case["home"]
             before = w7_tree(case["home"], case["temp"])
             runs = {}
             for label, args in case["commands"]:
-                runs[label] = w7_cli(case["name"] + ":" + label, *args, environment=case["env"])
+                runs[label] = w7_cli(case["name"] + ":" + label, *args, environment=case["env"],
+                                     source=case.get("source"))
                 runs[label]["changed"] = w7_changed(before, w7_tree(case["home"], case["temp"]))
             r[case["name"]] = runs
         finally:
@@ -3237,17 +3297,20 @@ def w7_static():
     r["changed"] = w7_changed(before, w7_tree(W7["home"], W7["temp"]))
     return r
 
-def w7_injected(mode):
-    out_path, full_path = path("w7-" + mode + "-out.json"), path("w7-" + mode + "-result.json")
-    extra = [W7["planted"]["foreign-class"]] if mode == "relay-foreign" else []
+def w7_injected(mode, argument=None):
+    label = mode + ("-" + argument if argument else "")
+    out_path, full_path = path("w7-" + label + "-out.json"), path("w7-" + label + "-result.json")
+    extra = [argument] if argument else ([W7["planted"]["foreign-class"]] if mode == "relay-foreign" else [])
+    before = w7_tree(W7["home"], W7["temp"])
     done = subprocess.run([spec["exact_python"], "-I", "-B", "-c", W7["qs_script"], out_path, full_path, mode,
                            W7["planted"]["planted"], *extra], env=W7["env"], cwd=d, capture_output=True, timeout=900)
-    W7_SHOWN.append((mode + "-process", done.stdout, done.stderr))
+    W7_SHOWN.append((label + "-process", done.stdout, done.stderr))
     if os.path.exists(full_path):
         with open(full_path, "rb") as handle:
-            W7_SHOWN.append((mode + "-result", handle.read(), b""))
+            W7_SHOWN.append((label + "-result", handle.read(), b""))
     r = json.load(open(out_path, encoding="utf-8")) if os.path.exists(out_path) else {}
     r["rc"] = done.returncode
+    r["changed"] = w7_changed(before, w7_tree(W7["home"], W7["temp"]))
     stamp = (r.get("apply") or {}).get("stamp")
     if stamp:
         journal = os.path.join(W7["home"], ".local", "state", "memory-os", "quickstart", stamp)
@@ -3404,10 +3467,25 @@ def w7_lifecycle():
     r["final"] = w7_scan(home, temp)
     return r
 
+def w7_apply_report():
+    # F1 #31 (W7-P1b r3): ``quickstart --apply --report``, the summary branch of the command after a real apply
+    e, home, temp = W7["env"], W7["home"], W7["temp"]
+    r = {"originals": {key: w7_sha(name) for key, name in W7["client_files"].items()}}
+    r["apply_report"] = w7_cli("apply-report", "quickstart", "--profile", "lexical", "--clients", W7["clients"],
+                               "--apply", "--report", environment=e)
+    r["clients_after"] = {key: w7_sha(name) for key, name in W7["client_files"].items()}
+    r["scan"] = w7_scan(home, temp)
+    return r
+
 SCENARIOS = {"w7_cases": w7_cases, "w7_static": w7_static, "w7_lifecycle": w7_lifecycle,
              "w7_startup_failure": w7_startup_failure, "w7_doctor_relay": lambda: w7_injected("doctor-relay"),
              "w7_doctor_fail": lambda: w7_injected("doctor-fail"),
-             "w7_relay_foreign": lambda: w7_injected("relay-foreign")}
+             "w7_relay_foreign": lambda: w7_injected("relay-foreign"), "w7_apply_report": w7_apply_report}
+for _class in ("ValueError", "OSError", "KeyError"):
+    SCENARIOS["w7_doctor_relay_" + _class] = lambda name=_class: w7_injected("doctor-relay", name)
+for _moment in ("lost-after-the-preview", "replaced-after-the-preview", "lost-after-the-revalidation",
+                "replaced-after-the-revalidation"):
+    SCENARIOS["w7_key_" + _moment] = lambda name=_moment: w7_injected("key-" + name)
 try:
     for name in spec["scenarios"]:
         out["scenarios"][name] = SCENARIOS[name]()
@@ -3517,7 +3595,8 @@ def test_windows_w7_f5_a_preview_and_every_preflight_refusal_write_nothing_and_s
     ::test_every_preflight_refusal_has_a_stable_code_and_writes_nothing (client_unknown, client_config_manual,
     client_entry_conflict, port_or_label_occupied, store_not_empty, disk_guard, client_app_running,
     client_cli_missing; ``service_foreign`` is a launchd definition: no object without a manager, D11;
-    ``build_unqualified`` cannot be reached with the wheel, it is what every ``quickstart`` of the source tree gets),
+    ``build_unqualified``, W7-P1b r3 #26: the same command from the SOURCE TREE of this commit, by the interpreter of
+    the venv with the sources first on its path, the module imported from those sources checked),
     ::test_refusal_messages_hold_no_secret,
     test_setup_secrets_410_setup::test_refusal_with_every_client_holding_foreign_secrets_shows_none,
     test_setup_clients_410_setup::test_json_with_duplicate_keys_is_refused_not_silently_deduplicated (by the command).
@@ -3529,14 +3608,14 @@ def test_windows_w7_f5_a_preview_and_every_preflight_refusal_write_nothing_and_s
     every = ",".join(W7_CLIENTS)
     cases, expected = [], {}
 
-    def case(name, clients, codes, *, exact=True, report=False, semantic=False, apply=True):
+    def case(name, clients, codes, *, exact=True, report=False, semantic=False, apply=True, source=None):
         profile = _w7_profile(tmp_path / name)
         runs = [("preview", commands(clients))]
         runs += [("report", commands(clients, "--report"))] if report else []
         runs += [("semantic", ["quickstart", "--profile", "semantic", "--clients", clients])] if semantic else []
         runs += [("apply", commands(clients, "--apply"))] if apply else []
         cases.append({"name": name, "home": str(profile.home), "temp": str(profile.temp), "env": profile.env,
-                      "commands": runs})
+                      "commands": runs, **({"source": str(source)} if source else {})})
         expected[name] = (codes, exact)
         return profile, cases[-1]
 
@@ -3560,11 +3639,15 @@ def test_windows_w7_f5_a_preview_and_every_preflight_refusal_write_nothing_and_s
     profile, disk = case("disk", "vscode", ["disk_guard"])
     disk["env"] = {**profile.env, "MEMORY_V4_MIN_FREE_BYTES": str(10 ** 18)}
     case("cli-missing", "claude-code", ["client_cli_missing"])
+    # #26: from the sources the build identity is not the embedded descriptor of a wheel (the POSIX case declares it
+    # by the environment): build_unqualified among the codes (exact=None: the code is IN the list, as POSIX asserts)
+    case("build", "vscode", ["build_unqualified"], exact=None, source=SRC)
     first = _w7_profile(tmp_path / "host-profile")
     result = _w7_host(tmp_path, "w7_cases", first, cases=cases,
                       planted={"bearer": W7_BEARER, "neighbour": W7_NEIGHBOUR})
     summary = {name: {label: {"rc": run["rc"], "codes": (run["out"] or {}).get("blocker_codes"),
-                              "code": (run["out"] or {}).get("code"), "changed": run["changed"]}
+                              "code": (run["out"] or {}).get("code"), "changed": run["changed"],
+                              **({"from_sources": run["from_sources"]} if "from_sources" in run else {})}
                       for label, run in result[name].items()} for name in expected}
     measure("w7_f5_cases", cases=summary, shown=result["scan"]["shown"], commands=len(result["scan"]["commands"]))
     for name, (codes, exact) in expected.items():
@@ -3580,7 +3663,10 @@ def test_windows_w7_f5_a_preview_and_every_preflight_refusal_write_nothing_and_s
             continue
         assert preview["rc"] == 1 and preview["out"]["ok"] is False, (name, summary[name])
         found = preview["out"]["blocker_codes"]
-        assert (found == codes) if exact else (found and set(found) == set(codes)), (name, summary[name])
+        if exact is None:
+            assert set(codes) <= set(found), (name, summary[name])
+        else:
+            assert (found == codes) if exact else (found and set(found) == set(codes)), (name, summary[name])
         assert len(found) == len(preview["out"]["blockers"]), (name, summary[name])
         applied = runs["apply"]
         assert applied["rc"] == 1 and applied["out"]["ok"] is False, (name, summary[name])
@@ -3592,6 +3678,8 @@ def test_windows_w7_f5_a_preview_and_every_preflight_refusal_write_nothing_and_s
     assert foreign["semantic"]["rc"] == 1 and foreign["semantic"]["out"]["ok"] is False
     assert [item["action"] for item in result["duplicate-keys"]["preview"]["out"]["clients"]] == [
         "refuse-json-duplicate-keys"]
+    # #26: every run of the build case imported the product from the sources, never from the wheel of the venv
+    assert all(run.get("from_sources") is True for run in result["build"].values()), summary["build"]
     assert set(result["scan"]["patterns"]) == {"bearer", "neighbour"}
     assert result["scan"]["shown"] == {}, result["scan"]["shown"]
     # client_app_running: the observation (a tasklist answer naming claude.exe) is injected, in process, in the venv
@@ -3635,7 +3723,11 @@ def test_windows_w7_f1_f6_a_real_install_shows_no_secret_and_undo_and_uninstall_
     ``uninstall --clients vscode --apply``, ``quickstart --undo STAMP --with-service`` and ``uninstall --apply`` leave
     every byte and date of the store, the WAL, the backups, the key, the token and the server log; the client files
     are the bytes of origin (the created one is gone); a new install on the kept store is refused; the engine then
-    finds every memory in the same store."""
+    finds every memory in the same store.
+    W7-P1b r3 (#31, test_setup_lifecycle_410_setup::test_cli_output_of_a_full_install_holds_no_secret, its variant
+    ``--apply --report``): the same command with ``--apply --report`` on a fresh profile whose client files hold a
+    neighbour's secret: complete, every client configured, and its summary (the branch of ``cli.py`` that rebuilds
+    the report after the apply) and every other output show neither the token, the key nor that secret."""
     profile = _w7_profile(tmp_path / "lifecycle")
     carrier = dict(W7_DIRECT_HTTP, headers={"Authorization": "Bearer " + W7_PLACEHOLDER})
     _w7_seed(profile, "claude-desktop", entry=carrier)
@@ -3760,6 +3852,30 @@ def test_windows_w7_f1_f6_a_real_install_shows_no_secret_and_undo_and_uninstall_
     # and the engine finds every memory, in the same store
     assert r["read"]["rc"] == 0 and all(r["read"]["found"].values()) and len(r["read"]["found"]) == 3
     assert r["read"]["instance_id"] and r["read"]["instance_id"] == r["written"]["instance_id"]
+    # F1 #31 (W7-P1b r3, Codex r1): ``--apply --report``, the summary branch of the command (cli.py) after a real
+    # apply, on its own fresh profile (one installation per profile), client files holding a neighbour's secret
+    other = _w7_profile(tmp_path / "apply-report")
+    seeded = {key: _w7_sha(_w7_seed(other, key)) for key in ("claude-desktop", "vscode")}
+    q = _w7_host(tmp_path, "w7_apply_report", other, planted={"neighbour": W7_NEIGHBOUR})
+    summary = q["apply_report"]["out"] or {}
+    measure("w7_apply_report", rc=q["apply_report"]["rc"], scan=q["scan"],
+            **{k: summary.get(k) for k in ("ok", "stage", "configured", "relay_connected", "real_client_usage",
+                                           "writes")})
+    assert q["originals"] == {**seeded, "gemini-cli": None}
+    assert q["apply_report"]["rc"] == 0 and summary["ok"] is True and summary["stage"] == "complete"
+    assert sorted(summary["configured"]) == sorted(W7_CLIENTS) and summary["real_client_usage"] == "unmeasured"
+    assert summary["stamp"] and "writes" not in summary and "relay_connected" in summary
+    assert all(q["clients_after"][key] != q["originals"][key] for key in W7_CLIENTS)          # really applied
+    scan = q["scan"]
+    assert {"token", "key-raw", "key-hex", "key-base64", "key-base64url", "neighbour"} <= set(scan["patterns"])
+    assert "apply-report" in scan["commands"] and scan["unreadable"] == []
+    assert scan["shown"] == {}, scan["shown"]
+    assert scan["holders"].get("token") == [_w7_rel(other, other.token)], scan["holders"].get("token")
+    assert scan["holders"].get("key-raw") == [_w7_rel(other, other.key)], scan["holders"].get("key-raw")
+    assert not [form for form in ("key-hex", "key-base64", "key-base64url") if form in scan["holders"]]
+    theirs = {_w7_rel(other, path) for path in other.files.values()}
+    assert all(name in theirs or name.endswith(".bak") for name in scan["holders"].get("neighbour", [])), (
+        scan["holders"].get("neighbour"))
 
 
 def test_windows_w7_f1_a_server_that_dies_before_ready_is_reported_as_facts_and_its_log_alone_holds_its_output(
@@ -3776,8 +3892,8 @@ def test_windows_w7_f1_a_server_that_dies_before_ready_is_reported_as_facts_and_
     start (code 7) after writing a planted text on its standard error (its interpreter finds a ``sitecustomize`` on
     the inherited ``PYTHONPATH``; the command itself runs isolated and ignores it). The failure is reported by a
     code, the child's exit code and the PATH of the log; no output, journal or other file holds a byte of that
-    text, the token or the key; the raw log is exactly what the server wrote, and private; no client file is
-    written."""
+    text, the token or the key; the raw log is exactly what the server wrote, and private, in a private directory
+    (W7-P1b r3: the directory too, as POSIX); no client file is written."""
     profile = _w7_profile(tmp_path / "crash")
     originals = {key: _w7_sha(_w7_seed(profile, key)) for key in ("claude-desktop", "vscode")}
     site = tmp_path / "site"
@@ -3800,6 +3916,9 @@ def test_windows_w7_f1_a_server_that_dies_before_ready_is_reported_as_facts_and_
     assert r["clients_before"] == {**originals, "gemini-cli": None} and r["clients_after"] == r["clients_before"]
     # the raw log: the bytes the server wrote, private, and the only holder of the planted text
     assert r["log_sha256"] == _w7_sha(W7_CRASH) and _w7_private(profile.log)
+    # #227 (W7-P1b r3, Codex r1): as POSIX asserts the mode of the file AND of its directory, the directory of the
+    # raw log is private too (its DACL, the product's own reading)
+    assert _w7_private(profile.log.parent, directory=True)
     scan = r["scan"]
     assert {"planted", "token", "key-raw", "key-hex"} <= set(scan["patterns"]) and scan["unreadable"] == []
     assert scan["shown"] == {}, scan["shown"]
@@ -3812,17 +3931,22 @@ def test_windows_w7_f1_a_server_that_dies_before_ready_is_reported_as_facts_and_
 def test_windows_w7_f1_doctor_details_and_a_foreign_exception_text_never_reach_a_journal_or_an_output(tmp_path):
     """F1, the checks of a real apply (the temporary server answers /ready). POSIX:
     test_setup_secrets_410_setup::test_doctor_details_are_not_journaled (WARN, FAIL; PASS and WARN of the real
-    doctor are in the lifecycle test), ::test_foreign_exception_text_is_reduced_to_its_type (RuntimeError through a
-    whole apply; ValueError, OSError and KeyError through the product's auxiliary in the preflight test; a class
-    of no listed name: test_windows_w7_f1_a_foreign_exception_of_the_relay_check_is_journaled_as_the_constant_only),
+    doctor are in the lifecycle test), ::test_foreign_exception_text_is_reduced_to_its_type (its four classes,
+    RuntimeError, ValueError, OSError and KeyError, each through a whole apply and its install journal, W7-P1b r3
+    #232; a class of no listed name:
+    test_windows_w7_f1_a_foreign_exception_of_the_relay_check_is_journaled_as_the_constant_only),
     ::test_subprocess_output_is_never_copied (the relay auxiliary).
     ``apply_install`` in the venv, with its documented seams: a doctor whose details and hints quote a planted text,
-    then (1) a relay auxiliary whose probe raises ``RuntimeError`` with that text: the journal keeps doctor's areas
-    and statuses and the class name, code ``relay_probe_failed``; (2) a doctor that fails: code ``doctor_failed``,
+    then (1) a relay auxiliary whose probe raises ``RuntimeError`` (then ``ValueError``, ``OSError``, ``KeyError``,
+    each on its own profile) with that text: the journal keeps doctor's areas and statuses and the class name, code
+    ``relay_probe_failed``; (2) a doctor that fails: code ``doctor_failed``,
     the area named, no detail. In both, the planted text is in no file of the profile and in no output, the token
     and the key are in their own files only, and the temporary server is stopped."""
-    for name, code, doctor in (("w7_doctor_relay", "relay_probe_failed", "WARN"),
-                               ("w7_doctor_fail", "doctor_failed", "FAIL")):
+    for name, code, doctor, raised in (("w7_doctor_relay", "relay_probe_failed", "WARN", "RuntimeError"),
+                                       ("w7_doctor_relay_ValueError", "relay_probe_failed", "WARN", "ValueError"),
+                                       ("w7_doctor_relay_OSError", "relay_probe_failed", "WARN", "OSError"),
+                                       ("w7_doctor_relay_KeyError", "relay_probe_failed", "WARN", "KeyError"),
+                                       ("w7_doctor_fail", "doctor_failed", "FAIL", None)):
         profile = _w7_profile(tmp_path / name)
         r = _w7_host(tmp_path, name, profile, planted={"planted": W7_PLANTED})
         applied = r.get("apply") or {}
@@ -3834,8 +3958,10 @@ def test_windows_w7_f1_doctor_details_and_a_foreign_exception_text_never_reach_a
         assert r["doctor_called"] is True and r.get("aux_built") is (True if doctor == "WARN" else None), name
         assert applied["doctor"] == [{"area": "server", "status": "PASS"}, {"area": "store", "status": doctor}], name
         assert applied["stage"] == "checks" and "service_ready" in r["steps"], (name, applied["stage"])
+        # the planted text is in no error (the host replaced any occurrence by its placeholder before returning)
+        assert "[planted]" not in applied["error"], name
         if doctor == "WARN":
-            assert "RuntimeError" in applied["error"], name
+            assert raised in applied["error"], name
         else:
             assert "store" in applied["error"] and "server" not in applied["error"].split(";")[0], name
         assert r["journaled"] == {key: applied.get(key) for key in ("ok", "code", "error", "doctor", "stage")}, name
@@ -3865,10 +3991,11 @@ def test_windows_w7_f1_a_foreign_exception_of_the_relay_check_is_journaled_as_th
                  planted={"planted": W7_PLANTED, "foreign-class": W7_FOREIGN_CLASS})
     applied = r.get("apply") or {}
     error = applied.get("error") or ""
+    # the host replaced the class name and the planted text by their placeholders before returning (r3, point 4)
     measure("w7_relay_foreign", rc=r["rc"], preview=r.get("preview"), steps=r.get("steps"),
             journal_files=r.get("journal_files"), scan=r["scan"], aux_built=r.get("aux_built"),
             apply={k: applied.get(k) for k in ("ok", "code", "stage", "doctor", "raised", "foreground_stop")},
-            error_names_other="(other)" in error, error_names_class=W7_FOREIGN_CLASS in error,
+            error_names_other="(other)" in error, error_names_class="[foreign-class]" in error,
             journaled_equal=r.get("journaled") == {key: applied.get(key) for key in ("ok", "code", "error", "doctor",
                                                                                         "stage")})
     assert r["rc"] == 0 and r["preview"] == {"ok": True, "blocker_codes": []}, r.get("preview")
@@ -3876,7 +4003,7 @@ def test_windows_w7_f1_a_foreign_exception_of_the_relay_check_is_journaled_as_th
     assert applied["ok"] is False and applied["code"] == "relay_probe_failed" and applied.get("raised") is None
     assert applied["stage"] == "checks" and "service_ready" in r["steps"], applied["stage"]
     assert not [c for c in applied["doctor"] if c["status"] == "FAIL"], applied["doctor"]
-    assert "(other)" in error and W7_FOREIGN_CLASS not in error and W7_PLANTED not in error
+    assert "(other)" in error and "[foreign-class]" not in error and "[planted]" not in error
     assert r["journaled"] == {key: applied.get(key) for key in ("ok", "code", "error", "doctor", "stage")}
     assert "install.json" in r["journal_files"]
     assert applied["foreground_stop"]["outcome"] == "stopped", applied["foreground_stop"]
@@ -3890,6 +4017,56 @@ def test_windows_w7_f1_a_foreign_exception_of_the_relay_check_is_journaled_as_th
     assert scan["holders"].get("key-raw") == [_w7_rel(profile, profile.key)], scan["holders"].get("key-raw")
     assert not [form for form in ("key-hex", "key-base64", "key-base64url") if form in scan["holders"]]
 
+
+
+def test_windows_w7_f6_a_backup_key_lost_or_replaced_after_the_preview_or_the_revalidation_is_refused(tmp_path):
+    """F6 (W7-P1b r3, Codex r1 point 3: reclassified from ``launchd-sim``; the guarantee is portable and critical:
+    the backup key of the user is never created in place of a lost one, never replaced, never used when it is not
+    the key that was checked). POSIX:
+    test_backup_key_420::test_a_key_lost_after_the_preview_stops_the_apply,
+    ::test_the_revalidation_sees_a_replaced_key,
+    ::test_the_reuse_step_refuses_a_key_gone_after_the_revalidation,
+    ::test_the_reuse_step_refuses_a_key_replaced_after_the_revalidation.
+    ``apply_install`` of the wheel in the venv, in the foreground (D11), on a profile whose valid key exists (the
+    preview plans ``reuse``); only the test acts on the key, at the named moment: (1) the key is deleted, or (2)
+    replaced by another valid key, between the preview and the apply: the revalidation refuses
+    (``preflight_changed``) before any write (nothing but the key the test created then changed, with its folders,
+    differs in the whole profile and TEMP), and no key is created; (3) deleted, or (4) replaced, between the
+    revalidation and the backup-key step (right after the token step): the step refuses (``backup_key_failed``), records no key creation, nothing is
+    started (no ``service`` step, no store, no server log), no key is created, and the replacing key is left as it
+    was found, not used."""
+    rows, key_name = {}, None
+    for moment in ("lost-after-the-preview", "replaced-after-the-preview", "lost-after-the-revalidation",
+                   "replaced-after-the-revalidation"):
+        profile = _w7_profile(tmp_path / moment)
+        r = _w7_host(tmp_path, "w7_key_" + moment, profile)
+        key_name = _w7_rel(profile, profile.key)
+        store, log = _w7_rel(profile, profile.store), _w7_rel(profile, profile.log)
+        rows[moment] = {k: r.get(k) for k in ("rc", "key_created", "preview", "apply", "steps", "backup_key_step",
+                                              "key_exists", "acted_after_the_token", "changed")}
+        rows[moment]["ids"] = {"first": r.get("first_id"), "replaced": r.get("replaced_id"),
+                               "after": r.get("key_id_after")}
+        said = (moment, rows[moment])
+        assert r["rc"] == 0 and r["key_created"] is True and r["first_id"], said
+        assert r["preview"] == {"ok": True, "blocker_codes": [], "key_action": "reuse"}, said
+        applied = r["apply"]
+        assert applied["ok"] is False, said
+        if moment.endswith("after-the-preview"):
+            assert applied["raised"] == "QuickstartError" and applied["code"] == "preflight_changed", said
+            # only what the test itself did: the key it created (and its folders), then deleted or replaced
+            assert r["changed"] and set(r["changed"]) <= {".config", ".config/memory-os", key_name}, said
+        else:
+            assert r.get("acted_after_the_token") is True and applied.get("raised") is None, said
+            assert applied["code"] == "backup_key_failed" and applied["stage"] != "complete", said
+            assert "service" not in r["steps"] and "created" not in r["backup_key_step"], said
+            assert not [name for name in r["changed"] if name == store or name.startswith(store + "/")
+                        or name == log], said
+        if moment.startswith("lost"):
+            assert r["key_exists"] is False and r["key_id_after"] is None, said             # never re-created
+        else:
+            assert r["replaced_id"] and r["replaced_id"] != r["first_id"], said
+            assert r["key_exists"] is True and r["key_id_after"] == r["replaced_id"], said  # left, not used
+    measure("w7_backup_key_moments", **rows)
 
 # The branch of the other system is not collected (a skip would block P1/TZ on the cells): see the module docstring.
 for _other in [name for name in globals() if name.startswith("test_posix_" if WINDOWS else "test_windows_")]:
