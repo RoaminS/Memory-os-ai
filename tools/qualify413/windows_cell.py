@@ -145,9 +145,16 @@ P8BW_WHEEL_420 = {"filename": "memory_os_ai-4.2.0-py3-none-any.whl", "version": 
                   "sha256": "2782308691d7968bbe4e115ab05efe56114886ba00d4dbc74597f4b6af49a2af"}
 # Windows variables a child needs (W6: without SYSTEMROOT a Python child fails, WinError 10106); never inherited
 # otherwise: every environment of the gates is rebuilt from these, the gate's own, and nothing else.
+# PSMODULEANALYSISCACHEPATH (4.3.0, W7-P1b r4): the path the hosted image gives Windows PowerShell 5.1 for its module
+# analysis cache (a machine-level cache of module discovery, built with the image; not a secret, no profile, TEMP,
+# PATH or Python variable). Without it every start of powershell.exe that autoloads a module rebuilt the cache: ~17 s
+# per call in the P1 gate (31-44 s the first; one call over the 120 s ceiling of a test, f3c3d06), 0.2 s with it.
+# Identified by windows-dev 47349912786 (tools/w1/ps51_env_bisect.py, ddmin over the 128 variables the P1 environment
+# lacks, confirmed both ways: P1 + it 0.218 s three times, the full environment without it 17.8-18.0 s twice).
+# Absent from the runner's environment, nothing is added (as for every variable of this tuple).
 WINDOWS_KEEP = ("SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT", "SYSTEMDRIVE", "PROGRAMDATA", "PROGRAMFILES",
                 "PROGRAMFILES(X86)", "COMMONPROGRAMFILES", "USERNAME", "USERDOMAIN", "COMPUTERNAME",
-                "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE", "OS")
+                "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE", "OS", "PSMODULEANALYSISCACHEPATH")
 
 
 # ---------------------------------------------------------------- mode (pure, tested on every system)

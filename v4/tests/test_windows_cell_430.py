@@ -612,6 +612,28 @@ def test_b6_the_api_host_is_github_only(tmp_path, monkeypatch):
     assert rc == 2 and seen == {}
 
 
+
+def test_the_gate_environment_keeps_the_powershell_module_analysis_cache_and_nothing_else_inherited(tmp_path,
+                                                                                                    monkeypatch):
+    """W7-P1b r4 (windows-dev 47349912786): the module analysis cache path of Windows PowerShell 5.1 is kept (each start
+    cost ~17 s in P1 without it); the environment stays rebuilt from WINDOWS_KEEP only: the profile, TEMP and PATH are
+    the gate's, and any other variable of the runner (PSModulePath, Python, uv, a token) is not inherited."""
+    assert wc.WINDOWS_KEEP[-1] == "PSMODULEANALYSISCACHEPATH" and len(set(wc.WINDOWS_KEEP)) == 16
+    runner = {"SYSTEMROOT": r"C:\Windows", "PSMODULEANALYSISCACHEPATH": r"C:\PSModuleAnalysisCachePath\x",
+              "PSMODULEPATH": r"C:\m", "PYTHONPATH": "p", "UV_CACHE_DIR": "u", "GITHUB_TOKEN": "t", "PUBLIC": "q",
+              "USERPROFILE": r"C:\Users\runneradmin", "TEMP": r"C:\t", "PATH": r"C:\all"}
+    for key in list(wc.os.environ):
+        monkeypatch.delenv(key, raising=False)
+    for key, value in runner.items():
+        monkeypatch.setenv(key, value)
+    env = wc.Run.environment(None, tmp_path / "home", tmp_path / "tmp", [tmp_path / "bin"], EXTRA="1")
+    assert env["PSMODULEANALYSISCACHEPATH"] == runner["PSMODULEANALYSISCACHEPATH"]
+    assert not {"PSMODULEPATH", "PYTHONPATH", "UV_CACHE_DIR", "GITHUB_TOKEN", "PUBLIC"} & set(env)
+    assert env["USERPROFILE"] == env["HOME"] == str(tmp_path / "home") and env["TEMP"] == str(tmp_path / "tmp")
+    assert env["PATH"].split(";")[0] == str(tmp_path / "bin") and r"C:\all" not in env["PATH"] and env["EXTRA"] == "1"
+    monkeypatch.delenv("PSMODULEANALYSISCACHEPATH")
+    assert "PSMODULEANALYSISCACHEPATH" not in wc.Run.environment(None, tmp_path / "h2", tmp_path / "t2")
+
 def test_b6_the_real_list_sends_its_47_w_nodes_to_the_w4_w5_w6_modules():
     # W7-P1b r4: 46 -> 47 (the W4 native of the busy port held by a program that never accepts, list v5)
     listed = json.loads(LIST.read_text(encoding="utf-8"))
