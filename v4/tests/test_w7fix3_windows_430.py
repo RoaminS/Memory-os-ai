@@ -380,46 +380,62 @@ OI, CI, IO = 0x1, 0x2, 0x8
 GENERIC_READ, FULL = 0x8000_0000, 0x001F_01FF
 
 
-def test_decision_w7fix3_an_inheritable_right_to_another_account_makes_a_directory_unusable(monkeypatch, tmp_path):
-    """Codex r1, point 3: Windows simulated (security descriptor built, anchor rule passed): an existing directory owned
-    by this user whose DACL gives a right to Everyone or Users ONLY by inheritance — ``(A;OIIO;GR;;;WD)``,
-    ``(A;CIIO;GR;;;WD)``, ``(A;OICI;GR;;;BU)`` — is not usable (the files created inside, SQLite's ``-wal``/``-shm``
-    included, would receive it), although ``_winfs.aces_grant`` (rights on the directory itself, contract kept) sees
-    nothing. CREATOR OWNER (it becomes the creator), OWNER RIGHTS, SYSTEM, Administrators and a deny ACE: usable;
-    CREATOR GROUP, an uninterpreted ACE or a NULL DACL: not."""
+INHERITANCE_CASES = {     # name: (ACEs of the directory, gives a right outside this user, SYSTEM, Administrators?)
+    "own-only": ([(0, OI | CI, FULL, ME)], False),
+    "system-admins-ownerrights-creatorowner": ([(0, OI | CI, FULL, ME), (0, OI | CI, FULL, "S-1-5-18"),
+                                                (0, OI | CI, FULL, "S-1-5-32-544"), (0, OI | CI | IO, FULL, "S-1-3-0"),
+                                                (0, 0, FULL, "S-1-3-4")], False),
+    "deny-world": ([(0, OI | CI, FULL, ME), (1, OI | CI, FULL, WORLD)], False),
+    "oiio-gr-world": ([(0, OI | CI, FULL, ME), (0, OI | IO, GENERIC_READ, WORLD)], True),
+    "ciio-gr-world": ([(0, OI | CI, FULL, ME), (0, CI | IO, GENERIC_READ, WORLD)], True),
+    "oici-gr-users": ([(0, OI | CI, FULL, ME), (0, OI | CI, GENERIC_READ, USERS)], True),
+    "creator-group": ([(0, OI | CI, FULL, ME), (0, OI | CI | IO, GENERIC_READ, "S-1-3-1")], True),
+    "uninterpreted": ([(0, OI | CI, FULL, ME), (7, 0, None, None)], True),
+    "null-dacl": (None, True),
+}
+
+
+def test_decision_w7fix3_an_inheritable_right_to_another_account_is_seen_by_the_predicate():
+    """Codex r1 point 3 / r2 point 3 — THE PREDICATE, independent of the acceptance policy:
+    ``_foreground_grants_outside`` sees a right to Everyone or Users given ONLY by inheritance (``(A;OIIO;GR;;;WD)``,
+    ``(A;CIIO;GR;;;WD)``, ``(A;OICI;GR;;;BU)``), CREATOR GROUP, an uninterpreted ACE and a NULL DACL; not this user,
+    SYSTEM, Administrators, CREATOR OWNER, OWNER RIGHTS, nor a deny ACE. ``_winfs.aces_grant`` (rights on the object
+    itself) keeps its contract: it does not see the inherit-only ACEs."""
+    seen = {name: qs._foreground_grants_outside({"owner": ME, "aces": aces}, frozenset({ME}))
+            for name, (aces, _) in INHERITANCE_CASES.items()}
+    assert seen == {name: outside for name, (_, outside) in INHERITANCE_CASES.items()}, seen
+    trusted = {ME, "S-1-5-18", "S-1-5-32-544"}
+    assert not _winfs.aces_grant(INHERITANCE_CASES["oiio-gr-world"][0], 0xFFFF_FFFF, trusted=trusted)
+    assert not _winfs.aces_grant(INHERITANCE_CASES["ciio-gr-world"][0], 0xFFFF_FFFF, trusted=trusted)
+
+
+def test_decision_w7fix3_the_acceptance_policy_of_an_existing_directory(monkeypatch, tmp_path):
+    """Codex r2 point 3 — THE POLICY, valid in both variants (Windows simulated: security descriptor built, anchor rule
+    passed): (a) a directory with the private DACL (``_private`` true) is usable in both; (b) one WITHOUT it is usable
+    only under the exception pending Romain (``INHERITED_ACCEPTED``) and only when the predicate sees no right
+    outside; (c) every negative witness (a right outside, effective or inheritable; another owner) is refused in both
+    variants, whatever ``_private`` says."""
     from memory_os_v4.ops import backup
     directory = tmp_path / "store"
     directory.mkdir()
     monkeypatch.setattr(qs._winfs, "WINDOWS", True)
-    monkeypatch.setattr(qs, "_private", lambda *args, **kwargs: False)
     monkeypatch.setattr(qs._winfs, "owner_sids", lambda: frozenset({ME}))
     monkeypatch.setattr(backup, "_check_key_directories_windows", lambda path: None)
-    mine = (0, OI | CI, FULL, ME)
-    cases = {
-        "own-only": ([mine], True),
-        "system-admins-ownerrights-creatorowner": ([mine, (0, OI | CI, FULL, "S-1-5-18"), (0, OI | CI, FULL, "S-1-5-32-544"),
-                                                   (0, OI | CI | IO, FULL, "S-1-3-0"), (0, 0, FULL, "S-1-3-4")], True),
-        "deny-world": ([mine, (1, OI | CI, FULL, WORLD)], True),
-        "oiio-gr-world": ([mine, (0, OI | IO, GENERIC_READ, WORLD)], False),
-        "ciio-gr-world": ([mine, (0, CI | IO, GENERIC_READ, WORLD)], False),
-        "oici-gr-users": ([mine, (0, OI | CI, GENERIC_READ, USERS)], False),
-        "creator-group": ([mine, (0, OI | CI | IO, GENERIC_READ, "S-1-3-1")], False),
-        "uninterpreted": ([mine, (7, 0, None, None)], False),
-        "null-dacl": (None, False),
-    }
     seen = {}
-    for name, (aces, usable) in cases.items():
-        monkeypatch.setattr(qs._winfs, "security_of", lambda path, aces=aces: {"owner": ME, "protected": True,
-                                                                               "aces": aces})
-        seen[name] = qs._foreground_directory_safe(directory)
-        assert seen[name] is usable, (name, seen[name])
-    # the contract of aces_grant (the directory itself) is unchanged: it sees no right in the inherit-only ACEs
-    trusted = {ME, "S-1-5-18", "S-1-5-32-544"}
-    assert not _winfs.aces_grant(cases["oiio-gr-world"][0], 0xFFFF_FFFF, trusted=trusted)
-    assert not _winfs.aces_grant(cases["ciio-gr-world"][0], 0xFFFF_FFFF, trusted=trusted)
-    # another owner: never usable
-    monkeypatch.setattr(qs._winfs, "security_of", lambda path: {"owner": USERS, "protected": True, "aces": [mine]})
-    assert qs._foreground_directory_safe(directory) is False
+    for private in (True, False):
+        monkeypatch.setattr(qs, "_private", lambda *args, private=private, **kwargs: private)
+        for name, (aces, outside) in INHERITANCE_CASES.items():
+            monkeypatch.setattr(qs._winfs, "security_of", lambda path, aces=aces: {"owner": ME, "protected": True,
+                                                                                   "aces": aces})
+            seen[(private, name)] = qs._foreground_directory_safe(directory)
+            expected = not outside and (private or INHERITED_ACCEPTED)
+            assert seen[(private, name)] is expected, (private, name, seen[(private, name)], INHERITED_ACCEPTED)
+        if not private:     # (the real ``_private`` reads the owner: "private and another owner" cannot happen)
+            monkeypatch.setattr(qs._winfs, "security_of", lambda path: {"owner": USERS, "protected": True,
+                                                                        "aces": INHERITANCE_CASES["own-only"][0]})
+            assert qs._foreground_directory_safe(directory) is False       # another owner: never
+    measure("w7fix3_policy", inherited_accepted=INHERITED_ACCEPTED,
+            usable=sorted(f"{p}:{n}" for (p, n), v in seen.items() if v))
 
 
 def test_decision_w7fix3_a_store_replaced_between_the_preview_and_the_apply_is_refused_by_name(monkeypatch, tmp_path):
@@ -450,6 +466,65 @@ def test_decision_w7fix3_a_store_replaced_between_the_preview_and_the_apply_is_r
         assert "child" not in foreground and "service" not in progress["steps"], name
         assert not (settings.ops_dir / "logs" / "server.err").exists(), name
     measure("w7fix3_changed_before_apply", outcomes=outcomes)
+
+
+LOG_BYTES = b"earlier server output, kept as is\n"
+
+
+def _server_log(logs: Path, *, widened: bool) -> Path:
+    """An EXISTING ``server.err`` in a private ``logs``: a private file of this user (``_winfs.open``, 0600), or the
+    same file widened (POSIX 0644; Windows an explicit ACE Everyone:read)."""
+    log = logs / "server.err"
+    fd = _winfs.open(log, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    try:
+        os.write(fd, LOG_BYTES)
+    finally:
+        os.close(fd)
+    if widened:
+        if WINDOWS:
+            _icacls(log, "/grant", "*S-1-1-0:(R)")
+        else:
+            log.chmod(0o644)
+    assert qs._private(log, 0o600) is (not widened)
+    return log
+
+
+def _security_or_mode(path: Path):
+    return _winfs.security_of(path=path) if WINDOWS else stat.S_IMODE(path.stat().st_mode)
+
+
+def test_decision_w7fix3_an_existing_server_log_that_is_not_private_is_refused_and_never_written(monkeypatch,
+                                                                                                 tmp_path):
+    """Codex r2, point 2: an existing ``server.err`` (regular, this user's, one link) that is NOT private, in a private
+    ``logs``: refused by the preview (``private_directory_unsafe`` naming it) and by the apply (``preflight_changed``),
+    and ALSO when the earlier checks are bypassed (the security read on the HANDLE opened, before the child gets it):
+    no child, its bytes and its ACL/mode unchanged. Control: an existing private ``server.err`` is used (appended to,
+    never truncated)."""
+    outcomes = {}
+    for name in ("widened", "widened-handle-only", "private"):
+        base = tmp_path / name
+        base.mkdir()
+        settings = _settings(base)
+        logs = _private_dir(settings.ops_dir / "logs")
+        log = _server_log(logs, widened=name != "private")
+        before = _security_or_mode(log)
+        blocked = _preflight(settings)
+        with monkeypatch.context() as patch:
+            if name == "widened-handle-only":
+                patch.setattr(qs, "_foreground_unsafe_directories", lambda settings: [])
+            box, progress, foreground, _, _ = _apply(monkeypatch, base)
+        error = box.get("error")
+        outcomes[name] = {"preview": [c for c, _ in blocked], "apply": getattr(error, "code", repr(error) if error
+                                                                               else None)}
+        assert log.read_bytes() == LOG_BYTES and _security_or_mode(log) == before, name
+        if name == "private":
+            assert blocked == [] and error is None and "child" in foreground, (name, outcomes[name])
+            continue
+        if name == "widened":
+            assert [c for c, _ in blocked] == [CODE] and str(log) in blocked[0][1], (name, blocked)
+        assert isinstance(error, qs.QuickstartError) and error.code == "preflight_changed", (name, repr(error))
+        assert "child" not in foreground and "service" not in progress["steps"], name
+    measure("w7fix3_server_log", outcomes=outcomes)
 
 
 # --------------------------------------------------------------------------------------------- natives (Windows only)
@@ -813,6 +888,137 @@ def test_windows_w7fix3_files_created_in_an_accepted_directory_give_no_right_to_
     witness = measured["witness-oiio-gr-wd"]
     assert witness["usable"] is False and witness["everyone"]["store.sqlite3-wal"], witness
     assert witness["everyone"]["store.sqlite3-shm"] and not witness["everyone"]["server.err"], witness
+
+
+def _entry_points(monkeypatch, tmp_path, name):
+    """The REAL entry points on a test profile (``windows_guarantees_430.Install``: USERPROFILE, APPDATA, a free port):
+    ``quickstart.prepare`` and ``quickstart.apply_install`` in process, the resources, the runtime attestation and the
+    build identity replaced by the fakes of ``setup_fixture_410`` (as every apply test does), nothing else."""
+    from memory_os_v4 import readiness
+    from memory_os_v4.ops import provision, qualified_runtime
+    from setup_fixture_410 import resource_plan
+    from windows_guarantees_430 import Install
+    install = Install(tmp_path / name, monkeypatch)
+    monkeypatch.setattr(readiness, "build_identity", lambda: {"version": "4.3.0", "commit": "a" * 40,
+                                                              "source_dirty": False,
+                                                              "identity_source": "embedded_descriptor"})
+    monkeypatch.setattr(provision, "plan", lambda **kwargs: resource_plan(install.home, ("cl100k",)))
+    monkeypatch.setattr(provision, "apply", lambda preview, **kwargs: dict(preview))
+    monkeypatch.setattr(provision, "guard", lambda *args: None)
+    monkeypatch.setattr(qualified_runtime, "inspect_current", lambda **kwargs: {
+        "ok": True, "state": "qualified", "mismatches": {}, "profile_id": "synthetic"})
+    monkeypatch.setattr(qs.sqlite_runtime, "probe_target", lambda python, **kw: qs.sqlite_runtime.inspect())
+    monkeypatch.setattr(qs, "_port_state", lambda port, **kw: "free")
+
+    def prepare():
+        return qs.prepare(install.settings, home=install.home, python=sys.executable, clients=("vscode",),
+                          profile="lexical")
+    return install, prepare
+
+
+def _make(kind, target: Path, base: Path):
+    """The state of ``target`` (the store or ``logs``): a junction, a symbolic link (None when this account may not
+    create one), a file, an unreadable directory (listing denied)."""
+    target.parent.mkdir(parents=True, exist_ok=True)
+    if kind == "junction":
+        _link_dir(target, _private_dir(base / "elsewhere"))
+    elif kind == "symlink":
+        elsewhere = _private_dir(base / "elsewhere-symlink")
+        try:
+            os.symlink(elsewhere, target, target_is_directory=True)
+        except OSError:
+            return None
+    elif kind == "file":
+        target.write_bytes(b"")
+    elif kind == "unreadable":
+        _unreadable(_private_dir(target))
+    return target
+
+
+def test_windows_w7fix3_the_real_preview_and_apply_refuse_by_name_and_write_nothing(monkeypatch, tmp_path):
+    """Codex r2, point 1, through the REAL entry points: for the store and ``logs`` made a junction, a symbolic link,
+    a file or an unreadable directory, ``quickstart.prepare`` RETURNS (no exception, never ``quickstart_refused``)
+    with ``private_directory_unsafe`` among its codes; ``apply_install`` of the plan accepted before the change
+    refuses at its revalidation with ``preflight_changed``, before the journal, the token and the key (nothing
+    written). Also the command itself (``memory-os-admin quickstart``, from the sources) for the junctions: a refused
+    preview carrying the code, never the generic refusal."""
+    measured = {}
+    for where in ("store", "logs"):
+        for kind in ("junction", "symlink", "file", "unreadable"):
+            name = f"{where}-{kind}"
+            install, prepare = _entry_points(monkeypatch, tmp_path, name)
+            clean = prepare()
+            accepted = {**clean, "ok": True, "blockers": [], "blocker_codes": []}
+            target = install.settings.store_dir if where == "store" else install.settings.ops_dir / "logs"
+            made = _make(kind, target, tmp_path / name)
+            if made is None:
+                measured[name] = "symbolic link not creatable by this account"
+                continue
+            try:
+                try:
+                    plan = prepare()
+                except Exception as exc:          # noqa: BLE001 - the defect: an exception instead of the code
+                    plan = {"raised": type(exc).__name__, "code": getattr(exc, "code", None), "blocker_codes": []}
+                try:
+                    qs.apply_install(accepted, install.settings, home=install.home)
+                    applied = None
+                except Exception as exc:          # noqa: BLE001 - the refusal is examined below
+                    applied = {"raised": type(exc).__name__, "code": getattr(exc, "code", None)}
+                cli = install.cli("quickstart", "--profile", "lexical", "--clients", "vscode") \
+                    if kind == "junction" else None
+            finally:
+                if kind == "unreadable":
+                    _readable(target)
+            written = sorted(str(p.relative_to(install.home)) for p in (install.settings.token_file,
+                                                                         install.settings.backup_key,
+                                                                         install.journal_root) if p.exists())
+            measured[name] = {"preview": plan.get("raised") or plan.get("blocker_codes"), "apply": applied,
+                              "written": written,
+                              "cli": None if cli is None else {"rc": cli.rc, "code": (cli.out or {}).get("code"),
+                                                               "codes": (cli.out or {}).get("blocker_codes")}}
+            assert "raised" not in plan and CODE in plan["blocker_codes"], (name, measured[name])
+            assert applied == {"raised": "QuickstartError", "code": "preflight_changed"}, (name, measured[name])
+            assert written == [], (name, written)
+            if cli is not None:
+                assert cli.rc == 1 and CODE in ((cli.out or {}).get("blocker_codes") or []), (name, measured[name])
+                assert (cli.out or {}).get("code") != "quickstart_refused", (name, measured[name])
+    measure("w7fix3_real_entry_points", **measured)
+
+
+def test_windows_w7fix3_an_existing_server_log_readable_by_everyone_is_refused_and_untouched(monkeypatch, tmp_path):
+    """Codex r2, point 2, the native witness through the real entry points: ``logs`` private, ``server.err`` existing,
+    this user's, one link, with an explicit ACE Everyone:read: the preview refuses (``private_directory_unsafe``
+    naming it), the apply refuses (``preflight_changed``) before anything is written; its bytes and its DACL are
+    unchanged. ``_apply_foreground`` with the earlier checks bypassed refuses it on the handle as well."""
+    install, prepare = _entry_points(monkeypatch, tmp_path, "server-log")
+    clean = prepare()
+    accepted = {**clean, "ok": True, "blockers": [], "blocker_codes": []}
+    logs = _private_dir(install.settings.ops_dir / "logs")
+    log = _server_log(logs, widened=True)
+    before = _winfs.security_of(path=log)
+    assert any(sid == WORLD for _, _, _, sid in before["aces"] or [])
+    plan = prepare()
+    try:
+        qs.apply_install(accepted, install.settings, home=install.home)
+        applied = None
+    except Exception as exc:          # noqa: BLE001 - examined below
+        applied = {"raised": type(exc).__name__, "code": getattr(exc, "code", None)}
+    base = tmp_path / "server-log-handle"
+    base.mkdir()
+    handle_logs = _private_dir(base / "ops" / "logs")
+    handle_log = _server_log(handle_logs, widened=True)
+    with monkeypatch.context() as patch:
+        patch.setattr(qs, "_foreground_unsafe_directories", lambda settings: [])
+        box, _, foreground, _, _ = _apply(patch, base)
+    measure("w7fix3_server_log_native", preview=plan.get("blocker_codes"), apply=applied,
+            handle=getattr(box.get("error"), "code", None))
+    assert CODE in plan["blocker_codes"] and any(str(log) in b for b in plan["blockers"]), plan["blocker_codes"]
+    assert applied == {"raised": "QuickstartError", "code": "preflight_changed"}, applied
+    assert getattr(box.get("error"), "code", None) == "preflight_changed" and "child" not in foreground
+    for path, security in ((log, before), (handle_log, None)):
+        assert path.read_bytes() == LOG_BYTES, path
+    assert _winfs.security_of(path=log) == before
+    assert not install.settings.token_file.exists() and not install.journal_root.exists()
 
 
 # The tests of the other system are not collected at all (as in the other 4.3.0 Windows modules): no skip.
