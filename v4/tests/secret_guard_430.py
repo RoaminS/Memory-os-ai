@@ -322,6 +322,12 @@ class Sentinel:
             self.known[key] = identity
         return "registered"
 
+    def reset(self):
+        """Forget the watched and declared paths (a new test: the registered VALUES stay registered)."""
+        with self.lock:
+            self.watched.clear()
+            self.declared.clear()
+
     def flush(self):
         """Read again every watched, declared and environment-named secret file."""
         with self.lock:
@@ -929,6 +935,7 @@ def pytest_make_collect_report(collector):
 @pytest.hookimpl(wrapper=True, tryfirst=True)
 def pytest_runtest_setup(item):
     if _native(item):
+        _SENTINEL.reset()                               # the files of an earlier test are no longer watched
         _CURRENT["item"] = item
         item.stash[_BEFORE] = _listing(item.config)
         if _held_mode(item):

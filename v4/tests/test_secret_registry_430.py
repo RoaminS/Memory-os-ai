@@ -299,9 +299,10 @@ def test_windows_a_secret_file_that_cannot_be_read(tmp_path):
     key = tmp_path / "backup.key"
     subprocess.run([sys.executable, "-I", "-c", "import os, sys; open(sys.argv[1], 'wb').write(os.urandom(32)); "
                     "os.chmod(sys.argv[1], 0)", str(key)], check=True)
-    if os.name == "nt":                 # mode 0 only makes it read-only there: a Deny ACE of this account
+    if os.name == "nt":                 # mode 0 only makes it read-only there: a Deny ACE of this account on
+        # READING THE DATA only (RD), so that the account can still read and restore the access list afterwards
         account = subprocess.run(["whoami"], check=True, capture_output=True, text=True).stdout.strip()
-        subprocess.run(["icacls", str(key), "/deny", account + ":(R)"], check=True, capture_output=True)
+        subprocess.run(["icacls", str(key), "/deny", account + ":(RD)"], check=True, capture_output=True)
     try:
         subprocess.run([sys.executable, "-I", "-c", "pass"], check=True)
     finally:
