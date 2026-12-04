@@ -2376,35 +2376,86 @@ def _foreground_preflight(block, settings, result) -> None:
         block('port_or_label_occupied', f'port_or_label_occupied: port {settings.port} is not free '
               f'({result["port_state"]}; an unprobed port is never free): the temporary foreground server could '
               'not prove this installation; nothing written')
-    if settings.store_dir.exists() and any(settings.store_dir.iterdir()):
+    if _foreground_store_state(settings.store_dir) == 'full':     # 4.3.0, W7-FIX3: qualified before any listing
         block('store_not_empty', 'store_not_empty: non-empty store: on Windows quickstart proves a new installation '
               'only (no service manager); use the qualified upgrade runbook, never reset/migrate here')
 
 
-def _foreground_directory_safe(path) -> bool:
-    """4.3.0, W7-FIX3 (#227): an EXISTING store or ``logs`` directory of a foreground install may be used. POSIX (never
-    reached by the product: foreground installs are Windows only): ``_private`` (mode 0700, this user). Windows: the
-    private DACL of ``_private``, OR, for a directory made before (e.g. by hand, inheriting the DACL of the profile), the
-    model of trust of the product (H1: this user, SYSTEM, Administrators): a real directory (no link nor reparse point)
-    owned by this user (``owner_sids``), whose DACL gives NO right at all (read included) to anyone else (an ACE not
-    interpreted counts, a deny ACE never narrows: ``_winfs.aces_grant``), on a path whose every directory passes the
-    anchor rule of the backup key path (``backup._check_key_directories_windows``: from the drive root, no reparse
-    point, ancestors this user's and writable by nobody else or root's with no entry replaceable by others, the
-    directory itself this user's and writable by nobody else). Widened, foreign-owned, linked: refused."""
-    if _private(path, 0o700, directory=True):
+def _foreground_store_state(store) -> str:
+    """4.3.0, W7-FIX3 (Codex r1): ``absent``, ``empty``, ``full`` or ``unusable``, the path QUALIFIED by ``lstat``
+    before any listing: a file, a link, a reparse point, or an error of reading (``lstat`` or the listing itself)
+    is ``unusable`` (refused, named, by the preflight), never an exception."""
+    try:
+        info = os.lstat(store)
+    except FileNotFoundError:
+        return 'absent'
+    except OSError:
+        return 'unusable'
+    if not stat.S_ISDIR(info.st_mode) or _winfs.is_reparse(info):
+        return 'unusable'
+    try:
+        with os.scandir(store) as entries:
+            return 'full' if next(entries, None) is not None else 'empty'
+    except OSError:
+        return 'unusable'
+
+
+def _foreground_grants_outside(security, mine) -> bool:
+    """4.3.0, W7-FIX3 (Codex r1, point 3): the DACL of an existing store or ``logs`` directory gives a right (any
+    right, read included) to an account outside this user, SYSTEM and Administrators, on the directory itself OR by
+    inheritance (``OI``, ``CI``, ``IO`` ACEs, which the files created inside receive: SQLite's ``-wal``/``-shm``
+    included). Unlike ``_winfs.aces_grant`` (whose contract, the rights on the object itself, stays), inherit-only
+    ACEs count. A NULL DACL, an ACE that cannot be interpreted, CREATOR GROUP: outside. CREATOR OWNER (it becomes the
+    creator: this user, or SYSTEM/Administrators, the only ones who may create there) and OWNER RIGHTS (the owner,
+    this user here) are not. A deny ACE never narrows anything."""
+    aces = security.get('aces')
+    if aces is None:
         return True
-    if not _winfs.WINDOWS:
+    trusted = {*mine, _winfs.SYSTEM_SID, _winfs.ADMINISTRATORS_SID, _winfs.OWNER_RIGHTS_SID, 'S-1-3-0'}
+    for kind, _flags, mask, sid in aces:
+        if kind in _winfs.DENY_ACE_TYPES:
+            continue
+        if kind not in _winfs.ALLOW_ACE_TYPES or mask is None:
+            return True
+        if mask and sid not in trusted:
+            return True
+    return False
+
+
+def _foreground_inherited_directory_accepted(security, mine) -> bool:
+    """4.3.0, W7-FIX3 — THE exception PENDING ROMAIN'S DECISION (Codex r1), isolated here alone: an existing store or
+    ``logs`` directory WITHOUT the private DACL of ``_winfs`` (e.g. made before, inheriting the DACL of the profile)
+    is accepted when owned by this user (``owner_sids``: TokenUser or TokenOwner), its DACL giving no right to anyone
+    else (``_foreground_grants_outside``, checked before) and its path anchored (checked after). The strict option
+    (the private DACL required) is this function returning False."""
+    return security.get('owner') in mine
+
+
+def _foreground_directory_safe(path) -> bool:
+    """4.3.0, W7-FIX3 (#227): an EXISTING (or just created) store or ``logs`` directory of a foreground install may be
+    used. Qualified first by ``lstat``: a real directory, no link nor reparse point. POSIX (never reached by the
+    product: foreground installs are Windows only): ``_private`` (mode 0700, this user). Windows: its DACL (read by
+    handle, local NTFS: ``_winfs.security_of``) gives no right, effective or inheritable, to anyone but this user,
+    SYSTEM and Administrators (``_foreground_grants_outside``); it is the private DACL (``_private``) or the pending
+    exception (``_foreground_inherited_directory_accepted``); and, in BOTH cases (Codex r1, non-blocking point 1),
+    every directory of its path passes the anchor rule of the backup key path
+    (``backup._check_key_directories_windows``: from the drive root, no reparse point, ancestors this user's and
+    writable by nobody else or root's with no entry replaceable by others, the directory itself this user's and
+    writable by nobody else). Any error of reading: not usable."""
+    try:
+        info = os.lstat(path)
+    except OSError:
         return False
+    if not stat.S_ISDIR(info.st_mode) or _winfs.is_reparse(info):
+        return False
+    if not _winfs.WINDOWS:
+        return _private(path, 0o700, directory=True)
     from .backup import _check_key_directories_windows
     try:
-        info = path.lstat()
-        if not stat.S_ISDIR(info.st_mode) or _winfs.is_reparse(info):
-            return False
         security, mine = _winfs.security_of(path=path), _winfs.owner_sids()
-        if security['owner'] not in mine:
+        if _foreground_grants_outside(security, mine):
             return False
-        trusted = {*mine, _winfs.SYSTEM_SID, _winfs.ADMINISTRATORS_SID, _winfs.OWNER_RIGHTS_SID}
-        if _winfs.aces_grant(security['aces'], 0xFFFF_FFFF, trusted=trusted):
+        if not (_private(path, 0o700, directory=True) or _foreground_inherited_directory_accepted(security, mine)):
             return False
         _check_key_directories_windows(path / 'entry')   # the walk ends with ``path`` itself as its last directory
     except Exception:       # noqa: BLE001 - unreadable, refused by the rule, or anything else: never usable
@@ -2413,12 +2464,20 @@ def _foreground_directory_safe(path) -> bool:
 
 
 def _foreground_unsafe_directories(settings) -> list:
-    """4.3.0, W7-FIX3 (#227): the store (when empty: a non-empty one is ``store_not_empty``) and ``<ops_dir>/logs`` of a
-    foreground install that EXIST and may not be used (``_foreground_directory_safe``). They are never written into."""
-    store = settings.store_dir
-    full = store.exists() and store.is_dir() and any(store.iterdir())
-    candidates = ([] if full else [store]) + [settings.ops_dir / 'logs']
-    return [path for path in candidates if os.path.lexists(path) and not _foreground_directory_safe(path)]
+    """4.3.0, W7-FIX3 (#227): the store (unusable, or empty and not usable; a non-empty one is ``store_not_empty``) and
+    ``<ops_dir>/logs`` (present and not usable, or unreadable) of a foreground install. They are never written into."""
+    unsafe = []
+    state = _foreground_store_state(settings.store_dir)
+    if state == 'unusable' or (state == 'empty' and not _foreground_directory_safe(settings.store_dir)):
+        unsafe.append(settings.store_dir)
+    logs = settings.ops_dir / 'logs'
+    try:
+        os.lstat(logs)
+    except FileNotFoundError:
+        return unsafe
+    except OSError:
+        return unsafe + [logs]
+    return unsafe + ([] if _foreground_directory_safe(logs) else [logs])
 
 
 def _foreground_private_directories(block, settings) -> None:
@@ -2850,7 +2909,7 @@ def _apply_foreground(foreground, plan, settings, service, *, home, timeout, clo
     from .auth import responder_pid
     if _port_state(settings.port) != 'free':
         raise QuickstartError('Port changed since the preview; token retained, nothing started', code='preflight_changed')
-    if settings.store_dir.exists() and any(settings.store_dir.iterdir()):
+    if _foreground_store_state(settings.store_dir) == 'full':     # 4.3.0, W7-FIX3: qualified before any listing
         raise QuickstartError('Store changed; nothing activated', code='preflight_changed')
     # 4.3.0, W7-FIX3 (#227): both created with the private DACL (``_winfs.makedirs_private``, read back at creation);
     # one that exists and is not private (refused by the preflight, revalidated by the apply) is refused again here,
@@ -2859,7 +2918,11 @@ def _apply_foreground(foreground, plan, settings, service, *, home, timeout, clo
         raise QuickstartError('Store or log directory changed: not a directory of this user only; nothing started',
                               code='preflight_changed')
     for directory in (settings.store_dir, settings.ops_dir / 'logs'):
-        _winfs.makedirs_private(directory)
+        try:
+            _winfs.makedirs_private(directory)
+        except OSError as exc:
+            raise QuickstartError(f'{directory} could not be created private ({type(exc).__name__}); nothing started',
+                                  code='preflight_changed') from None
         if not _foreground_directory_safe(directory):
             raise QuickstartError(f'{directory} may not be used (not a directory of this user only); nothing started',
                                   code='preflight_changed')

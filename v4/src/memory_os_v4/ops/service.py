@@ -116,13 +116,18 @@ def port_state_stepped(port, *, timeout: float, step: float = PORT_PROBE_STEP, c
 
 
 def port_bind_state_windows(port) -> str:
-    """Windows only (4.3.0, W7-FIX3): the confirmation of a refused connection. ``127.0.0.1:<port>`` is bound
-    EXCLUSIVELY (``SO_EXCLUSIVEADDRUSE`` set before the bind), never listened on nor connected, and closed at once: ``free`` when
-    the bind succeeds (the bind ``serve`` makes would too); ``listening`` on ``WSAEADDRINUSE`` (a socket holds the port,
-    e.g. a listener whose queue is full); ``unknown`` on ``WSAEACCES`` (an excluded port range, another account's
-    socket), any other error or exception, or without ``SO_EXCLUSIVEADDRUSE``: never a free port. Measured on run
-    47116207067: a listener whose accept queue is full (it never accepts) REFUSES the next connection on Windows, as a
-    port nobody holds does."""
+    """Windows only (4.3.0, W7-FIX3): the confirmation of a refused connection. Measured on run 47116207067: a listener
+    whose accept queue is full (it never accepts) REFUSES the next connection on Windows, as a port nobody holds does.
+
+    1. ``127.0.0.1:<port>`` is bound EXCLUSIVELY (``SO_EXCLUSIVEADDRUSE`` set before the bind), never listened on nor
+       connected, and closed at once: ``WSAEADDRINUSE`` -> ``listening`` (a socket holds the loopback address, e.g. a
+       full listener); ``WSAEACCES`` (an excluded port range, another account's socket), any other error or
+       exception, or no ``SO_EXCLUSIVEADDRUSE`` -> ``unknown``.
+    2. Codex W7-FIX3 r1: a successful bind does not prove that no listener covers the loopback (a full listener on
+       ``0.0.0.0`` or on ``::`` lets it succeed). The system's TCP tables (``_winfs.tcp_listeners``, IPv4 and IPv6)
+       are read: a socket LISTENING on this port whose local address covers a loopback (``0.0.0.0``, ``127.0.0.0/8``,
+       ``::``, ``::1``, ``::ffff:0.0.0.0``, ``::ffff:127.0.0.0/104``) -> ``listening``; tables unreadable ->
+       ``unknown``. ``free`` only when both say so."""
     wsaeaddrinuse = 10048
     exclusive = getattr(socket, "SO_EXCLUSIVEADDRUSE", None)
     if exclusive is None:
@@ -135,7 +140,24 @@ def port_bind_state_windows(port) -> str:
         return "listening" if (getattr(exc, "winerror", None) or exc.errno) == wsaeaddrinuse else "unknown"
     except (OverflowError, TypeError, ValueError):
         return "unknown"
-    return "free"
+    listeners = _winfs.tcp_listeners(port)
+    if listeners is None:
+        return "unknown"
+    return "listening" if any(listener_covers_loopback(address) for address in listeners) else "free"
+
+
+def listener_covers_loopback(address) -> bool:
+    """4.3.0, W7-FIX3: a LISTENING socket bound to ``address`` (4 or 16 bytes) accepts loopback connections: the
+    unspecified address (IPv4 or IPv6, a dual-stack ``::`` included), an IPv4 loopback, ``::1``, or their IPv4-mapped
+    forms. Anything that cannot be read as an address counts as covering (conservative)."""
+    import ipaddress
+    try:
+        ip = ipaddress.ip_address(bytes(address))
+    except (TypeError, ValueError):
+        return True
+    mapped = getattr(ip, "ipv4_mapped", None)
+    ip = mapped or ip
+    return ip.is_unspecified or ip.is_loopback
 
 
 def _stop_run(argv, *, run):

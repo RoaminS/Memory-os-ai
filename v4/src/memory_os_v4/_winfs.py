@@ -389,6 +389,53 @@ def is_reparse(info) -> bool:
     return WINDOWS and bool(getattr(info, "st_file_attributes", 0) & 0x400)  # FILE_ATTRIBUTE_REPARSE_POINT
 
 
+# ------------------------------------------- 4.3.0 W7-FIX3: the listening TCP sockets of the system (pure part here)
+# ``GetExtendedTcpTable`` (iphlpapi) with ``TCP_TABLE_OWNER_PID_LISTENER``: MIB_TCPTABLE_OWNER_PID (AF_INET, rows of 6
+# DWORDs: state, local address, local port, remote address, remote port, pid) and MIB_TCP6TABLE_OWNER_PID (AF_INET6,
+# rows of 56 bytes: local address[16], scope, local port, remote address[16], scope, remote port, state, pid). A port
+# is in network byte order in the low 16 bits of its DWORD; an IPv4 address in network byte order.
+TCP_TABLE_OWNER_PID_LISTENER = 3
+MIB_TCP_STATE_LISTEN = 2
+_TCP_AF_INET = 2
+_TCP_AF_INET6 = 23
+
+
+def parse_tcp_listeners(data: bytes, *, ipv6: bool) -> list:
+    """``(local address bytes, local port)`` of every LISTEN row of a table buffer; a malformed one raises
+    ``ValueError`` (never a partial answer)."""
+    if len(data) < 4:
+        raise ValueError("truncated TCP table")
+    (count,) = struct.unpack_from("<I", data, 0)
+    size = 56 if ipv6 else 24
+    if 4 + count * size > len(data):
+        raise ValueError("truncated TCP table rows")
+    rows = []
+    for index in range(count):
+        at = 4 + index * size
+        if ipv6:
+            address = bytes(data[at:at + 16])
+            (port,) = struct.unpack_from("<I", data, at + 20)
+            (state,) = struct.unpack_from("<I", data, at + 48)
+        else:
+            state, raw, port = struct.unpack_from("<III", data, at)
+            address = struct.pack("<I", raw)
+        if state == MIB_TCP_STATE_LISTEN:
+            rows.append((address, ((port & 0xFF) << 8) | ((port >> 8) & 0xFF)))
+    return rows
+
+
+def tcp_listeners(port) -> list | None:
+    """Windows only (4.3.0, W7-FIX3): the local addresses (4 or 16 bytes) of the sockets LISTENING on TCP ``port``,
+    IPv4 and IPv6, from the system's tables; None when a table cannot be read (or off Windows): never "none"."""
+    if not WINDOWS:
+        return None
+    try:
+        rows = _tcp_listeners_windows(ipv6=False) + _tcp_listeners_windows(ipv6=True)
+    except (OSError, ValueError):
+        return None
+    return [address for address, local in rows if local == port]
+
+
 # --------------------------------------------------------------- ACL and volume decisions (pure: tested everywhere)
 # ACE types (winnt.h). Allow: plain, object, callback, callback object. Deny: the same four.
 ACCESS_ALLOWED_ACE_TYPE, ACCESS_DENIED_ACE_TYPE = 0, 1
@@ -692,6 +739,26 @@ if WINDOWS:
     _ntdll = ctypes.WinDLL("ntdll")
     _NtQueryInformationProcess = _fn(_ntdll, "NtQueryInformationProcess", ctypes.c_long, wintypes.HANDLE, ctypes.c_int,
                                      ctypes.c_void_p, wintypes.ULONG, ctypes.POINTER(wintypes.ULONG))
+
+    _iphlpapi = ctypes.WinDLL("iphlpapi")
+    _GetExtendedTcpTable = _fn(_iphlpapi, "GetExtendedTcpTable", wintypes.DWORD, ctypes.c_void_p,
+                               ctypes.POINTER(wintypes.DWORD), wintypes.BOOL, wintypes.ULONG, ctypes.c_int,
+                               wintypes.ULONG)
+
+    def _tcp_listeners_windows(*, ipv6):
+        """The LISTEN rows of one table (4.3.0, W7-FIX3); ERROR_INSUFFICIENT_BUFFER (the table grew) retried a few
+        times, any other code raised."""
+        size = wintypes.DWORD(0)
+        for _ in range(8):
+            buffer = ctypes.create_string_buffer(max(int(size.value), 4))
+            size = wintypes.DWORD(len(buffer))
+            code = _GetExtendedTcpTable(buffer, ctypes.byref(size), False, _TCP_AF_INET6 if ipv6 else _TCP_AF_INET,
+                                        TCP_TABLE_OWNER_PID_LISTENER, 0)
+            if code == 0:
+                return parse_tcp_listeners(buffer.raw, ipv6=ipv6)
+            if code != 122:                        # ERROR_INSUFFICIENT_BUFFER: size now holds the size needed
+                raise _error(code)
+        raise _error(122)
 
     def _error(code, path=None):
         return OSError(0, ctypes.FormatError(code).strip(), None if path is None else str(path), code)
