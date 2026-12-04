@@ -1636,6 +1636,12 @@ grandchild = subprocess.Popen([python, "-I", "-S", "-B", "-c", sys.argv[4], pidf
 if stubborn:                     # the child ignores the stop and stays, its own child too
     signal.signal(signal.SIGBREAK, signal.SIG_IGN)
     signal.signal(signal.SIGINT, signal.SIG_IGN)
+# W7-FIX3 (Codex r1, run 47281706163 attempt 1): the grandchild writes its pid only AFTER ignoring Ctrl+C/Ctrl+Break;
+# the child waits for it (bounded) before going on, so the stop never reaches a grandchild that is still starting.
+deadline = time.monotonic() + 30
+while not os.path.exists(pidfile) and time.monotonic() < deadline and grandchild.poll() is None:
+    time.sleep(0.02)
+if stubborn:
     time.sleep(300)
 """
 TREE_GRANDCHILD = """

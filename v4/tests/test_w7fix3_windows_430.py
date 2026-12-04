@@ -51,6 +51,10 @@ WINDOWS = os.name == "nt"
 WSAEACCES, WSAEADDRINUSE = 10013, 10048
 SYSTEM32 = Path(os.environ.get("SYSTEMROOT", r"C:\Windows")) / "System32"
 CODE = "private_directory_unsafe"
+# The exception PENDING ROMAIN (quickstart._foreground_inherited_directory_accepted): a directory made before, owned
+# by this user, whose DACL is not the private one but gives no right to anyone else. The tests follow the switch.
+INHERITED_ACCEPTED = getattr(qs, "_foreground_inherited_directory_accepted", lambda security, mine: True)(
+    {"owner": "S-1-5-21-0-0-0-1"}, frozenset({"S-1-5-21-0-0-0-1"}))     # 852f66a (before the switch): accepted
 
 
 def measure(name, **values):
@@ -112,6 +116,8 @@ def test_decision_w7fix3_on_windows_a_refused_connection_is_free_only_when_an_ex
     exclusive = getattr(socket, "SO_EXCLUSIVEADDRUSE", -5)
     monkeypatch.setattr(managers.socket, "SO_EXCLUSIVEADDRUSE", exclusive, raising=False)
     monkeypatch.setattr(managers._winfs, "WINDOWS", True)
+    tables = []
+    monkeypatch.setattr(managers._winfs, "tcp_listeners", lambda port: tables.append(port) or [], raising=False)
     answers = {"free": None, "listening": OSError(WSAEADDRINUSE, "in use"),
                "unknown": OSError(WSAEACCES, "access denied")}
     seen = {}
@@ -123,6 +129,7 @@ def test_decision_w7fix3_on_windows_a_refused_connection_is_free_only_when_an_ex
                                  ("close",)], book[1].calls
         assert ("close",) in book[0].calls and book[0].calls.index(("close",)) == len(book[0].calls) - 1
     assert seen == {"free": "free", "listening": "listening", "unknown": "unknown"}, seen
+    assert tables == [43219]                       # the tables are read only after a successful exclusive bind
     assert qs._port_state(43219) == "unknown"      # the reader of quickstart is the same reading (last answer: EACCES)
     for bind in (OSError(errno.EADDRNOTAVAIL, "x"), OSError(10049, "x"), OverflowError("x"), ValueError("x")):
         _fake(monkeypatch, connect=errno.ECONNREFUSED, bind=bind)
@@ -130,6 +137,15 @@ def test_decision_w7fix3_on_windows_a_refused_connection_is_free_only_when_an_ex
     for connect, state in ((0, "listening"), (errno.ETIMEDOUT, "unknown"), (errno.EACCES, "unknown")):
         book = _fake(monkeypatch, connect=connect, bind=None)
         assert managers.port_state(43219) == state and len(book) == 1, connect
+    # Codex r1: a successful bind is not enough; a LISTENER covering the loopback in the system's tables -> listening
+    v4, v6 = (lambda a: socket.inet_aton(a)), (lambda a: socket.inet_pton(socket.AF_INET6, a))
+    for listeners, state in (([v4("0.0.0.0")], "listening"), ([v6("::")], "listening"), ([v6("::1")], "listening"),
+                             ([v4("127.0.0.1")], "listening"), ([v6("::ffff:127.0.0.1")], "listening"),
+                             ([v4("192.0.2.7")], "free"), ([v6("2001:db8::1")], "free"), ([], "free"),
+                             (None, "unknown"), ([b"bad"], "listening")):
+        monkeypatch.setattr(managers._winfs, "tcp_listeners", lambda port, answer=listeners: answer, raising=False)
+        _fake(monkeypatch, connect=errno.ECONNREFUSED, bind=None)
+        assert managers.port_state(43219) == state, (listeners, state)
     monkeypatch.delattr(managers.socket, "SO_EXCLUSIVEADDRUSE", raising=False)
     book = _fake(monkeypatch, connect=errno.ECONNREFUSED, bind=None)
     assert managers.port_state(43219) == "unknown" and not any(c[0] == "bind" for p in book for c in p.calls)
@@ -138,6 +154,37 @@ def test_decision_w7fix3_on_windows_a_refused_connection_is_free_only_when_an_ex
     book = _fake(monkeypatch, connect=errno.ECONNREFUSED, bind=OSError(WSAEADDRINUSE, "in use"))
     assert managers.port_state(43219) == "free" and len(book) == 1
     assert [c[0] for c in book[0].calls] == ["settimeout", "connect_ex", "close"]
+
+
+def test_decision_w7fix3_the_tcp_listener_tables_are_parsed_exactly():
+    """``_winfs.parse_tcp_listeners`` on built MIB_TCPTABLE_OWNER_PID / MIB_TCP6TABLE_OWNER_PID buffers: LISTEN rows only
+    (state 2), the port read in network byte order, the address bytes as they are; a truncated table raises
+    (``tcp_listeners`` then answers None: ``unknown``, never "no listener"). Off Windows ``tcp_listeners`` is None."""
+    import struct
+
+    def port_dword(port):
+        return struct.unpack("<I", struct.pack(">H", port) + b"\0\0")[0]
+    v4_rows = [(2, socket.inet_aton("0.0.0.0"), 50123), (5, socket.inet_aton("127.0.0.1"), 50123),
+               (2, socket.inet_aton("127.0.0.1"), 8)]
+    data = struct.pack("<I", len(v4_rows)) + b"".join(
+        struct.pack("<IIIIII", state, struct.unpack("<I", address)[0], port_dword(port), 0, 0, 4)
+        for state, address, port in v4_rows)
+    assert _winfs.parse_tcp_listeners(data, ipv6=False) == [(socket.inet_aton("0.0.0.0"), 50123),
+                                                            (socket.inet_aton("127.0.0.1"), 8)]
+    any6, one6 = socket.inet_pton(socket.AF_INET6, "::"), socket.inet_pton(socket.AF_INET6, "::1")
+    rows6 = [(any6, 50123, 2), (one6, 50124, 2), (one6, 50123, 11)]
+    data6 = struct.pack("<I", len(rows6)) + b"".join(
+        address + struct.pack("<II", 0, port_dword(port)) + bytes(16) + struct.pack("<IIII", 0, 0, state, 9)
+        for address, port, state in rows6)
+    assert _winfs.parse_tcp_listeners(data6, ipv6=True) == [(any6, 50123), (one6, 50124)]
+    for broken, ipv6 in ((b"", False), (data[:-1], False), (data6[:-3], True), (struct.pack("<I", 1), True)):
+        try:
+            _winfs.parse_tcp_listeners(broken, ipv6=ipv6)
+        except ValueError:
+            continue
+        raise AssertionError(("not refused", len(broken), ipv6))
+    if not WINDOWS:
+        assert _winfs.tcp_listeners(50123) is None
 
 
 # ------------------------------------------------------------------------------------------------- #227 (decisions)
@@ -165,6 +212,22 @@ def _icacls(*args):
     result = subprocess.run([str(SYSTEM32 / "icacls.exe"), *[str(a) for a in args]], capture_output=True, text=True,
                             timeout=60)
     assert result.returncode == 0, (args[1:], result.returncode)
+
+
+def _unreadable(path: Path) -> Path:
+    """Its listing denied: POSIX mode 000; Windows a DENY of ``list folder`` (RD) to Everyone."""
+    if WINDOWS:
+        _icacls(path, "/deny", "*S-1-1-0:(RD)")
+    else:
+        path.chmod(0)
+    return path
+
+
+def _readable(path: Path) -> None:
+    if WINDOWS:
+        _icacls(path, "/remove:d", "*S-1-1-0")
+    else:
+        path.chmod(0o700)
 
 
 def _private_dir(path: Path) -> Path:
@@ -203,10 +266,12 @@ def _preflight(settings):
 def test_decision_w7fix3_the_preview_refuses_an_existing_store_or_logs_directory_that_is_not_private(tmp_path):
     """#227, preflight of a foreground install: absent or private -> nothing; Windows: made before under the profile
     (inherited DACL: this user, SYSTEM, Administrators) -> nothing; widened (POSIX 0755, Windows an ACE for Everyone,
-    read only), a link (junction), or not a directory -> ``private_directory_unsafe`` naming the path; a non-empty
-    store is left to ``store_not_empty`` (one refusal per directory)."""
+    read only), a link (junction), not a directory (a file, as ``logs`` or as the store), an unreadable store (its
+    listing denied) -> ``private_directory_unsafe`` naming the path, never an exception (Codex r1: the path is
+    qualified before any listing); a non-empty store is left to ``store_not_empty`` (one refusal per directory).""" 
     cases = {}
-    names = ["absent", "private", "logs-widened", "store-widened", "store-full-widened", "logs-link", "logs-file"]
+    names = ["absent", "private", "logs-widened", "store-widened", "store-full-widened", "logs-link", "logs-file",
+             "store-file", "store-link", "store-unreadable"]
     if WINDOWS:
         names += ["logs-inherited", "store-inherited"]
     for name in names:
@@ -233,14 +298,27 @@ def test_decision_w7fix3_the_preview_refuses_an_existing_store_or_logs_directory
             _inherited(logs)
         elif name == "store-inherited":
             _inherited(settings.store_dir)
-        cases[name] = _preflight(settings)
+        elif name == "store-file":
+            settings.store_dir.write_bytes(b"")
+        elif name == "store-link":
+            _link_dir(settings.store_dir, _private_dir(base / "elsewhere"))
+        elif name == "store-unreadable":
+            _unreadable(_private_dir(settings.store_dir))
+        try:
+            cases[name] = _preflight(settings)
+        finally:
+            if name == "store-unreadable":
+                _readable(settings.store_dir)
     measure("w7fix3_preflight_directories", cases={k: [c for c, _ in v] for k, v in cases.items()})
     assert cases["absent"] == [] and cases["private"] == []
     # Windows: a directory made before under the profile (inherited DACL: this user, SYSTEM, Administrators) is usable
-    assert cases.get("logs-inherited", []) == [] and cases.get("store-inherited", []) == [], cases
+    for name in ("logs-inherited", "store-inherited"):
+        if name in cases:
+            assert [c for c, _ in cases[name]] == ([] if INHERITED_ACCEPTED else [CODE]), (name, cases[name])
     assert [code for code, _ in cases["store-full-widened"]] == ["store_not_empty"], cases["store-full-widened"]
     for name, path in (("logs-widened", "ops/logs"), ("store-widened", "store"), ("logs-link", "ops/logs"),
-                       ("logs-file", "ops/logs")):
+                       ("logs-file", "ops/logs"), ("store-file", "store"), ("store-link", "store"),
+                       ("store-unreadable", "store")):
         assert [code for code, _ in cases[name]] == [CODE], (name, cases[name])
         assert str(tmp_path / name / Path(path)) in cases[name][0][1], name
 
@@ -262,7 +340,7 @@ def test_decision_w7fix3_apply_foreground_creates_private_directories_and_refuse
     assert qs._private(fresh / "store", 0o700, directory=True)
     assert qs._private(fresh / "ops" / "logs", 0o700, directory=True)
     assert qs._private(fresh / "ops" / "logs" / "server.err", 0o600)
-    if WINDOWS:
+    if WINDOWS and INHERITED_ACCEPTED:
         kept = tmp_path / "inherited"
         kept.mkdir()
         logs = _inherited(kept / "ops" / "logs")
@@ -293,14 +371,92 @@ def test_decision_w7fix3_apply_foreground_creates_private_directories_and_refuse
     measure("w7fix3_apply_directories", refused=refused)
 
 
+ME, WORLD, USERS = "S-1-5-21-7-7-7-1001", "S-1-1-0", "S-1-5-32-545"
+OI, CI, IO = 0x1, 0x2, 0x8
+GENERIC_READ, FULL = 0x8000_0000, 0x001F_01FF
+
+
+def test_decision_w7fix3_an_inheritable_right_to_another_account_makes_a_directory_unusable(monkeypatch, tmp_path):
+    """Codex r1, point 3: Windows simulated (security descriptor built, anchor rule passed): an existing directory owned
+    by this user whose DACL gives a right to Everyone or Users ONLY by inheritance — ``(A;OIIO;GR;;;WD)``,
+    ``(A;CIIO;GR;;;WD)``, ``(A;OICI;GR;;;BU)`` — is not usable (the files created inside, SQLite's ``-wal``/``-shm``
+    included, would receive it), although ``_winfs.aces_grant`` (rights on the directory itself, contract kept) sees
+    nothing. CREATOR OWNER (it becomes the creator), OWNER RIGHTS, SYSTEM, Administrators and a deny ACE: usable;
+    CREATOR GROUP, an uninterpreted ACE or a NULL DACL: not."""
+    from memory_os_v4.ops import backup
+    directory = tmp_path / "store"
+    directory.mkdir()
+    monkeypatch.setattr(qs._winfs, "WINDOWS", True)
+    monkeypatch.setattr(qs, "_private", lambda *args, **kwargs: False)
+    monkeypatch.setattr(qs._winfs, "owner_sids", lambda: frozenset({ME}))
+    monkeypatch.setattr(backup, "_check_key_directories_windows", lambda path: None)
+    mine = (0, OI | CI, FULL, ME)
+    cases = {
+        "own-only": ([mine], True),
+        "system-admins-ownerrights-creatorowner": ([mine, (0, OI | CI, FULL, "S-1-5-18"), (0, OI | CI, FULL, "S-1-5-32-544"),
+                                                   (0, OI | CI | IO, FULL, "S-1-3-0"), (0, 0, FULL, "S-1-3-4")], True),
+        "deny-world": ([mine, (1, OI | CI, FULL, WORLD)], True),
+        "oiio-gr-world": ([mine, (0, OI | IO, GENERIC_READ, WORLD)], False),
+        "ciio-gr-world": ([mine, (0, CI | IO, GENERIC_READ, WORLD)], False),
+        "oici-gr-users": ([mine, (0, OI | CI, GENERIC_READ, USERS)], False),
+        "creator-group": ([mine, (0, OI | CI | IO, GENERIC_READ, "S-1-3-1")], False),
+        "uninterpreted": ([mine, (7, 0, None, None)], False),
+        "null-dacl": (None, False),
+    }
+    seen = {}
+    for name, (aces, usable) in cases.items():
+        monkeypatch.setattr(qs._winfs, "security_of", lambda path, aces=aces: {"owner": ME, "protected": True,
+                                                                               "aces": aces})
+        seen[name] = qs._foreground_directory_safe(directory)
+        assert seen[name] is usable, (name, seen[name])
+    # the contract of aces_grant (the directory itself) is unchanged: it sees no right in the inherit-only ACEs
+    trusted = {ME, "S-1-5-18", "S-1-5-32-544"}
+    assert not _winfs.aces_grant(cases["oiio-gr-world"][0], 0xFFFF_FFFF, trusted=trusted)
+    assert not _winfs.aces_grant(cases["ciio-gr-world"][0], 0xFFFF_FFFF, trusted=trusted)
+    # another owner: never usable
+    monkeypatch.setattr(qs._winfs, "security_of", lambda path: {"owner": USERS, "protected": True, "aces": [mine]})
+    assert qs._foreground_directory_safe(directory) is False
+
+
+def test_decision_w7fix3_a_store_replaced_between_the_preview_and_the_apply_is_refused_by_name(monkeypatch, tmp_path):
+    """Codex r1, point 2: accepted at the preview (absent), then the store becomes a FILE, or an unreadable directory,
+    or the ``logs`` directory becomes a file, before ``_apply_foreground``: ``preflight_changed`` named, never a raw
+    exception (``NotADirectoryError`` from a listing), nothing started, no log."""
+    outcomes = {}
+    for name in ("store-file", "store-unreadable", "logs-file"):
+        base = tmp_path / name
+        base.mkdir()
+        settings = _settings(base)
+        assert _preflight(settings) == []
+        if name == "store-file":
+            settings.store_dir.write_bytes(b"")
+        elif name == "store-unreadable":
+            _unreadable(_private_dir(settings.store_dir))
+        else:
+            _private_dir(settings.ops_dir)
+            (settings.ops_dir / "logs").write_bytes(b"")
+        try:
+            box, progress, foreground, _, _ = _apply(monkeypatch, base)
+        finally:
+            if name == "store-unreadable":
+                _readable(settings.store_dir)
+        error = box.get("error")
+        outcomes[name] = getattr(error, "code", type(error).__name__ if error else None)
+        assert isinstance(error, qs.QuickstartError) and error.code == "preflight_changed", (name, repr(error))
+        assert "child" not in foreground and "service" not in progress["steps"], name
+        assert not (settings.ops_dir / "logs" / "server.err").exists(), name
+    measure("w7fix3_changed_before_apply", outcomes=outcomes)
+
+
 # --------------------------------------------------------------------------------------------- natives (Windows only)
-def _connect_until_refused(port, holders, attempts=24):
+def _connect_until_refused(port, holders, host="127.0.0.1", attempts=24):
     """Connections kept open until Windows refuses the next one (the accept queue is full); True once refused."""
+    family = socket.AF_INET6 if ":" in host else socket.AF_INET
     for _ in range(attempts):
-        client = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        client = socket.socket(family, socket.SOCK_STREAM)
         client.settimeout(4.0)
         try:
-            client.connect(("127.0.0.1", port))
+            client.connect((host, port))
         except ConnectionRefusedError:
             client.close()
             return True
@@ -351,13 +507,22 @@ def _excluded_ranges() -> list:
     return ranges
 
 
+LISTENERS = (  # name, family, address, IPV6_V6ONLY (None: not set), the address the queue is filled through
+    ("127.0.0.1", socket.AF_INET, "127.0.0.1", None, "127.0.0.1"),
+    ("0.0.0.0", socket.AF_INET, "0.0.0.0", None, "127.0.0.1"),
+    (":: v6only=0", socket.AF_INET6, "::", 0, "127.0.0.1"),
+    (":: v6only=1", socket.AF_INET6, "::", 1, "::1"),
+    ("::1", socket.AF_INET6, "::1", None, "::1"),
+)
+
+
 def test_windows_w7fix3_a_listener_whose_queue_is_full_is_never_free_and_a_free_port_stays_free():
-    """The busy port of run 47116207067, natively: a listener that never accepts (backlog 1) on 127.0.0.1, its queue
-    filled until Windows REFUSES the next connection (the connection alone reads "free", precondition): ``port_state``
-    is ``listening``, never free. Controls: a really free port is ``free`` and ``serve``'s bind succeeds right after
-    the probe; the same full queue on 0.0.0.0 and on ::1: whenever the reading is ``free``, ``serve``'s own bind of
-    127.0.0.1 succeeds (``free`` never announces a failing start); a port of an excluded range (when the runner has
-    one) is never free."""
+    """The busy port of run 47116207067, natively, and Codex W7-FIX3 r1 (point 1): a listener that never accepts
+    (backlog 1), its queue filled until Windows REFUSES the next connection, on 127.0.0.1, 0.0.0.0, ``::`` with
+    IPV6_V6ONLY=0 (dual stack) and =1, and ``::1``: ``port_state`` is ``listening``, never free (precondition on
+    127.0.0.1 and 0.0.0.0: the connection alone reads "free"; the exclusive bind of 127.0.0.1 SUCCEEDS beside the
+    wildcard listeners, which only the TCP tables see). A port of an excluded range (when the runner has one) is
+    never free. Control: a really free port is ``free`` and ``serve``'s bind succeeds right after the probe."""
     results = {}
     with socket.socket() as finder:
         finder.bind(("127.0.0.1", 0))
@@ -366,24 +531,21 @@ def test_windows_w7fix3_a_listener_whose_queue_is_full_is_never_free_and_a_free_
     results["free"] = managers.port_state(port)
     results["free_seconds"] = round(time.monotonic() - started, 3)
     results["free_then_serve_bind"] = _serve_bind_succeeds(port)
-    assert results["free"] == "free" and results["free_then_serve_bind"], results
-    for family, address in ((socket.AF_INET, "127.0.0.1"), (socket.AF_INET, "0.0.0.0"), (socket.AF_INET6, "::1")):
+    tables = getattr(_winfs, "tcp_listeners", lambda port: None)     # (absent before W7-FIX3 r1)
+    results["free_tables"] = tables(port)
+    for name, family, address, v6only, through in LISTENERS:
         holders = []
         listener = socket.socket(family, socket.SOCK_STREAM)
         try:
-            try:
-                listener.bind((address, port))
-                listener.listen(1)
-            except OSError as exc:                     # e.g. no IPv6 on the runner: measured, not assumed
-                results[address] = {"listener_error": getattr(exc, "winerror", None) or exc.errno}
-                continue
-            refused = _connect_until_refused(port, holders) if address != "::1" else None
-            connection_alone = managers.port_state_stepped(port, timeout=4.0)
-            state = managers.port_state(port)
-            results[address] = {"held_connections": len(holders), "refused": refused,
-                                "connection_alone": connection_alone, "state": state, "binds": _raw_binds(port),
-                                # while the holder is still there: would serve's own bind succeed?
-                                "serve_bind_while_held": _serve_bind_succeeds(port) if state == "free" else None}
+            if v6only is not None:
+                listener.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, v6only)
+            listener.bind((address, port))
+            listener.listen(1)
+            refused = _connect_until_refused(port, holders, host=through)
+            results[name] = {"held_connections": len(holders), "refused": refused,
+                             "connection_alone": managers.port_state_stepped(port, timeout=4.0),
+                             "state": managers.port_state(port), "binds": _raw_binds(port),
+                             "tables": len(tables(port) or [])}
         finally:
             for client in holders:
                 client.close()
@@ -402,13 +564,13 @@ def test_windows_w7fix3_a_listener_whose_queue_is_full_is_never_free_and_a_free_
     results["excluded_ranges"] = len(ranges)
     results["excluded"] = excluded
     measure("w7fix3_busy_port", **results)
-    loopback = results["127.0.0.1"]
-    assert loopback["refused"] and loopback["connection_alone"] == "free", loopback      # the defect's precondition
-    assert loopback["state"] == "listening", loopback
-    for address in ("0.0.0.0", "::1"):
-        held = results[address]
-        assert "listener_error" in held or held["state"] != "free" or held["serve_bind_while_held"], (address, held)
-    assert excluded is None or excluded["state"] != "free", excluded
+    for name in ("127.0.0.1", "0.0.0.0"):
+        assert results[name]["refused"] and results[name]["connection_alone"] == "free", (name, results[name])
+    assert results["0.0.0.0"]["binds"]["exclusive"] == "ok", results["0.0.0.0"]   # the bind alone would say free
+    for name, *_ in LISTENERS:
+        assert results[name]["state"] == "listening" and results[name]["tables"] >= 1, (name, results[name])
+    assert excluded is None or excluded["state"] == "unknown", excluded
+    assert results["free"] == "free" and results["free_then_serve_bind"] and results["free_tables"] == [], results
 
 
 UVICORN_SERVER = r'''
@@ -514,19 +676,29 @@ def test_windows_w7fix3_the_port_of_a_stopped_server_is_free_at_the_first_probe_
 def test_windows_w7fix3_widened_foreign_and_junction_directories_are_refused_before_anything_is_written(
         monkeypatch, tmp_path):
     """#227 natively, on real DACLs, as ``logs`` and as the store: a private directory then given an ACE for Everyone,
-    one owned by BUILTIN\\Users, a junction: the preflight names each (``private_directory_unsafe``) and
+    one owned by BUILTIN\\Users, a junction, an inherited directory given ONLY an inheritable read right
+    (``(A;OIIO;GR;;;WD)``, ``(A;CIIO;GR;;;WD)``, ``(A;OICI;GR;;;BU)``: Codex r1, point 3), an unreadable one (listing
+    denied) and a file (Codex r1, point 2): the preflight names each (``private_directory_unsafe``) and
     ``_apply_foreground`` refuses each (``preflight_changed``) before starting anything, writing nothing. A directory
     made before under the profile (plain ``mkdir``: DACL inherited, this user, SYSTEM, Administrators) is used as it
     is, its DACL never changed. Fresh, both are created with the private DACL (``_winfs.is_private``)."""
     measured = {}
     for where in ("logs", "store"):
-        for kind in ("everyone", "users-owner", "junction", "inherited"):
+        for kind in ("everyone", "users-owner", "junction", "oiio-gr-wd", "ciio-gr-wd", "oici-gr-bu", "unreadable",
+                     "file", "inherited"):
             base = tmp_path / f"{where}-{kind}"
             base.mkdir()
             settings = _settings(base)
             target = settings.ops_dir / "logs" if where == "logs" else settings.store_dir
             if kind == "inherited":
                 _inherited(target)
+            elif kind in INHERITABLE:                  # Codex r1, point 3: a right that only the files inherit
+                _icacls(_inherited(target), "/grant", INHERITABLE[kind])
+            elif kind == "unreadable":
+                _unreadable(_private_dir(target))
+            elif kind == "file":
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(b"")
             elif kind == "junction":
                 if not target.parent.exists():
                     _private_dir(target.parent)
@@ -538,13 +710,17 @@ def test_windows_w7fix3_widened_foreign_and_junction_directories_are_refused_bef
                 else:
                     _icacls(target, "/setowner", "*S-1-5-32-545")
             assert not qs._private(target, 0o700, directory=True), (where, kind)
-            before = _winfs.security_of(path=target) if kind != "junction" else None
-            blocked = _preflight(settings)
-            box, progress, foreground, _, _ = _apply(monkeypatch, base)
+            before = _winfs.security_of(path=target) if kind not in ("junction", "file") else None
+            try:
+                blocked = _preflight(settings)
+                box, progress, foreground, _, _ = _apply(monkeypatch, base)
+            finally:
+                if kind == "unreadable":
+                    _readable(target)
             error = box.get("error")
             measured[f"{where}-{kind}"] = {"preflight": [c for c, _ in blocked], "apply": getattr(error, "code", None),
                                            "owner_of_target": (before or {}).get("owner")}
-            if kind == "inherited":
+            if kind == "inherited" and INHERITED_ACCEPTED:
                 assert blocked == [] and error is None and "child" in foreground, (where, kind, blocked, error)
                 assert (base / "ops" / "logs" / "server.err").is_file()
                 assert _winfs.security_of(path=target) == before, (where, kind)
@@ -552,7 +728,8 @@ def test_windows_w7fix3_widened_foreign_and_junction_directories_are_refused_bef
             assert [c for c, _ in blocked] == [CODE] and str(target) in blocked[0][1], (where, kind, blocked)
             assert isinstance(error, qs.QuickstartError) and error.code == "preflight_changed", (where, kind, error)
             assert "child" not in foreground and "service" not in progress["steps"], (where, kind)
-            assert not any(p.name == "server.err" for p in base.rglob("*")), (where, kind)
+            assert not (base / "ops" / "logs" / "server.err").exists(), (where, kind)
+            assert not (base / "elsewhere" / "server.err").exists(), (where, kind)
     fresh = tmp_path / "fresh"
     fresh.mkdir()
     box, _, _, _, _ = _apply(monkeypatch, fresh)
@@ -562,6 +739,76 @@ def test_windows_w7fix3_widened_foreign_and_junction_directories_are_refused_bef
     measured["fresh"] = "error" not in box
     measure("w7fix3_directories_native", **measured)
     assert "error" not in box, box.get("error")
+
+
+INHERITABLE = {"oiio-gr-wd": "*S-1-1-0:(OI)(IO)(GR)", "ciio-gr-wd": "*S-1-1-0:(CI)(IO)(GR)",
+               "oici-gr-bu": "*S-1-5-32-545:(OI)(CI)(GR)"}
+
+
+def _sqlite_files(directory: Path) -> dict:
+    """What any library creating files there gets: a WAL database (main file, ``-wal``, ``-shm``) made by SQLite, plus
+    the product's own private file (``_winfs.open``); the security of each, read while the connection is open."""
+    import sqlite3
+    database = directory / "store.sqlite3"
+    connection = sqlite3.connect(database)
+    try:
+        connection.execute("PRAGMA journal_mode=WAL")
+        connection.execute("CREATE TABLE t (x)")
+        connection.execute("INSERT INTO t VALUES (1)")
+        connection.commit()
+        names = [database, directory / "store.sqlite3-wal", directory / "store.sqlite3-shm"]
+        out = {path.name: _winfs.security_of(path=path) for path in names if path.exists()}
+    finally:
+        connection.close()
+    fd = _winfs.open(directory / "server.err", os.O_WRONLY | os.O_CREAT | _winfs.O_NOFOLLOW, 0o600)
+    os.close(fd)
+    out["server.err"] = _winfs.security_of(path=directory / "server.err")
+    return out
+
+
+def _outside(security, mine) -> bool:
+    """The test's OWN reading (not the product's): an allow ACE (any form, any flags) giving any right to a SID
+    outside this user, SYSTEM, Administrators, CREATOR OWNER and OWNER RIGHTS; a NULL DACL or an ACE not interpreted
+    counts."""
+    aces = security.get("aces")
+    if aces is None:
+        return True
+    trusted = {*mine, "S-1-5-18", "S-1-5-32-544", "S-1-3-0", "S-1-3-4"}
+    return any(kind not in _winfs.DENY_ACE_TYPES and (mask is None or (mask and sid not in trusted))
+               for kind, _flags, mask, sid in aces)
+
+
+def test_windows_w7fix3_files_created_in_an_accepted_directory_give_no_right_to_another_account(tmp_path):
+    """Codex r1, point 3: the DACL of the files EFFECTIVELY created in an accepted directory (fresh private, and made
+    before under the profile) — SQLite's main file, ``-wal`` and ``-shm`` (created by SQLite itself, inheriting) and a
+    private file of the product — gives no right to an account outside this user, SYSTEM and Administrators.
+    Witness of the rule: in a directory with ``(A;OIIO;GR;;;WD)`` (refused by the preflight), the same ``-wal`` and
+    ``-shm`` DO receive Everyone's read: the inheritable ACE reaches the files, which is why it is refused."""
+    mine = _winfs.owner_sids()
+    measured = {}
+    for kind in ("fresh-private", "inherited", "witness-oiio-gr-wd"):
+        directory = tmp_path / kind
+        if kind == "fresh-private":
+            _private_dir(directory)
+        else:
+            _inherited(directory)
+            if kind.startswith("witness"):
+                _icacls(directory, "/grant", INHERITABLE["oiio-gr-wd"])
+        usable = qs._foreground_directory_safe(directory)
+        files = _sqlite_files(directory)
+        outside = {name: _outside(security, mine) for name, security in files.items()}
+        world = {name: any(sid == "S-1-1-0" for _, _, _, sid in (security.get("aces") or []))
+                 for name, security in files.items()}
+        measured[kind] = {"usable": usable, "files": sorted(files), "outside": outside, "everyone": world}
+    measure("w7fix3_created_files", **measured)
+    assert measured["inherited"]["usable"] is INHERITED_ACCEPTED, measured["inherited"]
+    assert measured["fresh-private"]["usable"] is True, measured["fresh-private"]
+    for kind in ("fresh-private", "inherited"):
+        assert not any(measured[kind]["outside"].values()), measured[kind]
+        assert {"store.sqlite3", "store.sqlite3-wal", "store.sqlite3-shm"} <= set(measured[kind]["files"]), kind
+    witness = measured["witness-oiio-gr-wd"]
+    assert witness["usable"] is False and witness["everyone"]["store.sqlite3-wal"], witness
+    assert witness["everyone"]["store.sqlite3-shm"] and not witness["everyone"]["server.err"], witness
 
 
 # The tests of the other system are not collected at all (as in the other 4.3.0 Windows modules): no skip.
