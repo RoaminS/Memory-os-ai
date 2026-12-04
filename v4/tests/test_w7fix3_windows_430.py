@@ -313,8 +313,10 @@ def test_decision_w7fix3_the_preview_refuses_an_existing_store_or_logs_directory
                 _readable(logs)
     measure("w7fix3_preflight_directories", cases={k: [c for c, _ in v] for k, v in cases.items()})
     assert cases["absent"] == [] and cases["private"] == []
-    # Windows: a directory made before under the profile (inherited DACL: this user, SYSTEM, Administrators) is usable
-    for name in ("logs-inherited", "store-inherited"):     # strict rule: a DACL inherited from the profile is refused
+    # Windows, strict rule (Romain 2026-12-04): a directory made before under the profile (inherited DACL: this user,
+    # SYSTEM, Administrators) is REFUSED like any directory without the private protected DACL of _winfs. (Historical,
+    # 852f66a .. 76ebb48 only: it was accepted then; no exception exists since ace5822.)
+    for name in ("logs-inherited", "store-inherited"):
         if name in cases:
             assert [c for c, _ in cases[name]] == [CODE], (name, cases[name])
     assert [code for code, _ in cases["store-full-widened"]] == ["store_not_empty"], cases["store-full-widened"]
@@ -841,11 +843,13 @@ def _outside(security, mine) -> bool:
 
 
 def test_windows_w7fix3_files_created_in_an_accepted_directory_give_no_right_to_another_account(tmp_path):
-    """Codex r1, point 3: the DACL of the files EFFECTIVELY created in an accepted directory (fresh private, and made
-    before under the profile) — SQLite's main file, ``-wal`` and ``-shm`` (created by SQLite itself, inheriting) and a
-    private file of the product — gives no right to an account outside this user, SYSTEM and Administrators.
-    Witness of the rule: in a directory with ``(A;OIIO;GR;;;WD)`` (refused by the preflight), the same ``-wal`` and
-    ``-shm`` DO receive Everyone's read: the inheritable ACE reaches the files, which is why it is refused."""
+    """Codex r1, point 3: the DACL of the files EFFECTIVELY created in a directory — SQLite's main file, ``-wal`` and
+    ``-shm`` (created by SQLite itself, inheriting) and a private file of the product — gives no right to an account
+    outside this user, SYSTEM and Administrators, in the ACCEPTED directory (fresh, private) and in a directory made
+    before under the profile, which the strict rule (Romain 2026-12-04, ace5822) REFUSES (asserted below: ``usable``
+    False; it was accepted only from 852f66a to 76ebb48, historical). Witness of the rule: in a directory with
+    ``(A;OIIO;GR;;;WD)`` (refused by the preflight), the same ``-wal`` and ``-shm`` DO receive Everyone's read: the
+    inheritable ACE reaches the files, which is why it is refused."""
     mine = _winfs.owner_sids()
     measured = {}
     for kind in ("fresh-private", "inherited", "witness-oiio-gr-wd"):
@@ -875,8 +879,15 @@ def test_windows_w7fix3_files_created_in_an_accepted_directory_give_no_right_to_
 
 def _entry_points(monkeypatch, tmp_path, name):
     """The REAL entry points on a test profile (``windows_guarantees_430.Install``: USERPROFILE, APPDATA, a free port):
-    ``quickstart.prepare`` and ``quickstart.apply_install`` in process, the resources, the runtime attestation and the
-    build identity replaced by the fakes of ``setup_fixture_410`` (as every apply test does), nothing else."""
+    ``quickstart.prepare`` and ``quickstart.apply_install`` in process, the resources, the runtime lock attestation
+    (``qualified_runtime.inspect_current``) and the build identity replaced by the fakes of ``setup_fixture_410`` (as
+    every apply test does), nothing else. W7-P1b r4 (Codex W7-FIX3 r3, non-blocking): the SQLite and standalone
+    attestation is NOT replaced any more: ``probe_target`` EXECUTES the interpreter of the suite (the CPython of uv,
+    admitted on this cell, route (i): ``test_bootstrap_411::test_the_product_e1_script_runs_the_product_check_...``),
+    so that the plan of an unchanged profile is REALLY accepted (``standalone_required`` before, base log of
+    c98c984 l.840) and a refusal is explained by the change alone. ``_foreground_popen`` is replaced by a refusal:
+    whatever happens, no server is ever started by these tests (an apply that went past its revalidation fails
+    loudly instead)."""
     from memory_os_v4 import readiness
     from memory_os_v4.ops import provision, qualified_runtime
     from setup_fixture_410 import resource_plan
@@ -890,8 +901,11 @@ def _entry_points(monkeypatch, tmp_path, name):
     monkeypatch.setattr(provision, "guard", lambda *args: None)
     monkeypatch.setattr(qualified_runtime, "inspect_current", lambda **kwargs: {
         "ok": True, "state": "qualified", "mismatches": {}, "profile_id": "synthetic"})
-    monkeypatch.setattr(qs.sqlite_runtime, "probe_target", lambda python, **kw: qs.sqlite_runtime.inspect())
     monkeypatch.setattr(qs, "_port_state", lambda port, **kw: "free")
+
+    def never_started(*args, **kwargs):
+        raise AssertionError("the apply went past its revalidation: a server would have been started")
+    monkeypatch.setattr(qs, "_foreground_popen", never_started)
 
     def prepare():
         return qs.prepare(install.settings, home=install.home, python=sys.executable, clients=("vscode",),
@@ -899,9 +913,37 @@ def _entry_points(monkeypatch, tmp_path, name):
     return install, prepare
 
 
+# The fields ``apply_install`` compares between the accepted plan and its revalidation (besides ``ok``): equal, the
+# refusal ``preflight_changed`` can only come from the blockers of the revalidation.
+COMPARED = ("identity", "service", "client_env", "backup_key")
+
+
+def _really_accepted(prepare):
+    """The plan of the unchanged profile, ACCEPTED as the product gives it (never forced), and stable: a second
+    preview of the same profile is accepted too, with the same compared fields."""
+    clean, again = prepare(), prepare()
+    for plan in (clean, again):
+        assert plan["ok"] is True and plan["blocker_codes"] == [], ("not accepted", plan["blocker_codes"])
+    unstable = [key for key in COMPARED if clean.get(key) != again.get(key)]
+    assert unstable == [], unstable
+    return clean
+
+
+def _only_the_change(clean, plan, name):
+    """After the change: the preview's ONLY blocker is the named refusal, every compared field is that of the accepted
+    plan; hence the refusal of the apply comes from the change alone."""
+    assert plan.get("blocker_codes") == [CODE], (name, plan.get("raised") or plan.get("blocker_codes"))
+    differing = [key for key in COMPARED if plan.get(key) != clean.get(key)]
+    key_target = [(p.get("write_targets") or {}).get("backup_key") for p in (plan, clean)]
+    targets = key_target[0] == key_target[1]
+    assert differing == [] and targets, (name, differing, targets)
+
+
 def _make(kind, target: Path, base: Path):
-    """The state of ``target`` (the store or ``logs``): a junction, a symbolic link (None when this account may not
-    create one), a file, an unreadable directory (listing denied), a plain directory (inherited DACL)."""
+    """The state of ``target`` (the store or ``logs``): a junction, a symbolic link, a file, an unreadable directory
+    (listing denied), a plain directory (inherited DACL). W7-P1b r4 (Codex W7-FIX3 r3): a symbolic link that this
+    account may not create FAILS the test by name (the sub-case is never omitted silently; the P1 account creates
+    them: test_guarantees_writes_windows_430 creates symbolic links without any fallback)."""
     target.parent.mkdir(parents=True, exist_ok=True)
     if kind == "junction":
         _link_dir(target, _private_dir(base / "elsewhere"))
@@ -909,8 +951,10 @@ def _make(kind, target: Path, base: Path):
         elsewhere = _private_dir(base / "elsewhere-symlink")
         try:
             os.symlink(elsewhere, target, target_is_directory=True)
-        except OSError:
-            return None
+        except OSError as exc:
+            raise AssertionError(f"symbolic link not creatable by this account ({type(exc).__name__}, winerror "
+                                 f"{getattr(exc, 'winerror', None)}): the symlink sub-case would be omitted") from None
+        assert target.is_symlink(), "symbolic link not created"
     elif kind == "file":
         target.write_bytes(b"")
     elif kind == "unreadable":
@@ -933,13 +977,9 @@ def test_windows_w7fix3_the_real_preview_and_apply_refuse_by_name_and_write_noth
         for kind in ("junction", "symlink", "file", "unreadable", "inherited"):
             name = f"{where}-{kind}"
             install, prepare = _entry_points(monkeypatch, tmp_path, name)
-            clean = prepare()
-            accepted = {**clean, "ok": True, "blockers": [], "blocker_codes": []}
+            accepted = _really_accepted(prepare)           # W7-P1b r4: never forced (Codex W7-FIX3 r3)
             target = install.settings.store_dir if where == "store" else install.settings.ops_dir / "logs"
-            made = _make(kind, target, tmp_path / name)
-            if made is None:
-                measured[name] = "symbolic link not creatable by this account"
-                continue
+            _make(kind, target, tmp_path / name)
             try:
                 try:
                     plan = prepare()
@@ -949,7 +989,8 @@ def test_windows_w7fix3_the_real_preview_and_apply_refuse_by_name_and_write_noth
                     qs.apply_install(accepted, install.settings, home=install.home)
                     applied = None
                 except Exception as exc:          # noqa: BLE001 - the refusal is examined below
-                    applied = {"raised": type(exc).__name__, "code": getattr(exc, "code", None)}
+                    applied = {"raised": type(exc).__name__, "code": getattr(exc, "code", None),
+                               "message": str(exc)}
                 cli = install.cli("quickstart", "--profile", "lexical", "--clients", "vscode") \
                     if kind == "junction" else None
             finally:
@@ -963,7 +1004,9 @@ def test_windows_w7fix3_the_real_preview_and_apply_refuse_by_name_and_write_noth
                               "cli": None if cli is None else {"rc": cli.rc, "code": (cli.out or {}).get("code"),
                                                                "codes": (cli.out or {}).get("blocker_codes")}}
             assert "raised" not in plan and CODE in plan["blocker_codes"], (name, measured[name])
-            assert applied == {"raised": "QuickstartError", "code": "preflight_changed"}, (name, measured[name])
+            _only_the_change(accepted, plan, name)
+            assert applied == {"raised": "QuickstartError", "code": "preflight_changed",
+                               "message": "Preflight changed; re-preview, nothing activated"}, (name, measured[name])
             assert written == [], (name, written)
             if cli is not None:
                 assert cli.rc == 1 and CODE in ((cli.out or {}).get("blocker_codes") or []), (name, measured[name])
@@ -977,8 +1020,7 @@ def test_windows_w7fix3_an_existing_server_log_readable_by_everyone_is_refused_a
     naming it), the apply refuses (``preflight_changed``) before anything is written; its bytes and its DACL are
     unchanged. ``_apply_foreground`` with the earlier checks bypassed refuses it on the handle as well."""
     install, prepare = _entry_points(monkeypatch, tmp_path, "server-log")
-    clean = prepare()
-    accepted = {**clean, "ok": True, "blockers": [], "blocker_codes": []}
+    accepted = _really_accepted(prepare)                   # W7-P1b r4: never forced (Codex W7-FIX3 r3)
     logs = _private_dir(install.settings.ops_dir / "logs")
     log = _server_log(logs, widened=True)
     before = _winfs.security_of(path=log)
@@ -988,7 +1030,7 @@ def test_windows_w7fix3_an_existing_server_log_readable_by_everyone_is_refused_a
         qs.apply_install(accepted, install.settings, home=install.home)
         applied = None
     except Exception as exc:          # noqa: BLE001 - examined below
-        applied = {"raised": type(exc).__name__, "code": getattr(exc, "code", None)}
+        applied = {"raised": type(exc).__name__, "code": getattr(exc, "code", None), "message": str(exc)}
     base = tmp_path / "server-log-handle"
     base.mkdir()
     handle_logs = _private_dir(base / "ops" / "logs")
@@ -999,7 +1041,9 @@ def test_windows_w7fix3_an_existing_server_log_readable_by_everyone_is_refused_a
     measure("w7fix3_server_log_native", preview=plan.get("blocker_codes"), apply=applied,
             handle=getattr(box.get("error"), "code", None))
     assert CODE in plan["blocker_codes"] and any(str(log) in b for b in plan["blockers"]), plan["blocker_codes"]
-    assert applied == {"raised": "QuickstartError", "code": "preflight_changed"}, applied
+    _only_the_change(accepted, plan, "server-log")
+    assert applied == {"raised": "QuickstartError", "code": "preflight_changed",
+                       "message": "Preflight changed; re-preview, nothing activated"}, applied
     assert getattr(box.get("error"), "code", None) == "preflight_changed" and "child" not in foreground
     for path, security in ((log, before), (handle_log, None)):
         assert path.read_bytes() == LOG_BYTES, path
