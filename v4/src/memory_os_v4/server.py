@@ -1256,7 +1256,18 @@ def run() -> None:
     finally:
         if _winfs.WINDOWS:
             # 4.3.0, W7-FIX4 (defect e5): a further Ctrl+C or Ctrl+Break never interrupts the engine close nor the exit.
-            _ignore_further_stops_windows()
+            # Codex W7-FIX4 r1: a stop handled while this begins (on entering the call, before SIG_IGN is set) raises
+            # here, inside the try: it is absorbed and the actions set again, and the engine is closed in every case.
+            # The stop handler sets SIG_IGN on both console signals BEFORE it raises, and CPython never runs a Python
+            # handler for a signal whose action has become SIG_IGN: the second call cannot be interrupted by them.
+            try:
+                _ignore_further_stops_windows()
+            except (SystemExit, KeyboardInterrupt):
+                try:
+                    _ignore_further_stops_windows()
+                except BaseException:
+                    set_engine(None)    # only a KeyboardInterrupt can come here (no handler of ours yet): close first
+                    raise
         set_engine(None)
 
 
