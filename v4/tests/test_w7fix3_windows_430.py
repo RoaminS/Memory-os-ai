@@ -4,9 +4,9 @@
   ``Path.mkdir(mode=0o700)``, which sets no DACL there: the directory of the raw server log was not private
   (``_winfs.is_private``), and an existing directory whose DACL was widened was written into silently. Now both are
   created by ``_winfs.makedirs_private`` (private DACL set at creation, read back), and an EXISTING one may be used
-  only when it is private, or (Windows, a directory made before, e.g. inheriting the DACL of the profile) owned by
-  this user with NO right at all to anyone but this user, SYSTEM and Administrators (H1) on a path that passes the
-  anchor rule of the backup key path; otherwise (an ACE for another account, another owner, a link or a reparse point,
+  only with that private protected DACL (strict rule, Romain 2026-12-04: no exception for a DACL inherited from the
+  profile), a path that passes the anchor rule of the backup key path, and no right, effective or inheritable, to
+  anyone else; otherwise (an ACE for another account, another owner, a link or a reparse point, an inherited DACL,
   not a directory) it is refused, named, before anything is written: by the preview's preflight (``private_directory_unsafe``), again by the
   revalidation of the apply (``preflight_changed``, before the journal), and once more right before the creation
   (``preflight_changed``). POSIX: ``Path.mkdir(mode=0o700)`` unchanged (``_apply_foreground`` and the preflight of a
@@ -51,10 +51,8 @@ WINDOWS = os.name == "nt"
 WSAEACCES, WSAEADDRINUSE = 10013, 10048
 SYSTEM32 = Path(os.environ.get("SYSTEMROOT", r"C:\Windows")) / "System32"
 CODE = "private_directory_unsafe"
-# The exception PENDING ROMAIN (quickstart._foreground_inherited_directory_accepted): a directory made before, owned
-# by this user, whose DACL is not the private one but gives no right to anyone else. The tests follow the switch.
-INHERITED_ACCEPTED = getattr(qs, "_foreground_inherited_directory_accepted", lambda security, mine: True)(
-    {"owner": "S-1-5-21-0-0-0-1"}, frozenset({"S-1-5-21-0-0-0-1"}))     # 852f66a (before the switch): accepted
+# Strict rule (Romain, 2026-12-04): an existing store or logs directory is used ONLY with the private protected DACL of
+# _winfs (and the anchor rule); a DACL inherited from the profile, or an owner that is only TokenOwner, is refused.
 
 
 def measure(name, **values):
@@ -265,7 +263,7 @@ def _preflight(settings):
 
 def test_decision_w7fix3_the_preview_refuses_an_existing_store_or_logs_directory_that_is_not_private(tmp_path):
     """#227, preflight of a foreground install: absent or private -> nothing; Windows: made before under the profile
-    (inherited DACL: this user, SYSTEM, Administrators) -> nothing; widened (POSIX 0755, Windows an ACE for Everyone,
+    (inherited DACL: this user, SYSTEM, Administrators) -> refused (strict rule); widened (POSIX 0755, Windows an ACE for Everyone,
     read only), a link (junction), not a directory (a file, as ``logs`` or as the store), an unreadable store (its
     listing denied) -> ``private_directory_unsafe`` naming the path, never an exception (Codex r1: the path is
     qualified before any listing); a non-empty store is left to ``store_not_empty`` (one refusal per directory).""" 
@@ -316,9 +314,9 @@ def test_decision_w7fix3_the_preview_refuses_an_existing_store_or_logs_directory
     measure("w7fix3_preflight_directories", cases={k: [c for c, _ in v] for k, v in cases.items()})
     assert cases["absent"] == [] and cases["private"] == []
     # Windows: a directory made before under the profile (inherited DACL: this user, SYSTEM, Administrators) is usable
-    for name in ("logs-inherited", "store-inherited"):
+    for name in ("logs-inherited", "store-inherited"):     # strict rule: a DACL inherited from the profile is refused
         if name in cases:
-            assert [c for c, _ in cases[name]] == ([] if INHERITED_ACCEPTED else [CODE]), (name, cases[name])
+            assert [c for c, _ in cases[name]] == [CODE], (name, cases[name])
     assert [code for code, _ in cases["store-full-widened"]] == ["store_not_empty"], cases["store-full-widened"]
     for name, path in (("logs-widened", "ops/logs"), ("store-widened", "store"), ("logs-link", "ops/logs"),
                        ("logs-file", "ops/logs"), ("store-file", "store"), ("store-link", "store"),
@@ -344,23 +342,16 @@ def test_decision_w7fix3_apply_foreground_creates_private_directories_and_refuse
     assert qs._private(fresh / "store", 0o700, directory=True)
     assert qs._private(fresh / "ops" / "logs", 0o700, directory=True)
     assert qs._private(fresh / "ops" / "logs" / "server.err", 0o600)
-    if WINDOWS and INHERITED_ACCEPTED:
-        kept = tmp_path / "inherited"
-        kept.mkdir()
-        logs = _inherited(kept / "ops" / "logs")
-        before = _winfs.security_of(path=logs)
-        box, _, foreground, _, _ = _apply(monkeypatch, kept)
-        assert "error" not in box and "child" in foreground, box.get("error")
-        assert (logs / "server.err").is_file() and qs._private(logs / "server.err", 0o600)
-        assert _winfs.security_of(path=logs) == before          # an ACL is never changed by the product
     refused = {}
-    for name in ("logs-widened", "store-widened", "logs-link"):
+    for name in ("logs-widened", "store-widened", "logs-link") + (("logs-inherited",) if WINDOWS else ()):
         base = tmp_path / name
         base.mkdir()
         if name == "logs-widened":
             target = _widened(base / "ops" / "logs")
         elif name == "store-widened":
             target = _widened(base / "store")
+        elif name == "logs-inherited":
+            target = _inherited(base / "ops" / "logs")
         else:
             target = _link_dir(_private_dir(base / "ops") / "logs", _private_dir(base / "elsewhere"))
         box, progress, foreground, _, _ = _apply(monkeypatch, base)
@@ -410,17 +401,17 @@ def test_decision_w7fix3_an_inheritable_right_to_another_account_is_seen_by_the_
 
 
 def test_decision_w7fix3_the_acceptance_policy_of_an_existing_directory(monkeypatch, tmp_path):
-    """Codex r2 point 3 — THE POLICY, valid in both variants (Windows simulated: security descriptor built, anchor rule
-    passed): (a) a directory with the private DACL (``_private`` true) is usable in both; (b) one WITHOUT it is usable
-    only under the exception pending Romain (``INHERITED_ACCEPTED``) and only when the predicate sees no right
-    outside; (c) every negative witness (a right outside, effective or inheritable; another owner) is refused in both
-    variants, whatever ``_private`` says."""
+    """THE POLICY, strict rule (Romain, 2026-12-04; Windows simulated: security descriptor built, anchor rule passed):
+    (a) a directory with the private protected DACL (``_private`` true) and no right outside is usable; (b) one
+    WITHOUT it is never usable, whatever its DACL (inherited from the profile included); (c) every negative witness
+    (a right outside, effective or inheritable; another owner) is refused, whatever ``_private`` says."""
     from memory_os_v4.ops import backup
     directory = tmp_path / "store"
     directory.mkdir()
     monkeypatch.setattr(qs._winfs, "WINDOWS", True)
     monkeypatch.setattr(qs._winfs, "owner_sids", lambda: frozenset({ME}))
     monkeypatch.setattr(backup, "_check_key_directories_windows", lambda path: None)
+    assert not hasattr(qs, "_foreground_inherited_directory_accepted")     # no exception left to switch on
     seen = {}
     for private in (True, False):
         monkeypatch.setattr(qs, "_private", lambda *args, private=private, **kwargs: private)
@@ -428,14 +419,12 @@ def test_decision_w7fix3_the_acceptance_policy_of_an_existing_directory(monkeypa
             monkeypatch.setattr(qs._winfs, "security_of", lambda path, aces=aces: {"owner": ME, "protected": True,
                                                                                    "aces": aces})
             seen[(private, name)] = qs._foreground_directory_safe(directory)
-            expected = not outside and (private or INHERITED_ACCEPTED)
-            assert seen[(private, name)] is expected, (private, name, seen[(private, name)], INHERITED_ACCEPTED)
+            assert seen[(private, name)] is (private and not outside), (private, name, seen[(private, name)])
         if not private:     # (the real ``_private`` reads the owner: "private and another owner" cannot happen)
             monkeypatch.setattr(qs._winfs, "security_of", lambda path: {"owner": USERS, "protected": True,
                                                                         "aces": INHERITANCE_CASES["own-only"][0]})
             assert qs._foreground_directory_safe(directory) is False       # another owner: never
-    measure("w7fix3_policy", inherited_accepted=INHERITED_ACCEPTED,
-            usable=sorted(f"{p}:{n}" for (p, n), v in seen.items() if v))
+    measure("w7fix3_policy", usable=sorted(f"{p}:{n}" for (p, n), v in seen.items() if v))
 
 
 def test_decision_w7fix3_a_store_replaced_between_the_preview_and_the_apply_is_refused_by_name(monkeypatch, tmp_path):
@@ -758,9 +747,8 @@ def test_windows_w7fix3_widened_foreign_and_junction_directories_are_refused_bef
     one owned by BUILTIN\\Users, a junction, an inherited directory given ONLY an inheritable read right
     (``(A;OIIO;GR;;;WD)``, ``(A;CIIO;GR;;;WD)``, ``(A;OICI;GR;;;BU)``: Codex r1, point 3), an unreadable one (listing
     denied) and a file (Codex r1, point 2): the preflight names each (``private_directory_unsafe``) and
-    ``_apply_foreground`` refuses each (``preflight_changed``) before starting anything, writing nothing. A directory
-    made before under the profile (plain ``mkdir``: DACL inherited, this user, SYSTEM, Administrators) is used as it
-    is, its DACL never changed. Fresh, both are created with the private DACL (``_winfs.is_private``)."""
+    ``_apply_foreground`` refuses each (``preflight_changed``) before starting anything, writing nothing; no DACL is
+    ever changed. Fresh, both are created with the private DACL (``_winfs.is_private``)."""
     measured = {}
     for where in ("logs", "store"):
         for kind in ("everyone", "users-owner", "junction", "oiio-gr-wd", "ciio-gr-wd", "oici-gr-bu", "unreadable",
@@ -799,11 +787,6 @@ def test_windows_w7fix3_widened_foreign_and_junction_directories_are_refused_bef
             error = box.get("error")
             measured[f"{where}-{kind}"] = {"preflight": [c for c, _ in blocked], "apply": getattr(error, "code", None),
                                            "owner_of_target": (before or {}).get("owner")}
-            if kind == "inherited" and INHERITED_ACCEPTED:
-                assert blocked == [] and error is None and "child" in foreground, (where, kind, blocked, error)
-                assert (base / "ops" / "logs" / "server.err").is_file()
-                assert _winfs.security_of(path=target) == before, (where, kind)
-                continue
             assert [c for c, _ in blocked] == [CODE] and str(target) in blocked[0][1], (where, kind, blocked)
             assert isinstance(error, qs.QuickstartError) and error.code == "preflight_changed", (where, kind, error)
             assert "child" not in foreground and "service" not in progress["steps"], (where, kind)
@@ -880,7 +863,7 @@ def test_windows_w7fix3_files_created_in_an_accepted_directory_give_no_right_to_
                  for name, security in files.items()}
         measured[kind] = {"usable": usable, "files": sorted(files), "outside": outside, "everyone": world}
     measure("w7fix3_created_files", **measured)
-    assert measured["inherited"]["usable"] is INHERITED_ACCEPTED, measured["inherited"]
+    assert measured["inherited"]["usable"] is False, measured["inherited"]      # strict rule: refused
     assert measured["fresh-private"]["usable"] is True, measured["fresh-private"]
     for kind in ("fresh-private", "inherited"):
         assert not any(measured[kind]["outside"].values()), measured[kind]
@@ -918,7 +901,7 @@ def _entry_points(monkeypatch, tmp_path, name):
 
 def _make(kind, target: Path, base: Path):
     """The state of ``target`` (the store or ``logs``): a junction, a symbolic link (None when this account may not
-    create one), a file, an unreadable directory (listing denied)."""
+    create one), a file, an unreadable directory (listing denied), a plain directory (inherited DACL)."""
     target.parent.mkdir(parents=True, exist_ok=True)
     if kind == "junction":
         _link_dir(target, _private_dir(base / "elsewhere"))
@@ -932,19 +915,22 @@ def _make(kind, target: Path, base: Path):
         target.write_bytes(b"")
     elif kind == "unreadable":
         _unreadable(_private_dir(target))
+    elif kind == "inherited":          # strict rule (Romain 2026-12-04): made before, DACL inherited from the profile
+        _inherited(target)
     return target
 
 
 def test_windows_w7fix3_the_real_preview_and_apply_refuse_by_name_and_write_nothing(monkeypatch, tmp_path):
     """Codex r2, point 1, through the REAL entry points: for the store and ``logs`` made a junction, a symbolic link,
-    a file or an unreadable directory, ``quickstart.prepare`` RETURNS (no exception, never ``quickstart_refused``)
+    a file, an unreadable directory, or (strict rule, Romain 2026-12-04: the native witness) a directory made before
+    under the profile with its INHERITED DACL (this user, SYSTEM, Administrators), ``quickstart.prepare`` RETURNS (no exception, never ``quickstart_refused``)
     with ``private_directory_unsafe`` among its codes; ``apply_install`` of the plan accepted before the change
     refuses at its revalidation with ``preflight_changed``, before the journal, the token and the key (nothing
     written). Also the command itself (``memory-os-admin quickstart``, from the sources) for the junctions: a refused
     preview carrying the code, never the generic refusal."""
     measured = {}
     for where in ("store", "logs"):
-        for kind in ("junction", "symlink", "file", "unreadable"):
+        for kind in ("junction", "symlink", "file", "unreadable", "inherited"):
             name = f"{where}-{kind}"
             install, prepare = _entry_points(monkeypatch, tmp_path, name)
             clean = prepare()

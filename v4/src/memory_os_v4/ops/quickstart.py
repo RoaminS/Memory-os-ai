@@ -2428,26 +2428,17 @@ def _foreground_grants_outside(security, mine) -> bool:
     return False
 
 
-def _foreground_inherited_directory_accepted(security, mine) -> bool:
-    """4.3.0, W7-FIX3 — THE exception PENDING ROMAIN'S DECISION (Codex r1), isolated here alone: an existing store or
-    ``logs`` directory WITHOUT the private DACL of ``_winfs`` (e.g. made before, inheriting the DACL of the profile)
-    is accepted when owned by this user (``owner_sids``: TokenUser or TokenOwner), its DACL giving no right to anyone
-    else (``_foreground_grants_outside``, checked before) and its path anchored (checked after). The strict option
-    (the private DACL required) is this function returning False."""
-    return security.get('owner') in mine
-
-
 def _foreground_directory_safe(path) -> bool:
-    """4.3.0, W7-FIX3 (#227): an EXISTING (or just created) store or ``logs`` directory of a foreground install may be
-    used. Qualified first by ``lstat``: a real directory, no link nor reparse point. POSIX (never reached by the
-    product: foreground installs are Windows only): ``_private`` (mode 0700, this user). Windows: its DACL (read by
-    handle, local NTFS: ``_winfs.security_of``) gives no right, effective or inheritable, to anyone but this user,
-    SYSTEM and Administrators (``_foreground_grants_outside``); it is the private DACL (``_private``) or the pending
-    exception (``_foreground_inherited_directory_accepted``); and, in BOTH cases (Codex r1, non-blocking point 1),
-    every directory of its path passes the anchor rule of the backup key path
-    (``backup._check_key_directories_windows``: from the drive root, no reparse point, ancestors this user's and
-    writable by nobody else or root's with no entry replaceable by others, the directory itself this user's and
-    writable by nobody else). Any error of reading: not usable."""
+    """4.3.0, W7-FIX3 (#227; strict rule, Romain's decision of 2026-12-04): an EXISTING (or just created) store or
+    ``logs`` directory of a foreground install may be used. Qualified first by ``lstat``: a real directory, no link
+    nor reparse point. POSIX (never reached by the product: foreground installs are Windows only): ``_private`` (mode
+    0700, this user). Windows: its DACL (read by handle, local NTFS: ``_winfs.security_of``) gives no right, effective
+    or inheritable, to anyone but this user, SYSTEM and Administrators (``_foreground_grants_outside``); it IS the
+    private protected DACL of ``_winfs`` (``_private``: owner this user, protected, one ACE for this user alone; no
+    exception for a DACL inherited from the profile nor for TokenOwner); and every directory of its path passes the
+    anchor rule of the backup key path (``backup._check_key_directories_windows``: from the drive root, no reparse
+    point, ancestors this user's and writable by nobody else or root's with no entry replaceable by others, the
+    directory itself this user's and writable by nobody else). Any error of reading: not usable."""
     try:
         info = os.lstat(path)
     except OSError:
@@ -2459,9 +2450,7 @@ def _foreground_directory_safe(path) -> bool:
     from .backup import _check_key_directories_windows
     try:
         security, mine = _winfs.security_of(path=path), _winfs.owner_sids()
-        if _foreground_grants_outside(security, mine):
-            return False
-        if not (_private(path, 0o700, directory=True) or _foreground_inherited_directory_accepted(security, mine)):
+        if _foreground_grants_outside(security, mine) or not _private(path, 0o700, directory=True):
             return False
         _check_key_directories_windows(path / 'entry')   # the walk ends with ``path`` itself as its last directory
     except Exception:       # noqa: BLE001 - unreadable, refused by the rule, or anything else: never usable
@@ -2502,10 +2491,10 @@ def _foreground_private_directories(block, settings) -> list:
     unsafe = _foreground_unsafe_directories(settings)
     for path in unsafe:
         block('private_directory_unsafe', f'private_directory_unsafe: {path} exists and may not be used: a store or '
-              'logs directory must be one that only this user, SYSTEM and Administrators can use (no right to another '
-              'account, this owner, no link nor reparse point, a directory, on a path others may not change), and a '
-              'server log a private file of this user; it is never written into: fix or move it, then re-preview; '
-              'nothing written')
+              'logs directory must be a real directory (no link nor reparse point) with the private DACL of this user '
+              '(protected, this user alone: a DACL inherited from the profile is not), on a path others may not '
+              'change, and a server log a private file of this user; it is never written into: move it away (or remove '
+              'it if it is empty), then re-preview; nothing written')
     return unsafe
 
 

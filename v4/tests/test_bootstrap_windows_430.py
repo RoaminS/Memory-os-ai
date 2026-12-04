@@ -4372,7 +4372,9 @@ def test_windows_f7_the_plan_digest_binds_the_apply_to_the_accepted_plan(tmp_pat
     # ---- a store that fills between the preview and the apply
     profile, home, temp = fresh("store-fills")
     store = home / ".local" / "share" / "memory-os" / "store"
-    store.mkdir(parents=True)
+    from memory_os_v4 import _winfs as winfs_of_the_tree
+    # W7-FIX3 (strict rule, Romain 2026-12-04): an existing empty store is used only with the private DACL of _winfs
+    winfs_of_the_tree.makedirs_private(store)
     empty = _p1b_cli(route, profile, args)
     accepted = (empty.out or {}).get("plan_digest")
     (store / "store.sqlite3").write_bytes(b"")
