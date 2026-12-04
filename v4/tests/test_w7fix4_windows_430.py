@@ -61,6 +61,7 @@ if __name__ == "__main__":                       # the measure of the windows-de
 
 from memory_os_v4 import _winfs, server  # noqa: E402
 from memory_os_v4.ops import serve  # noqa: E402
+import secret_guard_430 as _w7_guard  # noqa: E402  (W7-P1b r6: the report guard's prelude and factory)
 
 WINDOWS = os.name == "nt"
 STATUS_CONTROL_C_EXIT = 0xC000013A
@@ -462,7 +463,9 @@ if window in ("finalize", "tail"):
 server.run()
 """
 
-HOST = r"""
+# W7-P1b r6 (Codex r3 point 1; W7-FIX4 closed, no assertion changed): the host reads the token of the installation
+# (``server_pid``): it runs the report guard's prelude first (sentinel and channel of the registry).
+HOST = _w7_guard.child_prelude() + r"""
 import ctypes, json, os, random, shutil, signal, socket, sqlite3, subprocess, sys, threading, time, traceback
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
@@ -736,7 +739,7 @@ def _installation(root: Path, port: int):
     from memory_os_v4.ops.auth import create_token
     home = root / "home"
     home.mkdir(parents=True)
-    create_token(home / "token")
+    _w7_guard.made(create_token, home / "token")      # W7-P1b r6: declared and registered as soon as it exists
     env = {key: value for key, value in os.environ.items() if not key.startswith("MEMORY_V4_")}
     rest = os.environ.get("PYTHONPATH")
     env.update(PYTHONPATH=os.pathsep.join([str(SRC)] + ([rest] if rest else [])), HOME=str(home),

@@ -2069,6 +2069,8 @@ def adversary(actions) -> dict:
     Python: its name and password come from the environment of this test and reach the child on its standard input
     only (never an argument, never printed)."""
     user, password = _required("MEMORY_OS_W6_ADVERSARY"), _required("MEMORY_OS_W6_ADVERSARY_PASSWORD")
+    from secret_guard_430 import plant
+    plant(password)                     # W7-P1b r6: a secret this test reads is registered with the report guard
     done = subprocess.run([sys.executable, "-I", "-c", ADVERSARY, json.dumps(actions)], input=f"{user}\n{password}\n",
                           capture_output=True, text=True, timeout=120,
                           env={k: v for k, v in os.environ.items() if not k.upper().startswith("MEMORY_OS_W6_ADV")})
@@ -2881,35 +2883,91 @@ def _w7_own_files(home) -> set:
     return {os.path.normcase(os.path.abspath(base / name)) for name in ("http.token", "backup.key")}
 
 
+FILE_ATTRIBUTE_REPARSE_POINT = 0x400
+
+
+def _w7_files(roots) -> tuple:
+    """W7-P1b r6 (Codex r3 point 4): (files, problems) of a leak sweep. ``files``: (root, path) of every regular file
+    below ``roots``; ``problems``: every place the sweep could NOT cover, so that an incomplete coverage fails the
+    test as a leak does: ``missing root: <index>`` (a root that is not a directory), ``unreadable: <relative path>``
+    (a folder that cannot be listed, an entry that cannot be examined), ``link: <relative path>`` and ``other:
+    <relative path>`` (see the rule). Never a value.
+
+    The RULE of links (written): a reparse point below a swept root (a symbolic link to a file or a folder, a
+    junction, any other reparse point) is NEVER followed and never read: it is reported as ``link: <relative path>``,
+    which FAILS the sweep. The product creates none in a profile, its temporary folders or a work directory; following
+    one would take the sweep outside its roots (or loop), ignoring it would hide what it points to. Anything that is
+    neither a folder nor a regular file (a device, a socket, a pipe) is ``other: <relative path>`` and fails too.
+    Folders are listed with ``os.scandir`` (no ``os.walk``, which skips a folder it cannot list in silence)."""
+    import stat
+    files, problems = [], []
+    for index, root in enumerate(roots):
+        root = str(root)
+        try:
+            info = os.lstat(root)
+        except OSError:
+            problems.append(f"missing root: {index}")
+            continue
+        if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & FILE_ATTRIBUTE_REPARSE_POINT:
+            problems.append(f"link: root {index}")
+            continue
+        if not stat.S_ISDIR(info.st_mode):
+            problems.append(f"missing root: {index}")
+            continue
+        pending = [root]
+        while pending:
+            directory = pending.pop()
+            try:
+                with os.scandir(directory) as listing:
+                    entries = sorted(listing, key=lambda entry: entry.name)
+            except OSError:
+                problems.append(f"unreadable: {os.path.relpath(directory, root)}")
+                continue
+            for entry in entries:
+                relative = os.path.relpath(entry.path, root)
+                try:
+                    info = entry.stat(follow_symlinks=False)
+                except OSError:
+                    problems.append(f"unreadable: {relative}")
+                    continue
+                if entry.is_symlink() or getattr(info, "st_file_attributes", 0) & FILE_ATTRIBUTE_REPARSE_POINT:
+                    problems.append(f"link: {relative}")
+                elif stat.S_ISDIR(info.st_mode):
+                    pending.append(entry.path)
+                elif stat.S_ISREG(info.st_mode):
+                    files.append((root, entry.path))
+                else:
+                    problems.append(f"other: {relative}")
+    return files, problems
+
+
 def _w7_sweep(needles: dict, roots, own) -> list:
     """``<needle name>: <relative path>`` for every file under ``roots`` holding a needle (bytes), but the exact
     paths of ``own``. Every other file is read WHOLE by blocks of ``SWEEP_BLOCK`` with an overlap (a needle across
-    two blocks is found; no size limit); a link is read through (as before r5: a link to the token is a copy for the
-    sweep); a file that cannot be read (a dangling link included) is reported as ``unreadable: <path>``, so an
-    incomplete coverage fails the test as a leak does. Never a value."""
+    two blocks is found; no size limit). r6 (Codex r3 point 4): the files come from ``_w7_files``: every place it
+    could not cover (a root missing, a folder it cannot list, an entry it cannot examine, a link of any kind, which is
+    never followed, anything that is not a file) is reported with the files that cannot be read (``unreadable:
+    <path>``), so an incomplete coverage FAILS the test as a leak does. Never a value."""
     longest = max((len(needle) for needle in needles.values()), default=1)
-    found = []
-    for root in roots:
-        for directory, _, files in os.walk(root):
-            for file in files:
-                path = os.path.join(directory, file)
-                relative = os.path.relpath(path, root)
-                if os.path.normcase(os.path.abspath(path)) in own:
-                    continue
-                try:
-                    hits, tail = set(), b""
-                    with open(path, "rb") as handle:
-                        while True:
-                            block = handle.read(SWEEP_BLOCK)
-                            if not block:
-                                break
-                            window = tail + block
-                            hits.update(name for name, needle in needles.items() if needle in window)
-                            tail = window[-(longest - 1):] if longest > 1 else b""
-                except OSError:
-                    found.append(f"unreadable: {relative}")
-                    continue
-                found += [f"{name}: {relative}" for name in sorted(hits)]
+    files, found = _w7_files(roots)
+    for root, path in files:
+        relative = os.path.relpath(path, root)
+        if os.path.normcase(os.path.abspath(path)) in own:
+            continue
+        try:
+            hits, tail = set(), b""
+            with open(path, "rb") as handle:
+                while True:
+                    block = handle.read(SWEEP_BLOCK)
+                    if not block:
+                        break
+                    window = tail + block
+                    hits.update(name for name, needle in needles.items() if needle in window)
+                    tail = window[-(longest - 1):] if longest > 1 else b""
+        except OSError:
+            found.append(f"unreadable: {relative}")
+            continue
+        found += [f"{name}: {relative}" for name in sorted(hits)]
     return sorted(found)
 
 
@@ -3047,8 +3105,8 @@ def test_windows_w7fix_a_widened_token_is_refused_by_name_and_nothing_written(tm
     profile = _profile(tmp_path)
     home = profile["home"]
     token = home / ".config" / "memory-os" / "http.token"
-    import secrets as random_tokens
-    write_secret_file(token, (random_tokens.token_urlsafe(32) + "\n").encode("ascii"))
+    from secret_guard_430 import made, secret_token
+    made(write_secret_file, token, (secret_token() + "\n").encode("ascii"))       # r6: made and registered
     secret_bytes = token.read_bytes()
     secret = secret_bytes.decode("ascii").strip()
     private_before = _w7_owner(token)
@@ -3587,9 +3645,9 @@ def test_guard_the_leak_sweeps_read_every_file_but_the_exact_token_and_key_files
     elsewhere, a key form in a folder whose name starts with ``venv``, the token in uv's cache, at the end of a file
     over 64 MiB and across two blocks of the reading are EACH found; only the two nominal files are not read. The
     values are random test values (found by the report guard in ``tmp_path`` like those of any installation)."""
-    import secrets as _random
+    from secret_guard_430 import secret_bytes, secret_token
     home, temp = tmp_path / "Jo Doe", tmp_path / "temp"
-    token, key = _random.token_urlsafe(32), _random.token_bytes(32)
+    token, key = secret_token(), secret_bytes()           # r6: made and registered by the guard's factory
     nominal = home / ".config" / "memory-os"
     nominal.mkdir(parents=True)
     (nominal / "http.token").write_bytes(token.encode("ascii") + b"\n")
@@ -3615,6 +3673,71 @@ def test_guard_the_leak_sweeps_read_every_file_but_the_exact_token_and_key_files
     assert found == expected, found
     assert sorted(only_token) == sorted(entry.partition(": ")[2] for entry in expected
                                         if entry.startswith("token: ")), only_token
+
+
+def _w7_whoami() -> str:
+    """The account running the tests, as ``icacls`` names it (``whoami``: the environment of a gate may hide it)."""
+    return subprocess.run(["whoami"], check=True, capture_output=True, text=True).stdout.strip()
+
+
+def _w7_block_listing(folder: Path) -> bool:
+    """Make ``folder`` impossible to list for this account (POSIX: mode 0; Windows: a Deny ACE for "list folder" of
+    this account, which binds an administrator too); True when listing it now fails."""
+    if WINDOWS:
+        subprocess.run(["icacls", str(folder), "/deny", f"{_w7_whoami()}:(RD)"], check=True, capture_output=True)
+    else:
+        os.chmod(folder, 0)
+    try:
+        with os.scandir(folder):
+            return False
+    except PermissionError:
+        return True
+
+
+def _w7_unblock_listing(folder: Path) -> None:
+    if WINDOWS:
+        subprocess.run(["icacls", str(folder), "/remove:d", _w7_whoami()], check=True, capture_output=True)
+    else:
+        os.chmod(folder, 0o700)
+
+
+def _w7_folder_link(link: Path, target: Path) -> None:
+    """A link to a folder: a junction on Windows (no privilege needed), a symbolic link elsewhere."""
+    if WINDOWS:
+        import _winapi
+        _winapi.CreateJunction(str(target), str(link))
+    else:
+        os.symlink(target, link, target_is_directory=True)
+
+
+def test_guard_the_leak_sweeps_fail_on_a_folder_they_cannot_list_and_never_follow_a_folder_link(tmp_path):
+    """W7-P1b r6 (Codex r3 point 4), portable witness of the W6 sweeps (``_w7_files`` behind ``_p1b_leaks`` and
+    ``_w7_leaks``): a folder of the profile that cannot be listed (a journal in it), a link of the profile to a folder
+    OUTSIDE the swept roots that holds a copy of the token, and a root that does not exist. Each is REPORTED (never
+    skipped in silence, the link never followed): ``unreadable: <folder>``, ``link: <link>``, ``missing root: 1``, so
+    each sweep fails as a leak does; the copy behind the link is not reached (the rule: a link is never followed). The
+    value is made by the guard's factory (registered); the facts are names."""
+    from secret_guard_430 import secret_token
+    home, temp, outside = tmp_path / "Jo Doe", tmp_path / "temp", tmp_path / "outside-the-roots"
+    hidden = home / ".local" / "state" / "memory-os" / "hidden"
+    for folder in (hidden, temp, outside):
+        folder.mkdir(parents=True)
+    token = secret_token()
+    (hidden / "journal.json").write_bytes(token.encode("ascii"))
+    (outside / "copy.txt").write_bytes(token.encode("ascii"))
+    _w7_folder_link(home / "linked", outside)
+    blocked = _w7_block_listing(hidden)
+    try:
+        found = _p1b_leaks({"token": token}, {}, [home, temp])
+        only_token = _w7_leaks(token, {}, [home, temp])
+        missing = _w7_leaks(token, {}, [home, tmp_path / "absent"])
+    finally:
+        _w7_unblock_listing(hidden)
+    del token
+    expected = sorted(["unreadable: " + os.path.join(".local", "state", "memory-os", "hidden"), "link: linked"])
+    facts = {"blocked": blocked, "found": found, "only_token": sorted(only_token),
+             "missing": sorted(missing) == sorted(expected + ["missing root: 1"])}
+    assert facts == {"blocked": True, "found": expected, "only_token": expected, "missing": True}, facts
 
 
 class _P1bTerminal(Answer):
@@ -4368,7 +4491,7 @@ def test_windows_f7_the_plan_digest_binds_the_apply_to_the_accepted_plan(tmp_pat
       entries; once a file is in it the digest moves and the apply bound to the accepted digest is refused before any
       write."""
     from memory_os_v4.ops.auth import write_secret_file
-    import secrets as random_tokens
+    from secret_guard_430 import made, secret_token          # r6: every value made and registered by the guard
     route = p1b_script_route
     assert route.done.code == 0 and route.python.is_file(), _p1b_tail(route.profile["home"], route.done.out)
     args = ["quickstart", "--profile", "lexical", "--clients", "vscode"]
@@ -4409,7 +4532,7 @@ def test_windows_f7_the_plan_digest_binds_the_apply_to_the_accepted_plan(tmp_pat
     # ---- a token removed between the preview and the apply
     profile, home, temp = fresh("token-removed")
     token = home / ".config" / "memory-os" / "http.token"
-    write_secret_file(token, (random_tokens.token_urlsafe(32) + "\n").encode("ascii"))
+    made(write_secret_file, token, (secret_token() + "\n").encode("ascii"))
     secret = _p1b_secret(home)
     first = _p1b_cli(route, profile, args, secret=secret)
     accepted = (first.out or {}).get("plan_digest")
@@ -4433,12 +4556,12 @@ def test_windows_f7_the_plan_digest_binds_the_apply_to_the_accepted_plan(tmp_pat
     # ---- the same value in another file: the digest moves, the value is never shown
     profile, home, temp = fresh("token-identity")
     token = home / ".config" / "memory-os" / "http.token"
-    value = (random_tokens.token_urlsafe(32) + "\n").encode("ascii")
-    write_secret_file(token, value)
+    value = (secret_token() + "\n").encode("ascii")
+    made(write_secret_file, token, value)
     secret = _p1b_secret(home)
     one = _p1b_cli(route, profile, args, secret=secret)
     beside = token.with_name(token.name + ".new")
-    write_secret_file(beside, value)
+    made(write_secret_file, beside, value)
     os.replace(beside, token)
     two = _p1b_cli(route, profile, args, secret=secret)
     asked = _P1bTerminal("y")

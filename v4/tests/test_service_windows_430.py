@@ -1718,7 +1718,9 @@ async def probe(*args, **kwargs):
     await anyio.sleep(300)
 quickstart._relay_probe = probe
 """
-QS_SCRIPT = r"""
+# W7-P1b r6 (Codex r3 point 1): ``apply_install`` writes the token and the backup key IN this child: it runs the
+# report guard's prelude first (they are registered at the next moment of the sentinel: a child started, the exit).
+QS_SCRIPT = _w7_guard.child_prelude() + r"""
 import json, os, signal, subprocess, sys, time
 spec = json.load(open(sys.argv[1], encoding="utf-8"))
 mode = sys.argv[2]
@@ -1825,7 +1827,10 @@ if "foreign" in holder:
 with open(spec["out"], "w", encoding="utf-8") as handle:
     json.dump(out, handle)
 """
-HOST = r"""
+# W7-P1b r6 (Codex r3 point 1): the host reads the token of the installation (``ready_payload``): it runs the
+# guard's prelude first (sentinel and channel: what it reads, and the secret files its children are given, reach the
+# registry of the test before anything can remove them).
+HOST = _w7_guard.child_prelude() + r"""
 import ctypes, json, os, signal, socket, subprocess, sys, time, urllib.request
 spec = json.load(open(sys.argv[1], encoding="utf-8"))
 d, py, env = spec["dir"], spec["python"], spec["env"]
@@ -2175,7 +2180,7 @@ def _installation(tmp_path):
     home = tmp_path / "home"
     home.mkdir()
     port = _free_port()
-    create_token(home / "token")
+    _w7_guard.made(create_token, home / "token")      # W7-P1b r6: declared and registered as soon as it exists
     env = {key: value for key, value in os.environ.items() if not key.startswith("MEMORY_V4_")}
     env.update(PYTHONPATH=os.pathsep.join([str(SRC), str(HERE.parent)]), HOME=str(home), USERPROFILE=str(home),
                MEMORY_V4_URL=f"http://127.0.0.1:{port}/mcp/", MEMORY_V4_TOKEN_FILE=str(home / "token"),
@@ -2994,7 +2999,9 @@ holder.close()
 """
 # apply_install with its documented seams (doctor_run; the script of the relay auxiliary, never its mechanism), and
 # the refusal that needs an injected observation (a tasklist answer naming claude.exe).
-W7_QS_SCRIPT = r"""
+# W7-P1b r6 (Codex r3 point 1): the prelude registers the keys this child makes, loses and replaces BEFORE they
+# disappear (``w7_made`` at creation, the sentinel at the removal), and the token ``apply_install`` writes.
+W7_QS_SCRIPT = _w7_guard.child_prelude() + r"""
 import json, os, subprocess, sys
 out_path, full_path, mode, planted = sys.argv[1:5]
 foreign = sys.argv[5] if len(sys.argv) > 5 else None
@@ -3035,21 +3042,21 @@ elif mode.startswith("key-"):
     # step of the apply, by the real apply_install (only the test acts on the key, at the named moment).
     from memory_os_v4.ops import auth, backup
     key = settings.backup_key
-    out["key_created"], out["first_id"] = backup.create_backup_key(key)
+    out["key_created"], out["first_id"] = w7_made(backup.create_backup_key, key)
     plan = quickstart.prepare(settings, clients=(), backend=backend, profile="lexical")
     out["preview"] = {"ok": plan["ok"], "blocker_codes": plan.get("blocker_codes"),
                       "key_action": (plan.get("backup_key") or {}).get("action")}
     if mode in ("key-lost-after-the-preview", "key-replaced-after-the-preview"):
         key.unlink()
         if mode == "key-replaced-after-the-preview":
-            out["replaced_id"] = backup.create_backup_key(key)[1]
+            out["replaced_id"] = w7_made(backup.create_backup_key, key)[1]
     else:
         real_create_token = auth.create_token
         def create_token_then(path):            # between the revalidation and the backup-key step
             created = real_create_token(path)
             key.unlink()
             if mode == "key-replaced-after-the-revalidation":
-                out["replaced_id"] = backup.create_backup_key(key)[1]
+                out["replaced_id"] = w7_made(backup.create_backup_key, key)[1]
             out["acted_after_the_token"] = True
             return created
         auth.create_token = create_token_then
@@ -3105,7 +3112,7 @@ with open(out_path, "w", encoding="utf-8") as handle:
 # The host of the W7 scenarios: a console of its own (as the W4 host), run from a FILE (the command line of the W4
 # host is near the Windows limit). It runs the bare command, compares its raw outputs and the files of the profile
 # with the secrets, and gives back names and cleaned documents only.
-W7_HOST = r"""
+W7_HOST = _w7_guard.child_prelude() + r"""
 import base64, ctypes, hashlib, json, os, signal, socket, stat, subprocess, sys, threading, time
 spec = json.load(open(sys.argv[1], encoding="utf-8"))
 d = spec["dir"]

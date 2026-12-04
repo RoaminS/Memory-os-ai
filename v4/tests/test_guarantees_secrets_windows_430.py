@@ -325,10 +325,10 @@ def test_guard_process_streams_hold_a_print_and_a_descriptor_write_of_the_produc
     on the descriptors 1 and 2 (what a child that inherits them does) all land in ``streamed``, where the F1 sweeps
     (``leaks``) find them, and none reaches pytest's capture. The values are NOT registered with the report guard (it
     would fail this witness); a registered value written there is the guard's own witness
-    (``test_secret_guard_430``)."""
-    import secrets
+    (``test_secret_guard_430``). r6: the values come from the guard's ``witness_value`` (never registered, by name)."""
+    from secret_guard_430 import witness_value
     install = Install(tmp_path, monkeypatch)
-    values = {name: f"w7-witness-{name}-" + secrets.token_hex(12) for name in ("print", "stderr", "fd1", "fd2")}
+    values = {name: witness_value("text", f"w7-witness-{name}-") for name in ("print", "stderr", "fd1", "fd2")}
     with install.process_streams():
         print(values["print"])
         sys.stderr.write(values["stderr"] + "\n")
@@ -344,9 +344,10 @@ def test_guard_said_shows_only_the_closed_list_of_codes():
     """W7-P1b r5 (Codex r2 point 1), portable witness of ``said``: a 64-character hexadecimal key, a URL-safe token
     and any text outside the closed list ``SAID_CODES`` are shown as their length and digest only (never as they are,
     even when they look like a code); the codes of the list, numbers, booleans and the structure are shown as they
-    are. The values are random test values, not registered (``said`` cleans registered ones first)."""
-    import secrets
-    key, token = secrets.token_bytes(32).hex(), secrets.token_urlsafe(32)
+    are. The values are random test values, not registered (``said`` cleans registered ones first): r6, the guard's
+    ``witness_value`` (never registered, by name)."""
+    from secret_guard_430 import witness_value
+    key, token = witness_value("key").hex(), witness_value("token")
     shown = json.dumps(said({"client": "vscode", "status": "restored", "code": "undo_partial", "rc": 1, "ok": False,
                              "key": key, "token": token, "other": "not-a-listed-code"}))
     facts = {"key": key in shown, "token": token in shown, "other": "not-a-listed-code" in shown,

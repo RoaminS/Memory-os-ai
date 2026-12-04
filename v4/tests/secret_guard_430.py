@@ -1,19 +1,43 @@
-"""4.3.0, W7-P1b r5: the secrets of the native Windows guarantee tests never leave a test through pytest, BY
-CONSTRUCTION (Codex W7-P1b r1 point 4 and r2 point 1, refused twice as assertion-by-assertion fixes; Romain's rule 4).
+"""4.3.0, W7-P1b r5/r6: the secrets of the native Windows guarantee tests never leave a test through pytest, BY
+CONSTRUCTION (Codex W7-P1b r1 point 4, r2 point 1, r3 points 1-3; Romain's rule 4).
 
 Not a test module: a pytest plugin, registered by ``v4/tests/conftest.py`` (``pytest_configure``), and the ONE registry
 of the values to protect.
 
-Registry (the single API): ``plant(*values)``. A text is registered as is (at least ``SHORTEST`` characters, else
-``ValueError``: a shorter value could not be told from ordinary text); bytes (a backup key) are registered in every
-textual form a report could show (hexadecimal in both cases, base64, base64url, the latin-1 text, the escaped body of
-``repr`` and, when it is text, the stripped text). What a native test plants at import (planted stand-ins) and what it
-reads at run time (the token and key files of its installation) go through ``plant``. On top of that the plugin FINDS,
-before it judges a report, every ``http.token`` and ``backup.key`` file (at most 4 KiB) below the test's ``tmp_path``
-and below every directory of the session's base temporary directory created while the test ran (module fixtures
-included), and the files named by ``MEMORY_V4_TOKEN_FILE`` and ``MEMORY_V4_BACKUP_KEY``, and plants their content: a
-native test protects the secrets of its installation even when it registers nothing itself. Nothing registered is
-ever printed: only counts and the names of the places.
+Registry (r5): ``plant(*values)``. A text is registered as is (at least ``SHORTEST`` characters, else ``ValueError``:
+a shorter value could not be told from ordinary text); bytes (a backup key) are registered in every textual form a
+report could show (hexadecimal in both cases, base64, base64url, the latin-1 text, the escaped body of ``repr`` and,
+when it is text, the stripped text). Nothing registered is ever printed: only counts and the names of the places.
+
+Registration AT CREATION OR READ (r6, Codex r3 point 1), three channels and one rule:
+
+- the FACTORY: every value a native test or its harness generates comes from ``secret_token``, ``secret_bytes`` or
+  ``secret_text`` (registered before they return), or, for the witnesses of mechanisms that must work WITHOUT the
+  registry, from ``witness_value`` (never registered, by its name); a product function that creates or reads a secret
+  file is called through ``made(function, path, ...)`` (the file and the result registered as soon as it returns);
+- the SENTINEL (``SENTINEL_SOURCE``, one source of truth executed here and in the harness children): an audit hook
+  (``sys.addaudithook``) that registers the content of every SECRET FILE (``recognized``: a name of
+  ``recognized_name`` - ``http.token``, ``backup.key``, ``token``, ``*.token``, ``*.key`` and the temporary names
+  ``http.token*``/``backup.key*`` -, a path named by ``MEMORY_V4_TOKEN_FILE``/``MEMORY_V4_BACKUP_KEY`` in the
+  environment of the process or of a child it starts, or a path given to ``declare``) when Python opens it (the
+  content BEFORE a write too; the file is then watched), BEFORE Python removes, renames, replaces or truncates it,
+  BEFORE ``shutil.rmtree`` removes a tree holding one, and BEFORE every child process starts (the watched and named
+  files read again, the test's temporary directories walked: ``_discover``); a secret file is a regular file of at
+  most 4 KiB whose content has the shape of a secret (``secret_shape``: 32 bytes, or one token-like line). In the
+  pytest process it is active while a native test runs (setup to teardown); a secret file that exists but cannot be
+  read, and whose identity was not read before, makes the test FAIL (never ignored);
+- the CHANNEL child -> parent: a harness child that creates, reads or removes a secret runs ``child_prelude()``
+  first (one line: it loads ``w7_sentinel.py``, the sentinel and the factory, from the session's private registry
+  directory); what it registers (and the secret files it could not read) is appended, hexadecimal, to its own file of
+  that directory, which the parent reads before it judges each report and before each child starts; the directory is
+  private (``tempfile.mkdtemp``), never printed, removed at the end of the session;
+- the RULE, checked by a meta-test (``test_secret_registry_430.py``): a native module or harness generates no value
+  outside the factory (``secrets``, ``os.urandom``, ``random``), calls no product secret function but through
+  ``made``/``w7_made``, a harness that touches a secret carries the prelude, and every token or key file name it
+  uses is ``recognized``.
+
+The plugin also FINDS (r5), before it judges a report, every secret file below the test's ``tmp_path`` and below every
+directory of the session's base temporary directory created while the test ran (module fixtures included).
 
 Matching: a registered form is found whole and by every window of ``GRAM`` consecutive characters (a value cut by a
 diff, a ``...`` of the assertion rewriting or a tail is found too); each run of covered characters becomes
@@ -22,19 +46,23 @@ diff, a ``...`` of the assertion rewriting or a tail is found too); each run of 
 What the plugin does for every NATIVE test (a module named ``test_*windows_430.py`` in any directory: P1 natives
 ``test_guarantees_*``, W4 ``test_service``, W5 ``test_clients``, W6 ``test_bootstrap``, the W7-FIX modules):
 
-- each report of each phase (setup, call, teardown), right after it is made and BEFORE any other plugin reads it
-  (outermost ``pytest_runtest_makereport`` wrapper: after the xfail handling, before the terminal, JUnit and the
-  report log): ``longrepr`` (its full text, assertion rewriting, ``--showlocals`` and chained exceptions included, or
-  the reason of a skip), every captured section (stdout, stderr, log: "Captured ... setup/call/teardown"),
-  ``user_properties`` (JUnit properties of ``record_property``), the reason of an xfail;
+- each report of each phase (setup, call, teardown), right after it is made, before the plugins that read it
+  after the outermost ``pytest_runtest_makereport`` wrapper (the terminal, JUnit, the report log; a hook wrapper
+  registered inside it may read it before: only the plugins of this repository are known, r6): ``longrepr`` (its
+  full text, assertion rewriting, ``--showlocals`` and chained exceptions included, or the reason of a skip), every
+  captured section (stdout, stderr, log), ``user_properties`` (JUnit properties of ``record_property``), the reason
+  of an xfail;
 - with ``-s`` (``--capture=no``, the W4/W5/W6 steps of ``windows-dev.yml``), what the test process writes through
-  ``sys.stdout``/``sys.stderr`` (``print``, the measures ``W*-MEASURE``, logging handlers that look ``sys.stderr``
-  up, the product in process) is held for the whole test and emitted, cleaned, after each phase;
-- what a helper hands to ``note`` (``windows_guarantees_430.Install.process_streams``: the bytes the product wrote on
-  the test process's own streams);
-- the collection report of the module (a value printed at import);
-- warnings (the session fails: a warning is reported after its test);
-- ``--capture=tee-sys`` (which prints before any cleaning) is refused when a native test is collected.
+  ``sys.stdout``/``sys.stderr`` is held for the whole test and emitted, cleaned, after each phase;
+- what a helper hands to ``note`` (``windows_guarantees_430.Install.process_streams``);
+- COLLECTION (r6, Codex r3 point 2): EVERY collect report (any collector: directory, package, module, class) is
+  cleaned and fails when something was removed; with ``-s`` what is written while a collector is collected (a print
+  at import) is held and emitted cleaned; before a native module is imported, the modes that would emit before any
+  cleaning are REFUSED (usage error, nothing collected from it): ``--capture=tee-sys``, live logging (``log_cli``,
+  ``--log-cli-level``) and a log file (``--log-file``/``log_file``);
+- WARNINGS (r6, Codex r3 point 3): the whole rendering is cleaned (``warnings.formatwarning`` wrapped for the
+  session: message, category, file name, the source line Python reads again, tracemalloc's lines), and each recorded
+  warning is cleaned in place (message, category, file name, source line read and cleaned); the session fails.
 
 If a registered value had to be removed, the report becomes a FAILURE (an xfail or a skip included: never hidden),
 whose text names the places and counts, then shows the cleaned original report. A node id holding a registered value
@@ -42,9 +70,14 @@ stops the session at collection.
 
 Limits (declared): with ``-s`` a child process that inherits the test's descriptors writes to the console without
 going through ``sys.stdout`` (the native tests capture their children: ``capture_output``, pipes, ``DEVNULL``), and so
-does code that kept a reference to the original streams; ``record_xml_attribute`` and
-``record_testsuite_property`` are not cleaned (no native test uses them); a piece shorter than ``GRAM`` characters of a
-registered value is not recognised; values in other encodings than those listed are not recognised.
+does code that kept a reference to the original streams; ``record_xml_attribute`` and ``record_testsuite_property`` are
+not cleaned (no native test uses them); a piece shorter than ``GRAM`` characters of a registered value is not
+recognised; values in other encodings than those listed are not recognised; the product's OWN file calls on Windows go
+through ``CreateFileW`` (ctypes) without an audit event: a secret file the product creates is registered at the next
+moment of the sentinel (a Python file operation on it, a child start, the end of the phase, the exit of a harness
+child), so a value the product creates AND removes in process between two such moments, without Python touching it, is
+not registered; a product process the tests do not control (a command run as a child) is not instrumented: what it
+creates is registered when the parent or a harness reaches one of those moments.
 """
 from __future__ import annotations
 
@@ -53,7 +86,10 @@ import io
 import os
 from pathlib import Path
 import re
+import secrets as _secrets
 import sys
+import tempfile
+import warnings
 
 import pytest
 
@@ -63,11 +99,6 @@ PLACEHOLDER = "[secret]"
 HEADER = "SECRET GUARD (W7-P1b r5)"
 NATIVE = re.compile(r"test_[A-Za-z0-9_]*windows_430\.py")
 SECRET_FILES = ("http.token", "backup.key")
-SECRET_VARIABLES = ("MEMORY_V4_TOKEN_FILE", "MEMORY_V4_BACKUP_KEY")
-# Folders that never hold the token or the key of an installation (interpreters, venvs, caches): not walked when the
-# plugin LOOKS FOR secret files (a leak sweep of a test never uses this list).
-NOT_WALKED = frozenset({"site-packages", "__pycache__", "uv-cache", "Lib", "lib", "Scripts", "Include", "include",
-                        "wheelhouse", ".git", "node_modules"})
 
 PLANTED: set = set()       # every registered textual form (never printed)
 _GRAMS: set = set()
@@ -171,31 +202,398 @@ def note(where: str, text) -> int:
     return found_in(text or "")
 
 
-# ----------------------------------------------------------------------------------------------- discovery
-def _read_secret_file(path) -> None:
-    try:
-        with open(path, "rb") as handle:
-            data = handle.read(4097)
-    except OSError:
-        return
-    if not data or len(data) > 4096:
-        return
+# ----------------------------------------------------------------------------------------------- the sentinel
+# ONE source, executed here (the pytest process) and, through ``w7_sentinel.py``, in every harness child that runs
+# ``child_prelude()``: the same recognition of a secret file, the same moments, the same reading.
+SENTINEL_SOURCE = r'''
+import os as _os
+import re as _re
+import stat as _stat
+import threading as _threading
+
+SECRET_NAMES = ("http.token", "backup.key", "token")
+SECRET_SUFFIXES = (".token", ".key")
+SECRET_PREFIXES = ("http.token", "backup.key")
+SECRET_VARIABLES = ("MEMORY_V4_TOKEN_FILE", "MEMORY_V4_BACKUP_KEY")
+MAX_SECRET_FILE = 4096
+NOT_WALKED = frozenset({"site-packages", "__pycache__", "uv-cache", "Lib", "lib", "Scripts", "Include", "include",
+                        "wheelhouse", ".git", "node_modules"})
+_TOKEN_LINE = _re.compile(rb"[A-Za-z0-9_\-+/=.:~]{12,1024}")
+EVENTS = frozenset({"open", "os.remove", "os.rename", "os.truncate", "shutil.rmtree", "shutil.move",
+                    "subprocess.Popen"})
+
+
+def recognized_name(name):
+    """A file name that names a secret file (case ignored): the token and key of an installation, their temporary
+    names, any ``*.token`` or ``*.key``."""
+    name = str(name).lower()
+    return name in SECRET_NAMES or name.endswith(SECRET_SUFFIXES) or name.startswith(SECRET_PREFIXES)
+
+
+def secret_shape(data):
+    """The value a secret file holds, or None: 32 bytes (a backup key, as bytes) or ONE token-like line (text)."""
     if len(data) == 32:
-        plant(data)
+        return bytes(data)
+    line = bytes(data).strip()
+    if _TOKEN_LINE.fullmatch(line):
+        return line.decode("ascii")
+    return None
+
+
+def _path_of(value):
+    if isinstance(value, int) or value is None:
+        return None
+    try:
+        path = _os.fsdecode(_os.fspath(value))
+    except TypeError:
+        return None
+    return path or None
+
+
+class Sentinel:
+    """``plant(value)`` registers; ``unregistered(where)`` is told of a secret file that exists and cannot be read
+    (and was never read in that state); ``on_child()`` runs before a child starts; ``active()`` gates the hook."""
+
+    def __init__(self, plant, unregistered, *, on_child=None, active=None):
+        self.plant, self.unregistered = plant, unregistered
+        self.on_child, self.active = on_child, active or (lambda: True)
+        self.declared, self.watched, self.known = set(), set(), {}
+        self.local, self.lock = _threading.local(), _threading.RLock()
+
+    @staticmethod
+    def key(path):
+        return _os.path.normcase(_os.path.abspath(path))
+
+    def recognized(self, path):
+        if recognized_name(_os.path.basename(path)):
+            return True
+        key = self.key(path)
+        if key in self.declared:
+            return True
+        return any(_os.environ.get(name) and self.key(_os.environ[name]) == key for name in SECRET_VARIABLES)
+
+    def declare(self, *paths):
+        """These paths are secret files whatever their name; each is read now (when it exists) and watched."""
+        for path in map(_path_of, paths):
+            if path:
+                with self.lock:
+                    self.declared.add(self.key(path))
+                self.register(path)
+
+    def register(self, path):
+        """Read a secret file and register its value; returns what happened (never the value)."""
+        previous = getattr(self.local, "busy", False)
+        self.local.busy = True                              # its own reading is not an event to judge
+        try:
+            return self._register(path)
+        finally:
+            self.local.busy = previous
+
+    def _register(self, path):
+        key = self.key(path)
+        with self.lock:
+            self.watched.add(key)
+        try:
+            info = _os.stat(path)
+        except FileNotFoundError:
+            return "absent"
+        except OSError:
+            info = None
+        if info is not None and not _stat.S_ISREG(info.st_mode):
+            return "not-a-file"
+        if info is not None and info.st_size > MAX_SECRET_FILE:
+            return "too-large"
+        identity = None if info is None else (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns)
+        try:
+            with open(path, "rb") as handle:
+                data = handle.read(MAX_SECRET_FILE + 1)
+        except FileNotFoundError:
+            return "absent"
+        except OSError:
+            if identity is not None and self.known.get(key) == identity:
+                return "known"
+            self.unregistered("unreadable")
+            return "unreadable"
+        value = secret_shape(data) if len(data) <= MAX_SECRET_FILE else None
+        if value is None:
+            return "no-secret-shape"
+        self.plant(value)
+        if identity is not None:
+            self.known[key] = identity
+        return "registered"
+
+    def flush(self):
+        """Read again every watched, declared and environment-named secret file."""
+        with self.lock:
+            keys = set(self.watched) | set(self.declared)
+        keys |= {self.key(_os.environ[name]) for name in SECRET_VARIABLES if _os.environ.get(name)}
+        for key in sorted(keys):
+            self.register(key)
+
+    def sweep(self, root):
+        """Register every secret file (by name) below ``root`` (not following links; tool folders left out). A
+        complement of the moments above: a folder it cannot list is not a failure here (the leak sweeps of the tests
+        are, ``_w7_sweep``)."""
+        for directory, folders, files in _os.walk(root):
+            folders[:] = [name for name in folders if name not in NOT_WALKED and not name.startswith("venv")]
+            for name in files:
+                full = _os.path.join(directory, name)
+                if self.recognized(full):
+                    self.register(full)
+
+    def hook(self, event, args):
+        if event not in EVENTS:
+            return
+        local = self.local
+        if getattr(local, "busy", False) or not self.active():
+            return
+        local.busy = True
+        try:
+            self._event(event, args)
+        except Exception:                                   # never breaks the operation; never silent either
+            self.unregistered("sentinel-error")
+        finally:
+            local.busy = False
+
+    def _event(self, event, args):
+        if event == "subprocess.Popen":
+            env = args[3] if len(args) > 3 else None
+            if env:
+                for name in SECRET_VARIABLES:
+                    value = env.get(name) if hasattr(env, "get") else None
+                    if value is None and hasattr(env, "get"):
+                        value = env.get(name.encode("ascii"))
+                    if value:
+                        self.declare(value)
+            self.flush()
+            if self.on_child is not None:
+                self.on_child()
+            return
+        if event == "open":
+            path = _path_of(args[0])
+            if path and self.recognized(path):
+                self.register(path)
+            return
+        if event in ("os.remove", "os.truncate"):
+            path = _path_of(args[0])
+            if path and self.recognized(path):
+                self.register(path)
+            self.flush()
+            return
+        if event in ("os.rename", "shutil.move"):
+            for value in args[:2]:
+                path = _path_of(value)
+                if path and _os.path.isdir(path) and event == "shutil.move":
+                    self.sweep(path)
+                elif path and self.recognized(path):
+                    self.register(path)
+            self.flush()
+            return
+        if event == "shutil.rmtree":
+            path = _path_of(args[0])
+            if path and _os.path.isdir(path):
+                self.sweep(path)
+            self.flush()
+'''
+
+CHILD_SOURCE = r'''
+def _w7_child(channel_dir):
+    import atexit, os, secrets, sys, threading
+    channel = os.path.join(channel_dir, "%d-%s.reg" % (os.getpid(), secrets.token_hex(4)))
+    lock = threading.Lock()
+
+    def emit(kind, data):
+        with lock:
+            with open(channel, "ab") as handle:
+                handle.write(kind + b":" + data.hex().encode("ascii") + b"\n")
+
+    def plant(*values):
+        for value in values:
+            if value is None or len(value) == 0:
+                continue
+            if isinstance(value, (bytes, bytearray, memoryview)):
+                emit(b"b", bytes(value))
+            else:
+                text = str(value)
+                if len(text) < 12:
+                    raise ValueError("a registered secret needs at least 12 characters")
+                emit(b"t", text.encode("utf-8"))
+
+    sentinel = Sentinel(plant, lambda where: emit(b"u", str(where).encode("ascii", "replace")))
+    sys.addaudithook(sentinel.hook)
+    atexit.register(sentinel.flush)
+    sentinel.flush()
+
+    def made(function, path, *args, **kwargs):
+        result = function(path, *args, **kwargs)
+        sentinel.declare(path)
+        if isinstance(result, (str, bytes)) and len(result) >= 12:
+            plant(result)
+        return result
+
+    def secret_token():
+        value = secrets.token_urlsafe(32)
+        plant(value)
+        return value
+
+    def secret_bytes(size=32):
+        value = secrets.token_bytes(size)
+        plant(value)
+        return value
+
+    def secret_text(prefix="w7-secret-", size=20):
+        value = prefix + secrets.token_hex(size)
+        plant(value)
+        return value
+
+    return plant, sentinel.declare, made, secret_token, secret_bytes, secret_text
+
+
+W7_API = _w7_child(W7_CHANNEL)
+'''
+
+_NAMESPACE: dict = {}
+exec(compile(SENTINEL_SOURCE, "secret_guard_430.SENTINEL_SOURCE", "exec"), _NAMESPACE)
+recognized_name = _NAMESPACE["recognized_name"]
+secret_shape = _NAMESPACE["secret_shape"]
+Sentinel = _NAMESPACE["Sentinel"]
+NOT_WALKED = _NAMESPACE["NOT_WALKED"]
+SECRET_VARIABLES = _NAMESPACE["SECRET_VARIABLES"]
+SENTINEL_FILE = "w7_sentinel.py"
+PRELUDE_MARK = "# W7-P1b r6 secret registry prelude"
+
+
+def _unregistered(where) -> None:
+    item = _CURRENT["item"]
+    if item is not None:
+        item.stash.setdefault(_UNREGISTERED, []).append(str(where))
+
+
+def _active() -> bool:
+    return _CURRENT["item"] is not None
+
+
+def _on_child() -> None:
+    item = _CURRENT["item"]
+    if item is not None:
+        _discover(item)
+
+
+_SENTINEL = Sentinel(plant, _unregistered, on_child=_on_child, active=_active)
+_STATE: dict = {"hooked": False, "registry": None, "offsets": {}, "formatwarning": None}
+
+
+def declare(*paths) -> None:
+    """These paths are secret files whatever their name (read now when they exist, watched afterwards)."""
+    _SENTINEL.declare(*paths)
+
+
+def register_file(path) -> str:
+    """Read a secret file now and register its value; returns what happened, never the value."""
+    return _SENTINEL.register(os.fspath(path))
+
+
+def made(function, path, *args, **kwargs):
+    """``function(path, ...)``, a product function that creates or reads a secret file (``create_token``,
+    ``create_backup_key``, ``write_secret_file``, ``read_token``, ``read_secret_file``): the file is declared and
+    registered as soon as the function returns, and so is a result that is a value (a token read)."""
+    result = function(path, *args, **kwargs)
+    declare(path)
+    if isinstance(result, (str, bytes)) and len(result) >= SHORTEST:
+        plant(result)
+    return result
+
+
+def secret_token() -> str:
+    """A token of the product's shape (``secrets.token_urlsafe(32)``), registered before it is returned."""
+    value = _secrets.token_urlsafe(32)
+    plant(value)
+    return value
+
+
+def secret_bytes(size: int = 32) -> bytes:
+    """Random bytes (a backup key: 32), registered in all their forms before they are returned."""
+    value = _secrets.token_bytes(size)
+    plant(value)
+    return value
+
+
+def secret_text(prefix: str = "w7-secret-", size: int = 20) -> str:
+    """``prefix`` + ``size`` random bytes in hexadecimal, registered before it is returned."""
+    value = prefix + _secrets.token_hex(size)
+    plant(value)
+    return value
+
+
+def witness_value(kind: str = "text", prefix: str = "w7-witness-"):
+    """A random value that is NEVER registered, for the witness of a mechanism that must work without the registry
+    (``said``, ``process_streams``): ``kind`` is ``token``, ``key`` (32 bytes) or ``text``."""
+    if kind == "token":
+        return _secrets.token_urlsafe(32)
+    if kind == "key":
+        return _secrets.token_bytes(32)
+    return prefix + _secrets.token_hex(12)
+
+
+def _registry_dir() -> str:
+    """The session's private registry directory (created on first use, with ``w7_sentinel.py`` in it)."""
+    if _STATE["registry"] is None:
+        directory = tempfile.mkdtemp(prefix="w7-secret-registry-")
+        with open(os.path.join(directory, SENTINEL_FILE), "w", encoding="utf-8") as handle:
+            handle.write(SENTINEL_SOURCE + CHILD_SOURCE)
+        _STATE["registry"] = directory
+    return _STATE["registry"]
+
+
+def child_prelude() -> str:
+    """The first line of a harness child that creates, reads or removes a secret: it loads the sentinel and the
+    factory (``w7_plant``, ``w7_declare``, ``w7_made``, ``w7_secret_token``, ``w7_secret_bytes``,
+    ``w7_secret_text``) from the session's registry directory; what the child registers reaches the parent."""
+    directory = _registry_dir()
+    source = os.path.join(directory, SENTINEL_FILE)
+    return (f"_w7 = {{'W7_CHANNEL': {directory!r}}}; exec(compile(open({source!r}, 'rb').read(), 'w7_sentinel', "
+            f"'exec'), _w7); w7_plant, w7_declare, w7_made, w7_secret_token, w7_secret_bytes, w7_secret_text = "
+            f"_w7['W7_API']  {PRELUDE_MARK}\n")
+
+
+def _read_channel() -> None:
+    """Register what the harness children wrote since the last reading (complete lines only)."""
+    directory = _STATE["registry"]
+    if directory is None:
         return
-    text = data.decode("utf-8", "replace").strip()
-    if len(text) >= SHORTEST and "�" not in text:
-        plant(text)
+    try:
+        names = sorted(name for name in os.listdir(directory) if name.endswith(".reg"))
+    except OSError:
+        _unregistered("registry-unreadable")
+        return
+    for name in names:
+        path = os.path.join(directory, name)
+        offset = _STATE["offsets"].get(name, 0)
+        try:
+            with open(path, "rb") as handle:
+                handle.seek(offset)
+                data = handle.read()
+        except OSError:
+            _unregistered("registry-unreadable")
+            continue
+        complete = data[:data.rfind(b"\n") + 1]
+        _STATE["offsets"][name] = offset + len(complete)
+        for line in complete.splitlines():
+            kind, _, payload = line.partition(b":")
+            try:
+                value = bytes.fromhex(payload.decode("ascii"))
+            except ValueError:
+                _unregistered("registry-malformed")
+                continue
+            if kind == b"b":
+                plant(value)
+            elif kind == b"t":
+                plant(value.decode("utf-8"))
+            else:
+                _unregistered("child: " + value.decode("ascii", "replace"))
 
 
-def _walk_for_secret_files(root: Path) -> None:
-    for directory, folders, files in os.walk(root):
-        folders[:] = [name for name in folders if name not in NOT_WALKED and not name.startswith("venv")]
-        for name in files:
-            if name in SECRET_FILES:
-                _read_secret_file(os.path.join(directory, name))
-
-
+# ----------------------------------------------------------------------------------------------- discovery
 def _basetemp(config):
     factory = getattr(config, "_tmp_path_factory", None)
     base = getattr(factory, "_basetemp", None)
@@ -211,6 +609,10 @@ def _listing(config) -> set:
 
 
 def _discover(item) -> None:
+    """Before a report is judged and before a child starts: the channel read, the watched and named secret files read
+    again, the secret files below the test's temporary directories registered."""
+    _read_channel()
+    _SENTINEL.flush()
     roots = set(item.stash.get(_ROOTS, set()))
     roots |= _listing(item.config) - item.stash.get(_BEFORE, set())
     funcargs = getattr(item, "funcargs", None) or {}
@@ -219,10 +621,7 @@ def _discover(item) -> None:
     item.stash[_ROOTS] = roots
     for root in sorted(roots):
         if os.path.isdir(root):
-            _walk_for_secret_files(Path(root))
-    for variable in SECRET_VARIABLES:
-        if os.environ.get(variable):
-            _read_secret_file(os.environ[variable])
+            _SENTINEL.sweep(root)
 
 
 # ----------------------------------------------------------------------------------------------- -s: held streams
@@ -283,8 +682,12 @@ class _Held(io.TextIOBase):
         return text
 
 
+def _capture_off(config) -> bool:
+    return config.getoption("capture", default="fd") == "no"
+
+
 def _held_mode(item) -> bool:
-    return item.config.getoption("capture", default="fd") == "no"
+    return _capture_off(item.config)
 
 
 def _hold(item) -> None:
@@ -299,11 +702,9 @@ def _release(item) -> None:
         sys.stdout, sys.stderr = saved[0], saved[1]
 
 
-def _emit_held(item) -> list:
-    """Clean what the test wrote since the last phase and emit it on the real streams; returns the places found."""
-    saved = item.stash.get(_HELD, None)
-    if not saved:
-        return []
+def _emit(saved, suffix) -> list:
+    """Clean what was held in ``saved`` (real out, real err, held out, held err), emit it on the real streams;
+    returns the places found."""
     found = []
     for name, real, held in (("stdout", saved[0], saved[2]), ("stderr", saved[1], saved[3])):
         text = held.take()
@@ -311,13 +712,21 @@ def _emit_held(item) -> list:
             continue
         cleaned, count = clean_text(text)
         if count:
-            found.append((f"{name} (held, -s)", count))
+            found.append((f"{name} ({suffix})", count))
         try:
             real.write(cleaned)
             real.flush()
         except (OSError, ValueError):
             pass
     return found
+
+
+def _emit_held(item) -> list:
+    """Clean what the test wrote since the last phase and emit it on the real streams; returns the places found."""
+    saved = item.stash.get(_HELD, None)
+    if not saved:
+        return []
+    return _emit(saved, "held, -s")
 
 
 # ----------------------------------------------------------------------------------------------- reports
@@ -395,9 +804,98 @@ _ROOTS = pytest.StashKey[set]()
 _BEFORE = pytest.StashKey[set]()
 _HELD = pytest.StashKey[tuple]()
 _SEEN = pytest.StashKey[set]()
+_UNREGISTERED = pytest.StashKey[list]()
+
+
+# ----------------------------------------------------------------------------------------------- warnings (r6)
+def _formatwarning_wrapper(original):
+    def formatwarning(message, category, filename, lineno, line=None):
+        """The whole rendering of a warning (message, category, file name, the source line Python reads again),
+        cleaned; a registered value found makes the session fail."""
+        text = original(message, category, filename, lineno, line)
+        cleaned, count = clean_text(text)
+        if count:
+            _WARNINGS.append("a rendered warning")
+        return cleaned
+    formatwarning.w7_original = original
+    return formatwarning
+
+
+def _clean_warning(warning_message) -> int:
+    """Clean a recorded warning in place: its message, category, file name and source line (read from the file when
+    the warning carries none, as Python would, then cleaned); returns the number of runs removed."""
+    import linecache
+    count = 0
+    message, found = clean_text(str(warning_message.message))
+    count += found
+    category = getattr(warning_message.category, "__name__", "")
+    category_found = found_in(category)
+    count += category_found
+    filename, found = clean_text(str(warning_message.filename))
+    count += found
+    line = warning_message.line
+    if line is None:
+        line = linecache.getline(str(warning_message.filename), int(warning_message.lineno or 0))
+    line, found = clean_text(line or "")
+    count += found
+    if count:
+        safe_category = warning_message.category if not category_found else UserWarning
+        try:
+            warning_message.message = safe_category(message)
+        except Exception:
+            warning_message.message, safe_category = UserWarning(message), UserWarning
+        warning_message.category = safe_category
+        warning_message.filename = filename
+        warning_message.line = line
+    return count
 
 
 # ----------------------------------------------------------------------------------------------- the hooks
+def pytest_configure(config):
+    if not _STATE["hooked"]:
+        sys.addaudithook(_SENTINEL.hook)                # once per process; inactive outside a native test
+        _STATE["hooked"] = True
+    if _STATE["formatwarning"] is None:
+        _STATE["formatwarning"] = warnings.formatwarning
+        warnings.formatwarning = _formatwarning_wrapper(warnings.formatwarning)
+
+
+def pytest_unconfigure(config):
+    original = _STATE["formatwarning"]
+    if original is not None:
+        warnings.formatwarning = original
+        _STATE["formatwarning"] = None
+    directory = _STATE["registry"]
+    if directory is not None:
+        import shutil
+        shutil.rmtree(directory, ignore_errors=True)
+        _STATE["registry"], _STATE["offsets"] = None, {}
+        if os.path.exists(directory):
+            print(f"{HEADER}: the private registry directory of the session could not be removed", file=sys.stderr)
+
+
+def _incompatible(config) -> list:
+    """The modes that emit what a test writes before any cleaning."""
+    problems = []
+    if config.getoption("capture", default="fd") == "tee-sys":
+        problems.append("--capture=tee-sys")
+    if config.getoption("log_cli_level", default=None) is not None or config.getini("log_cli"):
+        problems.append("live logging (log_cli, --log-cli-level)")
+    if config.getoption("log_file", default=None) or config.getini("log_file"):
+        problems.append("a log file (--log-file, log_file)")
+    return problems
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_collectstart(collector):
+    """Before a native module is imported: the modes that would emit before any cleaning are refused."""
+    if _native_path(getattr(collector, "path", "") or "") and isinstance(collector, pytest.Module):
+        problems = _incompatible(collector.config)
+        if problems:
+            raise pytest.UsageError(f"{HEADER}: {', '.join(problems)} would emit what a native test writes before it "
+                                    "is cleaned; use the default capture or -s, without live logging or log file")
+
+
 @pytest.hookimpl(tryfirst=True)
 def pytest_collection_modifyitems(session, config, items):
     if config.getoption("capture", default="fd") == "tee-sys" and any(_native(item) for item in items):
@@ -411,10 +909,20 @@ def pytest_collection_modifyitems(session, config, items):
 
 @pytest.hookimpl(wrapper=True, tryfirst=True)
 def pytest_make_collect_report(collector):
-    report = yield
-    if _native_path(getattr(collector, "path", "") or "") and isinstance(collector, pytest.Module):
-        if _clean_report(report):
-            report.result = []
+    """EVERY collector (r6): with ``-s`` what is written while it is collected (a module's import) is held, then
+    emitted cleaned; its report is cleaned and fails when a registered value had to be removed."""
+    saved = None
+    if _capture_off(collector.config) and not isinstance(sys.stdout, _Held):
+        saved = (sys.stdout, sys.stderr, _Held(sys.stdout), _Held(sys.stderr))
+        sys.stdout, sys.stderr = saved[2], saved[3]
+    try:
+        report = yield
+    finally:
+        if saved is not None:
+            sys.stdout, sys.stderr = saved[0], saved[1]
+    found = _emit(saved, "held at collection, -s") if saved is not None else []
+    if _clean_report(report, found):
+        report.result = []
     return report
 
 
@@ -448,6 +956,11 @@ def pytest_runtest_makereport(item, call):
             if count:
                 found.append((where, count))
         item.stash[_NOTES] = []
+        unregistered = item.stash.get(_UNREGISTERED, [])
+        if unregistered:
+            found.append(("secret file(s) that could not be registered (" + ", ".join(sorted(set(unregistered)))
+                          + ")", len(unregistered)))
+            item.stash[_UNREGISTERED] = []
         _clean_report(report, found, item.stash.setdefault(_SEEN, set()))
         if call.when == "teardown":
             item.stash[_HELD] = ()
@@ -457,14 +970,7 @@ def pytest_runtest_makereport(item, call):
 
 @pytest.hookimpl(tryfirst=True)
 def pytest_warning_recorded(warning_message, when, nodeid, location):
-    text, count = clean_text(str(warning_message.message))
-    line, more = clean_text(str(warning_message.line or ""))
-    if count or more:
-        try:
-            warning_message.message = warning_message.category(text)
-        except Exception:
-            warning_message.message = UserWarning(text)
-        warning_message.line = line if warning_message.line is not None else None
+    if _clean_warning(warning_message):
         _WARNINGS.append(clean_text(nodeid or when)[0])
 
 

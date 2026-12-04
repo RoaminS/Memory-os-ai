@@ -28,6 +28,10 @@ of every registered value (and of the token and key files found in its temporary
 reads it, and the test FAILS when something had to be removed. ``said`` shows only a closed list of codes
 (``SAID_CODES``), after the guard's cleaning; ``process_streams`` holds both levels of the streams and hands what it
 held to the guard.
+
+W7-P1b r6 (Codex r3 point 1): the guard registers a secret AS SOON AS it is created or read (its factory, its
+sentinel on the secret files of this process, the channel of the harness children); ``own_secrets`` and the
+snapshots read the token and key files through Python, so the sentinel registers them at that read as well.
 """
 from __future__ import annotations
 
