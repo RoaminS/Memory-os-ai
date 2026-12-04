@@ -67,7 +67,7 @@ STATUS_CONTROL_C_EXIT = 0xC000013A
 SIGBREAK = getattr(signal, "SIGBREAK", 21)
 # The windows of the second event (see the module docstring). "relay" (the chain of e5: serve forwards) and
 # "back_to_back" (two events sent at once) run the product UNINSTRUMENTED; the others through the test's launcher.
-INSTRUMENTED = ("close_lifespan", "close_finally", "finalize", "tail")
+INSTRUMENTED = ("close_lifespan", "close_finally", "finalize", "tail", "finally_entry")
 WINDOWS_OF_THE_MEASURE = ("relay", *INSTRUMENTED, "back_to_back")
 
 
@@ -150,14 +150,16 @@ def test_decision_w7fix4_a_stop_already_pending_runs_first_and_every_further_sto
     assert fake.actions[SIGBREAK] == fake.actions[signal.SIGINT] == signal.SIG_IGN, fake.calls
 
 
-def _run_server(monkeypatch, fake, outcome):
+def _run_server(monkeypatch, fake, outcome, *, arm=None):
     """``server.run()`` over HTTP whose ``_run_http`` ends with ``outcome`` (an exception instance, or None for a
-    normal return); the order of the action changes and of the engine close."""
+    normal return), ``arm()`` called just before; the order of the action changes and of the engine close."""
     events = []
     monkeypatch.setattr(sys, "argv", ["memory_os_v4.server", "--transport", "http", "--port", "9"])
     monkeypatch.delenv("MEMORY_V4_WRITE_MODE", raising=False)
 
     def run_http(host, port, *, warm=False):
+        if arm is not None:
+            arm()
         if outcome is not None:
             raise outcome
     monkeypatch.setattr(server, "_run_http", run_http)
@@ -199,6 +201,58 @@ def test_decision_w7fix4_in_run_a_stop_pending_during_the_change_never_skips_the
     events = _run_server(monkeypatch, fake, SystemExit(0))
     assert events[-1] == ("close", None) and fake.pending == []
     assert fake.actions[SIGBREAK] == fake.actions[signal.SIGINT] == signal.SIG_IGN, events
+
+
+def _interrupt_the_preparation(monkeypatch, raising):
+    """Codex W7-FIX4 r1: an interruption handled BEFORE the first ``signal.signal`` of ``run``'s ``finally``, while it
+    prepares (``threading.current_thread``, i.e. any Python bytecode where CPython runs a pending handler). Each item
+    of ``raising`` is used once, in order, by the next calls of the preparation: a signal number runs the CURRENT
+    action of that signal (our stop handler: it sets SIG_IGN, then raises ``SystemExit(0)``), an exception instance
+    is raised as such (``KeyboardInterrupt``: CPython's default handler of SIGINT, before ours exist)."""
+    import threading
+    real, armed = threading.current_thread, []
+
+    def current_thread():
+        if armed and raising:
+            item = raising.pop(0)
+            if isinstance(item, BaseException):
+                raise item
+            armed[0].actions[item](item, None)          # the current (fake) action of the signal: our stop handler
+        return real()
+    monkeypatch.setattr(threading, "current_thread", current_thread)
+    return armed
+
+
+@pytest.mark.parametrize("outcome", [OSError("bind failed"), None], ids=["error", "return"])
+def test_decision_w7fix4_a_stop_handled_before_the_first_change_of_the_finally_never_skips_the_engine_close(
+        monkeypatch, outcome):
+    """Codex W7-FIX4 r1 (blocking): ``run``'s ``finally`` entered after an error or a normal return, and a Ctrl+Break
+    handled while it prepares, before its first ``signal.signal``: our stop handler sets SIG_IGN and raises
+    ``SystemExit(0)`` there. The engine is still closed, both console signals end ignored, and what ended the
+    transport is kept (the error propagates; a normal return stays one: a stop at the exit is a clean stop)."""
+    fake = _simulate(monkeypatch, windows=True)
+    server._exit_cleanly_on_stop_signals()
+    armed = _interrupt_the_preparation(monkeypatch, [SIGBREAK])
+    events = _run_server(monkeypatch, fake, outcome, arm=lambda: armed.append(fake))
+    assert events.count(("close", None)) >= 1 and events[-1] == ("close", None), events
+    assert ("signal", SIGBREAK, signal.SIG_IGN) in events and ("signal", signal.SIGINT, signal.SIG_IGN) in events
+    assert fake.actions[SIGBREAK] == fake.actions[signal.SIGINT] == signal.SIG_IGN, events
+
+
+def test_decision_w7fix4_a_ctrl_c_before_our_handlers_and_another_one_still_close_the_engine(monkeypatch):
+    """Windows, before our handlers exist (CPython's default SIGINT handler: ``KeyboardInterrupt``, which ignores
+    nothing): one ``KeyboardInterrupt`` while the ``finally`` prepares is absorbed and the actions set; a second one
+    during the second preparation still never skips the engine close (it is closed, then the interruption
+    propagates)."""
+    fake = _simulate(monkeypatch, windows=True)
+    armed = _interrupt_the_preparation(monkeypatch, [KeyboardInterrupt(), KeyboardInterrupt()])
+    events = []
+    monkeypatch.setattr(sys, "argv", ["memory_os_v4.server", "--transport", "http", "--port", "9"])
+    monkeypatch.setattr(server, "_run_http", lambda *a, **k: armed.append(fake))
+    monkeypatch.setattr(server, "set_engine", lambda engine: events.append(("close", engine)))
+    with pytest.raises(KeyboardInterrupt):
+        server.run()
+    assert events and events[0] == ("close", None), events
 
 
 PREMISE = r"""
@@ -372,6 +426,22 @@ if window == "close_finally":
         return real_warm(self, *args, **kwargs)
     memory.MemoryV4.ensure_retrieval = ensure_retrieval
 
+if window == "finally_entry":
+    # Codex W7-FIX4 r1: an error after the engine opened (run's finally then closes it), and a wait point at the
+    # entry of the call that run's finally makes (before its first signal.signal), where the Ctrl+Break is handled.
+    def failing_warm(self, *args, **kwargs):
+        raise RuntimeError("w7fix4 probe: a startup error after the engine opened")
+    memory.MemoryV4.ensure_retrieval = failing_warm
+    real_ignore, seen_from_run = getattr(server, "_ignore_further_stops_windows", None), []
+    if real_ignore is not None:
+        def ignore_further_stops(_frame=sys._getframe):
+            if _frame(1).f_code.co_name == "run" and not seen_from_run:
+                seen_from_run.append(1)
+                put("prep.enter")
+                wait("prep.release", 30)
+            return real_ignore()
+        server._ignore_further_stops_windows = ignore_further_stops
+
 class Late:
     # Torn down at the start of finalize_modules (its only reference is sys.modules), after _PySignal_Fini.
     def __init__(self, put, wait, actions):
@@ -528,6 +598,10 @@ def one_iteration(task):
     try:
         if window == "close_finally":
             r["ready"] = bool(wait_for(lambda: mark("warm.enter") or gone(), 120)) and mark("warm.enter")
+        elif window == "finally_entry":
+            r["ready"] = bool(wait_for(lambda: mark("prep.enter") or gone(), 120)) and mark("prep.enter")
+            r["reached"] = r["ready"]
+            r["held_while_sent"] = r["ready"] and not mark("close.enter")
         elif window == "relay":
             pid = wait_for(lambda: server_pid(port) or gone(), 120, 0.05)
             r["ready"] = isinstance(pid, int) and not isinstance(pid, bool)
@@ -545,7 +619,12 @@ def one_iteration(task):
             r["second"] = send(process.pid)
         else:
             r["first"] = send(process.pid)
-        if window == "back_to_back":
+        if window == "finally_entry":
+            # ONE event, handled while run's finally prepares: there is no second one in this window.
+            time.sleep(HOLD)
+            release("prep.release")
+            r["second"] = "none_in_this_window"
+        elif window == "back_to_back":
             r["second"] = send(process.pid)
         elif window in ("close_lifespan", "close_finally"):
             reached = wait_for(lambda: mark("close.enter") or gone(), 60)
@@ -711,16 +790,17 @@ def judge(r: dict) -> dict:
     second one while the wait point held the process) and the defects seen (empty for a clean stop)."""
     window = r["window"]
     valid = (r.get("status") in ("done", "timeout") and r.get("ready") is True and r.get("first") == "ok"
-             and r.get("second") == "ok")
+             and r.get("second") == ("none_in_this_window" if window == "finally_entry" else "ok"))
     if window in INSTRUMENTED:
         valid = valid and r.get("reached") is True and r.get("held_while_sent") is True
     defects = []
     if valid:
         if r.get("status") == "timeout":
             defects.append("timeout")
+        expected = 1 if window == "finally_entry" else 0    # the startup error of the probe (traceback, code 1)
         if r.get("ctrl_c_exit"):
             defects.append("0xC000013A")
-        elif r.get("exit_code") != 0:
+        elif r.get("exit_code") != expected:
             defects.append(f"exit_{r.get('exit_code')}")
         if window in INSTRUMENTED and not (r.get("close_done") is True and "close_raised" not in r):
             defects.append("close_interrupted")
@@ -797,6 +877,14 @@ def test_windows_w7fix4_a_second_ctrl_break_during_the_engine_close_of_the_final
     while ``run``'s ``finally`` closes the engine. Base: the stop handler raises ``SystemExit`` inside the close, which
     is interrupted. Fixed: ignored; the close completes, code 0, lease released, store intact."""
     _native(tmp_path, "close_finally", 4)
+
+
+def test_windows_w7fix4_a_ctrl_break_handled_while_the_finally_begins_never_skips_the_engine_close(tmp_path):
+    """Codex W7-FIX4 r1 (blocking): a startup error after the engine opened, and a Ctrl+Break handled while ``run``'s
+    ``finally`` begins (a wait point at the entry of its call, before the first ``signal.signal``). On ``3cac725`` the
+    stop's ``SystemExit(0)`` left the ``finally``: the engine close was skipped and the error's code 1 became 0.
+    Fixed: the close completes (lease released, store intact) and the code stays the error's, 1."""
+    _native(tmp_path, "finally_entry", 4)
 
 
 def test_windows_w7fix4_a_second_ctrl_break_during_the_engine_close_of_the_lifespan_is_harmless(tmp_path):

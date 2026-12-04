@@ -195,6 +195,25 @@ jobs:
               Select-String -Pattern "ctrlevent_capture|ctrl_c_action|ctrl_break_action|SetConsoleCtrlHandler|uninitialize_signal" |
               ForEach-Object { "$($_.Path | Split-Path -Leaf):$($_.LineNumber): $($_.Line.Trim())" } |
               Out-File -Append -Encoding utf8 "$out\ucrt-signal.txt"
+            # Codex W7-FIX4 r1: the decisive branches, numbered: the console handler of the C runtime, the
+            # registration and the SIGINT/SIGBREAK table of signal(), and the default action of raise().
+            $file = Get-ChildItem $sources.FullName -Recurse -Filter signal.cpp -ErrorAction SilentlyContinue |
+              Where-Object { $_.FullName -like "*\misc\signal.cpp" } | Select-Object -First 1
+            if ($file) {
+              $lines = Get-Content $file.FullName
+              "== $($file.FullName) ($($lines.Count) lines, SHA-256 $((Get-FileHash $file.FullName).Hash))" |
+                Out-File -Append -Encoding utf8 "$out\ucrt-signal.txt"
+              foreach ($spec in @(@("static BOOL WINAPI ctrlevent_capture\(DWORD const", 0, 60),
+                                  @("SetConsoleCtrlHandler\(ctrlevent_capture", 40, 20),
+                                  @("_exit\(3\)", 25, 10))) {
+                $hit = $lines | Select-String -Pattern $spec[0] | Select-Object -First 1
+                if (-not $hit) { "(no line for $($spec[0]))" | Out-File -Append -Encoding utf8 "$out\ucrt-signal.txt"; continue }
+                $from = [Math]::Max(1, $hit.LineNumber - $spec[1])
+                $to = [Math]::Min($lines.Count, $hit.LineNumber + $spec[2])
+                "== signal.cpp:$from-$to" | Out-File -Append -Encoding utf8 "$out\ucrt-signal.txt"
+                foreach ($i in $from..$to) { "{0,5}  {1}" -f $i, $lines[$i - 1] | Out-File -Append -Encoding utf8 "$out\ucrt-signal.txt" }
+              }
+            }
           } else {
             "no UCRT sources under Windows Kits\10\Source" | Out-File -Encoding utf8 "$out\ucrt-signal.txt"
           }
