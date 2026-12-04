@@ -3268,7 +3268,9 @@ def w7_cases():
             # A LIVING listener: it accepts every connection, as a server does. Run 47116207067 (6699791): with a
             # listener that never accepted (backlog 1), the preview's probe filled the queue, Windows then refused
             # the next connection and the probe of the apply read "free" (apply not refused at the preflight).
-            # ``saturated`` (W7-P1b r3, the distinct reproducer of that run): a listener that NEVER accepts, backlog 1.
+            # ``saturated`` (W7-P1b r3, the distinct reproducer of that run; W7-P1b r4: the W4 native
+            # test_windows_w7_f5_a_port_held_by_a_program_that_never_accepts_...): a listener that NEVER accepts,
+            # backlog 1.
             listener = socket.socket()
             listener.bind(("127.0.0.1", case["listen"]))
             listener.listen(1 if case.get("saturated") else 16)
@@ -3704,6 +3706,39 @@ def test_windows_w7_f5_a_preview_and_every_preflight_refusal_write_nothing_and_s
         assert answered["rc"] == 1 and answered["reason"] is None and answered["leak"] is False, (name, answered)
         assert answered["answer"]["ok"] is False and answered["answer"]["error"] == name, (name, answered)
 
+
+
+def test_windows_w7_f5_a_port_held_by_a_program_that_never_accepts_refuses_the_preview_and_the_apply(tmp_path):
+    """F5, the busy port held by a program that NEVER accepts (``listen(1)``, never served: its queue fills). W7-P1b r4:
+    the distinct reproducer of run 47116207067 (6699791), ``test_w7_port_busy_repro_windows_430.py`` of W7-P1b r3 (a
+    measurement step, never blocking, red from 6699791 to 4dbcf93: the probe of the apply read the port "free" and the
+    apply wrote the token, the key, the store and its journal before ``service_startup_failed``), PROMOTED to this W4
+    native (exact inventory, ``--no-skip``) after the product fix W7-FIX3 (``ace5822``, accepted by Codex: on Windows
+    ``free`` needs an exclusive bind of 127.0.0.1 AND no listener covering the loopback in the TCP tables), where it
+    was green (windows-dev 47333699244). ``memory-os-admin quickstart --profile lexical --clients vscode`` then
+    ``... --apply`` on a fresh profile: the preview refuses with exactly ``port_or_label_occupied``, the apply is
+    refused at the preflight (``preflight_refused``), and the whole profile and TEMP are what they were, object by
+    object, after each. The living listener (a program that accepts) stays the ``port`` case of
+    ``test_windows_w7_f5_a_preview_and_every_preflight_refusal_write_nothing_and_show_no_foreign_secret``. POSIX
+    counterpart: test_setup_lifecycle_410_setup::test_every_preflight_refusal_has_a_stable_code_and_writes_nothing."""
+    profile = _w7_profile(tmp_path / "port-saturated")
+    case = {"name": "port-saturated", "home": str(profile.home), "temp": str(profile.temp), "env": profile.env,
+            "listen": profile.port, "saturated": True,
+            "commands": [("preview", ["quickstart", "--profile", "lexical", "--clients", "vscode"]),
+                         ("apply", ["quickstart", "--profile", "lexical", "--clients", "vscode", "--apply"])]}
+    first = _w7_profile(tmp_path / "host-profile")
+    result = _w7_host(tmp_path, "w7_cases", first, cases=[case], planted={})
+    runs = result["port-saturated"]
+    summary = {label: {"rc": run["rc"], "codes": (run["out"] or {}).get("blocker_codes"),
+                       "code": (run["out"] or {}).get("code"), "stage": (run["out"] or {}).get("stage"),
+                       "changed": run["changed"]} for label, run in runs.items()}
+    measure("w7_f5_port_saturated", **summary)
+    preview, apply = runs["preview"], runs["apply"]
+    assert preview["out"] is not None and apply["out"] is not None, summary
+    assert preview["rc"] == 1 and preview["out"]["blocker_codes"] == ["port_or_label_occupied"], summary
+    assert preview["changed"] == [], summary
+    assert apply["rc"] == 1 and apply["out"]["ok"] is False and apply["out"]["code"] == "preflight_refused", summary
+    assert apply["changed"] == [], summary
 
 def test_windows_w7_f1_f6_a_real_install_shows_no_secret_and_undo_and_uninstall_keep_every_byte(tmp_path):
     """F1, F2, F6, one real installation. POSIX:

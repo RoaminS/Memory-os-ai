@@ -612,10 +612,11 @@ def test_b6_the_api_host_is_github_only(tmp_path, monkeypatch):
     assert rc == 2 and seen == {}
 
 
-def test_b6_the_real_list_sends_its_46_w_nodes_to_the_w4_w5_w6_modules():
+def test_b6_the_real_list_sends_its_47_w_nodes_to_the_w4_w5_w6_modules():
+    # W7-P1b r4: 46 -> 47 (the W4 native of the busy port held by a program that never accepts, list v5)
     listed = json.loads(LIST.read_text(encoding="utf-8"))
     nodes = wc.w_nodes(listed)
-    assert len(nodes) == listed["comptes"]["deselect_cellule_par_categorie"]["w"] == 46
+    assert len(nodes) == listed["comptes"]["deselect_cellule_par_categorie"]["w"] == 47
     modules = {spec["module"] for spec in wc.DEV_STEPS.values()}
     assert all(n.startswith("tests/") and n.split("::")[0].rsplit("/", 1)[-1] in modules for n in nodes)
 

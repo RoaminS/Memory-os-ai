@@ -118,7 +118,8 @@ def test_windows_dev_steps_measure_winfs_then_the_suite_and_keep_the_evidence():
     # 4.3.0, W7-P1b: +4 native guarantee tests (F1, F5, F6 through a real install, 222e550) and the 117th critical
     # one (F1 #234, a foreign exception of the relay check): the W4 step inventories them with its module.
     # W7-P1b r3: +1 (F6, the backup key lost or replaced between the preview, the revalidation and its step).
-    assert sum(name.startswith("test_windows_") for name in service) == 24
+    # W7-P1b r4: +1 (F5, a port held by a program that never accepts: the reproducer of r3 promoted to W4 after W7-FIX3).
+    assert sum(name.startswith("test_windows_") for name in service) == 25
     # Decision on requirement 5: the quickstart apply runs in the venv of the cell lock with the wheel of this commit.
     assert '$env:MEMORY_OS_W3_P4_EXACT = "$env:RUNNER_TEMP\\e8-exact"' in w4
     # 4.3.0, W5: the client tests, the same verdict on THEIR module, never continue-on-error, after the W4 step and

@@ -3500,6 +3500,14 @@
      "origine": "W7-P1b"
     },
     {
+     "noeud": "tests/test_service_windows_430.py::test_windows_w7_f5_a_port_held_by_a_program_that_never_accepts_refuses_the_preview_and_the_apply",
+     "categorie": "w",
+     "motif": "cas réel Windows de l'étape dédiée : exige l'environnement de l'étape",
+     "preuve": "statique : _w7_profile -> MEMORY_OS_W3_P4_EXACT requis (même harnais que les natifs W4 test_windows_w7_*) ; scénario vert sur ace5822 comme reproducteur (windows-dev 47333699244 : aperçu port_or_label_occupied, apply preflight_refused, changed [] après chacun)",
+     "couverture": "windows-dev.yml, étape « W4 service and stop » (inventaire exact, --no-skip)",
+     "origine": "W7-P1b"
+    },
+    {
      "noeud": "tests/test_backup_key_420.py::test_unsafe_ancestors_of_the_key_are_refused_before_creation[missing-parent-in-shared]",
      "categorie": "k",
      "famille": "posix-modes",
@@ -6086,7 +6094,7 @@
   "ignore": 61,
   "ignore_cellule": 2,
   "deselect_commun": 160,
-  "deselect_cellule": 242,
+  "deselect_cellule": 243,
   "deselect_cellule_par_categorie": {
    "g": 25,
    "h": 20,
@@ -6094,7 +6102,7 @@
    "j": 1,
    "k": 87,
    "v": 13,
-   "w": 46,
+   "w": 47,
    "x": 19
   },
   "sauts_prevus": 18,
@@ -10902,9 +10910,9 @@
   }
  ],
  "revision_w7p1b": {
-  "generateur": "revues/w7/gen_p1_windows_v4.py",
+  "generateur": "revues/w7/gen_p1_windows_v5.py",
   "base_liste": {
-   "sha256": "962d2ffd199a17c0870a1b1f3b5d481dd0aa0e1f842aeb7f6e5b58a0df1a1f3e"
+   "sha256": "fe5a31d2b075a9b4d8f096f577d078fd85da6f0375dff4be98750477144bab65"
   },
   "table": {
    "fichier": "p1-marquage-v3.json",
@@ -10921,6 +10929,13 @@
    ],
    "natifs_w": [
     "tests/test_service_windows_430.py::test_windows_w7_f6_a_backup_key_lost_or_replaced_after_the_preview_or_the_revalidation_is_refused"
+   ]
+  },
+  "decisions_r4": {
+   "fichier": "decisions-r4-v1.json",
+   "sha256": "3a0c0148038ae97f86d07ade97120b87210fd09c58c4c3b633525ae91a8ab129",
+   "natifs_w": [
+    "tests/test_service_windows_430.py::test_windows_w7_f5_a_port_held_by_a_program_that_never_accepts_refuses_the_preview_and_the_apply"
    ]
   },
   "junit": {

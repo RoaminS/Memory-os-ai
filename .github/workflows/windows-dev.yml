@@ -397,23 +397,6 @@ jobs:
           name: windows-dev-w6
           path: ${{ runner.temp }}/w1-out/w6/
           if-no-files-found: error
-      - name: W7-P1b busy-port reproducer (measure only, never blocking; red until the product decision)
-        if: ${{ !cancelled() }}
-        continue-on-error: true
-        timeout-minutes: 20
-        run: |
-          # The DISTINCT reproducer of run 47116207067 (a port held by a program that never accepts): its test exists
-          # only with MEMORY_OS_W7_REPRO_PORT_BUSY=1 (here), never in the P1 gate nor in the W4 inventory.
-          $py = "$env:RUNNER_TEMP\w1env\Scripts\python.exe"
-          $env:PYTHONPATH = "$PWD\v4\src;$PWD\v4"
-          $out = "$env:W1OUT\w7-repro"
-          New-Item -ItemType Directory -Force $out, "C:\mos-w1\repro" | Out-Null
-          $env:TEMP = $env:TMP = $env:TMPDIR = "C:\mos-w1\repro"
-          $env:MEMORY_OS_W3_P4_EXACT = "$env:RUNNER_TEMP\e8-exact"
-          $env:MEMORY_OS_W7_REPRO_PORT_BUSY = "1"
-          & $py -B -m pytest -c pyproject.toml -q -p no:cacheprovider -rs -s "--junitxml=$out\repro.xml" v4/tests/test_w7_port_busy_repro_windows_430.py 2>&1 |
-            Tee-Object -FilePath "$out\repro-pytest.log"
-          "w7-repro-pytest rc=$LASTEXITCODE" | Out-File -Append -Encoding utf8 "$env:W1OUT\native-rc.txt"
       - name: Portable suite on Windows, file by file (measure only, never blocking)
         if: ${{ !cancelled() }}
         continue-on-error: true
