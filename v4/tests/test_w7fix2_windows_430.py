@@ -37,6 +37,7 @@ import sys
 import types
 
 from memory_os_v4.ops import quickstart as qs
+import secret_guard_430 as _w7_guard
 
 WINDOWS = os.name == "nt"
 HERE = Path(__file__).resolve().parent
@@ -45,6 +46,9 @@ BOOTSTRAP = ROOT / "scripts" / "memory_os_bootstrap.py"
 SRC = Path(qs.__file__).resolve().parents[2]          # the v4/src of the tree under test (never an installed copy)
 SENTINEL = "W7fix2Leak9a1bSentinelError"
 PLANTED = "planted-marker-w7fix2-4c1d"
+# W7-P1b r5 (after W7-FIX2 was accepted; no assertion changed): both planted values registered with the report guard
+# (secret_guard_430, the one registry): nothing this module gives out through pytest may hold one, or the test fails.
+_w7_guard.plant(SENTINEL, PLANTED)
 
 
 def measure(name, **values):
