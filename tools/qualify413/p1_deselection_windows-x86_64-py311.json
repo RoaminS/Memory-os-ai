@@ -3555,7 +3555,7 @@
      "motif": "valeur paramétrée de la famille portable-natif-windows (voir familles_marqueurs.posix_only) ; 9 variante(s) réussie(s) sous Windows (JUnit) : jamais retirées : entrée au nœud, jamais le marqueur sur la fonction",
      "preuve": "AssertionError: service",
      "couverture": "test_bootstrap_windows_430.py::test_windows_f6_an_existing_venv_or_store_is_refused_before_any_question_and_kept ; test_bootstrap_windows_430.py::test_windows_f7_install_ps1_after_y_applies_exactly_the_announced_plan_and_a_second_run_is_refused — point d'entrée : memory_os_bootstrap.py main(--interactive) en processus (uv reel, venv reel, produit reel), terminal de test ; et install.ps1 (PowerShell 5.1, pseudo-console) -> amorce reelle",
-     "cause": "Hôte macOS simulé sur Windows réel. Valeurs en échec : store et venv (l'amorce cherche le magasin et le venv sous %USERPROFILE%, pas sous la HOME du test : le code attendu n'apparaît pas), service (plist LaunchAgents, aucun gestionnaire sous Windows, D11) et no manager (sous Windows le service est au premier plan, D11 : service_manager_unavailable ne peut naître). Les 7 autres valeurs passent ; partout no_client_detected (D14) refuse aussi.",
+     "cause": "Hôte macOS simulé sur Windows réel. Valeurs en échec : service (plist LaunchAgents, aucun gestionnaire sous Windows, D11) et no manager (sous Windows le service est au premier plan, D11 : service_manager_unavailable ne peut naître). Les 9 autres valeurs passent ; partout no_client_detected (D14) refuse aussi. [cause corrigée r3 : %USERPROFILE% est la HOME du test depuis le port W7-P1b 6699791 (Machine/OneLiner, windows_profile_environ) ; message JUnit P1 Windows 46f7901 relu] ; les valeurs store et venv passent sous Windows depuis ce port et ne sont pas désélectionnées",
      "contrepartie": "test_bootstrap_windows_430.py::test_windows_f6_an_existing_venv_or_store_is_refused_before_any_question_and_kept ; test_bootstrap_windows_430.py::test_windows_f7_install_ps1_after_y_applies_exactly_the_announced_plan_and_a_second_run_is_refused — point d'entrée : memory_os_bootstrap.py main(--interactive) en processus (uv reel, venv reel, produit reel), terminal de test ; et install.ps1 (PowerShell 5.1, pseudo-console) -> amorce reelle",
      "verdict": "critique",
      "nature": "portable",
@@ -3568,7 +3568,7 @@
      "motif": "valeur paramétrée de la famille portable-natif-windows (voir familles_marqueurs.posix_only) ; 9 variante(s) réussie(s) sous Windows (JUnit) : jamais retirées : entrée au nœud, jamais le marqueur sur la fonction",
      "preuve": "AssertionError: no manager",
      "couverture": "test_bootstrap_windows_430.py::test_windows_f6_an_existing_venv_or_store_is_refused_before_any_question_and_kept ; test_bootstrap_windows_430.py::test_windows_f7_install_ps1_after_y_applies_exactly_the_announced_plan_and_a_second_run_is_refused — point d'entrée : memory_os_bootstrap.py main(--interactive) en processus (uv reel, venv reel, produit reel), terminal de test ; et install.ps1 (PowerShell 5.1, pseudo-console) -> amorce reelle",
-     "cause": "Hôte macOS simulé sur Windows réel. Valeurs en échec : store et venv (l'amorce cherche le magasin et le venv sous %USERPROFILE%, pas sous la HOME du test : le code attendu n'apparaît pas), service (plist LaunchAgents, aucun gestionnaire sous Windows, D11) et no manager (sous Windows le service est au premier plan, D11 : service_manager_unavailable ne peut naître). Les 7 autres valeurs passent ; partout no_client_detected (D14) refuse aussi.",
+     "cause": "Hôte macOS simulé sur Windows réel. Valeurs en échec : service (plist LaunchAgents, aucun gestionnaire sous Windows, D11) et no manager (sous Windows le service est au premier plan, D11 : service_manager_unavailable ne peut naître). Les 9 autres valeurs passent ; partout no_client_detected (D14) refuse aussi. [cause corrigée r3 : %USERPROFILE% est la HOME du test depuis le port W7-P1b 6699791 (Machine/OneLiner, windows_profile_environ) ; message JUnit P1 Windows 46f7901 relu] ; les valeurs store et venv passent sous Windows depuis ce port et ne sont pas désélectionnées",
      "contrepartie": "test_bootstrap_windows_430.py::test_windows_f6_an_existing_venv_or_store_is_refused_before_any_question_and_kept ; test_bootstrap_windows_430.py::test_windows_f7_install_ps1_after_y_applies_exactly_the_announced_plan_and_a_second_run_is_refused — point d'entrée : memory_os_bootstrap.py main(--interactive) en processus (uv reel, venv reel, produit reel), terminal de test ; et install.ps1 (PowerShell 5.1, pseudo-console) -> amorce reelle",
      "verdict": "critique",
      "nature": "portable",
@@ -6373,7 +6373,7 @@
    "famille": "portable-limite-declaree",
    "items": 1,
    "cas_en_echec_windows": 1,
-   "cause": "L'amorce, chargée sur un vrai Windows (WINDOWS = sys.platform == 'win32', memory_os_bootstrap.py:217), applique les faits Windows réels à l'hôte macOS simulé (Machine.host = MAC) : le faux uv crée un venv POSIX (bin/python, lien symbolique, lib/pythonX.Y) alors que l'amorce sonde venv\\Scripts\\python.exe (:1615) → python_unprobed ; la HOME vient de %USERPROFILE% ; le test attend aussi des modes 0o700/0o600 et une citation shlex.",
+   "cause": "L'amorce, chargée sur un vrai Windows (WINDOWS = sys.platform == 'win32', memory_os_bootstrap.py:217), applique les faits Windows réels à l'hôte macOS simulé (Machine.host = MAC) : le faux uv crée un venv POSIX (bin/python, lien symbolique, lib/pythonX.Y) alors que l'amorce sonde venv\\Scripts\\python.exe (:1615) → python_unprobed ; le test attend aussi des modes 0o700/0o600 et une citation shlex. [cause corrigée r3 : %USERPROFILE% est la HOME du test depuis le port W7-P1b 6699791 (Machine/OneLiner, windows_profile_environ) ; message JUnit P1 Windows 46f7901 relu]",
    "contrepartie": "",
    "limite": "invariant portable prouvé sous macOS et Linux seulement : --apply crée le venv durable par uv avec l'argv exact (~ développé, espaces, sans shell), un environnement en liste blanche, des exigences hachées, un cache uv privé, et le rapport privé ; rien d'autre dans HOME. — non critique : Fonctionnel ; les fichiers du répertoire de travail (requirements, report.json) ne portent aucun secret.",
    "nature": "portable",
@@ -6492,7 +6492,7 @@
    "famille": "portable-limite-declaree",
    "items": 1,
    "cas_en_echec_windows": 1,
-   "cause": "L'amorce, chargée sur un vrai Windows (WINDOWS = sys.platform == 'win32', memory_os_bootstrap.py:217), applique les faits Windows réels à l'hôte macOS simulé (Machine.host = MAC) : UV_PYTHON_INSTALL_DIR vaut %APPDATA%\\uv\\python de la HOME de la garde (USERPROFILE), pas ~/.local/share/uv/python de m.home ; plus loin, réécriture clée sur venv/bin/python et venv POSIX du faux uv.",
+   "cause": "L'amorce, chargée sur un vrai Windows (WINDOWS = sys.platform == 'win32', memory_os_bootstrap.py:217), applique les faits Windows réels à l'hôte macOS simulé (Machine.host = MAC) : UV_PYTHON_INSTALL_DIR vaut %APPDATA%\\uv\\python sous la HOME du test (le défaut Windows de uv), pas ~/.local/share/uv/python de m.home ; plus loin, réécriture clée sur venv/bin/python et venv POSIX du faux uv. [cause corrigée r3 : %USERPROFILE% est la HOME du test depuis le port W7-P1b 6699791 (Machine/OneLiner, windows_profile_environ) ; message JUnit P1 Windows 46f7901 relu]",
    "contrepartie": "",
    "limite": "invariant portable prouvé sous macOS et Linux seulement : Avec le consentement nommé, un seul « uv python install » (UV_PYTHON_DOWNLOADS=manual) puis venv --managed-python hors ligne, et la version standalone est attestée par l'interpréteur du venv. — non critique : Fonctionnel (acquisition consentie puis attestation).",
    "nature": "portable",
@@ -10904,7 +10904,7 @@
  "revision_w7p1b": {
   "generateur": "revues/w7/gen_p1_windows_v4.py",
   "base_liste": {
-   "sha256": "6b30d771a763c3cd96aa00f2e4fd6ab4dd56b7c39725d37a9e88bf6854bd1102"
+   "sha256": "962d2ffd199a17c0870a1b1f3b5d481dd0aa0e1f842aeb7f6e5b58a0df1a1f3e"
   },
   "table": {
    "fichier": "p1-marquage-v3.json",
@@ -10912,7 +10912,7 @@
   },
   "decisions_r3": {
    "fichier": "decisions-r3-v1.json",
-   "sha256": "f4af34be6d0cb0c7c658e755919d2b8dfc8684693b920a9316c31c94eef62a4c",
+   "sha256": "6d847bcbcb359cb454b8d9deefaa4576161d2111d206e090c443daf49d6ae02a",
    "reclasses": [
     "tests/test_backup_key_420.py::test_a_key_lost_after_the_preview_stops_the_apply",
     "tests/test_backup_key_420.py::test_the_reuse_step_refuses_a_key_gone_after_the_revalidation",
