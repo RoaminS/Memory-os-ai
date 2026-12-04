@@ -397,6 +397,23 @@ jobs:
           name: windows-dev-w6
           path: ${{ runner.temp }}/w1-out/w6/
           if-no-files-found: error
+      - name: W7-P1b r4 Windows PowerShell 5.1 start in the P1 environment, variable bisection (measure only, never blocking)
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 35
+        run: |
+          # Codex W7-P1b r1: in the P1 gate each start of Windows PowerShell 5.1 costs ~17 s (31 s the first; PowerShell
+          # 7 0.5 s; the same test in W6 0.4 s). Which variable of the runner, absent from windows_cell.WINDOWS_KEEP, is
+          # missing? The P1 environment rebuilt as the gate and the test build it, then a reduction (ddmin) over the
+          # missing variables; names only, never a value. The ceiling of the test (120 s) is not touched. (This step
+          # replaces the busy-port reproducer of W7-P1b r3, promoted to the W4 native
+          # test_windows_w7_f5_a_port_held_by_a_program_that_never_accepts_refuses_the_preview_and_the_apply.)
+          $py = "$env:RUNNER_TEMP\w1env\Scripts\python.exe"
+          $out = "$env:W1OUT\ps51-bisect"
+          New-Item -ItemType Directory -Force $out, "C:\mos-w1\ps51" | Out-Null
+          & $py -I -B tools/w1/ps51_env_bisect.py --output $out --work "C:\mos-w1\ps51" --budget 1500 --timeout 150 2>&1 |
+            Tee-Object -FilePath "$out\ps51-bisect.log"
+          "ps51-bisect rc=$LASTEXITCODE" | Out-File -Append -Encoding utf8 "$env:W1OUT\native-rc.txt"
       - name: Portable suite on Windows, file by file (measure only, never blocking)
         if: ${{ !cancelled() }}
         continue-on-error: true
