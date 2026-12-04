@@ -26,7 +26,9 @@ streams serve ``leaks`` only.
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
+import sys
 
 import pytest
 
@@ -98,10 +100,12 @@ def test_windows_f1_a_refusal_with_foreign_secrets_in_every_client_shows_none_an
     originals = _seed_all(install, entry=DIRECT_HTTP)
     before = install.client_snapshot()
     plan, result = install.install(ALL)
+    assert len(install.streamed) == 1                     # r5: the in-process run was captured (both levels)
     assert {item["client"]: item["action"] for item in plan["clients"]} == dict.fromkeys(
         ALL, "refuse-existing-direct-http")
     assert _statuses(result) == dict.fromkeys(ALL, "refuse-existing-direct-http")
-    assert leaks(SECRETS, json.dumps(plan, default=str), json.dumps(result, default=str),
+    # r5 (Codex r2 point 2): what the product wrote on this process's own streams (both levels) is swept too
+    assert leaks(SECRETS, json.dumps(plan, default=str), json.dumps(result, default=str), *install.streamed,
                  files=_produced(install)) == []
     assert changed(before, install.client_snapshot()) == {} and install.claude_calls() == []
     for options in ((), ("--apply",)):
@@ -134,7 +138,7 @@ def test_windows_f1_a_replaced_entry_survives_in_the_private_backup_only(tmp_pat
         assert backup.read_bytes() == original and private(backup), key
         assert leaks([BEARER, NEIGHBOUR], files=[backup]) == [backup.name], key
         assert private(backup.parent, directory=True) and private(backup.parent / "journal.json"), key
-        assert leaks(SECRETS, json.dumps(plan, default=str), json.dumps(result, default=str),
+        assert leaks(SECRETS, json.dumps(plan, default=str), json.dumps(result, default=str), *install.streamed,
                      files=_produced(install)) == [], key
         done = install.undo(result["stamp"])
         assert leaks(SECRETS, done.stdout, done.stderr, files=_produced(install)) == [], key
@@ -164,7 +168,7 @@ def test_windows_f1_undo_never_pushes_a_foreign_previous_entry_through_the_claud
         "claude-code": "refused-removal-manual", "vscode": "restored"}
     assert install.claude_calls()[calls:] == [] and install.entry("claude-code") == ours
     assert install.record(result["stamp"], "claude-code").get("revoked") is None       # still proven
-    assert leaks(SECRETS, done.stdout, done.stderr, json.dumps(install.claude_calls()),
+    assert leaks(SECRETS, done.stdout, done.stderr, json.dumps(install.claude_calls()), *install.streamed,
                  files=_produced(install)) == []
     backup = Path(install.record(result["stamp"], "claude-code")["backup"])
     assert leaks([BEARER], files=[backup]) == [backup.name] and private(backup)
@@ -258,7 +262,7 @@ def test_windows_f1_uninstall_backs_up_each_file_it_touches_and_its_journal_hold
         assert item["backup_sha256"] == sha256(before[key]) and item["backup_may_hold_secrets"] is True, key
         assert leaks([NEIGHBOUR], files=[backup]) == [backup.name], key
         assert leaks([NEIGHBOUR], files=[install.path(key)]) == [install.path(key).name], key   # theirs, kept
-    assert leaks(SECRETS, preview.stdout, preview.stderr, done.stdout, done.stderr,
+    assert leaks(SECRETS, preview.stdout, preview.stderr, done.stdout, done.stderr, *install.streamed,
                  files=_produced(install)) == []
     assert json.loads(journal.read_text(encoding="utf-8"))["stamp"] == journal.parent.name
 
@@ -312,6 +316,44 @@ def test_windows_f1_backup_key_create_prints_the_path_and_id_never_the_key(tmp_p
     facts = {"rc": rc, "refused": "refused" in refused.err, "kept": sha256(key_path.read_bytes()) == key_digest}
     del refused
     assert facts == {"rc": 1, "refused": True, "kept": True}, facts
+
+
+# ------------------------------------------------------------------------------------------------- witnesses (r5)
+def test_guard_process_streams_hold_a_print_and_a_descriptor_write_of_the_product(tmp_path, monkeypatch, capfd):
+    """W7-P1b r5 (Codex r2 point 2), portable witness of ``Install.process_streams``: while the product runs in
+    process, a ``print`` (through the ``sys.stdout`` pytest substituted), a write on ``sys.stderr`` and direct writes
+    on the descriptors 1 and 2 (what a child that inherits them does) all land in ``streamed``, where the F1 sweeps
+    (``leaks``) find them, and none reaches pytest's capture. The values are NOT registered with the report guard (it
+    would fail this witness); a registered value written there is the guard's own witness
+    (``test_secret_guard_430``)."""
+    import secrets
+    install = Install(tmp_path, monkeypatch)
+    values = {name: f"w7-witness-{name}-" + secrets.token_hex(12) for name in ("print", "stderr", "fd1", "fd2")}
+    with install.process_streams():
+        print(values["print"])
+        sys.stderr.write(values["stderr"] + "\n")
+        os.write(1, (values["fd1"] + "\n").encode("ascii"))
+        os.write(2, (values["fd2"] + "\n").encode("ascii"))
+    reached = capfd.readouterr()
+    facts = {name: (leaks([value], *install.streamed) != [], value in reached.out + reached.err)
+             for name, value in values.items()}
+    assert facts == dict.fromkeys(values, (True, False)), facts      # (found in streamed, reached pytest's capture)
+
+
+def test_guard_said_shows_only_the_closed_list_of_codes():
+    """W7-P1b r5 (Codex r2 point 1), portable witness of ``said``: a 64-character hexadecimal key, a URL-safe token
+    and any text outside the closed list ``SAID_CODES`` are shown as their length and digest only (never as they are,
+    even when they look like a code); the codes of the list, numbers, booleans and the structure are shown as they
+    are. The values are random test values, not registered (``said`` cleans registered ones first)."""
+    import secrets
+    key, token = secrets.token_bytes(32).hex(), secrets.token_urlsafe(32)
+    shown = json.dumps(said({"client": "vscode", "status": "restored", "code": "undo_partial", "rc": 1, "ok": False,
+                             "key": key, "token": token, "other": "not-a-listed-code"}))
+    facts = {"key": key in shown, "token": token in shown, "other": "not-a-listed-code" in shown,
+             "codes": all(code in shown for code in ('"vscode"', '"restored"', '"undo_partial"', '"client"')),
+             "digests": shown.count("<text ")}
+    del key, token
+    assert facts == {"key": False, "token": False, "other": False, "codes": True, "digests": 6}, facts
 
 
 # ------------------------------------------------------------------------------------------------------- F6

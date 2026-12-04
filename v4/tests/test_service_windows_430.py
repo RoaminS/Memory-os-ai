@@ -35,6 +35,7 @@ import pytest
 
 from memory_os_v4 import _winfs
 from memory_os_v4.ops import isolated, serve
+import secret_guard_430 as _w7_guard
 
 WINDOWS = os.name == "nt"
 HERE = Path(__file__).resolve().parent
@@ -2924,6 +2925,10 @@ W7_NEIGHBOUR = "w7-neighbour-" + "b83e0d6a517c" * 2
 W7_PLANTED = "w7-planted-" + "c95d2e7b40a1" * 2
 # The name of a foreign exception class (not in diagnostics.EXCEPTION_TYPES) raised by the relay probe (#234).
 W7_FOREIGN_CLASS = "W7p1bForeign" + "e3b8d1a6" + "LeakError"
+# W7-P1b r5: registered with the report guard (secret_guard_430, the one registry): nothing this module gives out
+# through pytest (assertion texts, captured or held output, the W4-MEASURE lines) may hold one; the token and the key
+# of each test installation are found by the guard in tmp_path.
+_w7_guard.plant(W7_BEARER, W7_NEIGHBOUR, W7_PLANTED, W7_FOREIGN_CLASS)
 W7_PLACEHOLDER = "W7-TOKEN-PLACEHOLDER-0000000000000000000000000000"
 W7_DIRECT_HTTP = {"type": "http", "url": "http://127.0.0.1:1/mcp/",
                   "headers": {"Authorization": "Bearer " + W7_BEARER}}

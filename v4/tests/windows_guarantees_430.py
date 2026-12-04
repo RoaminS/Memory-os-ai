@@ -21,6 +21,13 @@ test modules disable pytest's assertion rewriting (``PYTEST_DONT_REWRITE``): a f
 message only, never the values of its expression; a message shows a product document only through ``said``
 (structure, codes, booleans; any other text as its length and digest). What the product writes on the test process's
 own streams while it runs in process (``Install.install``) is captured into ``streamed`` and never re-emitted.
+
+W7-P1b r5 (Codex r2, refused twice: Romain's rule 4): the guarantee is now BY CONSTRUCTION, in ``secret_guard_430``
+(a pytest plugin registered by ``conftest.py``): ``plant`` is its registry; every report of a native test is cleaned
+of every registered value (and of the token and key files found in its temporary directories) before anything
+reads it, and the test FAILS when something had to be removed. ``said`` shows only a closed list of codes
+(``SAID_CODES``), after the guard's cleaning; ``process_streams`` holds both levels of the streams and hands what it
+held to the guard.
 """
 from __future__ import annotations
 
@@ -105,40 +112,69 @@ def foreign_crlf(key) -> bytes:
     return (json.dumps(document, indent=2) + "\n").replace("\n", "\r\n").encode("ascii")
 
 
-# Every value a test module plants (a stand-in for a secret), registered at import by ``plant``; never printed.
-PLANTED: set = set()
+# W7-P1b r5: ONE registry for every value to protect, the one of the report guard (``secret_guard_430``, registered by
+# ``conftest.py``): ``plant`` registers a planted stand-in at import and the token and key of an installation when a
+# test reads them; whatever a native test gives out through pytest is cleaned of them, and a test that had to be
+# cleaned FAILS. ``PLANTED`` is the guard's set of registered forms (never printed).
+import secret_guard_430 as _guard  # noqa: E402
 
-
-def plant(*values: str) -> None:
-    PLANTED.update(value for value in values if value)
+PLANTED = _guard.PLANTED
+plant = _guard.plant
 
 
 def scrub(value, *, secrets=()):
-    """``value`` as a test may show it: every planted value and every one of ``secrets`` replaced by a placeholder
-    (``[planted]``, ``[secret]``; longest first; a JSON round trip, a text cleaned whole)."""
-    text = json.dumps(value, default=str)
-    pairs = [(item, "[planted]") for item in PLANTED] + [(item, "[secret]") for item in secrets if item]
-    for needle, placeholder in sorted(pairs, key=lambda pair: -len(pair[0])):
-        text = text.replace(needle, placeholder)
-    return json.loads(text)
+    """``value`` as a test may show it: every registered value (and ``secrets``, registered first) replaced by
+    ``[secret]``, found whole or by any window of 16 characters (a JSON-like document; tuples become lists)."""
+    plant(*[item for item in secrets if item and len(item) >= _guard.SHORTEST])
+    return _guard.clean_value(value)
 
 
-_CODE = __import__("re").compile(r"[A-Za-z0-9_.:+-]{1,64}")
+# W7-P1b r5 (Codex r2 point 1): the closed list of the codes a message may show as they are (client keys, statuses,
+# actions, error and blocker codes, field names of the product's documents, the placeholders of the guard); any other
+# text, a 64-character one included, is shown as its length and digest only. Cleaned by the guard BEFORE the filter.
+SAID_CODES = frozenset({
+    "[planted]", "[secret]", "absent", "action", "add", "added-by-the-user", "applied", "applied_entry",
+    "applied_entry_sha256", "args", "as-journaled", "backup", "backup-key", "backup_may_hold_secrets", "backup_sha256",
+    "blocker_codes", "changed", "claude-code", "claude-desktop", "client", "client_config_manual",
+    "client_consent_unselected", "client_write_failed", "clients", "code", "command", "conflict-file-changed-since-preview",
+    "consent", "create", "created", "created-by-install", "current_identity", "current_sid", "data_restored_from_copy",
+    "dependency", "digest", "dir", "direct-http", "directory", "dirs_absent_before", "dirs_removed", "env", "error",
+    "existed", "expected_file_sha256", "failed-entry-kept-unproven", "failed-or-partial", "file",
+    "file_absent_before", "file_action", "file_created_sha256", "file_moved_to", "file_sha256",
+    "foreground-not-running", "gemini-cli", "headers", "http", "indeterminate", "installation_identity", "journal",
+    "journal_unsafe", "keep-foreign", "keep-unproven", "keep-unreadable", "kept", "kept-foreign",
+    "kept-not-proven-ours-alone", "kept-unproven", "kept-unreadable", "kept-unsafe-path", "legacy-v3", "link",
+    "memory-os-ai", "missing-config", "move", "not-empty", "not-requested", "nothing_to_do", "ok", "other",
+    "outcome", "owner", "owner_sids", "ownership", "partial", "path", "pending", "previous_class", "previous_entry",
+    "previous_entry_sha256", "private", "records", "refuse-existing-direct-http", "refuse-existing-legacy-v3",
+    "refuse-existing-other", "refuse-existing-relay-unproven", "refuse-json-duplicate-keys", "refuse-unreadable",
+    "refused", "refused-backup-changed", "refused-entry-changed-since-apply", "refused-proof-revoked",
+    "refused-removal-manual", "relay", "remaining_clients", "remaining_dependencies", "remove", "removed",
+    "removed-created-by-install", "replace", "replace-consented", "replace-proven", "replace_existing", "restore",
+    "restored", "results", "revocation-failed-entry-untouched", "revoke", "revoked", "revoked_by",
+    "revoked_journals", "service", "stamp", "state", "status", "tampered", "type", "undo", "undo_partial", "undone",
+    "uninstall", "uninstall_changed_since_preview", "uninstall_partial", "unproven", "unreadable", "url", "valid",
+    "version", "vscode", "PASS", "WARN", "FAIL",
+})
 
 
 def said(value):
-    """What an assertion message may show of a product document (W7-P1b r3, Codex r1 point 4): its structure, its
-    booleans, numbers and CODES (short identifiers without a path separator: client keys, statuses, actions, error
-    codes, field names), every other text reduced to its length and the first 12 hex of its SHA-256 (a path, a stamp,
-    an error text, a value: never shown)."""
+    """What an assertion message may show of a product document (W7-P1b r3, Codex r1 point 4; r5, Codex r2 point 1):
+    its structure, its booleans and numbers, and the texts of the CLOSED list ``SAID_CODES``; every other text (a
+    path, a stamp, an error text, a value, a 64-character hexadecimal string) is reduced to its length and the first
+    12 hex of its SHA-256. The document is cleaned of every registered value BEFORE the filter."""
+    return _said(_guard.clean_value(value))
+
+
+def _said(value):
     if isinstance(value, dict):
-        return {str(key): said(item) for key, item in value.items()}
+        return {_said(str(key)): _said(item) for key, item in value.items()}
     if isinstance(value, (list, tuple, set)):
-        return [said(item) for item in value]
+        return [_said(item) for item in value]
     if value is None or isinstance(value, (bool, int, float)):
         return value
     text = str(value)
-    if _CODE.fullmatch(text):
+    if text in SAID_CODES:
         return text
     return f"<text {len(text)} {hashlib.sha256(text.encode('utf-8', 'replace')).hexdigest()[:12]}>"
 
@@ -248,28 +284,41 @@ class Install:
 
     @contextlib.contextmanager
     def process_streams(self):
-        """W7-P1b r3 (Codex r1 point 4): file descriptors 1 and 2 of the test process go to a private temporary file
-        while the product runs in process; its bytes are appended to ``streamed`` (RAW: for ``leaks`` only, which
-        gives names), never re-emitted, so pytest's "Captured stdout/stderr" can never show what a child of the
-        product printed. A test that plants a value checks ``streamed`` like every other output."""
+        """W7-P1b r3 (Codex r1 point 4), r5 (Codex r2 point 2): BOTH levels of the test process's standard streams go
+        to one private temporary file while the product runs in process: the file descriptors 1 and 2 (what a child
+        that inherits them writes, a direct ``os.write``) AND the objects ``sys.stdout``/``sys.stderr`` (which pytest
+        replaces by its own capture: ``print``, a logging handler, the product's own writes). Their bytes are appended
+        to ``streamed`` (RAW: for ``leaks`` only, which gives names), never re-emitted, so neither pytest's "Captured
+        stdout/stderr" nor the console can show them; and they are handed to the report guard (``note``): a
+        registered value found there makes the test FAIL, in every scenario that runs the product in process."""
+        import io
         import tempfile
         sys.stdout.flush()
         sys.stderr.flush()
         with tempfile.TemporaryFile(dir=self.tmp) as sink:
             saved = (os.dup(1), os.dup(2))
+            objects = (sys.stdout, sys.stderr)
+            text = io.TextIOWrapper(os.fdopen(os.dup(sink.fileno()), "wb", buffering=0), encoding="utf-8",
+                                    errors="replace", write_through=True)
             try:
                 os.dup2(sink.fileno(), 1)
                 os.dup2(sink.fileno(), 2)
+                sys.stdout = sys.stderr = text
                 yield
             finally:
-                sys.stdout.flush()
-                sys.stderr.flush()
-                os.dup2(saved[0], 1)
-                os.dup2(saved[1], 2)
-                for fd in saved:
-                    os.close(fd)
+                try:
+                    text.flush()
+                finally:
+                    sys.stdout, sys.stderr = objects
+                    os.dup2(saved[0], 1)
+                    os.dup2(saved[1], 2)
+                    for fd in saved:
+                        os.close(fd)
+                    text.close()
                 sink.seek(0)
-                self.streamed.append(sink.read().decode("utf-8", "replace"))
+                captured = sink.read().decode("utf-8", "replace")
+                self.streamed.append(captured)
+                _guard.note("the product's writes on the test process's streams (Install.process_streams)", captured)
 
     @contextlib.contextmanager
     def third_party(self, verb, code: str):
@@ -333,6 +382,8 @@ class Install:
             if len(data) == 32:
                 found += [data.hex(), base64.b64encode(data).decode("ascii"),
                           base64.urlsafe_b64encode(data).decode("ascii")]
+                plant(data)                     # r5: every form registered with the report guard
+        plant(*[item for item in found if len(item) >= _guard.SHORTEST])
         return found
 
     def undo(self, stamp, *options) -> SimpleNamespace:

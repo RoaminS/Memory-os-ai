@@ -2830,6 +2830,9 @@ def _w7_clean(secret: str, value):
     and cut afterwards (a cut first could leave a piece of the token at its edge)."""
     if not secret:
         return value
+    if len(secret) >= 12:
+        from secret_guard_430 import plant
+        plant(secret)                   # W7-P1b r5: the report guard protects it too
     return json.loads(json.dumps(value, default=str).replace(secret, "[token]"))
 
 
@@ -2866,21 +2869,62 @@ def _w7_move_aside(path: Path) -> Path:
     return target
 
 
-def _w7_leaks(token: str, texts: dict, roots) -> list:
-    """Where the token appears (labels and relative paths only, never the value): in ``texts`` and in every file under
-    ``roots`` but the token file itself, the venvs and uv's cache."""
-    found = [label for label, text in texts.items() if token in (text or "")]
-    needle = token.encode("ascii")
+SWEEP_BLOCK = 1 << 20      # W7-P1b r5: the leak sweeps read every file by blocks (no size limit)
+
+
+def _w7_own_files(home) -> set:
+    """W7-P1b r5 (Codex r2 point 3): the ONLY files a leak sweep does not read, by their EXACT path: the token and
+    the backup key of the installation of the profile ``home`` (the product's nominal paths
+    ``%USERPROFILE%\\.config\\memory-os\\http.token`` and ``backup.key``), which hold the secret by definition. A
+    file of the same name anywhere else, a venv, uv's cache, a journal, a log: all read."""
+    base = Path(home) / ".config" / "memory-os"
+    return {os.path.normcase(os.path.abspath(base / name)) for name in ("http.token", "backup.key")}
+
+
+def _w7_sweep(needles: dict, roots, own) -> list:
+    """``<needle name>: <relative path>`` for every file under ``roots`` holding a needle (bytes), but the exact
+    paths of ``own``. Every other file is read WHOLE by blocks of ``SWEEP_BLOCK`` with an overlap (a needle across
+    two blocks is found; no size limit); a link is read through (as before r5: a link to the token is a copy for the
+    sweep); a file that cannot be read (a dangling link included) is reported as ``unreadable: <path>``, so an
+    incomplete coverage fails the test as a leak does. Never a value."""
+    longest = max((len(needle) for needle in needles.values()), default=1)
+    found = []
     for root in roots:
-        for directory, names, files in os.walk(root):
-            names[:] = [name for name in names if not name.startswith("venv") and name != "uv-cache"]
-            for name in files:
-                path = Path(directory) / name
-                if name == "http.token" or path.stat().st_size > 64 * 1024 * 1024:
+        for directory, _, files in os.walk(root):
+            for file in files:
+                path = os.path.join(directory, file)
+                relative = os.path.relpath(path, root)
+                if os.path.normcase(os.path.abspath(path)) in own:
                     continue
-                if needle in path.read_bytes():
-                    found.append(str(path.relative_to(root)))
-    return found
+                try:
+                    hits, tail = set(), b""
+                    with open(path, "rb") as handle:
+                        while True:
+                            block = handle.read(SWEEP_BLOCK)
+                            if not block:
+                                break
+                            window = tail + block
+                            hits.update(name for name, needle in needles.items() if needle in window)
+                            tail = window[-(longest - 1):] if longest > 1 else b""
+                except OSError:
+                    found.append(f"unreadable: {relative}")
+                    continue
+                found += [f"{name}: {relative}" for name in sorted(hits)]
+    return sorted(found)
+
+
+def _w7_leaks(token: str, texts: dict, roots, *, own=None) -> list:
+    """Where the token appears (labels and relative paths only, never the value): in ``texts`` and in every file under
+    ``roots`` (the first root is the installation's profile) but the exact token and key files of that profile
+    (r5: ``_w7_sweep``; before r5 any file named ``http.token``, any folder ``venv*``, uv's cache and any file over
+    64 MiB were left out)."""
+    from secret_guard_430 import plant
+    if len(token or "") >= 12:
+        plant(token)
+    found = [label for label, text in texts.items() if token in (text or "")]
+    own = _w7_own_files(roots[0]) if own is None else own
+    return found + [entry.partition(": ")[2] if entry.startswith("token: ") else entry
+                    for entry in _w7_sweep({"token": token.encode("ascii")}, roots, own)]
 
 
 def _w7_quickstart(done, mode: str):
@@ -3474,11 +3518,15 @@ P1B_CLAUDE_DESKTOP = "AppData" + os.sep + "Roaming" + os.sep + "Claude"
 def _p1b_secret(home) -> str:
     """The token an install may have created under ``home`` (read to CLEAN what a test prints and to sweep for leaks;
     never shown), or an empty string."""
+    from secret_guard_430 import plant
     token = Path(home) / ".config" / "memory-os" / "http.token"
     try:
-        return token.read_bytes().decode("ascii", "replace").strip() if token.is_file() else ""
+        found = token.read_bytes().decode("ascii", "replace").strip() if token.is_file() else ""
     except OSError:
         return ""
+    if len(found) >= 12:
+        plant(found)                    # W7-P1b r5: the report guard protects it too
+    return found
 
 
 def _p1b_secrets(home) -> dict:
@@ -3498,6 +3546,8 @@ def _p1b_secrets(home) -> dict:
     if len(data) == 32:
         found.update({"key-hex": data.hex(), "key-base64": base64.b64encode(data).decode("ascii"),
                       "key-base64url": base64.urlsafe_b64encode(data).decode("ascii"), "key-raw": data})
+        from secret_guard_430 import plant
+        plant(data)                     # W7-P1b r5: every form registered with the report guard
     return found
 
 
@@ -3511,30 +3561,60 @@ def _p1b_clean(secrets: dict, value):
     return json.loads(text)
 
 
-def _p1b_leaks(secrets: dict, texts: dict, roots) -> list:
+def _p1b_leaks(secrets: dict, texts: dict, roots, *, own=None) -> list:
     """Where a secret of ``secrets`` appears, as ``<secret name>: <label or relative path>`` (never a value): in
-    ``texts`` and in every file under ``roots`` but the token and key files themselves, the venvs and uv's cache."""
+    ``texts`` and in every file under ``roots`` (the first root is the installation's profile) but the EXACT token and
+    key files of that profile (r5, Codex r2 point 3: ``_w7_sweep``; no folder, name or size left out; a file that
+    cannot be read reported as ``unreadable``)."""
     found = []
     for name, secret in secrets.items():
         if isinstance(secret, str):
             found += [f"{name}: {label}" for label, text in texts.items() if secret in (text or "")]
     needles = {name: (secret.encode("ascii") if isinstance(secret, str) else secret)
                for name, secret in secrets.items()}
-    for root in roots:
-        for directory, names, files in os.walk(root):
-            names[:] = [name for name in names if not name.startswith("venv") and name != "uv-cache"]
-            for file in files:
-                path = Path(directory) / file
-                if file in ("http.token", "backup.key") or path.stat().st_size > 64 * 1024 * 1024:
-                    continue
-                data = path.read_bytes()
-                found += [f"{name}: {path.relative_to(root)}" for name, needle in needles.items() if needle in data]
-    return sorted(found)
+    own = _w7_own_files(roots[0]) if own is None else own
+    return sorted(found + _w7_sweep(needles, roots, own))
 
 
 def _p1b_tail(home, text: str, size: int = 4000) -> str:
     """The end of an output as an assertion message may show it: cleaned WHOLE of the token of ``home``, then cut."""
     return _w7_clean(_p1b_secret(home), text or "")[-size:]
+
+
+def test_guard_the_leak_sweeps_read_every_file_but_the_exact_token_and_key_files(tmp_path):
+    """W7-P1b r5 (Codex r2 point 3), portable witness of the W6 sweeps ``_p1b_leaks`` and ``_w7_leaks``: on a profile
+    whose token and backup key are at their nominal paths, a COPY of the token in a journal named ``http.token``
+    elsewhere, a key form in a folder whose name starts with ``venv``, the token in uv's cache, at the end of a file
+    over 64 MiB and across two blocks of the reading are EACH found; only the two nominal files are not read. The
+    values are random test values (found by the report guard in ``tmp_path`` like those of any installation)."""
+    import secrets as _random
+    home, temp = tmp_path / "Jo Doe", tmp_path / "temp"
+    token, key = _random.token_urlsafe(32), _random.token_bytes(32)
+    nominal = home / ".config" / "memory-os"
+    nominal.mkdir(parents=True)
+    (nominal / "http.token").write_bytes(token.encode("ascii") + b"\n")
+    (nominal / "backup.key").write_bytes(key)
+    copies = {(home, ".local/state/memory-os/logs/http.token"): token.encode("ascii"),
+              (home, ".memory-os/venv-before/notes.txt"): key.hex().encode("ascii"),
+              (home, ".memory-os/bootstrap-1/uv-cache/entry.txt"): token.encode("ascii"),
+              (temp, "across.bin"): b"x" * ((1 << 20) - 10) + token.encode("ascii")}
+    for (root, relative), data in copies.items():
+        path = root / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+    with open(temp / "big.log", "wb") as handle:                   # over 64 MiB, the token at its very end
+        handle.seek(64 * 1024 * 1024 + 10)
+        handle.write(token.encode("ascii"))
+    found = _p1b_leaks({"token": token, "key-hex": key.hex(), "key-raw": key}, {}, [home, temp])
+    only_token = _w7_leaks(token, {}, [home, temp])
+    del token, key
+    expected = sorted(["token: " + os.path.join(".local", "state", "memory-os", "logs", "http.token"),
+                       "key-hex: " + os.path.join(".memory-os", "venv-before", "notes.txt"),
+                       "token: " + os.path.join(".memory-os", "bootstrap-1", "uv-cache", "entry.txt"),
+                       "token: across.bin", "token: big.log"])
+    assert found == expected, found
+    assert sorted(only_token) == sorted(entry.partition(": ")[2] for entry in expected
+                                        if entry.startswith("token: ")), only_token
 
 
 class _P1bTerminal(Answer):
@@ -4061,11 +4141,24 @@ def test_windows_f7_install_ps1_after_y_applies_exactly_the_announced_plan_and_a
                  "measure": payload, "record of the children": log.read_text(encoding="utf-8")}
     leaks = _p1b_leaks(secrets, raw_texts, [home, temp])
     del raw_texts
+    # r5 (Codex r2 point 1): the facts about the secrets are computed BEFORE any assertion (booleans and names), then
+    # the secrets themselves are dropped; every object an assertion below may show (the record of the children: their
+    # argv, environment and outputs; the plan; the comparison; the report; the outputs) is rebuilt from cleaned data.
+    secret_facts = {"token": bool(secret), "forms": sorted(secrets)}
+    del secret
     first = {**first, "output": _p1b_clean(secrets, first["output"])}
     second = {**second, "output": _p1b_clean(secrets, second["output"])}
     report_text, report = _p1b_clean(secrets, report_text), _p1b_clean(secrets, report)
+    runs = _p1b_clean(secrets, runs)
+    events = runs[0] if runs else []
+    children = [event for event in events if event["event"] == "run"]
+    compared = [event for event in events if event["event"] == "compare"]
+    quickstart = [event for event in children if "quickstart" in event["argv"]]
+    plan, announced = _p1b_clean(secrets, plan), _p1b_clean(secrets, announced)
+    again = [event for event in (runs[1] if len(runs) > 1 else [])]
     measure("p1b_chain_after_y", **_p1b_clean(secrets, values), leaks=leaks,
             secrets_swept=sorted(secrets))
+    del secrets
     said = first["output"][-4000:]
     assert first["prompt_seen_s"] is not None and first["returncode"] == 0, said
     assert "Memory OS AI is installed" in _p1b_flat(first["output"]), said
@@ -4121,7 +4214,8 @@ def test_windows_f7_install_ps1_after_y_applies_exactly_the_announced_plan_and_a
     assert os.path.isfile(python)
     # ---- F1: the token and the key of this installation, nowhere but in their own files (swept above, on the raw
     # texts, before any cleaning; r3: the key forms too)
-    assert secret and {"token", "key-hex", "key-base64", "key-base64url", "key-raw"} <= set(secrets), sorted(secrets)
+    assert secret_facts["token"] is True, secret_facts
+    assert {"token", "key-hex", "key-base64", "key-base64url", "key-raw"} <= set(secret_facts["forms"]), secret_facts
     assert leaks == [], leaks
 
 
