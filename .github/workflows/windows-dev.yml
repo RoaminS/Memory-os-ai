@@ -171,6 +171,40 @@ jobs:
               Out-File -Append -Encoding utf8 "$env:W1OUT\acl-diagnostic.txt"
           }
           Get-Content "$env:W1OUT\acl-diagnostic.txt"
+      - name: W7-FIX4 second Ctrl+Break during the stop of the server, at least 200 iterations per window (measure only, never blocking)
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 45
+        run: |
+          # 4.3.0, W7-FIX4 (defect e5, 0xC000013A): the real server stopped by CTRL_BREAK_EVENT receives a second one
+          # during the engine close of the lifespan and of run's finally, during Py_FinalizeEx (after _PySignal_Fini),
+          # as a flood until it has ended, through the forwarding of serve (the chain of e5) and back to back; exit
+          # code, close, writer lease and store of every iteration (v4/tests/test_w7fix4_windows_430.py --measure, the
+          # host of its Windows tests; JSON summary and iterations in the artifact windows-dev-w1, w7fix4/). Also
+          # recorded: the console handler and the signal table of the UCRT sources of the runner's SDK (matching
+          # lines only) and the C runtime loaded by the venv's CPython. Placed before the gated steps so that its result
+          # comes early; it removes its own directory.
+          $py = "$env:RUNNER_TEMP\w1env\Scripts\python.exe"
+          $out = "$env:W1OUT\w7fix4"
+          New-Item -ItemType Directory -Force $out, "C:\mos-w1\w7fix4" | Out-Null
+          $sources = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\Source\*\ucrt" -Directory -ErrorAction SilentlyContinue |
+            Sort-Object FullName | Select-Object -Last 1
+          if ($sources) {
+            "== $($sources.FullName)" | Out-File -Encoding utf8 "$out\ucrt-signal.txt"
+            Get-ChildItem $sources.FullName -Recurse -Include signal.cpp, exit.cpp, initialization.cpp -ErrorAction SilentlyContinue |
+              Select-String -Pattern "ctrlevent_capture|ctrl_c_action|ctrl_break_action|SetConsoleCtrlHandler|uninitialize_signal" |
+              ForEach-Object { "$($_.Path | Split-Path -Leaf):$($_.LineNumber): $($_.Line.Trim())" } |
+              Out-File -Append -Encoding utf8 "$out\ucrt-signal.txt"
+          } else {
+            "no UCRT sources under Windows Kits\10\Source" | Out-File -Encoding utf8 "$out\ucrt-signal.txt"
+          }
+          Get-Content "$out\ucrt-signal.txt"
+          $env:TEMP = $env:TMP = $env:TMPDIR = "C:\mos-w1\w7fix4"
+          $env:PYTHONPATH = "$PWD\v4\src;$PWD\v4"
+          & $py -B v4/tests/test_w7fix4_windows_430.py --measure --iterations 200 --workers 4 --budget 2100 --output $out 2>&1 |
+            Tee-Object -FilePath "$out\w7fix4-measure.log"
+          "w7fix4-measure rc=$LASTEXITCODE" | Out-File -Append -Encoding utf8 "$env:W1OUT\native-rc.txt"
+          Remove-Item -Recurse -Force "C:\mos-w1\w7fix4" -ErrorAction SilentlyContinue
       - name: _winfs tests (every Windows case passes; a skip only when declared)
         run: |
           $py = "$env:RUNNER_TEMP\w1env\Scripts\python.exe"
