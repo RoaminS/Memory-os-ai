@@ -2376,15 +2376,16 @@ def _foreground_preflight(block, settings, result) -> None:
         block('port_or_label_occupied', f'port_or_label_occupied: port {settings.port} is not free '
               f'({result["port_state"]}; an unprobed port is never free): the temporary foreground server could '
               'not prove this installation; nothing written')
-    if _foreground_store_state(settings.store_dir) == 'full':     # 4.3.0, W7-FIX3: qualified before any listing
+    if _foreground_directory_state(settings.store_dir) == 'full':     # 4.3.0, W7-FIX3: qualified before any listing
         block('store_not_empty', 'store_not_empty: non-empty store: on Windows quickstart proves a new installation '
               'only (no service manager); use the qualified upgrade runbook, never reset/migrate here')
 
 
-def _foreground_store_state(store) -> str:
-    """4.3.0, W7-FIX3 (Codex r1): ``absent``, ``empty``, ``full`` or ``unusable``, the path QUALIFIED by ``lstat``
-    before any listing: a file, a link, a reparse point, or an error of reading (``lstat`` or the listing itself)
-    is ``unusable`` (refused, named, by the preflight), never an exception."""
+def _foreground_directory_state(store) -> str:
+    """4.3.0, W7-FIX3 (Codex r1): ``absent``, ``empty``, ``full`` or ``unusable`` for the store or the ``logs``
+    directory, the path QUALIFIED by ``lstat`` before any listing: a file, a link, a reparse point, or an error of
+    reading (``lstat`` or the listing itself: a directory whose listing is denied) is ``unusable`` (refused, named, by
+    the preflight), never an exception."""
     try:
         info = os.lstat(store)
     except FileNotFoundError:
@@ -2465,19 +2466,16 @@ def _foreground_directory_safe(path) -> bool:
 
 def _foreground_unsafe_directories(settings) -> list:
     """4.3.0, W7-FIX3 (#227): the store (unusable, or empty and not usable; a non-empty one is ``store_not_empty``) and
-    ``<ops_dir>/logs`` (present and not usable, or unreadable) of a foreground install. They are never written into."""
+    ``<ops_dir>/logs`` (unusable, or present and not usable) of a foreground install. They are never written into."""
     unsafe = []
-    state = _foreground_store_state(settings.store_dir)
+    state = _foreground_directory_state(settings.store_dir)
     if state == 'unusable' or (state == 'empty' and not _foreground_directory_safe(settings.store_dir)):
         unsafe.append(settings.store_dir)
     logs = settings.ops_dir / 'logs'
-    try:
-        os.lstat(logs)
-    except FileNotFoundError:
-        return unsafe
-    except OSError:
-        return unsafe + [logs]
-    return unsafe + ([] if _foreground_directory_safe(logs) else [logs])
+    state = _foreground_directory_state(logs)          # Codex r1 (P1 0f4f570): an unreadable logs is refused too
+    if state == 'unusable' or (state in ('empty', 'full') and not _foreground_directory_safe(logs)):
+        unsafe.append(logs)
+    return unsafe
 
 
 def _foreground_private_directories(block, settings) -> None:
@@ -2909,7 +2907,7 @@ def _apply_foreground(foreground, plan, settings, service, *, home, timeout, clo
     from .auth import responder_pid
     if _port_state(settings.port) != 'free':
         raise QuickstartError('Port changed since the preview; token retained, nothing started', code='preflight_changed')
-    if _foreground_store_state(settings.store_dir) == 'full':     # 4.3.0, W7-FIX3: qualified before any listing
+    if _foreground_directory_state(settings.store_dir) == 'full':     # 4.3.0, W7-FIX3: qualified before any listing
         raise QuickstartError('Store changed; nothing activated', code='preflight_changed')
     # 4.3.0, W7-FIX3 (#227): both created with the private DACL (``_winfs.makedirs_private``, read back at creation);
     # one that exists and is not private (refused by the preflight, revalidated by the apply) is refused again here,

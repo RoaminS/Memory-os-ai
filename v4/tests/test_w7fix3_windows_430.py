@@ -271,7 +271,7 @@ def test_decision_w7fix3_the_preview_refuses_an_existing_store_or_logs_directory
     qualified before any listing); a non-empty store is left to ``store_not_empty`` (one refusal per directory).""" 
     cases = {}
     names = ["absent", "private", "logs-widened", "store-widened", "store-full-widened", "logs-link", "logs-file",
-             "store-file", "store-link", "store-unreadable"]
+             "store-file", "store-link", "store-unreadable", "logs-unreadable"]
     if WINDOWS:
         names += ["logs-inherited", "store-inherited"]
     for name in names:
@@ -304,11 +304,15 @@ def test_decision_w7fix3_the_preview_refuses_an_existing_store_or_logs_directory
             _link_dir(settings.store_dir, _private_dir(base / "elsewhere"))
         elif name == "store-unreadable":
             _unreadable(_private_dir(settings.store_dir))
+        elif name == "logs-unreadable":
+            _unreadable(_private_dir(logs))
         try:
             cases[name] = _preflight(settings)
         finally:
             if name == "store-unreadable":
                 _readable(settings.store_dir)
+            elif name == "logs-unreadable":
+                _readable(logs)
     measure("w7fix3_preflight_directories", cases={k: [c for c, _ in v] for k, v in cases.items()})
     assert cases["absent"] == [] and cases["private"] == []
     # Windows: a directory made before under the profile (inherited DACL: this user, SYSTEM, Administrators) is usable
@@ -318,7 +322,7 @@ def test_decision_w7fix3_the_preview_refuses_an_existing_store_or_logs_directory
     assert [code for code, _ in cases["store-full-widened"]] == ["store_not_empty"], cases["store-full-widened"]
     for name, path in (("logs-widened", "ops/logs"), ("store-widened", "store"), ("logs-link", "ops/logs"),
                        ("logs-file", "ops/logs"), ("store-file", "store"), ("store-link", "store"),
-                       ("store-unreadable", "store")):
+                       ("store-unreadable", "store"), ("logs-unreadable", "ops/logs")):
         assert [code for code, _ in cases[name]] == [CODE], (name, cases[name])
         assert str(tmp_path / name / Path(path)) in cases[name][0][1], name
 
