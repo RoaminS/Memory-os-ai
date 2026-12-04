@@ -18,7 +18,9 @@ its JSON document (``out``) already cleaned (``scrub``: each planted value, the 
 file and the textual forms of its backup key replaced by ``[planted]`` or ``[secret]``) BEFORE any assertion
 or message reads it; the raw streams (``stdout``, ``stderr``) are kept for ``leaks`` only, which returns names. The
 test modules disable pytest's assertion rewriting (``PYTEST_DONT_REWRITE``): a failing assertion shows its explicit
-message only, never the values of its expression.
+message only, never the values of its expression; a message shows a product document only through ``said``
+(structure, codes, booleans; any other text as its length and digest). What the product writes on the test process's
+own streams while it runs in process (``Install.install``) is captured into ``streamed`` and never re-emitted.
 """
 from __future__ import annotations
 
@@ -121,6 +123,26 @@ def scrub(value, *, secrets=()):
     return json.loads(text)
 
 
+_CODE = __import__("re").compile(r"[A-Za-z0-9_.:+-]{1,64}")
+
+
+def said(value):
+    """What an assertion message may show of a product document (W7-P1b r3, Codex r1 point 4): its structure, its
+    booleans, numbers and CODES (short identifiers without a path separator: client keys, statuses, actions, error
+    codes, field names), every other text reduced to its length and the first 12 hex of its SHA-256 (a path, a stamp,
+    an error text, a value: never shown)."""
+    if isinstance(value, dict):
+        return {str(key): said(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple, set)):
+        return [said(item) for item in value]
+    if value is None or isinstance(value, (bool, int, float)):
+        return value
+    text = str(value)
+    if _CODE.fullmatch(text):
+        return text
+    return f"<text {len(text)} {hashlib.sha256(text.encode('utf-8', 'replace')).hexdigest()[:12]}>"
+
+
 def free_port() -> int:
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
@@ -181,6 +203,7 @@ class Install:
                     "MEMORY_V4_OPS_DIR": str(self.settings.ops_dir)}
         self.python = sys.executable
         self.journal_root = self.home / qs.JOURNAL_SUBDIR
+        self.streamed = []                  # raw bytes the product wrote on this process's streams (leaks only)
 
     # ------------------------------------------------------------------ the client files
     def path(self, key) -> Path:
@@ -216,10 +239,37 @@ class Install:
 
     def install(self, keys, *, python=None, **options):
         """The client part of ``quickstart --apply``: (plan, result of ``apply_clients``). ``python``: another
-        interpreter path written in the entry (an earlier run of our tool)."""
-        plan = self.preview(keys, python=python, **options)
-        return plan, qs.apply_clients(plan, home=self.home, python=python or self.python, env=self.env,
-                                      journal_root=self.journal_root)
+        interpreter path written in the entry (an earlier run of our tool). What the product (or a child it starts,
+        the ``claude`` command) writes on THIS process's standard streams is captured (``streamed``), never shown."""
+        with self.process_streams():
+            plan = self.preview(keys, python=python, **options)
+            return plan, qs.apply_clients(plan, home=self.home, python=python or self.python, env=self.env,
+                                          journal_root=self.journal_root)
+
+    @contextlib.contextmanager
+    def process_streams(self):
+        """W7-P1b r3 (Codex r1 point 4): file descriptors 1 and 2 of the test process go to a private temporary file
+        while the product runs in process; its bytes are appended to ``streamed`` (RAW: for ``leaks`` only, which
+        gives names), never re-emitted, so pytest's "Captured stdout/stderr" can never show what a child of the
+        product printed. A test that plants a value checks ``streamed`` like every other output."""
+        import tempfile
+        sys.stdout.flush()
+        sys.stderr.flush()
+        with tempfile.TemporaryFile(dir=self.tmp) as sink:
+            saved = (os.dup(1), os.dup(2))
+            try:
+                os.dup2(sink.fileno(), 1)
+                os.dup2(sink.fileno(), 2)
+                yield
+            finally:
+                sys.stdout.flush()
+                sys.stderr.flush()
+                os.dup2(saved[0], 1)
+                os.dup2(saved[1], 2)
+                for fd in saved:
+                    os.close(fd)
+                sink.seek(0)
+                self.streamed.append(sink.read().decode("utf-8", "replace"))
 
     @contextlib.contextmanager
     def third_party(self, verb, code: str):

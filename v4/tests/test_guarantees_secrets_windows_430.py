@@ -3,8 +3,8 @@ families F1 and F6, client level).
 
 Every ``test_windows_*`` runs on a real Windows host only: the P1 gate of ``windows-cell.yml`` (from the sources,
 with the whole suite: exact inventory, listed skips only; no step of ``windows-dev.yml`` runs this module): the
-accepted Windows clients (D14) under a test ``%USERPROFILE%``, the product reached by its command (``memory-os-admin quickstart --undo STAMP``,
-``memory-os-admin uninstall [--apply]``, a child process) and by the client part of ``quickstart --apply``
+accepted Windows clients (D14) under a test ``%USERPROFILE%``, the product reached by its command
+(``memory-os-admin quickstart --undo STAMP``, ``memory-os-admin uninstall [--apply]``, a child process) and by the client part of ``quickstart --apply``
 (``quickstart.preview`` then ``apply_clients``, the functions the command calls). The whole ``quickstart`` command
 (``prepare``, the temporary server) needs the wheel of the commit: those proofs are in ``test_service_windows_430.py``
 (step "W4 service and stop"). Each docstring names the POSIX test functions whose guarantee it proves on Windows
@@ -20,7 +20,8 @@ never printed. The tests of the other system are not collected at all (removed a
 PYTEST_DONT_REWRITE (W7-P1b r3, Codex r1 point 4): pytest does not rewrite the assertions of this module, so a
 failing assertion shows its explicit message only (names, codes, digests, booleans), never the values of its
 expression (a raw output, a planted value). Every planted value is registered (``plant``); the documents of the
-command come back cleaned (``Install.cli``: ``out``), the raw streams serve ``leaks`` only.
+command come back cleaned (``Install.cli``: ``out``) and a message shows them through ``said`` only; the raw
+streams serve ``leaks`` only.
 """
 from __future__ import annotations
 
@@ -31,6 +32,7 @@ import pytest
 
 from memory_os_v4.ops import clients, quickstart as qs
 from windows_guarantees_430 import (
+    said,
     plant,
     JSON_CLIENTS, SERVER, WINDOWS, Install, changed, client, files_below, leaks, private, sha256,
 )
@@ -137,7 +139,7 @@ def test_windows_f1_a_replaced_entry_survives_in_the_private_backup_only(tmp_pat
         done = install.undo(result["stamp"])
         assert leaks(SECRETS, done.stdout, done.stderr, files=_produced(install)) == [], key
         if key != "claude-code":            # claude-code: see the next test (never through the command line)
-            assert done.rc == 0 and done.out["results"] == [{"client": key, "undo": "restored"}], (key, done.out)
+            assert done.rc == 0 and done.out["results"] == [{"client": key, "undo": "restored"}], said((key, done.out))
             assert install.entry(key) == ("ok", DIRECT_HTTP), key
 
 
@@ -157,7 +159,7 @@ def test_windows_f1_undo_never_pushes_a_foreign_previous_entry_through_the_claud
     assert clients.classify(ours[1]) == "relay"
     calls = len(install.claude_calls())
     done = install.undo(result["stamp"])
-    assert done.rc == 1 and done.out["ok"] is False and done.out["code"] == "undo_partial", done.out
+    assert done.rc == 1 and done.out["ok"] is False and done.out["code"] == "undo_partial", said(done.out)
     assert {item["client"]: item["undo"] for item in done.out["results"]} == {
         "claude-code": "refused-removal-manual", "vscode": "restored"}
     assert install.claude_calls()[calls:] == [] and install.entry("claude-code") == ours
@@ -223,7 +225,8 @@ def test_windows_f1_the_output_of_the_claude_command_is_never_copied_and_a_failu
             if fail:
                 assert clients.classify(install.entry("claude-code")[1]) == "relay", variant     # entry retained
         assert install.claude_calls(), variant                # the command really ran, and really spoke
-        assert leaks(SECRETS, *shown, files=_produced(install)) == [], variant
+        # r3: what reached this process's own streams while the product ran in process counts too (never shown)
+        assert leaks(SECRETS, *shown, *install.streamed, files=_produced(install)) == [], variant
 
 
 def test_windows_f1_uninstall_backs_up_each_file_it_touches_and_its_journal_holds_no_secret(tmp_path, monkeypatch):
@@ -343,8 +346,8 @@ def test_windows_f6_json_with_duplicate_keys_is_refused_never_deduplicated(tmp_p
         assert _statuses(result) == {key: "refuse-json-duplicate-keys"}, key
         assert changed(before, install.client_snapshot()) == {} and install.path(key).read_bytes() == doubled, key
         done = install.uninstall("--clients", key, "--apply")
-        assert done.rc == 0 and done.out["nothing_to_do"] is True, (key, done.out)
-        assert [item["status"] for item in done.out["clients"]] == ["kept-unreadable"], (key, done.out["clients"])
+        assert done.rc == 0 and done.out["nothing_to_do"] is True, said((key, done.out))
+        assert [item["status"] for item in done.out["clients"]] == ["kept-unreadable"], said((key, done.out["clients"]))
         assert changed(before, install.client_snapshot()) == {}, key
 
 

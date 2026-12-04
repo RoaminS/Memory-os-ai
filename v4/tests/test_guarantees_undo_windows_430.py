@@ -18,7 +18,8 @@ The tests of the other system are not collected at all (removed at the end of th
 PYTEST_DONT_REWRITE (W7-P1b r3, Codex r1 point 4): pytest does not rewrite the assertions of this module, so a
 failing assertion shows its explicit message only (names, codes, digests, booleans), never the values of its
 expression (a raw output, a planted value). Every planted value is registered (``plant``); the documents of the
-command come back cleaned (``Install.cli``: ``out``), the raw streams serve ``leaks`` only.
+command come back cleaned (``Install.cli``: ``out``) and a message shows them through ``said`` only; the raw
+streams serve ``leaks`` only.
 """
 from __future__ import annotations
 
@@ -32,6 +33,7 @@ import pytest
 from memory_os_v4 import _winfs
 from memory_os_v4.ops import clients, quickstart as qs, uninstall
 from windows_guarantees_430 import (
+    said,
     plant,
     ACCEPTED, FOREIGN_ENTRY, JSON_CLIENTS, OLD_PYTHON, SERVER, WINDOWS, Install, changed, client, leaks, private,
     sha256,
@@ -80,10 +82,10 @@ def test_windows_f2_undo_moves_a_file_the_install_created_into_its_journal(tmp_p
     _, result = install.install(JSON_CLIENTS)
     created = {key: install.path(key).read_bytes() for key in JSON_CLIENTS}
     done = install.undo(result["stamp"])
-    assert done.rc == 0 and done.out["ok"] is True, done.out
+    assert done.rc == 0 and done.out["ok"] is True, said(done.out)
     for item in done.out["results"]:
         key, path = item["client"], install.path(item["client"])
-        assert item["undo"] == "restored" and item["file"] == "removed-created-by-install", item
+        assert item["undo"] == "restored" and item["file"] == "removed-created-by-install", said(item)
         assert not os.path.lexists(path) and not os.path.lexists(path.parent)
         moved = Path(item["file_moved_to"])
         assert moved.parent == install.journal_root / result["stamp"] and moved.read_bytes() == created[key]
@@ -121,7 +123,7 @@ def test_windows_f2_each_original_is_backed_up_and_undo_returns_the_exact_bytes(
         assert b"memory-os-ai" in written and b"\n" not in written.replace(b"\r\n", b"") and b'"other"' in written
     data = _data(install)
     done = install.undo(result["stamp"])
-    assert done.rc == 0 and _results(done.out) == dict.fromkeys(originals, "restored"), done.out
+    assert done.rc == 0 and _results(done.out) == dict.fromkeys(originals, "restored"), said(done.out)
     assert {key: install.path(key).read_bytes() for key in originals} == originals
     assert done.out["service"] == {"undo": "not-requested"} and done.out["data_restored_from_copy"] is False
     after = {name: digest for name, digest in install.snapshot().items() if name in data}
@@ -138,12 +140,12 @@ def test_windows_f2_uninstall_returns_the_exact_bytes_of_the_files_that_existed(
     install.install(tuple(originals))
     assert all(install.path(key).read_bytes() != originals[key] for key in originals)
     preview = install.uninstall()
-    assert preview.rc == 0 and preview.out["ok"] is True, preview.out
+    assert preview.rc == 0 and preview.out["ok"] is True, said(preview.out)
     actions = {item["client"]: item["action"] for item in preview.out["clients"]}
     assert {key: actions.pop(key) for key in originals} == dict.fromkeys(originals, "remove")
     assert set(actions.values()) <= {"missing-config"}, actions        # Windows: none (the accepted clients only)
     done = install.uninstall("--apply")
-    assert done.rc == 0 and done.out["ok"] is True, done.out
+    assert done.rc == 0 and done.out["ok"] is True, said(done.out)
     assert {key: install.path(key).read_bytes() for key in originals} == originals
 
 
@@ -160,7 +162,7 @@ def test_windows_f2_undo_after_a_consented_replace_restores_the_previous_entry_f
         _, result = install.install((key,), replace_existing=(key,))
         assert result["records"][0]["status"] == "applied" and clients.classify(install.entry(key)[1]) == "relay"
         done = install.undo(result["stamp"])
-        assert done.rc == 0 and done.out["results"] == [{"client": key, "undo": "restored"}], done.out
+        assert done.rc == 0 and done.out["results"] == [{"client": key, "undo": "restored"}], said(done.out)
         assert install.entry(key) == ("ok", DIRECT_HTTP)
         journal = install.journal_root / result["stamp"] / "journal.json"
         assert leaks([PLANTED], done.stdout, done.stderr, files=[journal]) == [], key
@@ -174,7 +176,8 @@ def test_windows_f2_undo_after_a_consented_replace_restores_the_previous_entry_f
     assert private(backup)
     before = install.path("vscode").read_bytes()
     done = install.undo(result["stamp"])
-    assert done.rc == 1 and done.out["results"] == [{"client": "vscode", "undo": "refused-backup-changed"}], done.out
+    assert done.rc == 1 and done.out["results"] == [{"client": "vscode", "undo": "refused-backup-changed"}], said(
+        done.out)
     assert install.path("vscode").read_bytes() == before and clients.classify(install.entry("vscode")[1]) == "relay"
 
 
@@ -301,7 +304,7 @@ def test_windows_f2_claude_code_undo_runs_no_restoring_add_over_what_a_third_par
         with install.third_party("remove", substitution(kind, install.tmp)):
             done = install.undo(replaced["stamp"])
         assert install.claude_verbs()[calls:] == ["remove"], (kind, install.claude_verbs()[calls:])
-        assert done.rc == 1 and done.out["ok"] is False, (kind, done.out)
+        assert done.rc == 1 and done.out["ok"] is False, said((kind, done.out))
         assert done.out["results"] == [{"client": "claude-code", "undo": "refused-entry-changed-since-apply"}], kind
         assert object_kept(install, kind), kind
 
@@ -410,13 +413,14 @@ def test_windows_f3_the_claude_code_file_is_never_taken_as_created_by_the_instal
             if route == "undo":
                 done = install.undo(result["stamp"])
                 expected = {"client": "claude-code", "undo": "restored", **({"file": KEPT} if forged else {})}
-                assert done.rc == 0 and done.out["results"] == [expected], (name, done.out["results"])
+                assert done.rc == 0 and done.out["results"] == [expected], said((name, done.out["results"]))
             else:
                 preview = install.uninstall("--clients", "claude-code")
                 item = _items(preview.out)["claude-code"]
                 assert (item["action"], item["ownership"]) == ("remove", "journal") and "file_action" not in item, name
                 done = install.uninstall("--apply", "--clients", "claude-code")
-                assert done.rc == 0 and _statuses(done.out) == {"claude-code": "removed"}, (name, _statuses(done.out))
+                assert done.rc == 0 and _statuses(done.out) == {"claude-code": "removed"}, said(
+                    (name, _statuses(done.out)))
                 assert "file" not in done.out["clients"][0] and "file_moved_to" not in done.out["clients"][0], name
             assert install.claude_verbs() == ["add", "remove"], (name, install.claude_verbs())
             assert path.is_file() and install.entry("claude-code") == ("ok", None), name
@@ -444,14 +448,14 @@ def test_windows_f3_a_third_party_write_before_the_read_back_leaves_no_proof_of_
         assert "file_created_sha256" not in record, key        # what is on disk is not what we produced
         assert qs.created_file(record, install.path(key)) is None, key
     preview = install.uninstall("--clients", ",".join(JSON_CLIENTS))
-    assert preview.rc == 0, preview.out.get("blocker_codes")
+    assert preview.rc == 0, said(preview.out.get("blocker_codes"))
     for key in JSON_CLIENTS:
         item = _items(preview.out)[key]
         assert (item["action"], item["ownership"]) == ("remove", "journal") and "file_action" not in item, key
     done = install.undo(result["stamp"])
-    assert done.rc == 0, done.out["results"]
+    assert done.rc == 0, said(done.out["results"])
     assert sorted(done.out["results"], key=lambda item: item["client"]) == [
-        {"client": key, "undo": "restored", "file": KEPT} for key in sorted(JSON_CLIENTS)], done.out["results"]
+        {"client": key, "undo": "restored", "file": KEPT} for key in sorted(JSON_CLIENTS)], said(done.out["results"])
     for key in JSON_CLIENTS:
         assert install.path(key).is_file() and _servers(install, key) == {"theirs": USER_SERVER}, key
 
@@ -490,9 +494,9 @@ def test_windows_f3_undo_keeps_a_created_file_changed_since_the_install_and_a_fi
         assert qs.created_file(install.record(result["stamp"], key), install.path(key)) is not None, key
         _add_server(install, key, "added-by-the-user", USER_SERVER)
     done = install.undo(result["stamp"])
-    assert done.rc == 0, done.out["results"]
+    assert done.rc == 0, said(done.out["results"])
     assert sorted(done.out["results"], key=lambda item: item["client"]) == [
-        {"client": key, "undo": "restored", "file": KEPT} for key in sorted(JSON_CLIENTS)], done.out["results"]
+        {"client": key, "undo": "restored", "file": KEPT} for key in sorted(JSON_CLIENTS)], said(done.out["results"])
     for key in JSON_CLIENTS:
         assert _servers(install, key) == {"added-by-the-user": USER_SERVER}, key
     assert [name for name in os.listdir(install.journal_root / result["stamp"]) if "created-by-install" in name] == []
@@ -502,9 +506,9 @@ def test_windows_f3_undo_keeps_a_created_file_changed_since_the_install_and_a_fi
         install.seed(key, b"{}\n")
     _, result = install.install(JSON_CLIENTS)
     done = install.undo(result["stamp"])
-    assert done.rc == 0, done.out["results"]
+    assert done.rc == 0, said(done.out["results"])
     assert sorted(done.out["results"], key=lambda item: item["client"]) == [
-        {"client": key, "undo": "restored"} for key in sorted(JSON_CLIENTS)], done.out["results"]
+        {"client": key, "undo": "restored"} for key in sorted(JSON_CLIENTS)], said(done.out["results"])
     for key in JSON_CLIENTS:
         assert install.path(key).is_file() and _servers(install, key) == {}, key
 
@@ -546,11 +550,11 @@ def test_windows_f3_without_both_attestations_of_the_journal_the_file_stays(tmp_
                 fact = TAMPERED_FILE_FACT[tamper]
                 assert done.rc == 0 and sorted(done.out["results"], key=lambda item: item["client"]) == [
                     {"client": key, "undo": "restored", **({"file": fact} if fact else {})}
-                    for key in sorted(JSON_CLIENTS)], (tamper, done.out["results"])
+                    for key in sorted(JSON_CLIENTS)], said((tamper, done.out["results"]))
             else:
                 done = install.uninstall("--apply", "--clients", ",".join(JSON_CLIENTS))
-                assert done.rc == 0 and _statuses(done.out) == dict.fromkeys(JSON_CLIENTS, "removed"), (
-                    tamper, _statuses(done.out))
+                assert done.rc == 0 and _statuses(done.out) == dict.fromkeys(JSON_CLIENTS, "removed"), said((
+                    tamper, _statuses(done.out)))
                 assert not [item for item in done.out["clients"] if "file" in item or "file_moved_to" in item], tamper
             for key in JSON_CLIENTS:
                 assert install.path(key).is_file() and _servers(install, key) == {}, (tamper, route, key)
@@ -612,10 +616,10 @@ def test_windows_f3_undo_removes_only_the_empty_directories_of_the_chain_of_the_
     for other in others.values():
         other.write_bytes(b"{}")
     done = install.undo(result["stamp"])
-    assert done.rc == 0 and sorted(_results(done.out)) == sorted(JSON_CLIENTS), done.out["results"]
+    assert done.rc == 0 and sorted(_results(done.out)) == sorted(JSON_CLIENTS), said(done.out["results"])
     for item in done.out["results"]:
         key = item["client"]
-        assert item["file"] == MOVED and item["dirs_removed"] == [], item
+        assert item["file"] == MOVED and item["dirs_removed"] == [], said(item)
         assert others[key].read_bytes() == b"{}" and not os.path.lexists(install.path(key)), key
 
     for variant in ("outside-only", "after-the-true-parent"):
@@ -630,14 +634,14 @@ def test_windows_f3_undo_removes_only_the_empty_directories_of_the_chain_of_the_
             _tamper(install, result["stamp"],
                     lambda r: r.update(dirs_absent_before=[str(Path(r["path"]).parent), *foreign]))
         done = install.undo(result["stamp"])
-        assert done.rc == 0 and sorted(_results(done.out)) == sorted(JSON_CLIENTS), (variant, done.out["results"])
+        assert done.rc == 0 and sorted(_results(done.out)) == sorted(JSON_CLIENTS), said((variant, done.out["results"]))
         for item in done.out["results"]:
             parent = install.path(item["client"]).parent
-            assert item["file"] == MOVED, (variant, item)
+            assert item["file"] == MOVED, said((variant, item))
             if variant == "outside-only":
-                assert item["dirs_removed"] == [] and parent.is_dir(), (variant, item)
+                assert item["dirs_removed"] == [] and parent.is_dir(), said((variant, item))
             else:
-                assert item["dirs_removed"] == [str(parent)] and not os.path.lexists(parent), (variant, item)
+                assert item["dirs_removed"] == [str(parent)] and not os.path.lexists(parent), said((variant, item))
         assert victim.is_dir() and install.home.is_dir() and install.tmp.is_dir(), variant
 
 
@@ -683,12 +687,12 @@ def test_windows_f3_uninstall_with_consent_never_removes_the_file_of_an_unproven
     assert {key: (item["action"], item["ownership"]) for key, item in _items(kept.out).items()} == dict.fromkeys(
         JSON_CLIENTS, ("keep-unproven", "unproven"))
     preview = install.uninstall("--clients", names, "--remove-existing", names)
-    assert preview.rc == 0, preview.out.get("blocker_codes")
+    assert preview.rc == 0, said(preview.out.get("blocker_codes"))
     for key in JSON_CLIENTS:
         item = _items(preview.out)[key]
         assert (item["action"], item["ownership"]) == ("remove", "consent") and "file_action" not in item, key
     done = install.uninstall("--apply", "--clients", names, "--remove-existing", names)
-    assert done.rc == 0 and _statuses(done.out) == dict.fromkeys(JSON_CLIENTS, "removed"), _statuses(done.out)
+    assert done.rc == 0 and _statuses(done.out) == dict.fromkeys(JSON_CLIENTS, "removed"), said(_statuses(done.out))
     assert not [item for item in done.out["clients"] if "file" in item or "file_moved_to" in item]
     for key in JSON_CLIENTS:
         assert install.path(key).is_file() and _servers(install, key) == {}, key
@@ -711,13 +715,13 @@ def test_windows_f3_uninstall_keeps_entries_that_are_not_this_installation(tmp_p
             install.set_entry(key, foreign)
         names = ",".join(ACCEPTED)
         preview = install.uninstall("--clients", names)
-        assert preview.rc == 0, (kind, preview.out.get("blocker_codes"))
+        assert preview.rc == 0, said((kind, preview.out.get("blocker_codes")))
         assert {key: item["action"] for key, item in _items(preview.out).items()} == dict.fromkeys(
             ACCEPTED, "keep-foreign"), kind
         before = install.client_snapshot()
         done = install.uninstall("--apply", "--clients", names)
-        assert done.rc == 0 and _statuses(done.out) == dict.fromkeys(ACCEPTED, "kept-foreign"), (
-            kind, _statuses(done.out))
+        assert done.rc == 0 and _statuses(done.out) == dict.fromkeys(ACCEPTED, "kept-foreign"), said((
+            kind, _statuses(done.out)))
         assert changed(before, install.client_snapshot()) == {}, kind
         assert {key: install.entry(key) for key in ACCEPTED} == dict.fromkeys(ACCEPTED, ("ok", foreign)), kind
         assert install.claude_verbs() == ["add"], kind
@@ -750,14 +754,14 @@ def test_windows_f3_uninstall_removes_only_what_our_journal_proves(tmp_path, mon
                 install.set_entry(key, entry)
             names = ",".join(ACCEPTED)
             preview = install.uninstall("--clients", names)
-            assert preview.rc == 0, (case, proven, preview.out.get("blocker_codes"))
+            assert preview.rc == 0, said((case, proven, preview.out.get("blocker_codes")))
             found = {key: (item["action"], item["ownership"]) for key, item in _items(preview.out).items()}
             assert found == {proven: ("remove", "journal"), **dict.fromkeys(others, ("keep-unproven", "unproven"))}, (
                 case, proven, found)
             kept = {key: install.path(key).read_bytes() for key in others}
             done = install.uninstall("--apply", "--clients", names)
             assert done.rc == 0 and _statuses(done.out) == {
-                proven: "removed", **dict.fromkeys(others, "kept-unproven")}, (case, proven, _statuses(done.out))
+                proven: "removed", **dict.fromkeys(others, "kept-unproven")}, said((case, proven, _statuses(done.out)))
             assert {key: install.path(key).read_bytes() for key in others} == kept, (case, proven)
             assert {key: install.entry(key) for key in others} == {key: ("ok", entries[key]) for key in others}
             assert install.entry(proven)[1] is None and install.claude_verbs() == [], (case, proven)
@@ -776,7 +780,8 @@ def test_windows_f3_uninstall_removes_an_unproven_entry_only_with_named_consent(
         install.set_entry(key, install.desired(key))
         before = install.snapshot()
         refused = install.uninstall("--apply", "--clients", proven, "--remove-existing", key)
-        assert refused.rc == 1 and refused.out["code"] == "client_consent_unselected", (key, refused.out.get("code"))
+        assert refused.rc == 1 and refused.out["code"] == "client_consent_unselected", said(
+            (key, refused.out.get("code")))
         assert changed(before, install.snapshot()) == {}, key
         names = f"{proven},{key}"
         preview = install.uninstall("--clients", names, "--remove-existing", key)
@@ -784,7 +789,8 @@ def test_windows_f3_uninstall_removes_an_unproven_entry_only_with_named_consent(
         assert found == {proven: ("remove", "journal"), key: ("remove", "consent")}, (key, found)
         assert "file_action" not in _items(preview.out)[key], key
         done = install.uninstall("--apply", "--clients", names, "--remove-existing", key)
-        assert done.rc == 0 and _statuses(done.out) == {proven: "removed", key: "removed"}, (key, _statuses(done.out))
+        assert done.rc == 0 and _statuses(done.out) == {proven: "removed", key: "removed"}, said(
+            (key, _statuses(done.out)))
         assert _items(done.out)[key]["ownership"] == "consent" and "file" not in _items(done.out)[key], key
         assert install.entry(key) == ("ok", None) and install.path(key).is_file(), key
         assert install.claude_verbs() == (["remove"] if key == "claude-code" else []), key
@@ -822,7 +828,7 @@ def test_windows_f3_uninstall_never_writes_through_a_link_in_place_of_a_client_f
                     import _winapi
                     _winapi.CreateJunction(str(real.parent), str(path.parent))
             done = install.uninstall("--apply")
-            assert done.rc == 0 and done.out["ok"] is True, (kind, linked, done.out.get("code"))
+            assert done.rc == 0 and done.out["ok"] is True, said((kind, linked, done.out.get("code")))
             statuses = _statuses(done.out)
             assert (statuses[linked], statuses[other]) == ("kept-unsafe-path", "removed"), (kind, linked, statuses)
             remaining = done.out["service"]["remaining_dependencies"]       # Windows: the accepted clients only
@@ -870,7 +876,7 @@ def test_windows_f3_an_entry_changed_during_its_own_revocation_is_never_removed(
                 assert install.claude_verbs() == calls, name
                 if route == "uninstall":
                     item, = out["clients"]
-                    assert item["status"] == "conflict-file-changed-since-preview", (name, item["status"])
+                    assert item["status"] == "conflict-file-changed-since-preview", said((name, item["status"]))
                     assert item["revoked_journals"] == 1 and "file" not in item, name
                     assert out["ok"] is False and out["partial"] is True and out["code"] == "uninstall_partial", name
                 else:
@@ -898,7 +904,7 @@ def test_windows_f3_uninstall_never_overwrites_an_entry_written_while_its_remova
             out = _apply(install, plan)
         assert seen, "the third party must write during the preparation of this very write: " + key
         item, = out["clients"]
-        assert item["status"] == "conflict-file-changed-since-preview", (key, item["status"])
+        assert item["status"] == "conflict-file-changed-since-preview", said((key, item["status"]))
         assert out["ok"] is False and out["partial"] is True and out["code"] == "uninstall_partial", key
         assert install.entry(key) == ("ok", FOREIGN_ENTRY) and _no_temporary_left(path), key
         assert _servers(install, key)["other"] == {"command": "x", "args": ["--flag"]}, key
@@ -941,8 +947,8 @@ def test_windows_f4_a_removal_consumes_the_proof_a_file_or_entry_back_by_hand_is
         written = {key: install.path(key).read_bytes() for key in ACCEPTED}
         entries = {key: install.entry(key) for key in ACCEPTED}
         first = install.undo(result["stamp"])
-        assert first.rc == 0 and _results(first.out) == dict.fromkeys(ACCEPTED, "restored"), (
-            name, first.out["results"])
+        assert first.rc == 0 and _results(first.out) == dict.fromkeys(ACCEPTED, "restored"), said((
+            name, first.out["results"]))
         for key in ACCEPTED:
             records = _records(install, key)
             assert records and all(record.get("revoked") is True and record.get("revoked_by") == result["stamp"]
@@ -959,17 +965,18 @@ def test_windows_f4_a_removal_consumes_the_proof_a_file_or_entry_back_by_hand_is
         calls = install.claude_verbs()
         again = install.undo(result["stamp"])
         assert again.rc == 1 and again.out["ok"] is False, name
-        assert _results(again.out) == dict.fromkeys(ACCEPTED, "refused-proof-revoked"), (name, again.out["results"])
+        assert _results(again.out) == dict.fromkeys(ACCEPTED, "refused-proof-revoked"), said(
+            (name, again.out["results"]))
         names = ",".join(ACCEPTED)
         preview = install.uninstall("--clients", names)
-        assert preview.rc == 0, (name, preview.out.get("blocker_codes"))
+        assert preview.rc == 0, said((name, preview.out.get("blocker_codes")))
         for key in ACCEPTED:
             item = _items(preview.out)[key]
             assert (item["action"], item["ownership"]) == ("keep-unproven", "unproven"), (name, key)
             assert "file_action" not in item, (name, key)
         done = install.uninstall("--apply", "--clients", names)
-        assert done.rc == 0 and _statuses(done.out) == dict.fromkeys(ACCEPTED, "kept-unproven"), (
-            name, _statuses(done.out))
+        assert done.rc == 0 and _statuses(done.out) == dict.fromkeys(ACCEPTED, "kept-unproven"), said((
+            name, _statuses(done.out)))
         assert {key: install.path(key).read_bytes() for key in ACCEPTED} == by_hand, name
         assert install.claude_verbs() == calls, name
 
@@ -990,7 +997,7 @@ def test_windows_f4_uninstall_revokes_the_proof_so_a_hand_made_copy_is_not_remov
         proven, = install.preview((key,))["clients"]
         assert (proven["action"], proven["ownership"]) == ("replace", "journal"), key      # while the proof stands
         first = install.uninstall("--apply", "--clients", key)
-        assert first.rc == 0 and _statuses(first.out) == {key: "removed"}, (key, _statuses(first.out))
+        assert first.rc == 0 and _statuses(first.out) == {key: "removed"}, said((key, _statuses(first.out)))
         assert first.out["service"]["remaining_clients"] == [beside], key
         records = _records(install, key)
         assert records and all(record.get("revoked") is True and record.get("revoked_by") == first.out["stamp"]
@@ -1009,7 +1016,7 @@ def test_windows_f4_uninstall_revokes_the_proof_so_a_hand_made_copy_is_not_remov
         assert (item["action"], item["ownership"]) == ("keep-unproven", "unproven"), key
         assert preview.out["service"]["remaining_clients"] == sorted([key, beside]), key
         second = install.uninstall("--apply", "--clients", key)
-        assert second.rc == 0 and _statuses(second.out) == {key: "kept-unproven"}, (key, _statuses(second.out))
+        assert second.rc == 0 and _statuses(second.out) == {key: "kept-unproven"}, said((key, _statuses(second.out)))
         assert install.entry(key) == ("ok", entry) and install.claude_verbs() == calls, key
         item, = install.preview((key,))["clients"]
         assert (item["action"], item["ownership"]) == ("refuse-existing-relay-unproven", "unproven"), key
@@ -1027,8 +1034,8 @@ def test_windows_f4_the_proof_is_revoked_before_the_entry_is_removed(tmp_path, m
     content = install.path("claude-code").read_bytes()
     with install.claude_environment(FAIL="remove"):
         done = install.uninstall("--apply", "--clients", "claude-code")
-    assert done.rc == 1 and done.out["ok"] is False and done.out["partial"] is True, done.out.get("code")
-    assert _statuses(done.out) == {"claude-code": "failed-entry-kept-unproven"}, _statuses(done.out)
+    assert done.rc == 1 and done.out["ok"] is False and done.out["partial"] is True, said(done.out.get("code"))
+    assert _statuses(done.out) == {"claude-code": "failed-entry-kept-unproven"}, said(_statuses(done.out))
     assert done.out["clients"][0]["revoked_journals"] == 1 and install.claude_verbs() == ["add", "remove"]
     assert all(record.get("revoked") is True for record in _records(install, "claude-code"))
     assert install.path("claude-code").read_bytes() == content
@@ -1102,7 +1109,7 @@ def test_windows_f4_every_matching_journal_is_revoked_and_nothing_else_is_touche
                          if record["client"] == beside]
 
         done = install.uninstall("--apply", "--clients", key)
-        assert done.rc == 0 and _statuses(done.out) == {key: "removed"}, (key, _statuses(done.out))
+        assert done.rc == 0 and _statuses(done.out) == {key: "removed"}, said((key, _statuses(done.out)))
         for journal in (ours, twin, old_format):
             records = [r for r in json.loads(journal.read_bytes())["records"] if r["client"] == key]
             assert records and all(r.get("revoked") is True and r.get("revoked_by") == done.out["stamp"]
@@ -1180,7 +1187,8 @@ def test_windows_f4_a_revocation_failing_on_the_second_journal_keeps_the_first_a
             patch.setattr(qs, "_atomic_write", failing)
             partial = _apply(install, plan)
         item, = partial["clients"]
-        assert item["status"] == "revocation-failed-entry-untouched" and item["revoked_journals"] == 1, (key, item)
+        assert item["status"] == "revocation-failed-entry-untouched" and item["revoked_journals"] == 1, said(
+            (key, item))
         assert install.path(key).read_bytes() == config and install.claude_verbs() == calls, key
         assert partial["ok"] is False and partial["partial"] is True and partial["code"] == "uninstall_partial", key
         assert sorted(bool(record.get("revoked")) for record in _records(install, key)) == [False, True], key
@@ -1189,7 +1197,7 @@ def test_windows_f4_a_revocation_failing_on_the_second_journal_keeps_the_first_a
         again = install.uninstall("--clients", key)             # resumption, once the journal can be written again
         assert (again.out["clients"][0]["action"], again.out["clients"][0]["ownership"]) == ("remove", "journal"), key
         done = install.uninstall("--apply", "--clients", key)
-        assert done.rc == 0 and done.out["ok"] is True, (key, done.out.get("code"))
+        assert done.rc == 0 and done.out["ok"] is True, said((key, done.out.get("code")))
         assert done.out["clients"][0]["status"] == "removed" and done.out["clients"][0]["revoked_journals"] == 1, key
         assert all(record.get("revoked") is True for record in _records(install, key)), key
         assert install.entry(key)[1] is None, key
@@ -1217,15 +1225,16 @@ def test_windows_f4_a_replace_consumes_the_proof_of_the_entry_it_replaces(tmp_pa
             if route == "uninstall":
                 done = install.uninstall("--apply", "--clients", key)
                 item, = done.out["clients"]
-                assert done.rc == 0 and (item["status"], item["ownership"]) == ("removed", "journal"), (name, item)
+                assert done.rc == 0 and (item["status"], item["ownership"]) == ("removed", "journal"), said(
+                    (name, item))
                 install.set_entry(key, first)                                                # E1 again, by hand
                 preview = install.uninstall("--clients", key)
                 item, = preview.out["clients"]
                 assert (item["action"], item["ownership"]) == ("keep-unproven", "unproven"), name
             else:
                 done = install.undo(replaced["stamp"])
-                assert done.rc == 0 and done.out["results"] == [{"client": key, "undo": "restored"}], (
-                    name, done.out["results"])
+                assert done.rc == 0 and done.out["results"] == [{"client": key, "undo": "restored"}], said((
+                    name, done.out["results"]))
                 assert install.entry(key) == ("ok", first), name                             # E1 is back
             item, = install.preview((key,))["clients"]
             assert (item["action"], item["ownership"]) == ("refuse-existing-relay-unproven", "unproven"), name
@@ -1253,7 +1262,7 @@ def test_windows_f4_a_replace_never_overwrites_an_entry_written_during_its_own_r
         assert seen, "the other writer must act during the revocation of this very replace: " + key
         assert install.entry(key) == ("ok", FOREIGN_ENTRY), key                    # neither removed nor overwritten
         record, = result["records"]
-        assert record["status"] == "conflict-file-changed-since-preview", (key, record["status"])
+        assert record["status"] == "conflict-file-changed-since-preview", said((key, record["status"]))
         assert record["revoked_journals"] == 1 and install.claude_verbs() == calls, key
 
 

@@ -22,8 +22,9 @@ The tests of the other system are not collected at all (removed at the end of th
 
 PYTEST_DONT_REWRITE (W7-P1b r3, Codex r1 point 4): pytest does not rewrite the assertions of this module, so a
 failing assertion shows its explicit message only (names, codes, digests, booleans), never the values of its
-expression (a raw output, a planted value). Planted values (none here) would be registered (``plant``); the documents of the
-command come back cleaned (``Install.cli``: ``out``), the raw streams serve ``leaks`` only.
+expression (a raw output, a planted value). Planted values (none here) would be registered (``plant``); the
+documents of the command come back cleaned (``Install.cli``: ``out``) and a message shows them through ``said`` only; the raw
+streams serve ``leaks`` only.
 """
 from __future__ import annotations
 
@@ -37,6 +38,7 @@ import pytest
 from memory_os_v4 import _winfs
 from memory_os_v4.ops import clients, quickstart as qs, uninstall
 from windows_guarantees_430 import (
+    said,
     ACCEPTED, FOREIGN_ENTRY, JSON_CLIENTS, OLD_PYTHON, SERVER, WINDOWS, Install, changed, client, private, sha256,
 )
 
@@ -299,7 +301,7 @@ def test_windows_f8_an_entry_edited_after_our_write_is_no_longer_proven(tmp_path
         before, verbs = install.client_snapshot(), len(install.claude_verbs())
         plan, result = install.install(ACCEPTED)
         for item in plan["clients"]:
-            assert item["action"].startswith("refuse-existing-") and item["ownership"] == "unproven", (name, item)
+            assert item["action"].startswith("refuse-existing-") and item["ownership"] == "unproven", said((name, item))
         assert _status(result) == {item["client"]: item["action"] for item in plan["clients"]}, name
         assert changed(before, install.client_snapshot()) == {} and install.claude_verbs()[verbs:] == [], name
 
@@ -418,7 +420,7 @@ def test_windows_f8_only_a_trusted_matching_journal_counts_as_proof(tmp_path, mo
         plan, result = install.install(ACCEPTED)
         assert _fate(plan) == dict.fromkeys(ACCEPTED, UNPROVEN), damage
         for item in plan["clients"]:             # the destination was never the issue
-            assert item["current_identity"] == item["installation_identity"], (damage, item["client"])
+            assert item["current_identity"] == item["installation_identity"], said((damage, item["client"]))
         assert _status(result) == dict.fromkeys(ACCEPTED, UNPROVEN[0]), damage
         assert changed(before, install.client_snapshot()) == {} and install.claude_verbs()[verbs:] == [], damage
 
@@ -702,7 +704,7 @@ def test_windows_f10_quickstart_never_creates_over_a_null_or_masked_entry(tmp_pa
         assert preview.out is not None and preview.rc == 1 and preview.out["ok"] is False, variant
         shown = {item["client"]: item["action"] for item in preview.out["clients"]}
         assert shown == dict.fromkeys(ACCEPTED, action), (variant, shown)
-        assert "client_config_manual" in preview.out["blocker_codes"], (variant, preview.out["blocker_codes"])
+        assert "client_config_manual" in preview.out["blocker_codes"], said((variant, preview.out["blocker_codes"]))
         assert changed(before, install.snapshot()) == {}, variant            # the preview wrote nothing at all
         plan, result = install.install(ACCEPTED)
         assert {item["client"]: item["action"] for item in plan["clients"]} == dict.fromkeys(ACCEPTED, action), variant
