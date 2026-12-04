@@ -1080,12 +1080,47 @@ def _exit_cleanly_on_stop_signals() -> None:
         return
 
     def stop(signum, frame):
+        if _winfs.WINDOWS:
+            # 4.3.0, W7-FIX4 (defect e5): from now on a further Ctrl+C or Ctrl+Break is ignored, until the exit.
+            _ignore_further_stops_windows()
         raise SystemExit(0)
 
     for signum in (signal.SIGTERM, signal.SIGINT):
         signal.signal(signum, stop)
     if _winfs.WINDOWS:
         signal.signal(signal.SIGBREAK, stop)
+
+
+def _ignore_further_stops_windows() -> None:
+    """4.3.0, W7-FIX4 (contract 4.3.0 §8, defect e5; Windows only): once a clean stop has begun, every further Ctrl+C
+    and Ctrl+Break is IGNORED until the process exits.
+
+    A console Ctrl+Break reaches the server twice: the console's own event and the one ``serve`` forwards to the
+    server's group up to one wait step later (``serve.WAIT_STEP``). The first one stops the server. With a Python
+    handler still installed for the second one, CPython's finalization (``_PySignal_Fini`` in ``Py_FinalizeEx``) puts
+    ``SIG_DFL`` back: the console handler of the C runtime then declines the event and Windows' default handler ends
+    the process with STATUS_CONTROL_C_EXIT (0xC000013A), the code ``serve`` returns (``exit_code_windows`` never
+    translates a brutal exit). Earlier, the same event raised ``SystemExit`` again wherever the stop was, the engine
+    close of ``run``'s ``finally`` included. ``SIG_IGN`` instead: ``_PySignal_Fini`` leaves an ignored signal as it is,
+    and the C runtime answers the console event itself (handled, nothing done), up to the end of the process.
+
+    Called by the stop handler and by ``run``'s ``finally`` before the engine is closed, in the main thread only
+    (``signal.signal`` works only there). ``signal.signal`` first runs the Python handlers of the signals already
+    received: a stop pending at that moment ends with ``SystemExit(0)`` (or ``KeyboardInterrupt`` before our handlers
+    exist) while a stop is already under way; it is absorbed and the change retried, so that the actions always end
+    ignored. SIGTERM is not a console event and keeps its handler. POSIX: never called (unchanged)."""
+    import signal
+    import threading
+
+    if threading.current_thread() is not threading.main_thread():
+        return
+    for signum in (signal.SIGBREAK, signal.SIGINT):
+        while True:
+            try:
+                signal.signal(signum, signal.SIG_IGN)
+                break
+            except (SystemExit, KeyboardInterrupt):
+                continue
 
 
 # ---------------------------------------------------------------- selfcheck
@@ -1219,6 +1254,9 @@ def run() -> None:
         else:
             asyncio.run(_run_stdio())
     finally:
+        if _winfs.WINDOWS:
+            # 4.3.0, W7-FIX4 (defect e5): a further Ctrl+C or Ctrl+Break never interrupts the engine close nor the exit.
+            _ignore_further_stops_windows()
         set_engine(None)
 
 
