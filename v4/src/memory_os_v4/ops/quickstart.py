@@ -2131,7 +2131,7 @@ def prepare(settings, *, clients=DEFAULT_CLIENTS, home=None, python=None, backen
     if _winfs.WINDOWS and service['state'] == 'foreground':
         service['loaded_state'] = 'foreground'
         _foreground_preflight(block, settings, result)
-        _foreground_private_directories(block, settings)     # 4.3.0, W7-FIX3 (#227)
+        foreground_unsafe = _foreground_private_directories(block, settings)     # 4.3.0, W7-FIX3 (#227)
     elif manager is None:
         # No launchd and no usable systemd --user: said as such, never as an occupied port or label.
         block('service_manager_unavailable', managers.unavailable(host) + '; nothing written')
@@ -2153,17 +2153,22 @@ def prepare(settings, *, clients=DEFAULT_CLIENTS, home=None, python=None, backen
         block('service_foreign', 'existing service token missing; no replacement token')
     if service['state'] == 'absent' and settings.store_dir.exists() and any(settings.store_dir.iterdir()):
         block('store_not_empty', 'store_not_empty: non-empty store: use the qualified upgrade runbook, never reset/migrate here')
-    if backend == 'sqlite':
-        from ..sqlite_store import validate_sqlite_target
-        try:
-            validate_sqlite_target(settings.store_dir)
-        except ValueError:
-            block('store_not_empty', 'SQLite target refused: choose a fresh non-legacy directory; no implicit migration')
-    # Reject unexpected path redirects before any download/token write.
-    for path in (settings.token_file, settings.backup_key,
-                 settings.store_dir / ('store.sqlite3' if backend == 'sqlite' else 'items.jsonl'),
-                 settings.ops_dir / 'logs/server.err'):
-        _safe_path(path, home)
+    if _winfs.WINDOWS and service['state'] == 'foreground':
+        # 4.3.0, W7-FIX3 (Codex r2): the same checks, but a store or logs path is refused BY NAME, never replaced by
+        # quickstart_refused or an exception (the branch below is the 4.1 code, unchanged, for every other case).
+        _foreground_path_checks(block, settings, home, backend, foreground_unsafe)
+    else:
+        if backend == 'sqlite':
+            from ..sqlite_store import validate_sqlite_target
+            try:
+                validate_sqlite_target(settings.store_dir)
+            except ValueError:
+                block('store_not_empty', 'SQLite target refused: choose a fresh non-legacy directory; no implicit migration')
+        # Reject unexpected path redirects before any download/token write.
+        for path in (settings.token_file, settings.backup_key,
+                     settings.store_dir / ('store.sqlite3' if backend == 'sqlite' else 'items.jsonl'),
+                     settings.ops_dir / 'logs/server.err'):
+            _safe_path(path, home)
     key_plan = backup_key_plan(settings, backend, new_install=service['state'] == 'absent')
     if _winfs.WINDOWS and service['state'] == 'foreground':
         key_plan = backup_key_plan(settings, backend, new_install=True)   # a foreground install is always new
@@ -2475,17 +2480,67 @@ def _foreground_unsafe_directories(settings) -> list:
     state = _foreground_directory_state(logs)          # Codex r1 (P1 0f4f570): an unreadable logs is refused too
     if state == 'unusable' or (state in ('empty', 'full') and not _foreground_directory_safe(logs)):
         unsafe.append(logs)
+    elif state == 'full':
+        # Codex r2: an existing server log receives the raw output of the server: it must be a private file of this
+        # user (regular, one link, no reparse point, the private DACL), else refused; never changed, never written.
+        log = logs / 'server.err'
+        try:
+            os.lstat(log)
+        except FileNotFoundError:
+            return unsafe
+        except OSError:
+            return unsafe + [log]
+        if not _private(log, 0o600):
+            unsafe.append(log)
     return unsafe
 
 
-def _foreground_private_directories(block, settings) -> None:
-    """4.3.0, W7-FIX3 (#227), preflight of a foreground install: an existing store or ``logs`` directory that is not
-    private (widened DACL, another owner, a link or a reparse point, not a directory) is refused, named."""
-    for path in _foreground_unsafe_directories(settings):
-        block('private_directory_unsafe', f'private_directory_unsafe: {path} exists and is not a directory of this '
-              'user that only this user, SYSTEM and Administrators can use (its DACL gives a right to another account, '
-              'another owner, a link or a reparse point, a directory on its path that others may change, or not a '
-              'directory); it is never written into: fix or move it, then re-preview; nothing written')
+def _foreground_private_directories(block, settings) -> list:
+    """4.3.0, W7-FIX3 (#227), preflight of a foreground install: an existing store or ``logs`` directory that may not be
+    used, or an existing server log that is not a private file of this user, is refused, named. Returns them (the
+    rest of the preflight never reads them again: ``_foreground_path_checks``)."""
+    unsafe = _foreground_unsafe_directories(settings)
+    for path in unsafe:
+        block('private_directory_unsafe', f'private_directory_unsafe: {path} exists and may not be used: a store or '
+              'logs directory must be one that only this user, SYSTEM and Administrators can use (no right to another '
+              'account, this owner, no link nor reparse point, a directory, on a path others may not change), and a '
+              'server log a private file of this user; it is never written into: fix or move it, then re-preview; '
+              'nothing written')
+    return unsafe
+
+
+def _foreground_path_checks(block, settings, home, backend, unsafe) -> None:
+    """4.3.0, W7-FIX3 (Codex r2), preflight of a foreground install: the two checks of ``prepare`` that read the store
+    and log paths (``validate_sqlite_target``, ``_safe_path``), with every refusal ON THOSE PATHS named
+    (``private_directory_unsafe``) and never turned into ``quickstart_refused`` or an exception: a path already refused
+    (``unsafe``) is not read again; a link on the path, a file that is not ours, or an error of reading is refused by
+    name. The token and key paths keep their 4.1 check (``_safe_path``, raising)."""
+    store, logs = settings.store_dir, settings.ops_dir / 'logs'
+    if backend == 'sqlite' and store not in unsafe:
+        from ..sqlite_store import validate_sqlite_target
+        try:
+            validate_sqlite_target(store)
+        except ValueError:
+            block('store_not_empty', 'SQLite target refused: choose a fresh non-legacy directory; no implicit migration')
+        except OSError as exc:
+            unsafe.append(store)
+            block('private_directory_unsafe', f'private_directory_unsafe: {store} cannot be read '
+                  f'({type(exc).__name__}); it is never written into: fix or move it, then re-preview; nothing written')
+    log = logs / 'server.err'
+    for path, guarded in ((settings.token_file, None), (settings.backup_key, None),
+                          (store / ('store.sqlite3' if backend == 'sqlite' else 'items.jsonl'), store), (log, logs)):
+        if guarded is None:
+            _safe_path(path, home)
+            continue
+        if guarded in unsafe or path in unsafe:
+            continue
+        try:
+            _safe_path(path, home)
+        except (QuickstartError, OSError) as exc:
+            unsafe.append(guarded)
+            block('private_directory_unsafe', f'private_directory_unsafe: {path} may not be used '
+                  f'({type(exc).__name__}: a link on its path, not a regular file of this user with one link, or '
+                  'unreadable); it is never written into: fix or move it, then re-preview; nothing written')
 
 
 def _foreground_env(service_env: dict) -> dict:
@@ -2927,6 +2982,19 @@ def _apply_foreground(foreground, plan, settings, service, *, home, timeout, clo
     progress['service'].update(mode='foreground', manager=None)
     log = settings.ops_dir / 'logs' / 'server.err'
     fd = _winfs.open(log, os.O_WRONLY | os.O_CREAT | os.O_APPEND | _winfs.O_NOFOLLOW, 0o600)
+    # 4.3.0, W7-FIX3 (Codex r2): the log handed to the child is checked ON THIS HANDLE (an existing file included:
+    # ``_winfs.open`` reads the DACL back only for a file it creates): a regular file, one link, the private DACL of
+    # this user; else closed, refused by name, its bytes and its ACL untouched.
+    try:
+        info = os.fstat(fd)
+        log_private = (stat.S_ISREG(info.st_mode) and info.st_nlink == 1
+                       and _winfs.is_private(info, mode=0o600, fd=fd, effective=False))
+    except OSError:
+        log_private = False
+    if not log_private:
+        os.close(fd)
+        raise QuickstartError(f'{log} is not a private file of this user (read on the handle opened); nothing started',
+                              code='preflight_changed')
     _foreground_defer_interrupts(foreground, signals)     # point 1: nothing interrupts creation and registration
     try:
         child = _foreground_popen(service['argv'], _foreground_env(service['env']), fd)
