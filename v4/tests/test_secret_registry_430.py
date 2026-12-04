@@ -257,7 +257,7 @@ NAMED = os.environ["W7_R6_NAMED"]
 CHILD = child_prelude() + r"""
 import os, sys
 key = sys.argv[1]
-fd = os.open(key, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+fd = os.open(key, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600)   # bytes as they are
 os.write(fd, bytes.fromhex(os.environ["W7_R6_KEY"]))
 os.close(fd)
 os.unlink(key)
@@ -295,20 +295,30 @@ def test_windows_a_token_read_then_removed_in_process(tmp_path):
     assert value == "", value
 
 
+# made AND made unreadable by ANOTHER process (no event in this one before it is unreadable: mode 0 on POSIX; on
+# Windows, where mode 0 only makes it read-only, a Deny ACE of the account on reading the DATA only (RD), so that the
+# account can still read and restore the access list afterwards)
+UNREADABLE = r"""
+import os, subprocess, sys
+with open(sys.argv[1], "wb") as handle:
+    handle.write(os.urandom(32))
+if os.name == "nt":
+    account = subprocess.run(["whoami"], check=True, capture_output=True, text=True).stdout.strip()
+    subprocess.run(["icacls", sys.argv[1], "/deny", account + ":(RD)"], check=True, capture_output=True)
+else:
+    os.chmod(sys.argv[1], 0)
+"""
+
+
 def test_windows_a_secret_file_that_cannot_be_read(tmp_path):
     key = tmp_path / "backup.key"
-    subprocess.run([sys.executable, "-I", "-c", "import os, sys; open(sys.argv[1], 'wb').write(os.urandom(32)); "
-                    "os.chmod(sys.argv[1], 0)", str(key)], check=True)
-    if os.name == "nt":                 # mode 0 only makes it read-only there: a Deny ACE of this account on
-        # READING THE DATA only (RD), so that the account can still read and restore the access list afterwards
-        account = subprocess.run(["whoami"], check=True, capture_output=True, text=True).stdout.strip()
-        subprocess.run(["icacls", str(key), "/deny", account + ":(RD)"], check=True, capture_output=True)
+    subprocess.run([sys.executable, "-I", "-c", UNREADABLE, str(key)], check=True)
     try:
         subprocess.run([sys.executable, "-I", "-c", "pass"], check=True)
     finally:
         if os.name == "nt":
+            account = subprocess.run(["whoami"], check=True, capture_output=True, text=True).stdout.strip()
             subprocess.run(["icacls", str(key), "/remove:d", account], check=True, capture_output=True)
-            os.chmod(key, 0o600)
         else:
             os.chmod(key, 0o600)
 
