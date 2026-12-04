@@ -67,7 +67,11 @@ def port_state(port, *, timeout: float = 0.5) -> str:
     if not isinstance(port, int) or isinstance(port, bool) or not 0 < port < 65536:
         return "unknown"
     if _winfs.WINDOWS:
-        return port_state_stepped(port, timeout=max(timeout, WINDOWS_PORT_PROBE_SECONDS))
+        # 4.3.0, W7-FIX3: on Windows the refusal alone is not enough (a listener whose queue is full refuses too);
+        # ``free`` also needs the exclusive bind of ``port_bind_state_windows``, whose ``listening`` (the port is held)
+        # or ``unknown`` is then the reading. POSIX (below): unchanged, no bind.
+        state = port_state_stepped(port, timeout=max(timeout, WINDOWS_PORT_PROBE_SECONDS))
+        return port_bind_state_windows(port) if state == "free" else state
     try:
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
             probe.settimeout(timeout)
@@ -109,6 +113,29 @@ def port_state_stepped(port, *, timeout: float, step: float = PORT_PROBE_STEP, c
                     return "free" if error == errno.ECONNREFUSED else "unknown"
     except (OSError, OverflowError, TypeError, ValueError):
         return "unknown"
+
+
+def port_bind_state_windows(port) -> str:
+    """Windows only (4.3.0, W7-FIX3): the confirmation of a refused connection. ``127.0.0.1:<port>`` is bound
+    EXCLUSIVELY (``SO_EXCLUSIVEADDRUSE`` set before the bind), never listened on nor connected, and closed at once: ``free`` when
+    the bind succeeds (the bind ``serve`` makes would too); ``listening`` on ``WSAEADDRINUSE`` (a socket holds the port,
+    e.g. a listener whose queue is full); ``unknown`` on ``WSAEACCES`` (an excluded port range, another account's
+    socket), any other error or exception, or without ``SO_EXCLUSIVEADDRUSE``: never a free port. Measured on run
+    47116207067: a listener whose accept queue is full (it never accepts) REFUSES the next connection on Windows, as a
+    port nobody holds does."""
+    wsaeaddrinuse = 10048
+    exclusive = getattr(socket, "SO_EXCLUSIVEADDRUSE", None)
+    if exclusive is None:
+        return "unknown"
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+            probe.setsockopt(socket.SOL_SOCKET, exclusive, 1)
+            probe.bind(("127.0.0.1", port))
+    except OSError as exc:
+        return "listening" if (getattr(exc, "winerror", None) or exc.errno) == wsaeaddrinuse else "unknown"
+    except (OverflowError, TypeError, ValueError):
+        return "unknown"
+    return "free"
 
 
 def _stop_run(argv, *, run):

@@ -2131,6 +2131,7 @@ def prepare(settings, *, clients=DEFAULT_CLIENTS, home=None, python=None, backen
     if _winfs.WINDOWS and service['state'] == 'foreground':
         service['loaded_state'] = 'foreground'
         _foreground_preflight(block, settings, result)
+        _foreground_private_directories(block, settings)     # 4.3.0, W7-FIX3 (#227)
     elif manager is None:
         # No launchd and no usable systemd --user: said as such, never as an occupied port or label.
         block('service_manager_unavailable', managers.unavailable(host) + '; nothing written')
@@ -2378,6 +2379,25 @@ def _foreground_preflight(block, settings, result) -> None:
     if settings.store_dir.exists() and any(settings.store_dir.iterdir()):
         block('store_not_empty', 'store_not_empty: non-empty store: on Windows quickstart proves a new installation '
               'only (no service manager); use the qualified upgrade runbook, never reset/migrate here')
+
+
+def _foreground_unsafe_directories(settings) -> list:
+    """4.3.0, W7-FIX3 (#227): the store (when empty: a non-empty one is ``store_not_empty``) and ``<ops_dir>/logs`` of a
+    foreground install that EXIST and are not a private directory of this user (``_private``: a directory, no link nor
+    reparse point, the private DACL owned by this user; POSIX: mode 0700, owner). They are never written into."""
+    store = settings.store_dir
+    full = store.exists() and store.is_dir() and any(store.iterdir())
+    candidates = ([] if full else [store]) + [settings.ops_dir / 'logs']
+    return [path for path in candidates if os.path.lexists(path) and not _private(path, 0o700, directory=True)]
+
+
+def _foreground_private_directories(block, settings) -> None:
+    """4.3.0, W7-FIX3 (#227), preflight of a foreground install: an existing store or ``logs`` directory that is not
+    private (widened DACL, another owner, a link or a reparse point, not a directory) is refused, named."""
+    for path in _foreground_unsafe_directories(settings):
+        block('private_directory_unsafe', f'private_directory_unsafe: {path} exists and is not a private directory of '
+              'this user (its DACL is not the private one: widened, another owner, a link or a reparse point, or not a '
+              'directory); it is never written into: fix or move it, then re-preview; nothing written')
 
 
 def _foreground_env(service_env: dict) -> dict:
@@ -2801,8 +2821,17 @@ def _apply_foreground(foreground, plan, settings, service, *, home, timeout, clo
         raise QuickstartError('Port changed since the preview; token retained, nothing started', code='preflight_changed')
     if settings.store_dir.exists() and any(settings.store_dir.iterdir()):
         raise QuickstartError('Store changed; nothing activated', code='preflight_changed')
-    settings.store_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
-    (settings.ops_dir / 'logs').mkdir(parents=True, exist_ok=True, mode=0o700)
+    # 4.3.0, W7-FIX3 (#227): both created with the private DACL (``_winfs.makedirs_private``, read back at creation);
+    # one that exists and is not private (refused by the preflight, revalidated by the apply) is refused again here,
+    # before anything is created or started; each is read again once created (a directory put there meanwhile).
+    if _foreground_unsafe_directories(settings):
+        raise QuickstartError('Store or log directory changed: not a private directory of this user; nothing started',
+                              code='preflight_changed')
+    for directory in (settings.store_dir, settings.ops_dir / 'logs'):
+        _winfs.makedirs_private(directory)
+        if not _private(directory, 0o700, directory=True):
+            raise QuickstartError(f'{directory} is not a private directory of this user; nothing started',
+                                  code='preflight_changed')
     progress['service'].update(mode='foreground', manager=None)
     log = settings.ops_dir / 'logs' / 'server.err'
     fd = _winfs.open(log, os.O_WRONLY | os.O_CREAT | os.O_APPEND | _winfs.O_NOFOLLOW, 0o600)

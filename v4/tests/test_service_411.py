@@ -2248,6 +2248,12 @@ def fake_socket(monkeypatch, answer, *, opened=None):
         def getsockopt(self, level, option):
             return answer
 
+        def setsockopt(self, level, option, value):   # 4.3.0, W7-FIX3: Windows confirms a refusal by an exclusive
+            assert value == 1                          # bind of 127.0.0.1 (``port_bind_state_windows``); it succeeds
+
+        def bind(self, address):
+            assert address[0] == "127.0.0.1"
+
         def connect_ex(self, address):
             assert address[0] == "127.0.0.1"
             if isinstance(answer, BaseException):
