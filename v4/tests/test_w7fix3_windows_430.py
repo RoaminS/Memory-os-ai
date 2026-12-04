@@ -3,9 +3,11 @@
 - #227 (F1, ``ops/quickstart.py``, ``_apply_foreground``): on Windows the store and ``<ops_dir>/logs`` were created by
   ``Path.mkdir(mode=0o700)``, which sets no DACL there: the directory of the raw server log was not private
   (``_winfs.is_private``), and an existing directory whose DACL was widened was written into silently. Now both are
-  created by ``_winfs.makedirs_private`` (private DACL set at creation, read back), and an EXISTING one that is not a
-  private directory of this user (widened DACL, another owner, a link or a reparse point, not a directory) is refused,
-  named, before anything is written: by the preview's preflight (``private_directory_unsafe``), again by the
+  created by ``_winfs.makedirs_private`` (private DACL set at creation, read back), and an EXISTING one may be used
+  only when it is private, or (Windows, a directory made before, e.g. inheriting the DACL of the profile) owned by
+  this user with NO right at all to anyone but this user, SYSTEM and Administrators (H1) on a path that passes the
+  anchor rule of the backup key path; otherwise (an ACE for another account, another owner, a link or a reparse point,
+  not a directory) it is refused, named, before anything is written: by the preview's preflight (``private_directory_unsafe``), again by the
   revalidation of the apply (``preflight_changed``, before the journal), and once more right before the creation
   (``preflight_changed``). POSIX: ``Path.mkdir(mode=0o700)`` unchanged (``_apply_foreground`` and the preflight of a
   foreground install are reached on Windows only).
@@ -140,13 +142,29 @@ def test_decision_w7fix3_on_windows_a_refused_connection_is_free_only_when_an_ex
 
 # ------------------------------------------------------------------------------------------------- #227 (decisions)
 def _widened(path: Path) -> Path:
-    """A directory that is NOT private for the product: POSIX mode 0755; Windows a plain ``os.mkdir`` (inherited,
-    unprotected DACL; owner Administrators for an elevated runner)."""
+    """A directory that may NOT be used: POSIX mode 0755; Windows a plain ``os.mkdir`` given an ACE that lets Everyone
+    READ it (a right, even read only, to an account outside this user, SYSTEM and Administrators)."""
     path.mkdir(parents=True)
-    if not WINDOWS:
+    if WINDOWS:
+        _icacls(path, "/grant", "*S-1-1-0:(OI)(CI)(RX)")
+    else:
         path.chmod(0o755)
     assert not qs._private(path, 0o700, directory=True)
     return path
+
+
+def _inherited(path: Path) -> Path:
+    """Windows only: a plain ``os.mkdir`` under a directory of this user: its DACL is inherited (not the private one),
+    and gives rights to this user, SYSTEM and Administrators only (the DACL of a profile)."""
+    path.mkdir(parents=True)
+    assert not qs._private(path, 0o700, directory=True)
+    return path
+
+
+def _icacls(*args):
+    result = subprocess.run([str(SYSTEM32 / "icacls.exe"), *[str(a) for a in args]], capture_output=True, text=True,
+                            timeout=60)
+    assert result.returncode == 0, (args[1:], result.returncode)
 
 
 def _private_dir(path: Path) -> Path:
@@ -183,12 +201,15 @@ def _preflight(settings):
 
 
 def test_decision_w7fix3_the_preview_refuses_an_existing_store_or_logs_directory_that_is_not_private(tmp_path):
-    """#227, preflight of a foreground install: absent or private -> nothing; widened, a link (junction), or not a
-    directory -> ``private_directory_unsafe`` naming the path; a non-empty store is left to ``store_not_empty`` (one
-    refusal per directory)."""
+    """#227, preflight of a foreground install: absent or private -> nothing; Windows: made before under the profile
+    (inherited DACL: this user, SYSTEM, Administrators) -> nothing; widened (POSIX 0755, Windows an ACE for Everyone,
+    read only), a link (junction), or not a directory -> ``private_directory_unsafe`` naming the path; a non-empty
+    store is left to ``store_not_empty`` (one refusal per directory)."""
     cases = {}
-    for name in ("absent", "private", "logs-widened", "store-widened", "store-full-widened", "logs-link",
-                 "logs-file"):
+    names = ["absent", "private", "logs-widened", "store-widened", "store-full-widened", "logs-link", "logs-file"]
+    if WINDOWS:
+        names += ["logs-inherited", "store-inherited"]
+    for name in names:
         base = tmp_path / name
         base.mkdir()
         settings = _settings(base)
@@ -208,9 +229,15 @@ def test_decision_w7fix3_the_preview_refuses_an_existing_store_or_logs_directory
         elif name == "logs-file":
             settings.ops_dir.mkdir()
             logs.write_bytes(b"")
+        elif name == "logs-inherited":
+            _inherited(logs)
+        elif name == "store-inherited":
+            _inherited(settings.store_dir)
         cases[name] = _preflight(settings)
     measure("w7fix3_preflight_directories", cases={k: [c for c, _ in v] for k, v in cases.items()})
     assert cases["absent"] == [] and cases["private"] == []
+    # Windows: a directory made before under the profile (inherited DACL: this user, SYSTEM, Administrators) is usable
+    assert cases.get("logs-inherited", []) == [] and cases.get("store-inherited", []) == [], cases
     assert [code for code, _ in cases["store-full-widened"]] == ["store_not_empty"], cases["store-full-widened"]
     for name, path in (("logs-widened", "ops/logs"), ("store-widened", "store"), ("logs-link", "ops/logs"),
                        ("logs-file", "ops/logs")):
@@ -235,6 +262,15 @@ def test_decision_w7fix3_apply_foreground_creates_private_directories_and_refuse
     assert qs._private(fresh / "store", 0o700, directory=True)
     assert qs._private(fresh / "ops" / "logs", 0o700, directory=True)
     assert qs._private(fresh / "ops" / "logs" / "server.err", 0o600)
+    if WINDOWS:
+        kept = tmp_path / "inherited"
+        kept.mkdir()
+        logs = _inherited(kept / "ops" / "logs")
+        before = _winfs.security_of(path=logs)
+        box, _, foreground, _, _ = _apply(monkeypatch, kept)
+        assert "error" not in box and "child" in foreground, box.get("error")
+        assert (logs / "server.err").is_file() and qs._private(logs / "server.err", 0o600)
+        assert _winfs.security_of(path=logs) == before          # an ACL is never changed by the product
     refused = {}
     for name in ("logs-widened", "store-widened", "logs-link"):
         base = tmp_path / name
@@ -475,28 +511,22 @@ def test_windows_w7fix3_the_port_of_a_stopped_server_is_free_at_the_first_probe_
     assert out["first"] == "free" and out["next"] == ["free"], out
 
 
-def _icacls(*args):
-    result = subprocess.run([str(SYSTEM32 / "icacls.exe"), *[str(a) for a in args]], capture_output=True, text=True,
-                            timeout=60)
-    assert result.returncode == 0, (args[1:], result.returncode)
-
-
 def test_windows_w7fix3_widened_foreign_and_junction_directories_are_refused_before_anything_is_written(
         monkeypatch, tmp_path):
-    """#227 natively, on real DACLs: a private directory then widened (an ACE for Everyone), one owned by
-    Administrators, an inherited one (plain ``mkdir``) and a junction, as ``logs`` and as the store: the preflight
-    names each (``private_directory_unsafe``) and ``_apply_foreground`` refuses each (``preflight_changed``) before
-    starting anything, writing nothing; fresh, both are created with the private DACL (``_winfs.is_private``)."""
+    """#227 natively, on real DACLs, as ``logs`` and as the store: a private directory then given an ACE for Everyone,
+    one owned by BUILTIN\\Users, a junction: the preflight names each (``private_directory_unsafe``) and
+    ``_apply_foreground`` refuses each (``preflight_changed``) before starting anything, writing nothing. A directory
+    made before under the profile (plain ``mkdir``: DACL inherited, this user, SYSTEM, Administrators) is used as it
+    is, its DACL never changed. Fresh, both are created with the private DACL (``_winfs.is_private``)."""
     measured = {}
     for where in ("logs", "store"):
-        for kind in ("everyone", "administrators", "inherited", "junction"):
+        for kind in ("everyone", "users-owner", "junction", "inherited"):
             base = tmp_path / f"{where}-{kind}"
             base.mkdir()
             settings = _settings(base)
             target = settings.ops_dir / "logs" if where == "logs" else settings.store_dir
             if kind == "inherited":
-                target.parent.mkdir(parents=True, exist_ok=True)
-                target.mkdir()
+                _inherited(target)
             elif kind == "junction":
                 if not target.parent.exists():
                     _private_dir(target.parent)
@@ -506,13 +536,19 @@ def test_windows_w7fix3_widened_foreign_and_junction_directories_are_refused_bef
                 if kind == "everyone":
                     _icacls(target, "/grant", "*S-1-1-0:(OI)(CI)(M)")
                 else:
-                    _icacls(target, "/setowner", "*S-1-5-32-544")
+                    _icacls(target, "/setowner", "*S-1-5-32-545")
             assert not qs._private(target, 0o700, directory=True), (where, kind)
+            before = _winfs.security_of(path=target) if kind != "junction" else None
             blocked = _preflight(settings)
             box, progress, foreground, _, _ = _apply(monkeypatch, base)
             error = box.get("error")
-            measured[f"{where}-{kind}"] = {"preflight": [c for c, _ in blocked],
-                                           "apply": getattr(error, "code", None)}
+            measured[f"{where}-{kind}"] = {"preflight": [c for c, _ in blocked], "apply": getattr(error, "code", None),
+                                           "owner_of_target": (before or {}).get("owner")}
+            if kind == "inherited":
+                assert blocked == [] and error is None and "child" in foreground, (where, kind, blocked, error)
+                assert (base / "ops" / "logs" / "server.err").is_file()
+                assert _winfs.security_of(path=target) == before, (where, kind)
+                continue
             assert [c for c, _ in blocked] == [CODE] and str(target) in blocked[0][1], (where, kind, blocked)
             assert isinstance(error, qs.QuickstartError) and error.code == "preflight_changed", (where, kind, error)
             assert "child" not in foreground and "service" not in progress["steps"], (where, kind)

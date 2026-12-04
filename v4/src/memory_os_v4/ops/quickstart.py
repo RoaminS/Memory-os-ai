@@ -2381,22 +2381,53 @@ def _foreground_preflight(block, settings, result) -> None:
               'only (no service manager); use the qualified upgrade runbook, never reset/migrate here')
 
 
+def _foreground_directory_safe(path) -> bool:
+    """4.3.0, W7-FIX3 (#227): an EXISTING store or ``logs`` directory of a foreground install may be used. POSIX (never
+    reached by the product: foreground installs are Windows only): ``_private`` (mode 0700, this user). Windows: the
+    private DACL of ``_private``, OR, for a directory made before (e.g. by hand, inheriting the DACL of the profile), the
+    model of trust of the product (H1: this user, SYSTEM, Administrators): a real directory (no link nor reparse point)
+    owned by this user (``owner_sids``), whose DACL gives NO right at all (read included) to anyone else (an ACE not
+    interpreted counts, a deny ACE never narrows: ``_winfs.aces_grant``), on a path whose every directory passes the
+    anchor rule of the backup key path (``backup._check_key_directories_windows``: from the drive root, no reparse
+    point, ancestors this user's and writable by nobody else or root's with no entry replaceable by others, the
+    directory itself this user's and writable by nobody else). Widened, foreign-owned, linked: refused."""
+    if _private(path, 0o700, directory=True):
+        return True
+    if not _winfs.WINDOWS:
+        return False
+    from .backup import _check_key_directories_windows
+    try:
+        info = path.lstat()
+        if not stat.S_ISDIR(info.st_mode) or _winfs.is_reparse(info):
+            return False
+        security, mine = _winfs.security_of(path=path), _winfs.owner_sids()
+        if security['owner'] not in mine:
+            return False
+        trusted = {*mine, _winfs.SYSTEM_SID, _winfs.ADMINISTRATORS_SID, _winfs.OWNER_RIGHTS_SID}
+        if _winfs.aces_grant(security['aces'], 0xFFFF_FFFF, trusted=trusted):
+            return False
+        _check_key_directories_windows(path / 'entry')   # the walk ends with ``path`` itself as its last directory
+    except Exception:       # noqa: BLE001 - unreadable, refused by the rule, or anything else: never usable
+        return False
+    return True
+
+
 def _foreground_unsafe_directories(settings) -> list:
     """4.3.0, W7-FIX3 (#227): the store (when empty: a non-empty one is ``store_not_empty``) and ``<ops_dir>/logs`` of a
-    foreground install that EXIST and are not a private directory of this user (``_private``: a directory, no link nor
-    reparse point, the private DACL owned by this user; POSIX: mode 0700, owner). They are never written into."""
+    foreground install that EXIST and may not be used (``_foreground_directory_safe``). They are never written into."""
     store = settings.store_dir
     full = store.exists() and store.is_dir() and any(store.iterdir())
     candidates = ([] if full else [store]) + [settings.ops_dir / 'logs']
-    return [path for path in candidates if os.path.lexists(path) and not _private(path, 0o700, directory=True)]
+    return [path for path in candidates if os.path.lexists(path) and not _foreground_directory_safe(path)]
 
 
 def _foreground_private_directories(block, settings) -> None:
     """4.3.0, W7-FIX3 (#227), preflight of a foreground install: an existing store or ``logs`` directory that is not
     private (widened DACL, another owner, a link or a reparse point, not a directory) is refused, named."""
     for path in _foreground_unsafe_directories(settings):
-        block('private_directory_unsafe', f'private_directory_unsafe: {path} exists and is not a private directory of '
-              'this user (its DACL is not the private one: widened, another owner, a link or a reparse point, or not a '
+        block('private_directory_unsafe', f'private_directory_unsafe: {path} exists and is not a directory of this '
+              'user that only this user, SYSTEM and Administrators can use (its DACL gives a right to another account, '
+              'another owner, a link or a reparse point, a directory on its path that others may change, or not a '
               'directory); it is never written into: fix or move it, then re-preview; nothing written')
 
 
@@ -2825,12 +2856,12 @@ def _apply_foreground(foreground, plan, settings, service, *, home, timeout, clo
     # one that exists and is not private (refused by the preflight, revalidated by the apply) is refused again here,
     # before anything is created or started; each is read again once created (a directory put there meanwhile).
     if _foreground_unsafe_directories(settings):
-        raise QuickstartError('Store or log directory changed: not a private directory of this user; nothing started',
+        raise QuickstartError('Store or log directory changed: not a directory of this user only; nothing started',
                               code='preflight_changed')
     for directory in (settings.store_dir, settings.ops_dir / 'logs'):
         _winfs.makedirs_private(directory)
-        if not _private(directory, 0o700, directory=True):
-            raise QuickstartError(f'{directory} is not a private directory of this user; nothing started',
+        if not _foreground_directory_safe(directory):
+            raise QuickstartError(f'{directory} may not be used (not a directory of this user only); nothing started',
                                   code='preflight_changed')
     progress['service'].update(mode='foreground', manager=None)
     log = settings.ops_dir / 'logs' / 'server.err'

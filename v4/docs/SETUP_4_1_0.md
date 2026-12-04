@@ -692,6 +692,7 @@ part.
 | `client_unknown` · `client_config_manual` · `client_entry_conflict` · `client_consent_unselected` · `client_app_running` · `client_cli_missing` | aperçu | §5 |
 | `service_foreign` · `port_or_label_occupied` · `store_not_empty` | aperçu | service étranger, port ou libellé pris, store non vide |
 | `service_not_loaded` | aperçu | plist possédé mais job absent (installation interrompue) |
+| `private_directory_unsafe` | aperçu (Windows, installation au premier plan ; 4.3.0, W7-FIX3) | magasin vide ou dossier `logs` existant inutilisable : ni privé, ni dossier de cet utilisateur dont la DACL ne donne aucun droit qu'à lui, SYSTEM et Administrators sur un chemin ancré (droit à un autre compte, autre propriétaire, lien, point d'analyse, pas un dossier) ; à l'application, le même constat donne `preflight_changed` |
 | `preflight_refused` | application, désinstallation | plan refusé présenté à l'application |
 | `service_bootstrap_failed` · `service_startup_failed` · `doctor_failed` · `relay_probe_failed` | application | étape en échec, diagnostics du §8 |
 | `service_stop_failed` · `service_stop_timeout` · `service_stop_unconfirmed` · `service_changed_since_install` | retour arrière, désinstallation | §6 |
