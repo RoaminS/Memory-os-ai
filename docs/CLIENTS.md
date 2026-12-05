@@ -1,12 +1,12 @@
 # Connecting your assistants to Memory OS AI
 
-Applies to releases **4.0.6 and later** (current release: **4.2.0**). At its introduction in 4.0.6 (October 2026),
+Applies to releases **4.0.6 and later** (current release: **4.3.0**). At its introduction in 4.0.6 (October 2026),
 `quickstart` was covered by synthetic tests; this sentence says nothing about 4.1.x.
 New quickstart installations default to SQLite + tasks; `--backend jsonl` is available.
 An existing service/store is never migrated by quickstart. Relay configurations stay the same for both backends.
 Claude draft integrated after Codex review, 2026-10-11.
 
-**4.1.0 (in preparation, not published).** `quickstart` needs an explicit `--profile lexical|semantic` for a new
+**4.1.0.** `quickstart` needs an explicit `--profile lexical|semantic` for a new
 install and keeps the profile of an existing one. Qualified clients of that release: Claude Code, Claude Desktop,
 Codex, Cursor, VS Code, Antigravity. Three rules changed for every JSON client:
 

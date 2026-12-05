@@ -12,19 +12,18 @@
 Connected assistants — Claude Code, Codex, Cursor, VS Code Copilot, Gemini CLI, Grok, Zed… — can read and update
 the same project state on your machine: dated decisions, open tasks and verifiable history.
 
-> **Status: ALPHA.** Five [platform cells](#platform-cells) are retained; every other platform is refused. Local
-> clients on the same machine; remote/cloud agents are not qualified. Current published release: **4.2.0**.
-> This README is that of **4.3.0, in preparation and not published** (no tag, no GitHub Release, nothing on PyPI):
-> the commands and links that name `4.3.0` or `v4.3.0` work only once 4.3.0 is published.
+> **Status: ALPHA.** Six [platform cells](#platform-cells) are retained; every other platform is refused. Local
+> clients on the same machine; remote/cloud agents are not qualified. Current release: **4.3.0**.
 > Limits and evaluation results: [see below](#limits-and-evaluations).
 >
 > **Repository and release assets.** `RoaminS/Memory-os-ai` is the active repository; it replaces the frozen
 > mirror `romainsantoli-web/Memory-os-ai`. Each [GitHub Release](https://github.com/RoaminS/Memory-os-ai/releases)
 > since v4.1.1 carries the wheel and the sdist (same bytes as PyPI), the bootstrap with its release pin filled, the
-> unsigned P9 manifest and `SHA256SUMS`; from v4.1.3 it also carries `install.sh`, listed in `SHA256SUMS` like every
-> other asset. The bootstrap template in the sdist (`scripts/memory_os_bootstrap.py`) previews and refuses to apply
-> (`release_pin_unfilled`). Qualification: gates P1–P9, plus P10 for the registry command since 4.1.2; the macOS cells
-> are qualified locally and, since 4.1.3, the two Ubuntu cells on GitHub Actions ([how releases are made](docs/DISTRIBUTION.md)).
+> unsigned P9 manifest and `SHA256SUMS`; from v4.1.3 it also carries `install.sh` and, from v4.3.0, `install.ps1`,
+> listed in `SHA256SUMS` like every other asset. The bootstrap template in the sdist (`scripts/memory_os_bootstrap.py`)
+> previews and refuses to apply (`release_pin_unfilled`). Qualification: gates P1–P9, plus P10 for the registry command
+> since 4.1.2; the macOS cells are qualified locally and, on GitHub Actions, the two Ubuntu cells since 4.1.3 and the
+> Windows cell since 4.3.0 ([how releases are made](docs/DISTRIBUTION.md)).
 
 ## Why
 
@@ -45,10 +44,10 @@ No account, no telemetry, no cloud service of ours.
 
 ## Platform cells
 
-A cell is a system, an architecture and a Python minor version. 4.2.0 retains the five cells of 4.1.3: the four of
-4.1.1 and 4.1.2, and Ubuntu 24.04 x86_64. There is no Windows cell in 4.2.0: the cell `windows-x86_64-py311`
-(lexical profile) is being qualified for 4.3.0, which is not published yet
-([Install on Windows](#install-on-windows-430-in-development-not-published-yet)).
+A cell is a system, an architecture and a Python minor version. 4.3.0 retains six cells: the five of 4.1.3 and
+4.2.0 (the four of 4.1.1 and 4.1.2, and Ubuntu 24.04 x86_64), and Windows x86_64 with Python 3.11
+([Install on Windows](#install-on-windows)). With the semantic profile of the macOS Python 3.11 cell, that makes
+seven (cell, profile) pairs: six lexical and one semantic.
 
 | Cell | Install profiles | Gates P1 and P3–P7 |
 |---|---|---|
@@ -56,17 +55,18 @@ A cell is a system, an architecture and a Python minor version. 4.2.0 retains th
 | macOS Apple Silicon (arm64), Python 3.12 or 3.13 | lexical only | locally, on a Mac |
 | Ubuntu 24.04 arm64, Python 3.11 | lexical only; the service runs under `systemd --user` | qualified on GitHub Actions (`ubuntu-24.04-arm`) |
 | Ubuntu 24.04 x86_64, Python 3.11 | lexical only; the service runs under `systemd --user` | qualified on GitHub Actions (`ubuntu-24.04`) |
+| Windows x86_64, Python 3.11 | lexical only; no service manager: the service runs in the foreground (`memory-os-admin serve`) | qualified on GitHub Actions (`windows-2025`); P5 and P6 in their Windows form, plus P8-B-W |
 
-The two Ubuntu cells are qualified on GitHub-hosted runners (maintainer decision D6). For 4.2.0, gates P1 and P3–P7
-passed on Ubuntu 24.04 arm64 in the push CI of the candidate (commit `ab56eb8`, before the version was frozen at
-4.2.0); on x86_64 they run on manual dispatch only. Like the local macOS gates, they are run on both Ubuntu cells with
-the exact 4.2.0 artifact before its publication. The limits of the Linux qualification are
+The two Ubuntu cells and the Windows cell are qualified on GitHub-hosted runners (maintainer decision D6). On Ubuntu,
+gates P1 and P3–P7 run at each push of the release branch on arm64, and on manual dispatch on x86_64. On Windows,
+gates P1, P3, P4, P5W, P6W, P7 and P8-B-W run in a dedicated workflow; a run is qualifying only on its dedicated
+branch, at its first attempt, on the exact head of the release branch. Like the local macOS gates, they are run with
+the exact 4.3.0 artifact before its publication. The limits of the Linux and Windows qualification are
 [below](#limits-and-evaluations).
 
 Every other platform is refused before anything is written: macOS on Intel, another Linux distribution or version,
-another architecture, WSL, Windows (until 4.3.0 is published,
-[below](#install-on-windows-430-in-development-not-published-yet)), another Python version or a Python that is not
-CPython. The semantic profile stays limited to macOS arm64 with Python 3.11.
+another architecture, WSL, another Python version or a Python that is not CPython. The semantic profile stays
+limited to macOS arm64 with Python 3.11.
 
 This table is a scope and the means of each cell, not the result for the artifact you install. The proof state of
 that artifact for each cell (a state and the means used to establish it) is written neither in this README nor in
@@ -156,7 +156,7 @@ get && python3.11 memory_os_bootstrap.py --uv "$(command -v uv)" --profile lexic
 downloads succeeded and the checksum matches, never on files left by an earlier attempt. On Ubuntu,
 `sha256sum -c -` replaces `shasum -a 256 -c -`.
 
-**On Windows** (Windows PowerShell 5.1 or PowerShell 7; 4.3.0, in development), the same two steps in a folder of
+**On Windows** (Windows PowerShell 5.1 or PowerShell 7; since 4.3.0), the same two steps in a folder of
 your own profile (`%LOCALAPPDATA%\memory-os-bootstrap`, where the two files are written: only the preview of the
 bootstrap itself writes nothing), with `curl.exe` and the same strict options as the one command, and `Get-FileHash`
 against the exact line of `SHA256SUMS`; each run starts only if both downloads succeeded and the checksum matches
@@ -336,7 +336,7 @@ Where each client is configured, per system (`--clients` name in the first colum
 | `windsurf` | `~/.codeium/windsurf/mcp_config.json` | refused |
 | `claude-desktop` | `~/Library/Application Support/Claude/claude_desktop_config.json` | refused |
 
-Windows (4.3.0, not published yet): [Assistants on Windows](#assistants-on-windows-configured-automatically-or-a-fragment-to-paste).
+Windows (since 4.3.0): [Assistants on Windows](#assistants-on-windows-configured-automatically-or-a-fragment-to-paste).
 
 - **Refused on Linux in 4.3.0** (as in 4.1.1 to 4.2.0): Windsurf and Claude Desktop. The refusal is explicit
   (`client_unsupported_on_os`): no path is guessed and nothing is written. Since 4.1.3, VS Code on Linux (refused in
@@ -355,10 +355,10 @@ Windows (4.3.0, not published yet): [Assistants on Windows](#assistants-on-windo
 "Configured" ≠ "connected" ≠ "used": restart the client, check that `memory-os-ai` tools are listed, then save and
 search once.
 
-## Install on Windows (4.3.0, in development: not published yet)
+## Install on Windows
 
-The Windows cell `windows-x86_64-py311` (lexical profile) is being qualified for 4.3.0; until 4.3.0 is published, the
-`v4.3.0` URL below does not exist yet. **One command**, the same text for Windows PowerShell 5.1 and PowerShell 7. It
+The Windows cell `windows-x86_64-py311` (lexical profile) is retained since 4.3.0; its limits are
+[below](#limits-and-evaluations). **One command**, the same text for Windows PowerShell 5.1 and PowerShell 7. It
 needs `uv.exe` ≥ 0.13.9 on your PATH (never downloaded for you), a `python.exe` to run the bootstrap (the Microsoft
 Store alias of `python` is refused) and `curl.exe`, which Windows ships:
 
@@ -406,7 +406,7 @@ prints (`memory-os-admin serve --profile lexical`, Ctrl+C stops it).
 
 ### Assistants on Windows: configured automatically, or a fragment to paste
 
-On Windows (4.3.0, not published yet), four clients are **configured automatically** at a documented location; the
+On Windows (since 4.3.0), four clients are **configured automatically** at a documented location; the
 seven others are **never written**: the tool refuses them by name and gives you the fragment to paste yourself.
 
 | Client (`--clients`) | On Windows | Where, or what you paste |
@@ -451,7 +451,7 @@ data). Interrupted writes are reported as
 
 ## Limits and evaluations
 
-- Platforms: only the five [platform cells](#platform-cells); local clients on the same machine. The proof state of
+- Platforms: only the six [platform cells](#platform-cells); local clients on the same machine. The proof state of
   a cell is written neither here nor in the package; it is read only from a local P9 manifest, which is not signed.
 - Linux durability: the store opens only when `fullfsync` and `checkpoint_fullfsync` are read back as enabled; what
   these settings actually guarantee is established on macOS only.
@@ -461,6 +461,36 @@ data). Interrupted writes are reported as
   `doctor` and `health` nor the policy for dates without an offset. Since 4.2.0 the TZ gate of the Linux CI (5 zones)
   runs those test files on Linux (with faiss and the hash encoder); the semantic test suite still covers them on macOS. The cross refusal of gate P6 is checked on macOS only. The container is built and tried in CI on arm64
   and, since 4.2.0, x86_64; no image is published.
+- Windows (cell `windows-x86_64-py311`, lexical profile, since 4.3.0): its gates run on GitHub-hosted `windows-2025`
+  runners, that is Windows Server with an administrator account; the image version is recorded in each report, since
+  a hosted image cannot be pinned.
+  - What gate P1 covers: the portable lexical suite and the native Windows tests. Tests built on a simulated macOS or
+    Linux host are deselected function by function, each with its cause; some of them check a non-critical portable
+    invariant proven on macOS and Linux only, and the bench tools, the internal macOS evidence tooling and the POSIX
+    qualification tools are not run on Windows. Each security, confidentiality and data-preservation guarantee (no
+    secret in the product's outputs, reports and journals; undo and uninstall keep every byte and remove only what is
+    proven; a preview without any write before confirmation; the backup key never re-created, replaced or used unless
+    it is the checked key) has a named native Windows test or a named P5W check; for 7 native tests of the Windows
+    development steps, the ability to fail is not established by a mutation.
+  - Product limits: there is no service manager and `serve` runs in the foreground; once its clean stop has begun,
+    further Ctrl+C or Ctrl+Break are ignored, and a stop that stays blocked (for example on a SQLite lock) is ended
+    with Task Manager or `taskkill /F`. A socket only bound, without listening, on `0.0.0.0` or `::` is not detected,
+    and a race remains between the port probe and the start of `serve`. The checks of the store and `logs` folders
+    hold when they are made, and the last check of an install comes after the token and the backup key are written.
+    Seven pre-existing diagnostic paths may still carry a raw class name or Windows error code (hardening planned for
+    4.4.0). The backup key announced in the plan and the reuse of a valid key are only partly proven on Windows. The
+    lock-protected read-only opening of the store is ported but stays refused on Windows
+    (`readonly_open_unqualified_platform`): gate P6W checks the store schema only. NTFS only; `sync_dir` has no
+    effect. No timezone matrix runs on Windows (no `time.tzset`): the Linux CI and the macOS pass cover it, and a
+    test checks that the product does not depend on it.
+  - Qualification tooling: the pytest test-report guard is best-effort defence in depth for synthetic CI secrets, not
+    a guarantee; the guard of a qualifying run is a guard of the workflow, not an authentication of the maintainer's
+    decision; the FIFO order of the P3 audit queue is not proven; the P3 firewall cleanup removes the rules of its
+    group or of its name prefix, which is acceptable only on the disposable GitHub-hosted runner, not a guarantee on
+    a shared machine.
+  - Not covered: a managed service (scheduled task), a standard (non-administrator) account, Windows 10 and 11
+    desktop (not attested), antivirus and indexer interference (a false `busy` is possible), administrators (who keep
+    take-ownership), Windows on ARM64, Python 3.12 and 3.13 on Windows, the semantic profile on Windows.
 - SQLite backup key: `memory-os-admin backup-key create` creates it (0600, never printed; a key id identifies a copy),
   and `quickstart --apply` creates it, announced, for a new SQLite install (since 4.2.0); `backup --backend sqlite
   --online --apply` never creates it and refuses while it is missing. Copy it off the machine.
@@ -487,7 +517,8 @@ data). Interrupted writes are reported as
   in the P9 manifest of the GitHub Release; it is not. The PyPI description keeps that former wording (a published
   release cannot be edited, and 4.1.2 is not rebuilt).
 - Lexical vs semantic profile, measured for 4.1.0 in November 2026 (manifest frozen on 22 November 2026; not
-  re-measured for 4.1.1 to 4.2.0; the R1 replay on the frozen 4.2.0 candidate is planned, `BENCHMARKS.md` §6), frozen BEAM 100K: this retrospective measurement covers 400 questions
+  re-measured for 4.1.1 to 4.1.3; replayed unchanged on the frozen 4.2.0 commit, R1, with the same numbers,
+  `BENCHMARKS.md` §6; nothing is measured on 4.3.0), frozen BEAM 100K: this retrospective measurement covers 400 questions
   executed per arm, 355 of them scored, in 20 conversations. Mean Recall@10 is 44.089% for lexical and 45.764% for
   semantic: a lexical − semantic gap of −1.675 percentage points, 95% bootstrap CI by conversation
   [−3.747, +0.404] percentage points. The pre-registered joint parity threshold (lexical ≥ semantic − 2 percentage
@@ -503,7 +534,7 @@ data). Interrupted writes are reported as
   candidate as oracle, query-forget ranking is not independently scored, and authenticity is conditional on the local
   attested sources/runtime. At the 4.0.7 release, RC evidence transfer and installed/copy qualification of these gates were still pending.
 - 4.1.0 qualification scope: macOS Apple Silicon (arm64) with Python 3.11 only; the P-A and P-B evaluations were not
-  re-run for 4.1.0 ([release notes](#release-notes)). Their earlier results are not claimed for 4.1.1 to 4.2.0 either (4.2.0: waiver D27, in its release notes).
+  re-run for 4.1.0 ([release notes](#release-notes)). Their earlier results are not claimed for 4.1.1 to 4.3.0 either (4.2.0: waiver D27; 4.3.0: waiver D21; each in its release notes).
 - No productivity gain is claimed: cross-assistant handoff has not been measured on users yet.
 - Local storage does not stop a cloud assistant from receiving the snippets it reads.
 - 4.0.4 / 4.0.5 fresh installs can resolve an incompatible MCP 2.x: use ≥ 4.0.6 (fully pinned dependencies).
@@ -515,10 +546,16 @@ policy, dated append-only history, compare-and-set on tasks and core blocks.
 
 ## Release notes
 
-**4.3.0** (in preparation, **not published**: no tag, no GitHub Release, nothing on PyPI): native
-Windows, the cell `windows-x86_64-py311` with the lexical profile, being qualified on GitHub Actions
-(`windows-2025`); [install](#install-on-windows-430-in-development-not-published-yet) and [assistants](#assistants-on-windows-configured-automatically-or-a-fragment-to-paste)
-on Windows. No result is claimed for 4.3.0 before its qualification; draft notes: `docs/releases/v4.3.0.md`.
+**4.3.0**: native Windows, a sixth platform cell: `windows-x86_64-py311` with the lexical profile, qualified on
+GitHub Actions (`windows-2025`). A portable file layer (`_winfs`: binary and non-inherited opens, private access
+lists, `LockFileEx` locks), the store, the cell and its `win_amd64` lock, the service in the foreground
+(`memory-os-admin serve`; no service manager on Windows), the bootstrap and `install.ps1`, a Release asset listed in
+`SHA256SUMS` ([install](#install-on-windows)); on Windows four assistants are configured automatically and seven are
+refused by name with a fragment to paste ([assistants](#assistants-on-windows-configured-automatically-or-a-fragment-to-paste)).
+Light follow-ups of 4.2.0: the GitHub Actions pins are updated, and [`BENCHMARKS.md`](BENCHMARKS.md) publishes the R1
+replay of H2 on 4.2.0. The SQLite schema, the integrity model, the ranking algorithm and the brief composition are
+unchanged. The P-A and P-B evaluations were not run for 4.3.0 (waiver D21). No measured gain is claimed. Declared
+limits: [above](#limits-and-evaluations) and `docs/releases/v4.3.0.md`.
 
 **4.2.0**: an explicit SQLite backup key, redacted logs, a reproducible build and a public benchmarks document; no
 Windows cell (planned for a later version). `memory-os-admin backup-key create` creates the SQLite backup key (0600,

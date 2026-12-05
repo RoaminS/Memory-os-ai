@@ -31,17 +31,33 @@ Since 4.1.3, `.github/workflows/linux-cells.yml` qualifies the two Ubuntu 24.04 
 
 This workflow publishes nothing either.
 
+Since 4.3.0, two more workflows run on GitHub-hosted `windows-2025` runners (a fixed label, never `windows-latest`;
+the version of the image is recorded in each report, since a hosted image cannot be pinned), with the same pins:
+
+- `windows-cell.yml` qualifies the cell `windows-x86_64-py311` (lexical profile): `build` (Linux) builds the wheel and
+  the sdist of the pushed commit as `linux-cells.yml` does, and the Windows jobs check every byte against
+  `SHA256SUMS` (nothing is rebuilt on Windows); `p8bw-store` (Linux) makes a synthetic store with the published 4.2.0
+  wheel; `windows-gates` runs gates P3, P4, P5W, P6W, P7 and P8-B-W, and `windows-p1` gate P1
+  (`tools/qualify413/windows_cell.py`). A push of the release branch runs them as a trial; a run is qualifying only for
+  a push of the dedicated branch `qualify/4.3.0`, at its first attempt, in this repository, on the exact head of the
+  release branch, with a `windows-dev.yml` run of that commit completed with success;
+- `windows-dev.yml` (a measure, without gate value) runs the native Windows tests step by step, with exact
+  inventories and no skip accepted in the service, client and bootstrap steps.
+
+Neither publishes anything.
+
 ## How a release is qualified
 
 Qualification runs per retained [platform cell](../README.md#platform-cells), on the exact commit and the exact
-artifacts that are published: locally for the macOS cells, on GitHub Actions for the two Ubuntu cells since 4.1.3:
+artifacts that are published: locally for the macOS cells, on GitHub Actions for the two Ubuntu cells since 4.1.3
+and for the Windows cell since 4.3.0:
 
 - a sealed build of the wheel and the sdist from a clean Git checkout, `twine check --strict`, and the wheel rebuilt
   identical from the sdist;
 - the v4 test suite and the installation, service, client and uninstall gates of each cell, with throwaway home
   directories: under `sandbox-exec` on macOS (deprecated by Apple; its limits are declared in the release notes); on
   disposable GitHub-hosted runners for the Ubuntu cells since 4.1.3 (in a virtual machine for Ubuntu 24.04 arm64 up to
-  4.1.2);
+  4.1.2) and for the Windows cell since 4.3.0;
 - since 4.1.2, gate P10-a: an MCP client (the official Python SDK) launches the registry command of `server.json`,
   `uvx --from memory-os-ai[ops,brief]==4.3.0 memory-os-relay memory-os-ai` (its runtime arguments plus the
   package identifier the consumer appends, here for 4.3.0), offline, confined, against
@@ -57,8 +73,8 @@ Publication is manual, by the maintainer, after the gates: the exact qualified w
 then the qualified commit is pushed without force, tagged, and a GitHub Release carries the release assets. A change
 of a single byte after a gate invalidates its evidence: the candidate is rebuilt and fully requalified.
 
-The release assets of version `X.Y.Z`: five files that `SHA256SUMS` covers, and `SHA256SUMS` itself, six assets in all
-(since 4.1.3; up to 4.1.2 the same list without `install.sh`):
+The release assets of version `X.Y.Z`: six files that `SHA256SUMS` covers, and `SHA256SUMS` itself, seven assets in
+all (since 4.3.0; in 4.1.3 and 4.2.0 the same list without `install.ps1`, and up to 4.1.2 also without `install.sh`):
 
 | Asset | What it is |
 |---|---|
@@ -66,24 +82,29 @@ The release assets of version `X.Y.Z`: five files that `SHA256SUMS` covers, and 
 | `memory_os_bootstrap.py` | the bootstrap with its release pin filled (state `release`, version `X.Y.Z`, the wheel's name, SHA-256 and size) |
 | `memory-os-ai-X.Y.Z.p9-manifest.json` | the unsigned P9 manifest, naming the wheel's SHA-256 |
 | `install.sh` | the one-command install, pinned to its release by `RELEASE_TAG="vX.Y.Z"` |
+| `install.ps1` | the one-command install on Windows, pinned to its release by `$ReleaseTag = 'vX.Y.Z'`, its first and last lines guarding against truncation |
 | `SHA256SUMS` | one `<sha256>  <name>` line per asset above, sorted by name, never a line for itself |
 
-`install.sh` downloads `memory_os_bootstrap.py` and `SHA256SUMS` from the release its tag names and requires exactly
-one `SHA256SUMS` line for the bootstrap. `install.sh` itself is in `SHA256SUMS`, which the manual route can check; the
-one command cannot check the script it runs.
+`install.sh` and `install.ps1` download `memory_os_bootstrap.py` and `SHA256SUMS` from the release their tag names
+and require exactly one `SHA256SUMS` line for the bootstrap. Both are in `SHA256SUMS`, which the manual route can
+check; the one command cannot check the script it runs.
 
-`scripts/release_assets_413.py <directory>` writes that `SHA256SUMS` at publication, once the five covered files are
-in one directory. It refuses, writing nothing, when a file is missing, duplicated or extra (the proof complement has
-its own checksum file), when the wheel and the sdist do not name the same version, when `install.sh` does not
-carry exactly `RELEASE_TAG="v<that version>"`, when the bootstrap pin is not the release pin of that wheel or does not
-name exactly the retained cell and profile pairs (since 4.1.3: five lexical, one semantic), when the P9 manifest does
-not prove every one of them, or when a `SHA256SUMS` is already there. The pin and
+`scripts/release_assets_430.py <directory>` (since 4.3.0; `scripts/release_assets_413.py` for 4.1.3 and 4.2.0)
+writes that `SHA256SUMS` at publication, once the six covered files are in one directory. It refuses, writing nothing,
+when a file is missing, duplicated or extra (the proof complement has its own checksum file), when the wheel and the
+sdist do not name the same version, when `install.sh` does not carry exactly `RELEASE_TAG="v<that version>"` or
+`install.ps1` exactly `$ReleaseTag = 'v<that version>'` with its truncation guard, when the bootstrap pin is not the
+release pin of that wheel or does not name exactly the retained cell and profile pairs (since 4.3.0: six lexical,
+`windows-x86_64-py311` included, and one semantic; in 4.1.3 and 4.2.0: five lexical, one semantic), when the P9
+manifest does not prove every one of them, or when a `SHA256SUMS` is already there. The pin and
 the manifest are judged by the readers of the bootstrap template of this repository, compiled from its source bytes
 (never from a `__pycache__`): `load_pin`, then `proof_state`, which must give `PASS` with
 `manifest_matches_artifact_cell_and_lock` for each cell and profile (the 4.1.2 publication rule); the
 published bootstrap itself is read as text and never executed. The freeze test
 `v4/tests/test_release_assets_413.py` requires `RELEASE_TAG` to equal `v` plus the version of both `pyproject.toml`
-files, and the one-command URLs of the README and of the release notes to use that tag.
+files, and the one-command URLs of the README and of the release notes to use that tag; since 4.3.0,
+`v4/tests/test_release_assets_430.py` requires the `$ReleaseTag` of the shipped `install.ps1` to be that tag and its
+truncation guard on its first and last lines.
 
 Since 4.1.2, gate P10-c follows the PyPI publication and comes before any entry in the MCP registry: the P10-a recipe
 is replayed with the wheel resolved from PyPI (fresh cache, dependencies constrained by the cell lock), and the wheel

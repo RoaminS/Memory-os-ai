@@ -6,7 +6,7 @@
 
 | | |
 |---|---|
-| Release | 4.3.0 (this page is written before the 4.3.0 candidate is frozen) |
+| Release | 4.3.0 |
 | Measured on 4.3.0 | **nothing** — no replay is planned for 4.3.0 without a separate GO |
 | Latest attested measurement | R1: H2 replayed, unchanged, on **4.2.0** (commit `ec19331`), lexical vs semantic on BEAM 100K (§6) |
 | Public summary of that measurement | [`v4/bench/results/beam_h2_420_r1_summary.json`](v4/bench/results/beam_h2_420_r1_summary.json), SHA-256 `dfd17c145ea256d6d4e2da522f013af12fbef1d526fcf05b4553da54c6680a5b` |

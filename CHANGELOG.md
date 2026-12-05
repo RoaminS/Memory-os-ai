@@ -1,17 +1,26 @@
 # Changelog
 
-## 4.3.0 — Windows natif (cellule `windows-x86_64-py311`, profil lexical) — non publiée
+## 4.3.0 — Windows natif (cellule `windows-x86_64-py311`, profil lexical)
 
-- **Non publiée** : ni tag `v4.3.0`, ni Release GitHub, ni paquet sur PyPI. Entrée de périmètre, sans résultat : la
-  qualification de l'artefact exact 4.3.0 n'a pas eu lieu. Brouillon : `docs/releases/v4.3.0.md`.
-- Windows natif en cours de qualification (`windows-2025`) : couche de fichiers `_winfs`, magasin, cellule et verrou
-  `win_amd64`, `serve` au premier plan, clients, amorce et `install.ps1`.
+- Entrée figée au gel de la version, avant la qualification de l'artefact exact 4.3.0 : elle décrit un périmètre et
+  n'annonce aucun résultat. Aucun gain mesuré ; P-A et P-B non lancés (dérogation D21, motif dans
+  `docs/releases/v4.3.0.md`).
+- Windows natif, sixième cellule `windows-x86_64-py311` (profil lexical), qualifiée sur GitHub Actions
+  (`windows-2025`) : couche de fichiers `_winfs`, magasin (`LockFileEx`), cellule et verrou `win_amd64`, `serve` au
+  premier plan (pas de gestionnaire de service sous Windows), clients, amorce et `install.ps1` (actif de Release listé
+  dans `SHA256SUMS`). Schéma SQLite, modèle d'intégrité, classement et composition du brief inchangés.
 - Clients sous Windows : `claude-code`, `claude-desktop` (installation classique), `vscode` et `gemini-cli`
   configurés automatiquement ; `codex`, `cursor`, `zed`, `antigravity`, `devin`, `windsurf` et `grok` refusés par
   leur nom, rien écrit, fragment à coller rendu par l'outil (README).
+- Suivis de 4.2.0 (Lot 0) : épingles des Actions GitHub mises à jour ; `BENCHMARKS.md` publie le rejeu R1 de H2 sur
+  4.2.0 (rien n'est mesuré sur 4.3.0).
+- Publication : sept actifs de Release (six fichiers couverts par `SHA256SUMS`, `install.ps1` compris, et
+  `SHA256SUMS` lui-même, écrit par `scripts/release_assets_430.py` après contrôle des six fichiers) ; P9 sur sept
+  couples (six lexicaux, un sémantique).
 - Version 4.3.0 : deux `pyproject.toml`, `memory_os_v4.__version__`, `server.json`, `install.sh`
   (`RELEASE_TAG="v4.3.0"`), `install.ps1` (`$ReleaseTag = 'v4.3.0'`), README, liens Cursor / VS Code, messages de
   refus qui nomment la version.
+- Limites déclarées, dont celles de Windows : README (« Limits and evaluations ») et `docs/releases/v4.3.0.md`.
 
 ## 4.2.0 — clé de sauvegarde explicite, journaux expurgés, build reproductible, benchmarks publics (sans Windows)
 
