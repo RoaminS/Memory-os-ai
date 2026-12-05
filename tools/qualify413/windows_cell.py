@@ -130,6 +130,29 @@ P5W_CLIENTS = ("claude-desktop", "vscode", "gemini-cli")
 P5W_CLIENT_FILES = {"claude-desktop": "AppData/Roaming/Claude/claude_desktop_config.json",
                     "vscode": ".copilot/mcp-config.json", "gemini-cli": ".gemini/settings.json"}
 FIREWALL_GROUP = "memory-os-w7-p3"
+# P3-FIX (Codex P3 r4, Romain's specification of 2026-12-05): the removal of the rules of P3 is verifiable by
+# construction. No error is silenced: every cmdlet runs under $ErrorActionPreference = 'Stop' and -ErrorAction Stop,
+# so a non-terminating CIM error of the provider ends the try block, and the catch writes it and exits 1 under Windows
+# PowerShell 5.1 (the powershell.exe the gate starts) as under PowerShell 7 (-ErrorAction Continue on Write-Error: the
+# write itself never ends the catch before its exit 1). The rules are listed in the write store (PersistentStore) as an
+# array (@(...): an empty array is a successful empty listing, an error is never "no rule"), removed there only if any,
+# then BOTH stores are read again (ActiveStore, the effective policy, read only: never written) and one rule left in
+# either fails. The same form guards the fallback step of windows-cell.yml.
+FIREWALL_RULES_OF_P3 = (f"Where-Object {{ $_.Group -eq '{FIREWALL_GROUP}' -or "
+                        f"$_.DisplayName -like '{FIREWALL_GROUP}-*' }}")
+FIREWALL_OFF_SCRIPT = (
+    "$ErrorActionPreference = 'Stop'; try { "
+    f"$local = @(Get-NetFirewallRule -PolicyStore PersistentStore -ErrorAction Stop | {FIREWALL_RULES_OF_P3}); "
+    "if ($local.Count -gt 0) { Remove-NetFirewallRule -PolicyStore PersistentStore -Name $local.Name "
+    "-ErrorAction Stop }; "
+    f"$persistent = @(Get-NetFirewallRule -PolicyStore PersistentStore -ErrorAction Stop | {FIREWALL_RULES_OF_P3}); "
+    f"$active = @(Get-NetFirewallRule -PolicyStore ActiveStore -ErrorAction Stop | {FIREWALL_RULES_OF_P3}); "
+    "if ($persistent.Count -gt 0 -or $active.Count -gt 0) { "
+    f"throw ('rules of {FIREWALL_GROUP} left after their removal: ' + $persistent.Count + ' in PersistentStore, ' + "
+    "$active.Count + ' in ActiveStore') }; "
+    "Write-Output ('firewall-off: ' + $local.Count + ' rule(s) removed from PersistentStore; none left in "
+    "PersistentStore nor ActiveStore') "
+    "} catch { Write-Error $_ -ErrorAction Continue; exit 1 }")
 # S4 (backup, restore) runs only at the IDLE priority class on Windows, the reading of ``nice -n 15`` of the Linux P6
 # (ops/storage.py: low_priority; run 46917490450: "SQLite S4 requires nice 15, concurrency 1" without it).
 IDLE_PRIORITY_CLASS = 0x40
@@ -1936,9 +1959,9 @@ class Run:
                    "every profile enabled", not problems, problems)
 
     def firewall_off(self):
-        self.powershell("firewall-off", f"Remove-NetFirewallRule -Group '{FIREWALL_GROUP}' -ErrorAction "
-                        "SilentlyContinue; if (Get-NetFirewallRule -Group '" + FIREWALL_GROUP + "' -ErrorAction "
-                        "SilentlyContinue) { exit 1 }")
+        """P3-FIX: removes the rules of P3 and proves it (``FIREWALL_OFF_SCRIPT``); any error of PowerShell or of the
+        CIM provider, or one rule left in PersistentStore or ActiveStore, exits 1 and ``step`` raises (expect 0)."""
+        self.powershell("firewall-off", FIREWALL_OFF_SCRIPT, expect=(0,))
 
     def capture(self, name, argv, *, timeout=300) -> str:
         """Run a read-only system tool; its output kept under the run root (it may be large), its digest recorded."""

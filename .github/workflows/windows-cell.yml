@@ -184,9 +184,25 @@ jobs:
           Write-Host "audit policy restored and verified: $((Get-Content C:\mos-w7\audit-policy-after.csv).Count) lines identical"
       - name: Remove C:\mos-w7 and the P3 firewall rules
         if: always()
+        # P3-FIX (Codex P3 r4, Romain's specification of 2026-12-05): the same form as FIREWALL_OFF_SCRIPT of the gate,
+        # no error silenced. The rules of the group are listed in PersistentStore as an array (an empty array is a
+        # successful empty listing; a non-terminating CIM error stops), removed there only if any, then PersistentStore
+        # AND ActiveStore (read only) are read again: an error or one rule left fails the step (exit 1, PowerShell 7
+        # here), and the root C:\mos-w7 is removed in any case (finally).
         run: |
-          Remove-NetFirewallRule -Group "memory-os-w7-p3" -ErrorAction SilentlyContinue
-          if (Test-Path "C:\mos-w7") { Remove-Item -Recurse -Force "C:\mos-w7" }
+          $ErrorActionPreference = 'Stop'
+          try {
+            try {
+              $local = @(Get-NetFirewallRule -PolicyStore PersistentStore -ErrorAction Stop | Where-Object { $_.Group -eq 'memory-os-w7-p3' -or $_.DisplayName -like 'memory-os-w7-p3-*' })
+              if ($local.Count -gt 0) { Remove-NetFirewallRule -PolicyStore PersistentStore -Name $local.Name -ErrorAction Stop }
+              $persistent = @(Get-NetFirewallRule -PolicyStore PersistentStore -ErrorAction Stop | Where-Object { $_.Group -eq 'memory-os-w7-p3' -or $_.DisplayName -like 'memory-os-w7-p3-*' })
+              $active = @(Get-NetFirewallRule -PolicyStore ActiveStore -ErrorAction Stop | Where-Object { $_.Group -eq 'memory-os-w7-p3' -or $_.DisplayName -like 'memory-os-w7-p3-*' })
+              if ($persistent.Count -gt 0 -or $active.Count -gt 0) { throw ('rules of memory-os-w7-p3 left after their removal: ' + $persistent.Count + ' in PersistentStore, ' + $active.Count + ' in ActiveStore') }
+              Write-Host ('P3 firewall rules: ' + $local.Count + ' removed from PersistentStore; none left in PersistentStore nor ActiveStore')
+            } finally {
+              if (Test-Path "C:\mos-w7") { Remove-Item -Recurse -Force "C:\mos-w7" }
+            }
+          } catch { Write-Error $_ -ErrorAction Continue; exit 1 }
 
   windows-p1:
     needs: build

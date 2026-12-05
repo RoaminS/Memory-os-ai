@@ -968,10 +968,14 @@ class FakeWindows:
     """The system calls of ``Run.p3``, simulated: auditpol (each subcategory), the Security log (record ids, every
     event id, the queries of wevtutil), the firewall rules (PowerShell), the previews and fill-pin (their JSON), the
     witnesses (curl), and the r3 primitives (file identities, launched images, the previews' Job Object, the process
-    inventory). ``hooks[name]`` runs right after the step, capture or witness ``name``; ``fail`` names what raises."""
+    inventory). ``hooks[name]`` runs right after the step, capture or witness ``name``; ``fail`` names what raises.
+    P3-FIX: with ``firewall`` (a ``FirewallPowerShell``), the script of ``firewall-off`` is run by that simulated
+    PowerShell on the rules ``firewall-on`` declared, and its exit code is judged against ``expect`` as ``step`` does."""
 
-    def __init__(self, run, *, hooks=None, fail=(), real=None, long=None, reparse=None, job=None, processes=None):
+    def __init__(self, run, *, hooks=None, fail=(), real=None, long=None, reparse=None, job=None, processes=None,
+                 firewall=None):
         self.run, self.hooks, self.fail = run, hooks or {}, dict.fromkeys(fail)
+        self.firewall = firewall
         self.audit = {FPC: "No Auditing", APC: "Success", SI: "Success and Failure"}
         self.initial = dict(self.audit)
         self.records, self.next_id, self.rules, self.launched, self.calls = [], 500, [], 0, []
@@ -1059,6 +1063,12 @@ class FakeWindows:
                                        "writes": "none by the bootstrap (refused before any write)"}}
         if name == "firewall-on":
             self.rules = re.findall(r"-Program '([^']+)'", script)
+        elif name == "firewall-off" and self.firewall is not None:
+            self.firewall.persistent += [_p3_rule(i) for i in range(len(self.rules))]
+            rc = self.firewall.run(script)
+            self.rules = [rule["Program"] for rule in self.firewall.persistent if "Program" in rule]
+            if rc not in expect:
+                raise wc.Refused(f"P3: step firewall-off exited {rc} (expected {expect}): {self.firewall.errors}")
         elif name == "firewall-off":
             self.rules = []
         out = json.dumps(answers[name]) if name in answers else ""
@@ -1147,10 +1157,19 @@ def test_r3_p3_clean_run_passes_and_reports_every_new_control(tmp_path, monkeypa
     assert gate["barrier"]["attempts"] == [] and gate["barrier"]["end"] >= gate["barrier"]["witness_ids"][1]
 
 
-@pytest.mark.parametrize("event_id", [4719, 1101, 1102, 1100, 1104, 1105, 4715, 4817, 4902, 4906, 4907, 4912, 4612])
+# P3-FIX (Codex P3 r4, minor point): the 13 identifiers of r3 and the five that were not injected (written as literals
+# here, not read from the tool they judge; their exact match with CAPTURE_ALTERATIONS is checked below).
+P3_ALTERATION_IDS = [4719, 1101, 1102, 1100, 1104, 1105, 4715, 4817, 4902, 4906, 4907, 4912, 4612,
+                     1108, 4904, 4905, 5025, 5034]
+
+
+@pytest.mark.parametrize("event_id", P3_ALTERATION_IDS)
 def test_r3_p3_an_audit_change_or_a_capture_loss_in_the_range_fails(tmp_path, monkeypatch, event_id):
     """Codex W7 r3 (1): audit switched off and on again, the log cleared, events dropped by the transport: the record
-    sequence stays continuous, so only the event itself can tell; any of them in the range fails P3."""
+    sequence stays continuous, so only the event itself can tell; any of them in the range fails P3. P3-FIX (Codex P3
+    r4, minor point): every identifier of CAPTURE_ALTERATIONS is injected, the five last ones included (the Eventlog
+    error 1108, the registration and unregistration of a security event source 4904/4905, the stop of the firewall
+    service 5025 and of its driver 5034)."""
     run, windows, error = _p3(tmp_path, monkeypatch, hooks={"refusal-semantic": lambda w: w.append(event_id)})
     assert error and "capture intact" in error and f"event {event_id}" in error, error
     assert _restored(run, windows)
@@ -1234,6 +1253,435 @@ def test_r3_p3_the_audit_is_restored_even_if_removing_the_rules_fails(tmp_path, 
     if "audit-set-after-firewall-off" not in fail:
         assert windows.audit == windows.initial and run.report["gates"]["P3"]["audit_restored"] == windows.initial
     assert all(e in error for e in expected), error
+
+
+def test_p3fix_every_judged_alteration_is_injected():
+    """P3-FIX (Codex P3 r4): the injections of P3 cover every identifier the capture judges, none more, none less."""
+    assert sorted(P3_ALTERATION_IDS) == sorted(wc.CAPTURE_ALTERATIONS) and len(set(P3_ALTERATION_IDS)) == 18
+
+
+# ---------------------------------------------------------------- P3-FIX (Codex P3 r4): removal of the firewall rules
+# Neither PowerShell nor the NetSecurity module exist here: ``FirewallPowerShell`` executes the SUBSET of PowerShell the
+# removal scripts use (statements on ; and new lines, try/catch/finally, if, assignments, @(...), pipelines with
+# Where-Object, -eq/-like/-gt/-or, throw, exit) with the error semantics that decide the verdict: a non-terminating
+# error (the CIM provider's) only stops under the Stop action (-ErrorAction, else $ErrorActionPreference), a terminating
+# one goes to the nearest catch, finally always runs, an uncaught terminating error exits 1, the end of the script exits
+# 0. Get-NetFirewallRule -Group answers "no object found" as an error when none matches, as the real cmdlet does. Any
+# other construct is refused (AssertionError): the simulation never guesses. The real cmdlets run in the windows-cell
+# trial (P3 of the gate under powershell.exe 5.1, the fallback step under pwsh 7).
+P3_GROUP = "memory-os-w7-p3"
+P3_WORKFLOW_STEP = "Remove C:\\mos-w7 and the P3 firewall rules"
+P3_ROOT = "C:\\mos-w7"
+
+
+def _p3_rule(i, group=P3_GROUP):
+    return {"Name": f"{{p3-{i}}}", "DisplayName": f"{group}-{i}", "Group": group}
+
+
+class _Terminating(Exception):
+    pass
+
+
+class _Exit(Exception):
+    def __init__(self, code):
+        super().__init__(code)
+        self.code = code
+
+
+def _split_top(text, separators):
+    """``text`` cut on ``separators`` outside quotes, parentheses and braces."""
+    parts, current, depth, quote = [], [], 0, None
+    for ch in text:
+        if quote:
+            quote = None if ch == quote else quote
+        elif ch in "'\"":
+            quote = ch
+        elif ch in "({":
+            depth += 1
+        elif ch in ")}":
+            depth -= 1
+        elif depth == 0 and ch in separators:
+            parts.append("".join(current))
+            current = []
+            continue
+        current.append(ch)
+    assert depth == 0 and quote is None, f"unbalanced PowerShell: {text!r}"
+    parts.append("".join(current))
+    return [part.strip() for part in parts if part.strip()]
+
+
+def _group_at(text, start):
+    """The inside of the group (parenthesis or brace) opening at ``text[start]``, and the index after it."""
+    opening = text[start]
+    closing = {"(": ")", "{": "}"}[opening]
+    depth, quote = 0, None
+    for i in range(start, len(text)):
+        ch = text[i]
+        if quote:
+            quote = None if ch == quote else quote
+        elif ch in "'\"":
+            quote = ch
+        elif ch in "({":
+            depth += 1
+        elif ch in ")}":
+            depth -= 1
+            if depth == 0:
+                assert ch == closing, text
+                return text[start + 1:i], i + 1
+    raise AssertionError(f"unclosed group: {text!r}")
+
+
+class FirewallPowerShell:
+    """The firewall of a Windows host and the PowerShell subset of the removal scripts (see above).
+
+    ``rules``: the rules of PersistentStore (the write store); ``active_only``: rules seen in ActiveStore only (the
+    effective policy, e.g. from another store); ``faults``: ``(cmdlet, store, phase)`` triples, each call of ``cmdlet``
+    on ``store`` in ``phase`` ("before" or "after" the first Remove-NetFirewallRule, or "any") emits a NON-terminating
+    CIM error and returns nothing (a failed removal removes nothing); ``paths``: what Test-Path finds."""
+
+    SWITCHES = {"-Recurse", "-Force"}
+
+    def __init__(self, rules=(), active_only=(), faults=(), paths=(), preference="Continue"):
+        self.persistent = [dict(r) for r in rules]
+        self.active_only = [dict(r) for r in active_only]
+        self.faults, self.paths = set(faults), set(paths)
+        self.vars = {"ErrorActionPreference": preference}
+        self.calls, self.errors, self.silenced, self.active_writes, self.removed = [], [], [], [], False
+
+    def run(self, script):
+        try:
+            self.block("\n".join(line for line in script.splitlines() if not line.strip().startswith("#")))
+        except _Exit as exc:
+            return exc.code
+        except _Terminating as exc:
+            self.errors.append(f"uncaught: {exc}")
+            return 1
+        return 0
+
+    # errors
+    def error(self, action, message):
+        if str(action).lower() == "stop":
+            raise _Terminating(message)
+        (self.silenced if str(action).lower() == "silentlycontinue" else self.errors).append(message)
+
+    # statements
+    def block(self, text):
+        for statement in _split_top(text, ";\n"):
+            self.statement(statement)
+
+    def statement(self, text):
+        if re.match(r"try\s*\{", text):
+            body, end = _group_at(text, text.index("{"))
+            catch = final = None
+            rest = text[end:].strip()
+            if rest.startswith("catch"):
+                catch, used = _group_at(rest, rest.index("{"))
+                rest = rest[used:].strip()
+            if rest.startswith("finally"):
+                final, used = _group_at(rest, rest.index("{"))
+                rest = rest[used:].strip()
+            assert not rest and (catch is not None or final is not None), f"unsupported try: {text!r}"
+            try:
+                try:
+                    self.block(body)
+                except _Terminating as exc:
+                    if catch is None:
+                        raise
+                    self.vars["_"] = str(exc)
+                    self.block(catch)
+            finally:
+                if final is not None:
+                    self.block(final)
+        elif re.match(r"if\s*\(", text):
+            condition, end = _group_at(text, text.index("("))
+            rest = text[end:].strip()
+            body, used = _group_at(rest, rest.index("{"))
+            assert rest.startswith("{") and not rest[used:].strip(), f"unsupported if: {text!r}"
+            if self.condition(condition):
+                self.block(body)
+        elif match := re.fullmatch(r"\$(\w+)\s*=\s*(.+)", text, re.S):
+            self.vars[match.group(1)] = self.expression(match.group(2).strip())
+        elif match := re.fullmatch(r"exit\s+(\d+)", text):
+            raise _Exit(int(match.group(1)))
+        elif text.startswith("throw"):
+            raise _Terminating(text[len("throw"):].strip())
+        else:
+            self.pipeline(text)
+
+    # expressions
+    def expression(self, text):
+        if text.startswith("@(") and _group_at(text, 1)[1] == len(text):
+            return list(self.pipeline(_group_at(text, 1)[0]))
+        if text[0] in "'\"" or re.fullmatch(r"\d+", text):
+            return self.value(text)
+        return self.pipeline(text)
+
+    def value(self, token):
+        if token[0] in "'\"":
+            assert token[-1] == token[0], token
+            return token[1:-1]
+        if re.fullmatch(r"\d+", token):
+            return int(token)
+        if match := re.fullmatch(r"\$(\w+)\.(\w+)", token):
+            held = self.vars[match.group(1)]
+            if match.group(2) == "Count":
+                return len(held)
+            items = [item[match.group(2)] for item in held]
+            return items[0] if len(items) == 1 else items
+        if match := re.fullmatch(r"\$(\w+)", token):
+            return self.vars[match.group(1)]
+        assert re.fullmatch(r"[\w.-]+", token), f"unsupported value: {token!r}"
+        return token
+
+    def condition(self, text):
+        alternatives, current = [], []
+        for token in _split_top(text, " \t\n"):
+            if token.lower() == "-or":
+                alternatives.append(current)
+                current = []
+            else:
+                current.append(token)
+        alternatives.append(current)
+        return any(self.comparison(tokens) for tokens in alternatives)
+
+    def comparison(self, tokens):
+        if len(tokens) == 3 and tokens[1].lower() in ("-gt", "-eq", "-ne"):
+            left, right = self.value(tokens[0]), self.value(tokens[2])
+            return {"-gt": left > right, "-eq": left == right, "-ne": left != right}[tokens[1].lower()]
+        if len(tokens) == 1 and tokens[0].startswith("("):
+            return bool(self.pipeline(_group_at(tokens[0], 0)[0]))
+        return bool(self.pipeline(" ".join(tokens)))
+
+    def predicate(self, text, rule):
+        def one(tokens):
+            assert len(tokens) == 3 and tokens[0].startswith("$_."), f"unsupported predicate: {text!r}"
+            left, operator, right = str(rule.get(tokens[0][3:], "")), tokens[1].lower(), self.value(tokens[2])
+            if operator == "-eq":
+                return left.lower() == right.lower()
+            assert operator == "-like", f"unsupported predicate: {text!r}"
+            return re.fullmatch(re.escape(right.lower()).replace(r"\*", ".*"), left.lower()) is not None
+        alternatives, current = [], []
+        for token in _split_top(text, " \t\n"):
+            if token.lower() == "-or":
+                alternatives.append(current)
+                current = []
+            else:
+                current.append(token)
+        alternatives.append(current)
+        return any(one(tokens) for tokens in alternatives)
+
+    def pipeline(self, text):
+        segments = _split_top(text, "|")
+        out = self.command(segments[0])
+        for segment in segments[1:]:
+            match = re.fullmatch(r"Where-Object\s*\{(.*)\}", segment, re.S)
+            assert match, f"unsupported pipeline segment: {segment!r}"
+            out = [rule for rule in out if self.predicate(match.group(1), rule)]
+        return out
+
+    # the cmdlets
+    def command(self, text):
+        tokens = _split_top(text, " \t\n")
+        name, params, positional, i = tokens[0], {}, [], 1
+        while i < len(tokens):
+            token = tokens[i]
+            if token in self.SWITCHES:
+                params[token[1:]] = True
+                i += 1
+            elif re.fullmatch(r"-[A-Za-z]+", token):
+                params[token[1:]] = self.value(tokens[i + 1])
+                i += 2
+            else:
+                positional.append(token)
+                i += 1
+        action = params.get("ErrorAction", self.vars["ErrorActionPreference"])
+        store = params.get("PolicyStore", "PersistentStore")
+        phase = "after" if self.removed else "before"
+        faulty = any((name, store, p) in self.faults for p in (phase, "any"))
+        if name == "Get-NetFirewallRule":
+            self.calls.append((name, store, phase))
+            if faulty:
+                self.error(action, f"Get-NetFirewallRule: CIM error on {store} (non-terminating, injected)")
+                return []
+            rules = [dict(r) for r in (self.persistent if store == "PersistentStore"
+                                       else self.persistent + self.active_only)]
+            if "Group" in params:
+                rules = [r for r in rules if r["Group"] == params["Group"]]
+                if not rules:
+                    self.error(action, f"No MSFT_NetFirewallRule objects found with property 'Group' equal to "
+                                       f"'{params['Group']}'")
+            return rules
+        if name == "Remove-NetFirewallRule":
+            self.calls.append((name, store, phase))
+            self.removed = True
+            if store != "PersistentStore":
+                self.active_writes.append(text)
+                self.error(action, f"Remove-NetFirewallRule on {store}: not the write store")
+                return []
+            if faulty:
+                self.error(action, "Remove-NetFirewallRule: CIM error (non-terminating, injected)")
+                return []
+            names = params.get("Name")
+            names = {names} if isinstance(names, str) else set(names or ())
+            targets = [r for r in self.persistent if r["Name"] in names or r["Group"] == params.get("Group")]
+            if not targets:
+                self.error(action, "No MSFT_NetFirewallRule objects found")
+            self.persistent = [r for r in self.persistent if r not in targets]
+            return []
+        if name == "Test-Path":
+            return [self.value(positional[0]) in self.paths]
+        if name == "Remove-Item":
+            self.calls.append((name, self.value(positional[-1]), phase))
+            self.paths.discard(self.value(positional[-1]))
+            return []
+        if name == "Write-Error":
+            self.error(action, f"Write-Error: {self.vars.get('_')}")
+            return []
+        if name in ("Write-Output", "Write-Host"):
+            return []
+        raise AssertionError(f"unsupported command: {text!r}")
+
+
+def _gate_firewall_off_script():
+    """The script ``Run.firewall_off`` hands to PowerShell, and the exit codes it accepts."""
+    seen = []
+    wc.Run.firewall_off(types.SimpleNamespace(powershell=lambda name, script, **kw: seen.append((name, script, kw))
+                                              or (0, "")))
+    assert len(seen) == 1 and seen[0][0] == "firewall-off", seen
+    return seen[0][1], seen[0][2].get("expect", (0,))
+
+
+def _workflow_fallback_script():
+    """The run block of the fallback step of windows-cell.yml, as GitHub runs it under ``shell: pwsh`` (the script
+    is preceded by ``$ErrorActionPreference = 'stop'``)."""
+    lines = WORKFLOW.read_text(encoding="utf-8").split("\n")
+    start = lines.index(f"      - name: {P3_WORKFLOW_STEP}")
+    run = next(i for i in range(start + 1, len(lines)) if lines[i] == "        run: |")
+    assert all(not lines[i].startswith("      - ") for i in range(start + 1, run)), "run of another step"
+    body = []
+    for line in lines[run + 1:]:
+        if line.strip() and not line.startswith(" " * 10):
+            break
+        body.append(line[10:])
+    return "$ErrorActionPreference = 'stop'\n" + "\n".join(body)
+
+
+P3_FAULTS = {
+    # a non-terminating CIM error on the removal AND on the reading of the write store (the case of Codex P3 r4)
+    "remove-and-reread": {("Remove-NetFirewallRule", "PersistentStore", "any"),
+                          ("Get-NetFirewallRule", "PersistentStore", "after")},
+    "reread-persistent": {("Get-NetFirewallRule", "PersistentStore", "after")},
+    "reread-active": {("Get-NetFirewallRule", "ActiveStore", "any")},
+    "listing": {("Get-NetFirewallRule", "PersistentStore", "before")},
+}
+
+
+def _p3_scripts():
+    return {"gate": _gate_firewall_off_script()[0], "workflow": _workflow_fallback_script()}
+
+
+@pytest.mark.parametrize("where", ["gate", "workflow"])
+@pytest.mark.parametrize("fault", sorted(P3_FAULTS))
+def test_p3fix_a_non_terminating_cim_error_fails_the_removal(where, fault):
+    """Codex P3 r4 (blocking): a non-terminating error of the CIM provider while listing, removing or reading again
+    is a failure (exit 1), never "no rule left"; ActiveStore is never written; the fallback step still removes the
+    root C:\\mos-w7."""
+    shell = FirewallPowerShell(rules=[_p3_rule(0), _p3_rule(1)], faults=P3_FAULTS[fault], paths={P3_ROOT})
+    rc = shell.run(_p3_scripts()[where])
+    assert rc == 1, (rc, shell.calls, shell.errors, shell.silenced)
+    assert any("CIM error" in e for e in shell.errors), shell.errors
+    assert not shell.active_writes and not shell.silenced, (shell.active_writes, shell.silenced)
+    if where == "workflow":
+        assert P3_ROOT not in shell.paths, shell.calls
+
+
+@pytest.mark.parametrize("where", ["gate", "workflow"])
+@pytest.mark.parametrize("left", ["active-only", "persistent-survives"])
+def test_p3fix_a_rule_left_in_either_store_fails(where, left):
+    """A rule of the group still in the EFFECTIVE policy (ActiveStore) only, or still in the write store after a
+    removal that reported nothing, fails: both stores are read again, ActiveStore read only."""
+    if left == "active-only":
+        shell = FirewallPowerShell(active_only=[_p3_rule(9)], paths={P3_ROOT})
+    else:   # Remove-NetFirewallRule reports no error, yet the rule is still in the write store
+        shell = FirewallPowerShell(rules=[_p3_rule(0)], paths={P3_ROOT})
+        command = shell.command
+
+        def sticky(text):
+            kept = list(shell.persistent)
+            out = command(text)
+            if text.startswith("Remove-NetFirewallRule"):
+                shell.persistent = kept
+            return out
+        shell.command = sticky
+    rc = shell.run(_p3_scripts()[where])
+    assert rc == 1 and any("left after their removal" in e for e in shell.errors), (rc, shell.errors, shell.calls)
+    assert ("Get-NetFirewallRule", "ActiveStore", "after" if left != "active-only" else "before") in shell.calls
+    assert not shell.active_writes and not shell.silenced
+    if where == "workflow":
+        assert P3_ROOT not in shell.paths
+
+
+@pytest.mark.parametrize("where", ["gate", "workflow"])
+def test_p3fix_an_empty_listing_is_a_success_and_the_rules_are_removed(where):
+    """A successful empty listing is a legitimate "no rule" (exit 0, nothing removed, both stores read again); with
+    rules, they are removed from PersistentStore only, then both stores read again are empty (exit 0)."""
+    shell = FirewallPowerShell(paths={P3_ROOT})
+    assert shell.run(_p3_scripts()[where]) == 0, (shell.errors, shell.calls)
+    assert [c[0] for c in shell.calls if c[0] != "Remove-Item"] == ["Get-NetFirewallRule"] * 3, shell.calls
+    assert {c[1] for c in shell.calls if c[0] == "Get-NetFirewallRule"} == {"PersistentStore", "ActiveStore"}
+    assert not shell.errors and not shell.silenced and not shell.active_writes
+    other = {"Name": "{other}", "DisplayName": "Core Networking", "Group": "@FirewallAPI.dll,-25000"}
+    shell = FirewallPowerShell(rules=[_p3_rule(0), _p3_rule(1), other, {**_p3_rule(2), "Group": ""}],
+                               paths={P3_ROOT})
+    assert shell.run(_p3_scripts()[where]) == 0, (shell.errors, shell.calls)
+    assert shell.persistent == [other] and not shell.errors and not shell.silenced and not shell.active_writes
+    assert [c[:2] for c in shell.calls if c[0] != "Remove-Item"] == [
+        ("Get-NetFirewallRule", "PersistentStore"), ("Remove-NetFirewallRule", "PersistentStore"),
+        ("Get-NetFirewallRule", "PersistentStore"), ("Get-NetFirewallRule", "ActiveStore")], shell.calls
+    if where == "workflow":
+        assert P3_ROOT not in shell.paths
+
+
+def test_p3fix_the_scripts_have_the_specified_form():
+    """Romain's specification (2026-12-05): no SilentlyContinue anywhere in the tool nor in the workflow; the removal
+    runs under $ErrorActionPreference = 'Stop' in a try whose catch writes the error and exits 1; every firewall cmdlet
+    has -ErrorAction Stop; the listing is an array; Remove-NetFirewallRule only on PersistentStore; ActiveStore read."""
+    assert "SilentlyContinue" not in (TOOLS / "windows_cell.py").read_text(encoding="utf-8")
+    assert "SilentlyContinue" not in WORKFLOW.read_text(encoding="utf-8")
+    script, expect = _gate_firewall_off_script()
+    assert expect == (0,)
+    for where, text in _p3_scripts().items():
+        body = text.split("\n", 1)[1] if where == "workflow" else text
+        assert body.lstrip().startswith("$ErrorActionPreference = 'Stop'"), (where, body[:80])
+        assert re.search(r"\}\s*catch\s*\{\s*Write-Error \$_ -ErrorAction Continue;\s*exit 1\s*\}\s*$", body), where
+        calls = re.findall(r"(?:Get|Remove)-NetFirewallRule[^|;)}\n]*", body)
+        assert len(calls) == 4 and all("-ErrorAction Stop" in c for c in calls), (where, calls)
+        assert all("-PolicyStore PersistentStore" in c for c in calls if c.startswith("Remove")), (where, calls)
+        assert "@(Get-NetFirewallRule -PolicyStore PersistentStore -ErrorAction Stop |" in body
+        assert "@(Get-NetFirewallRule -PolicyStore ActiveStore -ErrorAction Stop |" in body
+        assert "if ($local.Count -gt 0) { Remove-NetFirewallRule" in body
+
+
+@pytest.mark.parametrize("fault", sorted(P3_FAULTS))
+def test_p3fix_p3_fails_and_restores_the_audit_when_the_removal_errs(tmp_path, monkeypatch, fault):
+    """Run.p3 itself: the non-terminating CIM error makes firewall-off exit 1, its step raises (expect 0), P3 fails
+    with the error named, and the audit is still restored and read back (both errors kept, failed overall)."""
+    shell = FirewallPowerShell(faults=P3_FAULTS[fault])
+    run, windows, error = _p3(tmp_path, monkeypatch, firewall=shell)
+    assert windows.firewall_off_called and error and "firewall_off" in error and "exited 1" in error, error
+    assert [c for c in windows.calls if c.startswith("auditpol-restore")], windows.calls
+    assert windows.audit == windows.initial and run.report["gates"]["P3"]["audit_restored"] == windows.initial
+    assert run.report["gates"]["P3"]["cleanup_errors"] and not shell.active_writes
+
+
+def test_p3fix_p3_passes_when_the_rules_are_removed_and_read_back(tmp_path, monkeypatch):
+    """The same simulated removal without fault: the declared rules are removed, both stores read back, P3 passes."""
+    shell = FirewallPowerShell()
+    run, windows, error = _p3(tmp_path, monkeypatch, firewall=shell)
+    gate = run.report["gates"]["P3"]
+    assert error is None and all(c["ok"] for c in gate["checks"]), (error, shell.errors)
+    assert shell.persistent == [] and ("Remove-NetFirewallRule", "PersistentStore", "before") in shell.calls
+    assert ("Get-NetFirewallRule", "ActiveStore", "after") in shell.calls and _restored(run, windows)
 
 
 def test_r3_the_capture_judgement_and_the_audit_settings():
