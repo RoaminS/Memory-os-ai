@@ -1,5 +1,18 @@
 # Changelog
 
+## 4.3.0 — Windows natif (cellule `windows-x86_64-py311`, profil lexical) — non publiée
+
+- **Non publiée** : ni tag `v4.3.0`, ni Release GitHub, ni paquet sur PyPI. Entrée de périmètre, sans résultat : la
+  qualification de l'artefact exact 4.3.0 n'a pas eu lieu. Brouillon : `docs/releases/v4.3.0.md`.
+- Windows natif en cours de qualification (`windows-2025`) : couche de fichiers `_winfs`, magasin, cellule et verrou
+  `win_amd64`, `serve` au premier plan, clients, amorce et `install.ps1`.
+- Clients sous Windows : `claude-code`, `claude-desktop` (installation classique), `vscode` et `gemini-cli`
+  configurés automatiquement ; `codex`, `cursor`, `zed`, `antigravity`, `devin`, `windsurf` et `grok` refusés par
+  leur nom, rien écrit, fragment à coller rendu par l'outil (README).
+- Version 4.3.0 : deux `pyproject.toml`, `memory_os_v4.__version__`, `server.json`, `install.sh`
+  (`RELEASE_TAG="v4.3.0"`), `install.ps1` (`$ReleaseTag = 'v4.3.0'`), README, liens Cursor / VS Code, messages de
+  refus qui nomment la version.
+
 ## 4.2.0 — clé de sauvegarde explicite, journaux expurgés, build reproductible, benchmarks publics (sans Windows)
 
 - Entrée figée au gel de la version, avant la qualification de l'artefact exact 4.2.0 : elle décrit un périmètre et

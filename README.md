@@ -13,7 +13,9 @@ Connected assistants — Claude Code, Codex, Cursor, VS Code Copilot, Gemini CLI
 the same project state on your machine: dated decisions, open tasks and verifiable history.
 
 > **Status: ALPHA.** Five [platform cells](#platform-cells) are retained; every other platform is refused. Local
-> clients on the same machine; remote/cloud agents are not qualified. Current release: **4.2.0**.
+> clients on the same machine; remote/cloud agents are not qualified. Current published release: **4.2.0**.
+> This README is that of **4.3.0, in preparation and not published** (no tag, no GitHub Release, nothing on PyPI):
+> the commands and links that name `4.3.0` or `v4.3.0` work only once 4.3.0 is published.
 > Limits and evaluation results: [see below](#limits-and-evaluations).
 >
 > **Repository and release assets.** `RoaminS/Memory-os-ai` is the active repository; it replaces the frozen
@@ -44,7 +46,9 @@ No account, no telemetry, no cloud service of ours.
 ## Platform cells
 
 A cell is a system, an architecture and a Python minor version. 4.2.0 retains the five cells of 4.1.3: the four of
-4.1.1 and 4.1.2, and Ubuntu 24.04 x86_64. There is no Windows cell yet: Windows is planned for a later version.
+4.1.1 and 4.1.2, and Ubuntu 24.04 x86_64. There is no Windows cell in 4.2.0: the cell `windows-x86_64-py311`
+(lexical profile) is being qualified for 4.3.0, which is not published yet
+([Install on Windows](#install-on-windows-430-in-development-not-published-yet)).
 
 | Cell | Install profiles | Gates P1 and P3–P7 |
 |---|---|---|
@@ -60,8 +64,9 @@ the exact 4.2.0 artifact before its publication. The limits of the Linux qualifi
 [below](#limits-and-evaluations).
 
 Every other platform is refused before anything is written: macOS on Intel, another Linux distribution or version,
-another architecture, WSL, Windows, another Python version or a Python that is not CPython. The semantic profile stays
-limited to macOS arm64 with Python 3.11.
+another architecture, WSL, Windows (until 4.3.0 is published,
+[below](#install-on-windows-430-in-development-not-published-yet)), another Python version or a Python that is not
+CPython. The semantic profile stays limited to macOS arm64 with Python 3.11.
 
 This table is a scope and the means of each cell, not the result for the artifact you install. The proof state of
 that artifact for each cell (a state and the means used to establish it) is written neither in this README nor in
@@ -76,7 +81,7 @@ it reports `non testé` ("not tested").
 downloaded for you, `python3` and `bash`:
 
 ```bash
-env -u BASH_ENV bash -o pipefail -c "unset SSLKEYLOGFILE; curl -q -fsSL --proto '=https' --proto-redir '=https' https://github.com/RoaminS/Memory-os-ai/releases/download/v4.2.0/install.sh | sh"
+env -u BASH_ENV bash -o pipefail -c "unset SSLKEYLOGFILE; curl -q -fsSL --proto '=https' --proto-redir '=https' https://github.com/RoaminS/Memory-os-ai/releases/download/v4.3.0/install.sh | sh"
 ```
 
 Why this form: `env -u BASH_ENV` keeps `bash` from running a startup file named by `BASH_ENV` before anything
@@ -129,7 +134,7 @@ the service listens on the container's own loopback; `--container-listen-all` (t
 default) lets the port published on the host loopback, with the same number on both sides, reach it.
 
 ```bash
-docker build --build-arg WHEEL=memory_os_ai-4.2.0-py3-none-any.whl -t memory-os-ai:local . && docker run --rm -p 127.0.0.1:8765:8765 -v memory-os-data:/data -v /path/to/http.token:/run/memory-os/http.token:ro memory-os-ai:local --container-listen-all
+docker build --build-arg WHEEL=memory_os_ai-4.3.0-py3-none-any.whl -t memory-os-ai:local . && docker run --rm -p 127.0.0.1:8765:8765 -v memory-os-data:/data -v /path/to/http.token:/run/memory-os/http.token:ro memory-os-ai:local --container-listen-all
 ```
 
 <details>
@@ -198,8 +203,8 @@ kept the same as before.
 ```bash
 python3.11 -m venv ~/.memory-os/venv
 V=~/.memory-os/venv/bin
-$V/pip install --no-deps "memory-os-ai==4.2.0"
-$V/pip install -c "$($V/memory-os-constraints lexical)" "memory-os-ai[ops,brief]==4.2.0"
+$V/pip install --no-deps "memory-os-ai==4.3.0"
+$V/pip install -c "$($V/memory-os-constraints lexical)" "memory-os-ai[ops,brief]==4.3.0"
 $V/memory-os-admin quickstart --profile lexical --clients claude-code,codex          # preview: writes nothing
 $V/memory-os-admin quickstart --profile lexical --clients claude-code,codex --apply --download-approved --demo
 ```
@@ -210,8 +215,8 @@ $V/memory-os-admin quickstart --profile lexical --clients claude-code,codex --ap
 ```bash
 python3.11 -m venv ~/.memory-os/venv
 V=~/.memory-os/venv/bin
-$V/pip install --no-deps "memory-os-ai==4.2.0"
-$V/pip install -c "$($V/memory-os-constraints semantic)" "memory-os-ai[ops,brief,semantic]==4.2.0"
+$V/pip install --no-deps "memory-os-ai==4.3.0"
+$V/pip install -c "$($V/memory-os-constraints semantic)" "memory-os-ai[ops,brief,semantic]==4.3.0"
 $V/memory-os-admin quickstart --profile semantic --clients claude-code,codex         # preview: writes nothing
 $V/memory-os-admin quickstart --profile semantic --clients claude-code,codex --apply --download-approved --demo
 ```
@@ -304,10 +309,10 @@ One-click alternatives (they add only the **relay**; the service, token and toke
 they need [`uv`](https://docs.astral.sh/uv/) on the PATH of the app and reinstall the package in uv's own environment,
 under a Python 3.11 that `uv` must already find, whatever the Python of the service environment):
 
-[![Add to Cursor](https://cursor.com/deeplink/mcp-install-dark.svg)](https://cursor.com/link/mcp/install?name=memory-os-ai&config=eyJjb21tYW5kIjoidXZ4IiwiYXJncyI6WyItLXB5dGhvbiIsIjMuMTEiLCItLW5vLXB5dGhvbi1kb3dubG9hZHMiLCItLWZyb20iLCJtZW1vcnktb3MtYWlbb3BzLGJyaWVmXT09NC4yLjAiLCJtZW1vcnktb3MtcmVsYXkiXX0%3D)
-[![Install in VS Code](https://img.shields.io/badge/VS_Code-Install_memory--os--ai-0098FF)](https://vscode.dev/redirect/mcp/install?name=memory-os-ai&config=%7B%22command%22%3A%22uvx%22%2C%22args%22%3A%5B%22--python%22%2C%223.11%22%2C%22--no-python-downloads%22%2C%22--from%22%2C%22memory-os-ai%5Bops%2Cbrief%5D%3D%3D4.2.0%22%2C%22memory-os-relay%22%5D%7D)
+[![Add to Cursor](https://cursor.com/deeplink/mcp-install-dark.svg)](https://cursor.com/link/mcp/install?name=memory-os-ai&config=eyJjb21tYW5kIjoidXZ4IiwiYXJncyI6WyItLXB5dGhvbiIsIjMuMTEiLCItLW5vLXB5dGhvbi1kb3dubG9hZHMiLCItLWZyb20iLCJtZW1vcnktb3MtYWlbb3BzLGJyaWVmXT09NC4zLjAiLCJtZW1vcnktb3MtcmVsYXkiXX0%3D)
+[![Install in VS Code](https://img.shields.io/badge/VS_Code-Install_memory--os--ai-0098FF)](https://vscode.dev/redirect/mcp/install?name=memory-os-ai&config=%7B%22command%22%3A%22uvx%22%2C%22args%22%3A%5B%22--python%22%2C%223.11%22%2C%22--no-python-downloads%22%2C%22--from%22%2C%22memory-os-ai%5Bops%2Cbrief%5D%3D%3D4.3.0%22%2C%22memory-os-relay%22%5D%7D)
 
-VS Code fallback: `code --add-mcp '{"name":"memory-os-ai","command":"uvx","args":["--python","3.11","--no-python-downloads","--from","memory-os-ai[ops,brief]==4.2.0","memory-os-relay"]}'`
+VS Code fallback: `code --add-mcp '{"name":"memory-os-ai","command":"uvx","args":["--python","3.11","--no-python-downloads","--from","memory-os-ai[ops,brief]==4.3.0","memory-os-relay"]}'`
 
 | Client | quickstart | Notes |
 |---|---|---|
@@ -331,7 +336,9 @@ Where each client is configured, per system (`--clients` name in the first colum
 | `windsurf` | `~/.codeium/windsurf/mcp_config.json` | refused |
 | `claude-desktop` | `~/Library/Application Support/Claude/claude_desktop_config.json` | refused |
 
-- **Refused on Linux in 4.2.0** (as in 4.1.1 to 4.1.3): Windsurf and Claude Desktop. The refusal is explicit
+Windows (4.3.0, not published yet): [Assistants on Windows](#assistants-on-windows-configured-automatically-or-a-fragment-to-paste).
+
+- **Refused on Linux in 4.3.0** (as in 4.1.1 to 4.2.0): Windsurf and Claude Desktop. The refusal is explicit
   (`client_unsupported_on_os`): no path is guessed and nothing is written. Since 4.1.3, VS Code on Linux (refused in
   4.1.1 and 4.1.2) is configured through the Copilot user configuration `~/.copilot/mcp-config.json`, the location the official VS Code
   documentation names (`mcpServers`; `COPILOT_HOME` set, even empty, refuses it); see [docs/CLIENTS.md](docs/CLIENTS.md).
@@ -397,6 +404,31 @@ There is no service manager on Windows: after `y`, `quickstart --apply` proves t
 foreground server and stops it; you then start the service yourself, in the foreground, with the `serve` command it
 prints (`memory-os-admin serve --profile lexical`, Ctrl+C stops it).
 
+### Assistants on Windows: configured automatically, or a fragment to paste
+
+On Windows (4.3.0, not published yet), four clients are **configured automatically** at a documented location; the
+seven others are **never written**: the tool refuses them by name and gives you the fragment to paste yourself.
+
+| Client (`--clients`) | On Windows | Where, or what you paste |
+|---|---|---|
+| `claude-code` | configured automatically | `claude mcp add --scope user` (Claude Code then holds the entry in `%USERPROFILE%\.claude.json`); needs the `claude` command (`claude.exe`, or the `claude.cmd` of npm): a `claude.ps1` alone, or none, is refused with the command to paste in PowerShell |
+| `claude-desktop` | configured automatically | `%APPDATA%\Claude\claude_desktop_config.json`, classic install only; quit the app first (a running `claude.exe` blocks the apply). Installed from the Microsoft Store (MSIX), or when `%LOCALAPPDATA%\Packages` cannot be inspected: refused, nothing written; paste the entry through Settings > Developer > Edit Config |
+| `vscode` | configured automatically | `%USERPROFILE%\.copilot\mcp-config.json` (the Copilot user configuration, as on Linux); `COPILOT_HOME` set, even empty, refuses it |
+| `gemini-cli` | configured automatically | `%USERPROFILE%\.gemini\settings.json`; when `C:\ProgramData\gemini-cli\settings.json` exists, it takes precedence and the preview says so |
+| `codex` | fragment to paste | the `codex mcp add` command, for PowerShell (its documentation gives only `~/.codex/config.toml`) |
+| `cursor` | fragment to paste | the JSON entry (its documentation gives only `~/.cursor/mcp.json`) |
+| `zed` | fragment to paste | the JSON entry, under `context_servers` (no documented location of `settings.json`) |
+| `antigravity`, `devin`, `windsurf` | fragment to paste | the JSON entry (no Windows documentation) |
+| `grok` | fragment to paste | the TOML entry (no Windows documentation) |
+
+The fragment is printed by `memory-os-admin setup`, and by the `quickstart` preview (`manual_snippet`) for a client
+named with `--clients`. A command is shown only for PowerShell and only when every value is plain; otherwise only the
+values are shown. A refused client named with `--clients` blocks the apply, nothing is written: on Windows, name only
+the clients configured automatically (`quickstart` without `--clients` selects `claude-code,codex`, so it is refused
+there). The one command, without `--clients`, configures only the clients of the first four rows that it finds, and
+lists the others as excluded, with their reason. Source: `WINDOWS_PATHS` and `WINDOWS_UNSUPPORTED_REASONS` in
+`v4/src/memory_os_v4/ops/clients.py` (the same table in the bootstrap).
+
 ## Use it
 
 Use **the same explicit project label in every client.** Paste into your project `AGENTS.md` / `CLAUDE.md`:
@@ -432,7 +464,7 @@ data). Interrupted writes are reported as
 - SQLite backup key: `memory-os-admin backup-key create` creates it (0600, never printed; a key id identifies a copy),
   and `quickstart --apply` creates it, announced, for a new SQLite install (since 4.2.0); `backup --backend sqlite
   --online --apply` never creates it and refuses while it is missing. Copy it off the machine.
-- Linux clients: Windsurf and Claude Desktop are refused, as in 4.1.1 to 4.1.3. VS Code on Linux is written since
+- Linux clients: Windsurf and Claude Desktop are refused, as in 4.1.1 to 4.2.0. VS Code on Linux is written since
   4.1.3; the official documentation does not say whether VS Code reads that file with no setting enabled: check that
   the server appears.
 - Package metadata: the `Operating System :: POSIX :: Linux` classifier (declared since 4.1.2) covers the two
@@ -440,9 +472,9 @@ data). Interrupted writes are reported as
 - Legacy package: since 4.1.3 the wheel no longer ships the legacy v3 package `memory_os_ai` nor its command
   `memory-os-ai-v3`; up to 4.1.2 they were shipped, not qualified and not supported.
 - Registry command: the release gate P10-a requires the official MCP Python SDK, as client, to launch the registry
-  command `uvx --from memory-os-ai[ops,brief]==4.2.0 memory-os-relay memory-os-ai` (the runtime arguments of `server.json` plus the package identifier
+  command `uvx --from memory-os-ai[ops,brief]==4.3.0 memory-os-relay memory-os-ai` (the runtime arguments of `server.json` plus the package identifier
   the consumer appends), confined, offline, against a throwaway service, on macOS arm64 with Python 3.11; since 4.1.3
-  it also requires the compact brief through the relay, without `MEMORY_V4_CL100K_PATH`. For 4.2.0 the gate runs on
+  it also requires the compact brief through the relay, without `MEMORY_V4_CL100K_PATH`. For 4.3.0 the gate runs on
   the exact artifact before publication, and its result is not written here. For 4.1.2, P10-a
   passed (30/30 criteria, P2 wheel resolved offline). P10-c, the same check with the wheel downloaded from PyPI,
   passed (32/32 criteria; the wheel uv downloaded has the qualified SHA-256). These results are **not** in the P9
@@ -482,6 +514,11 @@ Loopback-only service, bearer token in a 0600 file (never written into client co
 policy, dated append-only history, compare-and-set on tasks and core blocks.
 
 ## Release notes
+
+**4.3.0** (in preparation, **not published**: no tag, no GitHub Release, nothing on PyPI): native
+Windows, the cell `windows-x86_64-py311` with the lexical profile, being qualified on GitHub Actions
+(`windows-2025`); [install](#install-on-windows-430-in-development-not-published-yet) and [assistants](#assistants-on-windows-configured-automatically-or-a-fragment-to-paste)
+on Windows. No result is claimed for 4.3.0 before its qualification; draft notes: `docs/releases/v4.3.0.md`.
 
 **4.2.0**: an explicit SQLite backup key, redacted logs, a reproducible build and a public benchmarks document; no
 Windows cell (planned for a later version). `memory-os-admin backup-key create` creates the SQLite backup key (0600,
