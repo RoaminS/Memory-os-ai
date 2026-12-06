@@ -40,6 +40,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-      - uses: trufflesecurity/trufflehog@23255461ddf3958c4d949d89925b03eaf263d838 # main as of 2026-11-24
+      - uses: trufflesecurity/trufflehog@f0e85943d890fd2dd7752fa050cad4749bf4a954 # main as of 2026-11-24
         with:
           extra_args: --only-verified
