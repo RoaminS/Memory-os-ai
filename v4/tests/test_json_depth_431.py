@@ -77,3 +77,19 @@ def test_recursion_error_is_still_guarded(monkeypatch):
 def test_malformed_text_is_left_to_json_loads():
     assert not _json_nesting_exceeds("]]]]", 64)
     assert _aux_answer("relay", line("]]]]")) == (None, "not JSON")
+
+
+@pytest.mark.parametrize("escape", ["\\u0022", "\\u005c", "\\u005b", "\\u007b"])
+def test_unicode_escapes_stay_inside_the_string(escape):
+    # \u0022 (quote), \u005c (backslash), \u005b ([) and \u007b ({) decode to delimiters, but in the text they are
+    # six characters of a string: no state change, no nesting.
+    text = '{"ok": false, "code": null, "error": "' + escape + "[" * 100 + '"}'
+    assert json.loads(text)["error"][0] in '"\\[{'
+    assert not _json_nesting_exceeds(text, 64)
+    assert _aux_answer("relay", line(text))[1] is None
+
+
+def test_invalid_text_beyond_the_bound_is_refused_with_the_depth_label():
+    # Codex Lot 2 r1 (non-blocking): refused either way; the bound is checked before json.loads.
+    assert _aux_answer("relay", line("x" + "[" * 65)) == (None, "JSON nested too deeply")
+    assert _aux_answer("relay", line("x" + "[" * 64)) == (None, "not JSON")

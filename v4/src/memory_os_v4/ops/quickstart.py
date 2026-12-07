@@ -2715,7 +2715,9 @@ def _json_nesting_exceeds(text: str, limit: int) -> bool:
     """4.3.1 Lot 2 (D6): True when the nesting of arrays and objects goes beyond ``limit``, counted iteratively and
     OUTSIDE JSON strings: inside a string a backslash escapes the next character, so ``\\"`` does not end it and
     ``\\\\`` does not escape the closing quote. No recursion, hence the same answer on every CPython (3.12 and later
-    parse 6 000 levels without a RecursionError, 3.11 does not). Malformed text is left to ``json.loads``."""
+    parse 6 000 levels without a RecursionError, 3.11 does not). Only a text NOT refused by this bound reaches
+    ``json.loads``: an invalid text that also nests beyond ``limit`` (``x`` then 65 ``[``) is labelled "JSON nested too
+    deeply" rather than "not JSON" (refused either way); an invalid text within the bound is left to ``json.loads``."""
     depth = 0
     in_string = escaped = False
     for ch in text:
