@@ -14,6 +14,7 @@ headers reach it untouched) and against a real uvicorn server on the loopback (r
 from __future__ import annotations
 
 import asyncio
+import errno
 import json
 import socket
 import threading
@@ -203,6 +204,9 @@ def _raw(port: int, request: bytes) -> bytes:
             sock.shutdown(socket.SHUT_WR)
         except (BrokenPipeError, ConnectionResetError):
             pass                         # the server answered and closed before reading the whole body
+        except OSError as exc:           # macOS: shutdown() after that early close raises ENOTCONN (Point A v4, py313)
+            if exc.errno != errno.ENOTCONN:
+                raise
         data = b""
         try:
             while chunk := sock.recv(65536):
