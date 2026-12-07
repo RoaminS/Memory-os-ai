@@ -17,7 +17,7 @@ Three groups, as in ``test_winfs_430.py`` and ``test_store_windows_430.py``:
   planted on a copy of python.org refused; B2, the architecture is native (``IsWow64Process2``) with
   ``PROCESSOR_ARCHITECTURE`` removed or forged; the displayed route (i) commands run in Windows PowerShell 5.1.
 - ``test_posix_*``: a POSIX host is never the Windows cell.
-- ``test_decision_*``: the pure parts, on every system (the cell facts, the lock of 38 packages, the wheel tags, the
+- ``test_decision_*``: the pure parts, on every system (the cell facts, the lock of 37 packages, the wheel tags, the
   E1 rule, the P4 check on the Windows lock).
 
 The tests of the OTHER system are not collected at all (removed at the end of this module), never skipped.
@@ -43,7 +43,7 @@ CELL = "windows-x86_64-py311"
 ROOT = Path(__file__).resolve().parents[2]
 UV_CPYTHON = "3.11.18"
 # The closure of the cell: the 36 pins of tools/locks/411/entree_lexical.txt, plus the two Windows-only dependencies.
-WINDOWS_ONLY = {"colorama", "pywin32"}
+WINDOWS_ONLY = {"pywin32"}  # 4.3.1: colorama is gone (click >= 8.5.0 no longer requires it)
 
 
 def measure(name, **values):
@@ -271,21 +271,22 @@ def test_decision_a_linux_simulated_without_getuid_has_no_runtime_directory(monk
     assert host["service_manager"]["available"] is False
 
 
-def test_decision_the_windows_lock_is_the_38_packages_closure():
-    """D13 / D19 of 4.2.0: 38 packages, not 36: the 36 exact pins of the input file (same versions as every other
-    cell) plus colorama (via click) and pywin32 312 (via mcp); no ML package; attested like every lock."""
+def test_decision_the_windows_lock_is_the_37_packages_closure():
+    """D13 / D19 of 4.2.0: 37 packages since 4.3.1 (38 in 4.3.0), not 36: the 36 exact pins of the input file (same
+    versions as every other cell) plus pywin32 312 (via mcp); colorama is absent (click >= 8.5.0 no longer requires
+    it); no ML package; attested like every lock."""
     assert qualified_runtime.cell_lock(CELL, profile="lexical") is not None
     windows, linux = _lock_versions(CELL), _lock_versions("ubuntu2404-x86_64-py311")
-    assert len(windows) == 38 and len(linux) == 36          # the 36 exact pins of tools/locks/411/entree_lexical.txt
+    assert len(windows) == 37 and len(linux) == 36          # the 36 exact pins of tools/locks/411/entree_lexical.txt
     assert set(windows) - set(linux) == WINDOWS_ONLY and set(linux) <= set(windows)
     assert {name: windows[name] for name in linux} == linux
-    assert windows["pywin32"] == "312"
+    assert windows["pywin32"] == "312" and "colorama" not in windows
     assert not set(windows) & qualified_runtime.ml_closure(extras=("ops", "brief"))
     manifest = _manifest(CELL)
-    assert manifest["exclude_newer"] == "2026-11-24T00:00:00Z" and manifest["lock_state"] == "frozen"
-    # The artifact lock-windows-x86_64-py311 of windows-dev run 46504533387 (its SHA256SUMS), resolved 2026-11-30.
-    assert manifest["pylock_sha256"] == "a2a9183c3e531e48a65bfdf5deb3d4ebc9d8bb0d3fe06f82859fc106f3c8fe7c"
-    assert manifest["resolved_at"] == "2026-11-30" and sum(len(item["wheels"]) for item in manifest["artifacts"]) == 40
+    assert manifest["exclude_newer"] == "2026-12-07T00:00:00Z" and manifest["lock_state"] == "frozen"
+    # 4.3.1: pylock.windows-x86_64-py311.toml of tools/411/locks-figes-20261207 (resolved locally, 2026-12-07).
+    assert manifest["pylock_sha256"] == "c58f312f05598c63351e2fc9ca6c0fc67d0a113070e901acb0f22c581a3164ca"
+    assert manifest["resolved_at"] == "2026-12-07" and sum(len(item["wheels"]) for item in manifest["artifacts"]) == 40
     assert "x86_64-pc-windows-msvc" in manifest["source"] and "uv 0.13.9" in manifest["source"]
     assert {item["name"]: item["version"] for item in manifest["artifacts"]} == windows
     assert constraints.CELL_FILES[("lexical", CELL)] == qualified_runtime.CELL_LOCKS[("lexical", CELL)][1].name
@@ -333,7 +334,8 @@ def test_decision_the_windows_cell_admits_win_amd64_cp311_wheels_only():
 
 
 def test_decision_the_generator_admits_a_pylock_marker_only_when_true_for_the_windows_cell():
-    """PEP 751 keeps ``sys_platform == 'win32'`` on colorama and pywin32 in the Windows pylock: admitted (and dropped)
+    """PEP 751 keeps ``sys_platform == 'win32'`` on colorama and pywin32 in the Windows pylock of 4.3.0 (on pywin32
+    only since 4.3.1; colorama stays a synthetic example here): admitted (and dropped)
     for the Windows cell when TRUE there; refused without the environment of a cell, or when false."""
     spec = importlib.util.spec_from_file_location("generate_cell_locks_w3", ROOT / "scripts/generate_cell_locks_411.py")
     gen = importlib.util.module_from_spec(spec)
@@ -594,12 +596,12 @@ def test_decision_the_route_i_plan_of_the_windows_cell_names_its_venv_layout_in_
 
 
 def test_decision_the_p4_check_passes_on_the_windows_lock_and_refuses_one_package_more():
-    """E8 (pure part): ``check_no_extra_packages`` on the Windows cell admits exactly its 38 packages and the product;
-    one package more is named; the Linux closure is no substitute (colorama and pywin32 are extra there)."""
+    """E8 (pure part): ``check_no_extra_packages`` on the Windows cell admits exactly its 37 packages and the product;
+    one package more is named; the Linux closure is no substitute (pywin32 is extra there)."""
     lock = _lock_versions(CELL)
     exact = qualified_runtime.check_no_extra_packages({**lock, "memory-os-ai": "4.3.0"}, profile="lexical",
                                                       extras=("ops", "brief"), cell_id=CELL)
-    assert exact["ok"] is True and exact["unexpected"] == {} and exact["installed_count"] == 39
+    assert exact["ok"] is True and exact["unexpected"] == {} and exact["installed_count"] == 38
     extra = qualified_runtime.check_no_extra_packages({**lock, "iniconfig": "2.3.0"}, profile="lexical",
                                                       extras=("ops", "brief"), cell_id=CELL)
     assert extra["ok"] is False and extra["unexpected"] == {"iniconfig": "2.3.0"}
@@ -643,7 +645,7 @@ def test_windows_the_lock_is_attested_through_winfs():
     assert data is not None and data == manifest_path.read_bytes() and b"\r\n" not in data
     attested = qualified_runtime.cell_lock(CELL, profile="lexical")
     assert attested is not None and attested["manifest_sha256"] == qualified_runtime.CELL_LOCK_DIGESTS[("lexical", CELL)][2]
-    assert len(qualified_runtime.expected_versions(profile="lexical", extras=("ops", "brief"))) == 38
+    assert len(qualified_runtime.expected_versions(profile="lexical", extras=("ops", "brief"))) == 37
     served = Path(constraints.path("lexical"))
     assert served == constraints_path and constraints._verify_constraints_file(served, "lexical", CELL)
     measure("lock_through_winfs", manifest=manifest_path.name, sha256=attested["manifest_sha256"])
@@ -898,7 +900,7 @@ def test_windows_e8_the_p4_check_passes_on_the_cell_and_refuses_one_package_more
     assert not exact["pythonpath"]
     assert exact["runtime"]["ok"] is True and exact["runtime"]["cell_id"] == CELL
     assert exact["extra"]["ok"] is True and exact["extra"]["unexpected"] == {} and not exact["extra"]["duplicates"]
-    assert exact["extra"]["installed_count"] == 39 and not exact["extra"]["malformed"]      # 38 + memory-os-ai
+    assert exact["extra"]["installed_count"] == 38 and not exact["extra"]["malformed"]      # 37 + memory-os-ai
     assert located.returncode == 0 and Path(located.stdout.strip()).name == (
         "qualified_runtime_constraints_lexical_windows-x86_64-py311_v1.txt")
     _, extra, _ = _p4(extra_venv)

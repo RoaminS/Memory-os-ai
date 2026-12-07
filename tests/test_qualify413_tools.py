@@ -32,7 +32,7 @@ def test_the_workflow_runs_the_tools_that_exist_on_the_retained_runners():
                  "tools/locks/411/entree_lexical.txt"):
         assert path in WORKFLOW and (ROOT / path).is_file(), path
     assert "runs-on: ubuntu-24.04-arm" in WORKFLOW and "runs-on: ubuntu-24.04\n" in WORKFLOW
-    assert 'UV_VERSION: "0.13.9"' in WORKFLOW and "--exclude-newer 2026-11-24T00:00:00Z" in WORKFLOW
+    assert 'UV_VERSION: "0.13.9"' in WORKFLOW and "--exclude-newer 2026-12-07T00:00:00Z" in WORKFLOW
     assert "x86_64-manylinux_2_28" in WORKFLOW
     # x86_64 is qualified only on request, once its lock is embedded
     assert "if: github.event_name == 'workflow_dispatch' && inputs.qualify_x86_64" in WORKFLOW

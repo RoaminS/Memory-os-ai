@@ -4,7 +4,7 @@ name: Windows development measure (no gate)
 # blocks a release (the qualifying workflow is windows-cell.yml, W7). On windows-2025 (D6), from the W0 workflow
 # (git show d6a576d:.github/workflows/w0-windows.yml), keeping only:
 # - the lexical environment: uv 0.13.9, CPython 3.11.18 from uv (E1: SQLite version read by RUNNING the venv), the
-#   lexical closure (dependencies + ops + brief), the pytest pins, pytest-asyncio 1.3.0, uvicorn 0.41.0, pywin32 312;
+#   lexical closure (dependencies + ops + brief), the pytest pins, pytest-asyncio 1.3.0, uvicorn 0.55.0, pywin32 312;
 # - the _winfs tests (v4/tests/test_winfs_430.py): pytest must return 0 and every case of the module's inventory must
 #   pass, a skip only with a declared reason (tools/w1/winfs_report.py); this step decides the colour of the run;
 # - the portable suite file by file (tools/w1/w1_suite.py: the W0 method and per-file bound), counts per file in the
@@ -34,7 +34,7 @@ name: Windows development measure (no gate)
 #   C:\mos-w1, pytest must return 0 and the exact inventory of the module must pass. This step decides too.
 # - 4.3.0, W3 (job w3-lock): the win_amd64 lock of the cell windows-x86_64-py311 resolved ON windows-2025 with the
 #   frozen recipe of linux-cells.yml (uv 0.13.9, tools/locks/411/entree_lexical.txt, --only-binary :all:,
-#   --exclude-newer 2026-11-24T00:00:00Z; platform x86_64-pc-windows-msvc), kept as the artifact
+#   --exclude-newer 2026-12-07T00:00:00Z since 4.3.1; platform x86_64-pc-windows-msvc), kept as the artifact
 #   lock-windows-x86_64-py311 (hashed requirements, PEP 751 pylock, SHA256SUMS); it feeds
 #   scripts/generate_cell_locks_411.py OFFLINE. Plus the E1 facts of the two interpreters of the runner, each read by
 #   EXECUTING it (sqlite_runtime.probe_target): the CPython of uv and the python.org CPython of setup-python; and the
@@ -102,7 +102,7 @@ env:
   UV_VERSION: "0.13.9"
   CPYTHON: "3.11.18"
   UV_NO_CONFIG: "1"
-  UV_EXCLUDE_NEWER: "2026-11-24T00:00:00Z"
+  UV_EXCLUDE_NEWER: "2026-12-07T00:00:00Z"
   PYTHONUTF8: "1"
 
 jobs:
@@ -144,7 +144,7 @@ jobs:
           Native "w1-venv" { & $uv venv --python "$env:CPYTHON" "$t\w1env" }
           $py = "$t\w1env\Scripts\python.exe"
           Native "gen-requirements" { & $py -I -c "import tomllib, pathlib, os; p = tomllib.loads(pathlib.Path('pyproject.toml').read_text(encoding='utf-8'))['project']; pathlib.Path(os.environ['W1OUT'], 'requirements-lexical.in').write_text('\n'.join(p['dependencies'] + p['optional-dependencies']['ops'] + p['optional-dependencies']['brief']) + '\n', encoding='utf-8')" }
-          Native "w1-install" { & $uv pip install --python $py -r "$env:W1OUT\requirements-lexical.in" -r scripts/qualify_410_pytest_pins.txt "pytest-asyncio==1.3.0" "uvicorn==0.41.0" "pywin32==312" }
+          Native "w1-install" { & $uv pip install --python $py -r "$env:W1OUT\requirements-lexical.in" -r scripts/qualify_410_pytest_pins.txt "pytest-asyncio==1.3.0" "uvicorn==0.55.0" "pywin32==312" }
           Native "w1-freeze" { & $uv pip freeze --python $py }
           Native "w1-runtime" { & $py -I -c "import sys, sqlite3, platform; print(sys.version); print('sqlite', sqlite3.sqlite_version); print(platform.platform())" }
           Get-Content "$env:W1OUT\w1-runtime.log"
@@ -564,7 +564,7 @@ jobs:
           New-Item -ItemType Directory -Force lock | Out-Null
           $common = @("tools/locks/411/entree_lexical.txt", "--python-version", "3.11", "--python-platform",
                       "x86_64-pc-windows-msvc", "--only-binary", ":all:", "--no-header", "--exclude-newer",
-                      "2026-11-24T00:00:00Z")
+                      "2026-12-07T00:00:00Z")
           & $uv pip compile @common --generate-hashes -o lock/windows-x86_64-py311.txt 2>&1 | Tee-Object -FilePath "$out\compile-txt.log"
           if ($LASTEXITCODE -ne 0) { throw "uv pip compile (hashes) failed" }
           & $uv pip compile @common --format pylock.toml -o lock/pylock.windows-x86_64-py311.toml 2>&1 | Tee-Object -FilePath "$out\compile-pylock.log"
@@ -635,7 +635,7 @@ jobs:
           python -I "$t\hash-tree.py" "$t\uv-python\cpython-3.11.18-windows-x86_64-none" "$t\e1-uv" "$out\uv-install-files.json"
           if ($LASTEXITCODE -ne 0) { throw "hash of the uv installation failed ($LASTEXITCODE)" }
           $res = "v4/src/memory_os_v4/resources/qualified_runtime_constraints_lexical_v1.txt"
-          "$((Get-FileHash -Algorithm SHA256 $res).Hash.ToLower())  $res (anchored 17967671d2f143083c56d241fb6ad1c0ce5cb8a8ecd5b92ad706257e21860321)" |
+          "$((Get-FileHash -Algorithm SHA256 $res).Hash.ToLower())  $res (anchored ddc59fb57b90ec589fb9d23430396e9b77280b7108e35ccda83d7ff5ac19d165)" |
             Out-File -Encoding utf8 "$out\checkout-resource-sha256.txt"
           Get-Content "$out\checkout-resource-sha256.txt"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

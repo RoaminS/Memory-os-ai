@@ -1829,7 +1829,7 @@ def test_pytest_pins_are_exact_frozen_and_disjoint_from_the_lexical_locks():
     wanted = lexical_wheel.pins(lexical_wheel.PINS.read_text())
     assert wanted == {"pytest": "9.0.2", "iniconfig": "2.3.0", "pluggy": "1.6.0", "pygments": "2.19.2"}
     locked = lexical_wheel.locks((ROOT / gate.PROFILES["lexical"]["constraints"]).read_text())
-    assert len(locked) == 36 and not set(wanted) & set(locked) and locked["packaging"] == "26.3"
+    assert len(locked) == 36 and not set(wanted) & set(locked) and locked["packaging"] == "26.4"
     refused(lexical_wheel.pins, "pytest>=9\n")
     refused(lexical_wheel.pins, "# only a comment\n")
 

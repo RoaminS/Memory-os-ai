@@ -14,7 +14,7 @@
        empty before the first witness; inventory of the whole P3 root identical before/after.
 * P4   real install outside the checkout (the README's manual route): package under ``Lib\\site-packages``, no
        PYTHONPATH, no ML, versions = lock, the extra-package control through ``_winfs`` (E8, D13), inventory of the
-       38 packages of the lock (``colorama``, ``pywin32`` 312), pywin32 importable under ``-I -S`` through the
+       37 packages of the lock (``pywin32`` 312; ``colorama`` absent since 4.3.1), pywin32 importable under ``-I -S`` through the
        product's isolated launcher and not without it (E7, D12).
 * P5W  ``quickstart --apply`` without a service manager (Windows plan: a temporary foreground child proves /ready),
        client files attested, ``serve`` in the background in a console of its own, ``/ready`` AUTHENTICATED,
@@ -124,7 +124,7 @@ IMAGE_OS = "win25"                 # D6: the label windows-2025 (never windows-l
 # (run 46916707868: ImageOS "win25-vs2026", ImageVersion 20261123.321.1: the image family is the part before "-")
 UV_VERSION = "0.13.9"
 MIN_SQLITE = (3, 51, 3)            # E1
-LOCK_PACKAGES = 38                 # E8/D13 (D19 of 4.2.0)
+LOCK_PACKAGES = 37                 # E8/D13 (D19 of 4.2.0); 4.3.1: 36 + pywin32 312, colorama gone (click >= 8.5)
 FORBIDDEN_PORTS = (8765, 8799)
 P5W_CLIENTS = ("claude-desktop", "vscode", "gemini-cli")
 P5W_CLIENT_FILES = {"claude-desktop": "AppData/Roaming/Claude/claude_desktop_config.json",
@@ -1800,8 +1800,8 @@ class Run:
         locked = {a["name"]: a["version"] for a in self.manifest["artifacts"]}
         self.report["lock"] = {"packages": len(locked), "colorama": locked.get("colorama"),
                                "pywin32": locked.get("pywin32")}
-        self.check(f"D13: the lock of the cell holds {LOCK_PACKAGES} packages, colorama and pywin32 312",
-                   len(locked) == LOCK_PACKAGES and "colorama" in locked and locked.get("pywin32") == "312",
+        self.check(f"D13: the lock of the cell holds {LOCK_PACKAGES} packages, pywin32 312 and no colorama",
+                   len(locked) == LOCK_PACKAGES and "colorama" not in locked and locked.get("pywin32") == "312",
                    self.report["lock"])
 
     def venv(self, name) -> Path:
@@ -2322,11 +2322,11 @@ class Run:
         locked = {norm(a["name"]): a["version"] for a in self.manifest["artifacts"]}
         self.note("installed", {"count": len(installed), "lock": len(locked),
                                 "outside_lock": sorted(set(installed) - set(locked))})
-        self.check(f"D13: the installed set is exactly the {LOCK_PACKAGES} packages of the lock (colorama, pywin32 312) "
+        self.check(f"D13: the installed set is exactly the {LOCK_PACKAGES} packages of the lock (pywin32 312, no colorama) "
                    "plus memory-os-ai, pip, setuptools", set(installed) == set(locked) | {"memory-os-ai", "pip",
                                                                                          "setuptools"}
                    and all(installed[name] == version for name, version in locked.items())
-                   and installed.get("pywin32") == "312" and "colorama" in installed,
+                   and installed.get("pywin32") == "312" and "colorama" not in installed,
                    {"missing": sorted(set(locked) - set(installed)),
                     "extra": sorted(set(installed) - set(locked) - {"memory-os-ai", "pip", "setuptools"})})
         d12 = ("import json, subprocess, sys\nfrom pathlib import Path\nfrom memory_os_v4.ops import isolated\n"

@@ -95,9 +95,13 @@ def synthetic_frozen_texts(expected: dict[str, str]) -> tuple[str, str]:
 
 def write_synthetic_frozen_inputs(gen, in_dir: Path, expected: dict[str, str]) -> dict:
     """The same synthetic set for every cell, except the Windows cell (4.3.0, W3), whose closure is its own: the 36
-    plus colorama and pywin32, so that its embedded constraints stay byte-identical as every other cell's."""
+    plus pywin32 (4.3.1; colorama too in 4.3.0), so that its embedded constraints stay byte-identical as every other
+    cell's. 4.3.1: plus the semantic pair (the embedded semantic versions, the lexical ones taken from ``expected``)."""
     in_dir.mkdir()
     inputs = gen.frozen_input_files(in_dir)
+    semantic = {**qualified_runtime.expected_versions(profile="semantic", extras=("ops", "brief")), **expected}
+    for path, text in zip(gen.frozen_semantic_input_files(in_dir), synthetic_frozen_texts(semantic)):
+        path.write_text(text, encoding="utf-8")
     for cell_id, (txt_path, pylock_path) in inputs.items():
         own = expected if cell_id != "windows-x86_64-py311" else {**expected, **{
             name: version for name, version in qualified_runtime.expected_versions(
@@ -138,25 +142,26 @@ def test_all_embedded_cell_locks_are_flat_under_resources_and_match_package_data
             assert man is not None and len(lock["manifest_sha256"]) == 64
 
 
-# SHA-256 of the frozen ``pylock.<cell>.toml`` inputs (tools/411/locks-figes-20261124/LISEZMOI.md).
+# SHA-256 of the frozen ``pylock.<cell>.toml`` inputs (4.3.1: tools/411/locks-figes-20261207/SHA256SUMS; every
+# cell resolved locally on 2026-12-07, the x86_64 one included).
 FROZEN_PYLOCK_SHA256 = {
-    "macos-arm64-py311": "99426580511687bafb85268f3917b0ba2b3c5e56ed304144ba1db8b88ce10fa6",
-    "macos-arm64-py312": "8c86454108dc054678b17a0eec7f48db20abf2214dc63b1519a78c5cd7151a85",
-    "macos-arm64-py313": "8258c4649414795df0e0132ea8d71808b3cd767f7ad5c7c213daa9561ebc96c2",
-    "ubuntu2404-arm64-py311": "2d005f03c54bf251d67edad36939f592ed0331e27a1ce5cae2b4c0a08bde1d30",
-    # GitHub Actions run 45879240439, job resolve-lock-x86_64 (SHA256SUMS of the artifact).
-    "ubuntu2404-x86_64-py311": "a45cc341146d5c576fe6646d4b59a3f78ca85aed2415d738e15a8fa5fce02810",
+    "macos-arm64-py311": "6a1670f8a502ae2b4c79f50c7279fb82fd8f2ce184f91ba1387d205195a7c441",
+    "macos-arm64-py312": "a476013a1412748f3e3565bb8385bcde168965c990ef4a751fd6409b163ca772",
+    "macos-arm64-py313": "dcc5e7f88f48dea0488d29ecb0fcd19080f7cf3b05de55a6de952bdfd0cd6e15",
+    "ubuntu2404-arm64-py311": "751176478e0c0e579b069a6808fdc95a920356d00863b1d9a739f48d0051c10c",
+    "ubuntu2404-x86_64-py311": "7a0fd911cecab570fa4df9f31c05a1a92b7bc0753286f0ccf2518868db1e4c88",
 }
-FROZEN_RESOLVED_AT = {"ubuntu2404-x86_64-py311": "2026-11-26"}  # the other cells: 2026-11-24
+FROZEN_RESOLVED_AT: dict[str, str] = {}  # 4.3.1: every cell 2026-12-07
+FROZEN_DATE, FROZEN_EXCLUDE_NEWER = "2026-12-07", "2026-12-07T00:00:00Z"
 FROZEN_WHEEL_COUNTS = {
-    "macos-arm64-py311": 39, "macos-arm64-py312": 39, "macos-arm64-py313": 39, "ubuntu2404-arm64-py311": 40,
-    "ubuntu2404-x86_64-py311": 40,
+    "macos-arm64-py311": 40, "macos-arm64-py312": 40, "macos-arm64-py313": 40, "ubuntu2404-arm64-py311": 41,
+    "ubuntu2404-x86_64-py311": 42,
 }
 _MAC_MULTI = {"charset-normalizer", "cryptography", "regex"}
 FROZEN_MULTI_WHEEL_PACKAGES = {
     "macos-arm64-py311": _MAC_MULTI, "macos-arm64-py312": _MAC_MULTI, "macos-arm64-py313": _MAC_MULTI,
     "ubuntu2404-arm64-py311": {"charset-normalizer", "cryptography"},
-    "ubuntu2404-x86_64-py311": {"charset-normalizer", "cryptography"},
+    "ubuntu2404-x86_64-py311": {"charset-normalizer", "cryptography", "regex"},
 }
 
 
@@ -180,8 +185,8 @@ def test_each_retained_cell_lexical_lock_attests_catalog_constraints_manifest_an
     assert manifest["profile_id"] == cat["profile_id"]
     assert manifest["constraints_sha256"] == lock["constraints_sha256"]
     assert manifest["schema_version"] == 2 and manifest["lock_state"] == "frozen"
-    assert manifest["resolved_at"] == FROZEN_RESOLVED_AT.get(cell_id, "2026-11-24")
-    assert manifest["exclude_newer"] == "2026-11-24T00:00:00Z"
+    assert manifest["resolved_at"] == FROZEN_RESOLVED_AT.get(cell_id, FROZEN_DATE)
+    assert manifest["exclude_newer"] == FROZEN_EXCLUDE_NEWER
     assert manifest["pylock_sha256"] == FROZEN_PYLOCK_SHA256[cell_id]
     assert "urls_status" not in manifest and "uv pip compile" in manifest["source"]
     assert len(manifest["artifacts"]) == 36
@@ -1542,12 +1547,12 @@ def test_frozen_builder_refuses_any_disagreement_between_pylock_compiled_lock_an
         )
 
     catalog_doc, constraints_text, manifest = build()
-    assert catalog_doc["lock_state"] == "frozen" and catalog_doc["recorded_at"] == "2026-11-24"
+    assert catalog_doc["lock_state"] == "frozen" and catalog_doc["recorded_at"] == FROZEN_DATE
     assert constraints_text.encode("utf-8") == qualified_runtime.CELL_LOCKS[("lexical", cell_id)][1].read_bytes()
     assert set(manifest) == qualified_runtime._MANIFEST_KEYS
     assert manifest["schema_version"] == qualified_runtime.MANIFEST_SCHEMA_VERSION == gen.MANIFEST_SCHEMA_VERSION == 2
     assert "--python-version 3.12 --python-platform aarch64-apple-darwin --only-binary :all:" in manifest["source"]
-    assert "--exclude-newer 2026-11-24T00:00:00Z" in manifest["source"]
+    assert f"--exclude-newer {FROZEN_EXCLUDE_NEWER}" in manifest["source"]
 
     numpy_wheel = synthetic_wheel("numpy", expected["numpy"])
     extra = synthetic_wheel("extra-pkg", "1.0")
@@ -1727,9 +1732,10 @@ def test_every_frozen_wheel_fits_its_cell_and_no_neighbor_lock_fits_another_cell
             assert not all(qualified_runtime.wheel_compatible_with_cell(name, other) for name in names), other
 
 
-@pytest.mark.parametrize("cell_id", [c for c in RETAINED_CELLS if c != "macos-arm64-py311"])
+@pytest.mark.parametrize("cell_id", RETAINED_CELLS)
 def test_the_generator_rebuilds_each_embedded_lock_with_its_own_resolution_date(cell_id):
-    """Every field but the pylock digest is rebuilt from the cell's own wheels; the date is a frozen fact per cell."""
+    """Every field but the pylock digest is rebuilt from the cell's own wheels; the date is a frozen fact per cell.
+    4.3.1: cell 1 included (its catalog and constraints are generated like every other cell's)."""
     gen = load_script("generate_cell_locks_411")
     ref_cat = json.loads((RESOURCES / "qualified_runtime_lexical_v1.json").read_text(encoding="utf-8"))
     cat_path, con_path, _ = qualified_runtime.CELL_LOCKS[("lexical", cell_id)]
@@ -1741,7 +1747,7 @@ def test_the_generator_rebuilds_each_embedded_lock_with_its_own_resolution_date(
     assert constraints_text.encode("utf-8") == con_path.read_bytes()
     assert {k: v for k, v in manifest.items() if k != "pylock_sha256"} == \
         {k: v for k, v in embedded.items() if k != "pylock_sha256"}
-    assert manifest["resolved_at"] == catalog_doc["recorded_at"] == FROZEN_RESOLVED_AT.get(cell_id, "2026-11-24")
+    assert manifest["resolved_at"] == catalog_doc["recorded_at"] == FROZEN_RESOLVED_AT.get(cell_id, FROZEN_DATE)
     platform_target = gen.CELL_RESOLUTION[cell_id][1]
     assert f"--python-platform {platform_target} " in manifest["source"]
     assert platform_target == {"ubuntu2404-x86_64-py311": "x86_64-manylinux_2_28",
@@ -1750,6 +1756,37 @@ def test_the_generator_rebuilds_each_embedded_lock_with_its_own_resolution_date(
     _, _, forced = gen.build_cell_lock_files(cell_id, compiled, pylock.encode("utf-8"), reference_catalog=ref_cat,
                                              ml_packages=gen._ml_closure_names(RESOURCES), resolved_at="2026-12-01")
     assert forced["resolved_at"] == "2026-12-01"
+
+
+def test_the_generator_rebuilds_the_semantic_pair_and_refuses_what_d4_forbids():
+    """4.3.1 (Lot 1A): the semantic catalog and constraints are rebuilt from frozen semantic inputs; the lexical pins of
+    cell 1 must be carried exactly, the ML floor must be there, every wheel must install on macOS 14.0 arm64 cp311."""
+    gen = load_script("generate_cell_locks_411")
+    cat_path, con_path, man_path = qualified_runtime.CELL_LOCKS[("semantic", "macos-arm64-py311")]
+    assert man_path is None and (cat_path.name, con_path.name) == gen.SEMANTIC_RESOURCE_NAMES
+    reference = json.loads(cat_path.read_text(encoding="utf-8"))
+    semantic = qualified_runtime.expected_versions(profile="semantic", extras=("ops", "brief"))
+    lexical = qualified_runtime.expected_versions(profile="lexical", extras=("ops", "brief"), cell_id="macos-arm64-py311")
+    compiled, pylock = synthetic_frozen_texts(semantic)
+
+    def build(compiled_text=compiled, pylock_text=pylock, lexical_versions=lexical):
+        return gen.build_semantic_lock_files(compiled_text, pylock_text.encode("utf-8"), reference_catalog=reference,
+                                             lexical_versions=lexical_versions)
+
+    catalog_doc, constraints_text = build()
+    assert constraints_text.encode("utf-8") == con_path.read_bytes()
+    assert {k: v for k, v in catalog_doc.items() if k != "limits"} == {k: v for k, v in reference.items() if k != "limits"}
+    assert catalog_doc["recorded_at"] == FROZEN_DATE and f"exclude-newer {FROZEN_EXCLUDE_NEWER}" in catalog_doc["limits"]
+    assert "4.3.1" in catalog_doc["basis"] and len(semantic) == 65 and set(lexical) < set(semantic)
+    with pytest.raises(ValueError, match="lexical pins of cell 1"):
+        build(*synthetic_frozen_texts({**semantic, "numpy": "2.4.6"}))
+    with pytest.raises(ValueError, match="ML floor"):
+        build(*synthetic_frozen_texts({k: v for k, v in semantic.items() if k != "torch"}))
+    faiss = synthetic_wheel("faiss-cpu", semantic["faiss-cpu"])
+    late = synthetic_wheel("faiss-cpu", semantic["faiss-cpu"], "cp311-cp311-macosx_15_0_arm64")
+    with pytest.raises(ValueError, match="macOS 14.0"):
+        build(compiled.replace(faiss["sha256"], late["sha256"]),
+              pylock.replace(faiss["url"], late["url"]).replace(faiss["sha256"], late["sha256"]))
 
 
 def test_the_x86_64_cell_is_named_like_the_arm64_one_in_every_generator_table():
@@ -2078,6 +2115,10 @@ def test_check_reports_invalid_or_missing_inputs_as_mismatches_without_traceback
         compiled, pylock = frozen_texts_from_manifest(embedded_manifest(cell_id))
         txt_path.write_text(compiled, encoding="utf-8")
         pylock_path.write_text(pylock, encoding="utf-8")
+    # 4.3.1: the semantic pair, from the embedded semantic versions (another pylock text: only its catalog differs).
+    semantic = qualified_runtime.expected_versions(profile="semantic", extras=("ops", "brief"))
+    for path, text in zip(gen.frozen_semantic_input_files(in_dir), synthetic_frozen_texts(semantic)):
+        path.write_text(text, encoding="utf-8")
     qr_copy = tmp_path / "qualified_runtime.py"
     con_copy = tmp_path / "memory_os_constraints.py"
     shutil.copy2(ROOT / "v4/src/memory_os_v4/ops/qualified_runtime.py", qr_copy)

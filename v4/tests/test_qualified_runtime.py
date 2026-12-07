@@ -247,7 +247,7 @@ def test_shipped_closure_and_constraints_match_ledger():
 
 def test_transport_and_optional_drift_refused_without_model():
     values = runtime.expected_versions(extras=('ops', 'brief'))
-    for name, version in [('mcp', '2.3.0'), ('cryptography', '50.0.2'), ('tiktoken', '0.13.0')]:
+    for name, version in [('mcp', '2.3.0'), ('cryptography', '46.0.5'), ('tiktoken', '0.13.0')]:
         proof = runtime.compare({**values, name: version}, extras=('ops', 'brief'))
         assert not proof['ok'] and set(proof['mismatches']) == {name}
 
