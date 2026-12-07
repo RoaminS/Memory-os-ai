@@ -40,10 +40,13 @@ async def application(tmp_path, token_file, monkeypatch, port=PORT):
     from memory_os_v4.config import Config
     from memory_os_v4.memory import MemoryV4
 
-    engine = MemoryV4(config=Config(data_dir=str(tmp_path / "store"), embed_model="hash"))
+    # 4.3.1 Point A (Romain, decision 4b): the explicit LEXICAL profile, so that these checks run identically in the
+    # lexical cells (no ML package) and in the semantic one; the HTTP surface does not depend on the profile.
+    engine = MemoryV4(config=Config.lexical(data_dir=str(tmp_path / "store")))
     monkeypatch.setattr(server, "_engine", engine)
     monkeypatch.setenv("MEMORY_V4_TOKEN_FILE", str(token_file))
     monkeypatch.setenv("MEMORY_V4_PROJECT", "exposure-test")
+    monkeypatch.setenv("MEMORY_V4_RETRIEVAL_PROFILE", "lexical")
     app = server._build_http_app("127.0.0.1", port)
     calls = []
     inner = app.app
