@@ -25,8 +25,10 @@ import ast
 import hashlib
 import importlib.util
 import json
+import os
 from pathlib import Path
 import re
+import stat
 import sys
 import tomllib
 
@@ -130,6 +132,22 @@ SEMANTIC_PROFILE_ID = "granite-macos-arm64-py311-v1"
 # faiss-cpu has macOS arm64 wheels from macosx_14_0 only: the semantic resolution uses MACOSX_DEPLOYMENT_TARGET=14.0
 # (unchanged since 4.1.1), so its wheels are checked against macOS 14.0 arm64 CPython 3.11, not the lexical 11.0 target.
 SEMANTIC_MACOS_VERSION = (14, 0)
+# D4 of 4.3.1 (Codex Lot 1 r1, blocking 2): the packages proper to the semantic profile (the semantic lock minus the
+# lexical pins of cell 1), names AND versions, must be EXACTLY this validated historical reference: the 29 packages of
+# the semantic constraints and catalog of 4.3.0 (commit 2ad9e6a, v4/src/memory_os_v4/resources/
+# qualified_runtime_constraints_v1.txt minus tools/locks/411/entree_lexical.txt; unchanged since 4.1.0). A changed ML
+# version, a removed or an added package of its own is refused before anything is written. Changing them needs a
+# separate GO (D4) and a new reference here.
+SEMANTIC_OWN_PACKAGES_REFERENCE = {
+    "annotated-doc": "0.0.4", "faiss-cpu": "1.13.2", "filelock": "3.25.0", "fsspec": "2026.2.0", "hf-xet": "1.3.2",
+    "huggingface-hub": "1.5.0", "jinja2": "3.1.6", "joblib": "1.5.3", "markdown-it-py": "4.0.0", "markupsafe": "3.0.3",
+    "mdurl": "0.1.2", "mpmath": "1.3.0", "networkx": "3.6.1", "pygments": "2.19.2", "pyyaml": "6.0.3",
+    "rich": "14.3.3", "safetensors": "0.7.0", "scikit-learn": "1.8.0", "scipy": "1.17.1",
+    "sentence-transformers": "5.2.3", "shellingham": "1.5.4", "sympy": "1.14.0", "threadpoolctl": "3.6.0",
+    "tokenizers": "0.22.2", "torch": "2.10.0", "tqdm": "4.67.3", "transformers": "5.2.0", "typer": "0.24.1",
+    "typer-slim": "0.24.0",
+}
+SEMANTIC_OWN_PACKAGES_REFERENCE_SOURCE = "2ad9e6a (4.3.0): qualified_runtime_constraints_v1.txt minus entree_lexical.txt"
 # Release-specific words of the semantic ``basis`` (D4 of 4.3.1).
 SEMANTIC_BASIS_NOTE = (
     ": the 36 lexical pins of the release, the 29 packages proper to the semantic profile kept at their 4.3.0 "
@@ -575,7 +593,7 @@ def build_semantic_lock_files(
     Same strict parsing as a lexical cell (hashed requirements and PEP 751 lock agreeing package by package, every
     wheel hash one of the compiled hashes, no marker, no sdist); every wheel must install on macOS 14.0 arm64
     CPython 3.11. The lock must hold EXACTLY the lexical pins of cell 1 (``lexical_versions``) plus packages of its
-    own, among them the ML floor (torch, sentence-transformers, transformers, faiss-cpu). The ``brief`` group and the
+    own that are EXACTLY ``SEMANTIC_OWN_PACKAGES_REFERENCE`` (names and versions, D4). The ``brief`` group and the
     ``encoding_runtime_keys`` are those of ``reference_catalog`` (the semantic catalog in place).
     """
     if not isinstance(resolved_at, str) or not _DATE_RE.fullmatch(resolved_at):
@@ -607,10 +625,15 @@ def build_semantic_lock_files(
     differing = sorted(name for name in lexical if by_name.get(name) != lexical[name])
     if differing:
         raise ValueError(f"semantic: the lexical pins of cell 1 are not carried exactly: {', '.join(differing)}")
-    own = set(by_name) - set(lexical)
-    missing_ml = sorted({"torch", "sentence-transformers", "transformers", "faiss-cpu"} - own)
-    if missing_ml:
-        raise ValueError(f"semantic: ML floor packages missing: {', '.join(missing_ml)}")
+    own = {name: version for name, version in by_name.items() if name not in lexical}
+    if own != SEMANTIC_OWN_PACKAGES_REFERENCE:
+        reference = SEMANTIC_OWN_PACKAGES_REFERENCE
+        changed = sorted(name for name in set(own) & set(reference) if own[name] != reference[name])
+        raise ValueError(
+            "semantic: the packages proper to the semantic profile differ from the validated reference "
+            f"({SEMANTIC_OWN_PACKAGES_REFERENCE_SOURCE}; D4): changed {changed}, removed "
+            f"{sorted(set(reference) - set(own))}, added {sorted(set(own) - set(reference))}"
+        )
 
     brief_keys = {canonical_name(k) for k in reference_catalog.get("extra_versions", {}).get("brief", {})}
     if not brief_keys <= set(by_name):
@@ -935,6 +958,32 @@ def validate_all_triplets_on_disk(
     return failures
 
 
+def _unsafe_targets(paths: list[Path]) -> list[str]:
+    """Codex Lot 1 r1 (blocking 1): every file the generator is about to replace must be, BEFORE any write, what
+    ``qualified_runtime._read_plain_file`` accepts (the check the historical path applied): an absolute path without
+    ``..``, no symbolic link on the file or any parent, a regular file with exactly one link. Returns the names refused."""
+    qr = _load_qualified_runtime()
+    return [path.name for path in paths if qr._read_plain_file(path) is None]
+
+
+def _replace_file(path: Path, payload: bytes) -> None:
+    """Write ``payload`` to a NEW file next to ``path`` (``O_CREAT | O_EXCL | O_NOFOLLOW``, the mode of the file it
+    replaces), fsync it, then ``os.replace`` it over ``path``: the replaced name is never followed, and another hard
+    link of the old file keeps its bytes."""
+    mode = stat.S_IMODE(os.lstat(path).st_mode)
+    temporary = path.with_name(f".{path.name}.tmp-{os.getpid()}")
+    fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), mode)
+    try:
+        with os.fdopen(fd, "wb") as stream:
+            stream.write(payload)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, path)
+    except BaseException:
+        temporary.unlink(missing_ok=True)
+        raise
+
+
 def generate_all(
     input_files: dict[str, tuple[Path, Path]],
     output_dir: Path,
@@ -1034,8 +1083,11 @@ def generate_all(
                 cell1_versions.update(group)
 
     if regenerate:
-        sem_reference = json.loads(sem_cat_path.read_text(encoding="utf-8"))
         try:
+            sem_reference_bytes = qr._read_plain_file(sem_cat_path)
+            if sem_reference_bytes is None:
+                raise ValueError(f"{sem_cat_path.name} is missing or unsafe (link, several links or not a file)")
+            sem_reference = json.loads(sem_reference_bytes.decode("utf-8"))
             if "cell1_versions" not in locals():
                 raise ValueError("the lexical lock of cell 1 is not available")
             sem_catalog, sem_constraints = build_semantic_lock_files(
@@ -1074,8 +1126,12 @@ def generate_all(
                     f"{profile}/{cell_id} lock triplet failed runtime attestation (including historical files); "
                     "nothing written"
                 )
+        unsafe = _unsafe_targets([path for path, _ in planned_writes])
+        if unsafe:
+            raise ValueError("unsafe lock resource (link, several links or not a file): " + ", ".join(unsafe)
+                             + "; nothing written")
         for path, payload in planned_writes:
-            path.write_bytes(payload)
+            _replace_file(path, payload)
             written.append(path.name)
         if qualified_runtime_path is not None:
             sync_qualified_runtime_digests(qualified_runtime_path, base_dir, check_only=False)
@@ -1102,8 +1158,13 @@ def generate_all(
         return {"written": written, "mismatches": mismatches}
 
     # --check mode: verify generated payloads, anchored digests in both modules, AND all 7 triplets via runtime.
+    unsafe = set(_unsafe_targets([path for path, _ in planned_writes if os.path.lexists(path)]))
     for path, payload in planned_writes:
-        if not path.is_file() or path.read_bytes() != payload:
+        if not os.path.lexists(path):
+            mismatches.append(path.name)
+        elif path.name in unsafe:
+            mismatches.append(f"unsafe:{path.name}")
+        elif path.read_bytes() != payload:
             mismatches.append(path.name)
 
     anchored_locks = None

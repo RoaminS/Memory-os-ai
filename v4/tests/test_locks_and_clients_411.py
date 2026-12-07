@@ -10,6 +10,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import stat
 import subprocess
 import sys
 import tomllib
@@ -1760,7 +1761,8 @@ def test_the_generator_rebuilds_each_embedded_lock_with_its_own_resolution_date(
 
 def test_the_generator_rebuilds_the_semantic_pair_and_refuses_what_d4_forbids():
     """4.3.1 (Lot 1A): the semantic catalog and constraints are rebuilt from frozen semantic inputs; the lexical pins of
-    cell 1 must be carried exactly, the ML floor must be there, every wheel must install on macOS 14.0 arm64 cp311."""
+    cell 1 must be carried exactly, the packages proper to the profile must be EXACTLY the validated 4.3.0 reference
+    (names and versions, D4; Codex Lot 1 r1), every wheel must install on macOS 14.0 arm64 cp311."""
     gen = load_script("generate_cell_locks_411")
     cat_path, con_path, man_path = qualified_runtime.CELL_LOCKS[("semantic", "macos-arm64-py311")]
     assert man_path is None and (cat_path.name, con_path.name) == gen.SEMANTIC_RESOURCE_NAMES
@@ -1780,13 +1782,123 @@ def test_the_generator_rebuilds_the_semantic_pair_and_refuses_what_d4_forbids():
     assert "4.3.1" in catalog_doc["basis"] and len(semantic) == 65 and set(lexical) < set(semantic)
     with pytest.raises(ValueError, match="lexical pins of cell 1"):
         build(*synthetic_frozen_texts({**semantic, "numpy": "2.4.6"}))
-    with pytest.raises(ValueError, match="ML floor"):
-        build(*synthetic_frozen_texts({k: v for k, v in semantic.items() if k != "torch"}))
+    own = {k: v for k, v in semantic.items() if k not in lexical}
+    assert own == gen.SEMANTIC_OWN_PACKAGES_REFERENCE and len(own) == 29
+    assert {"torch", "sentence-transformers", "transformers", "faiss-cpu"} <= set(own)
+    for label, versions in {
+        "ML version changed": {**semantic, "torch": "2.10.1"},
+        "own package removed": {k: v for k, v in semantic.items() if k != "tqdm"},
+        "ML package removed": {k: v for k, v in semantic.items() if k != "torch"},
+        "own package added": {**semantic, "extra-pkg": "1.0"},
+    }.items():
+        with pytest.raises(ValueError, match="packages proper to the semantic profile differ"):
+            build(*synthetic_frozen_texts(versions))
+            pytest.fail(f"must be refused: {label}")
     faiss = synthetic_wheel("faiss-cpu", semantic["faiss-cpu"])
     late = synthetic_wheel("faiss-cpu", semantic["faiss-cpu"], "cp311-cp311-macosx_15_0_arm64")
     with pytest.raises(ValueError, match="macOS 14.0"):
         build(compiled.replace(faiss["sha256"], late["sha256"]),
               pylock.replace(faiss["url"], late["url"]).replace(faiss["sha256"], late["sha256"]))
+
+
+def _semantic_mode_setup(tmp_path: Path, out_dir: Path, semantic: dict[str, str] | None = None):
+    """Codex Lot 1 r1: a copy of the embedded resources and frozen inputs for the regeneration mode (``semantic_input``):
+    every lexical cell from its embedded manifest, the semantic pair from the embedded (or given) semantic versions."""
+    gen = load_script("generate_cell_locks_411")
+    shutil.copytree(RESOURCES, out_dir)
+    in_dir = tmp_path / "inputs"
+    in_dir.mkdir()
+    inputs = gen.frozen_input_files(in_dir)
+    for cell_id, (txt_path, pylock_path) in inputs.items():
+        compiled, pylock = frozen_texts_from_manifest(embedded_manifest(cell_id))
+        txt_path.write_text(compiled, encoding="utf-8")
+        pylock_path.write_text(pylock, encoding="utf-8")
+    versions = semantic or qualified_runtime.expected_versions(profile="semantic", extras=("ops", "brief"))
+    semantic_input = gen.frozen_semantic_input_files(in_dir)
+    for path, text in zip(semantic_input, synthetic_frozen_texts(versions)):
+        path.write_text(text, encoding="utf-8")
+    qr_copy, con_copy = tmp_path / "qualified_runtime.py", tmp_path / "memory_os_constraints.py"
+    shutil.copy2(ROOT / "v4/src/memory_os_v4/ops/qualified_runtime.py", qr_copy)
+    shutil.copy2(ROOT / "v4/src/memory_os_constraints.py", con_copy)
+
+    def run():
+        return gen.generate_all(inputs, out_dir, semantic_input=semantic_input,
+                                qualified_runtime_path=qr_copy, constraints_script_path=con_copy)
+    return run, (qr_copy, con_copy)
+
+
+def gen_cells() -> tuple[str, ...]:
+    return load_script("generate_cell_locks_411").RETAINED_CELLS
+
+
+def _tree_bytes(*roots: Path) -> dict:
+    return {str(path): path.read_bytes() for root in roots for path in sorted(root.rglob("*")) if path.is_file()}
+
+
+@pytest.mark.parametrize("name", ["qualified_runtime_constraints_v1.txt", "qualified_runtime_v1.json"])
+@pytest.mark.parametrize("trap", ["symlink", "hardlink", "parent-symlink"])
+def test_the_regeneration_mode_refuses_a_linked_semantic_target_before_any_write(tmp_path, name, trap):
+    """Codex Lot 1 r1 (blocking 1): with ``semantic_input``, a semantic constraints or catalog file that is a symbolic
+    link, a hard link (nlink > 1), or reached through a symbolic-link parent is refused BEFORE any write: every file
+    of the resources, the generated modules and the link target keep their bytes."""
+    real = tmp_path / "real"
+    real.mkdir()
+    if trap == "parent-symlink":
+        (tmp_path / "linked").symlink_to(real, target_is_directory=True)
+        out_dir = tmp_path / "linked" / "resources"
+    else:
+        out_dir = real / "resources"
+    run, modules = _semantic_mode_setup(tmp_path, out_dir)
+    target = real / "resources" / name
+    outside = tmp_path / f"outside-{name}"
+    if trap == "symlink":
+        target.rename(outside)
+        target.symlink_to(outside)
+    elif trap == "hardlink":
+        os.link(target, outside)
+        assert target.stat().st_nlink == 2
+    before = _tree_bytes(real, *modules, *(() if trap == "parent-symlink" else (outside,)))
+    with pytest.raises(ValueError, match="unsafe"):
+        run()
+    assert _tree_bytes(real, *modules, *(() if trap == "parent-symlink" else (outside,))) == before
+    if trap == "symlink":
+        assert target.is_symlink() and os.readlink(target) == str(outside)
+    assert not [p for p in (real / "resources").iterdir() if ".tmp-" in p.name]
+
+
+def test_the_regeneration_mode_writes_identical_bytes_without_following_and_refuses_d4_drift(tmp_path):
+    """Positive control of the regeneration mode (the files are replaced by new single-link regular files, no temporary
+    file is left, only the files naming the synthetic pylock digests change), then the D4 witnesses through
+    ``generate_all``: a changed ML version, a removed and an added package of its own write NOTHING."""
+    (tmp_path / "ok").mkdir()
+    out_dir = tmp_path / "ok" / "resources"
+    run, modules = _semantic_mode_setup(tmp_path / "ok", out_dir)
+    before = _tree_bytes(out_dir)
+    result = run()
+    assert "qualified_runtime_v1.json" in result["written"] and "qualified_runtime_constraints_v1.txt" in result["written"]
+    after = _tree_bytes(out_dir)
+    assert set(after) == set(before) and not [name for name in after if ".tmp-" in name]
+    changed = sorted(Path(k).name for k in before if before[k] != after[k])
+    # The synthetic pylock texts differ from the frozen ones: the six manifests (pylock_sha256) and the semantic catalog
+    # (its limits name the semantic pylock digest) change; every catalog and constraints file is rebuilt to the byte.
+    assert changed == sorted([qualified_runtime.CELL_LOCKS[("lexical", c)][2].name for c in gen_cells()]
+                             + ["qualified_runtime_v1.json"]), changed
+    for name in after:
+        info = os.lstat(name)
+        assert stat.S_ISREG(info.st_mode) and info.st_nlink == 1, name
+    semantic = qualified_runtime.expected_versions(profile="semantic", extras=("ops", "brief"))
+    for index, versions in enumerate((
+        {**semantic, "transformers": "5.2.1"},
+        {k: v for k, v in semantic.items() if k != "scipy"},
+        {**semantic, "extra-pkg": "1.0"},
+    )):
+        root = tmp_path / f"d4-{index}"
+        root.mkdir()
+        run, modules = _semantic_mode_setup(root, root / "resources", versions)
+        snapshot = _tree_bytes(root / "resources", *modules)
+        with pytest.raises(ValueError, match="packages proper to the semantic profile differ"):
+            run()
+        assert _tree_bytes(root / "resources", *modules) == snapshot
 
 
 def test_the_x86_64_cell_is_named_like_the_arm64_one_in_every_generator_table():
