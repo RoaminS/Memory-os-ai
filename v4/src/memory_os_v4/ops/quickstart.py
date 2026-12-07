@@ -2618,6 +2618,7 @@ def _foreground_call(foreground, function, *args, step=FOREGROUND_STEP, **kwargs
 # the relay keeps only its private ledger (``request_journal``), built for a relay that dies (orphan entries).
 RELAY_AUX_DEADLINE = 75.0       # the probe's own fail_after(60) plus the start of an interpreter and of the relay
 AUX_OUTPUT_MAX = 16 * 1024      # W4 r4: at most this many bytes of the auxiliary's answer are ever read
+AUX_JSON_MAX_DEPTH = 64         # 4.3.1 Lot 2 (D6): explicit nesting bound of that answer, checked before json.loads
 WINDOWS_COMMAND_LINE_MAX = 32_767   # CreateProcessW's limit in UTF-16 units, NUL included, checked before creation
 RELAY_AUX_SCRIPT = r"""
 import json, sys
@@ -2710,6 +2711,32 @@ def _aux_result_valid(phase, result) -> bool:
     return True
 
 
+def _json_nesting_exceeds(text: str, limit: int) -> bool:
+    """4.3.1 Lot 2 (D6): True when the nesting of arrays and objects goes beyond ``limit``, counted iteratively and
+    OUTSIDE JSON strings: inside a string a backslash escapes the next character, so ``\\"`` does not end it and
+    ``\\\\`` does not escape the closing quote. No recursion, hence the same answer on every CPython (3.12 and later
+    parse 6 000 levels without a RecursionError, 3.11 does not). Malformed text is left to ``json.loads``."""
+    depth = 0
+    in_string = escaped = False
+    for ch in text:
+        if in_string:
+            if escaped:
+                escaped = False
+            elif ch == '\\':
+                escaped = True
+            elif ch == '"':
+                in_string = False
+        elif ch == '"':
+            in_string = True
+        elif ch in '[{':
+            depth += 1
+            if depth > limit:
+                return True
+        elif ch in ']}':
+            depth -= 1
+    return False
+
+
 def _aux_answer(phase, raw: bytes):
     """W4 r4 (Codex, point 1): the answer of an auxiliary from at most ``AUX_OUTPUT_MAX`` bytes: strict UTF-8 (ASCII
     JSON), EXACTLY one complete line ended by ``\n``, a JSON object of the expected schema. ``(answer, None)`` or
@@ -2722,11 +2749,13 @@ def _aux_answer(phase, raw: bytes):
         return None, 'output not UTF-8'
     if not text.endswith('\n') or text.count('\n') != 1 or '\r' in text:
         return None, 'not exactly one complete line'
+    if _json_nesting_exceeds(text[:-1], AUX_JSON_MAX_DEPTH):   # 4.3.1 Lot 2 (D6): never rely on RecursionError
+        return None, 'JSON nested too deeply'
     try:
         answer = json.loads(text[:-1])
     except ValueError:
         return None, 'not JSON'
-    except RecursionError:                      # W4 r5: deeply nested JSON well under AUX_OUTPUT_MAX
+    except RecursionError:                      # W4 r5: kept as a guard behind the explicit bound (4.3.1 D6)
         return None, 'JSON nested too deeply'
     if not isinstance(answer, dict):
         return None, 'not a JSON object'

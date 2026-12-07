@@ -1279,6 +1279,20 @@ def test_decision_w5r3_desktop_install_kind_table():
         assert kind(steps, listing)[0] == expected, (steps, listing)
 
 
+class _FakeLstat:
+    """4.3.1 Lot 2: the answer of the fake ``lstat``. ``os.stat_result(..., {"st_file_attributes": ...})`` is refused
+    by CPython 3.13 off Windows (a field of Windows only; 3.11 and 3.12 ignored it), so the attribute is carried
+    here; every other field comes from a real ``os.stat_result``. The code under test reads ``st_mode`` and
+    ``getattr(info, "st_file_attributes", 0)`` (``ops/clients.py``), identically on every platform."""
+
+    def __init__(self, base, attributes):
+        self._base = base
+        self.st_file_attributes = attributes
+
+    def __getattr__(self, name):
+        return getattr(self._base, name)
+
+
 class StrictFS:
     """W5 r4 (Codex W5 r3, blocking 2): a fake file system for the parity runs. ``os.lstat`` and ``os.scandir``
     answer from a script (one answer consumed per call, per path); ``os.stat``, ``os.listdir``, ``os.access``,
@@ -1318,7 +1332,7 @@ class StrictFS:
             raise PermissionError(13, "denied", str(path))
         mode = {"directory": 0o040755, "reparse": 0o120777, "other": 0o100644}[answer]
         attributes = {"directory": 0x10, "reparse": 0x400, "other": 0x80}[answer]
-        return os.stat_result((mode, 1, 1, 1, 0, 0, 0, 0, 0, 0), {"st_file_attributes": attributes})
+        return _FakeLstat(os.stat_result((mode, 1, 1, 1, 0, 0, 0, 0, 0, 0)), attributes)
 
     def scandir(self, path=".", *args, **kwargs):
         answer = self._answer("scandir", path)
