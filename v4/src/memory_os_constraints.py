@@ -40,13 +40,13 @@ CELL_FILES = {
 # scripts/generate_cell_locks_411.py --check; stdlib-only, never imports memory_os_v4).
 # BEGIN GENERATED CELL_CONSTRAINTS_DIGESTS
 CELL_CONSTRAINTS_DIGESTS: dict[tuple[str, str], str] = {
-    ('semantic', 'macos-arm64-py311'): 'eeffd1c60060a2c4a2279f48e07818095914f6de34f5638c4bbeaa524055220d',
-    ('lexical', 'macos-arm64-py311'): '17967671d2f143083c56d241fb6ad1c0ce5cb8a8ecd5b92ad706257e21860321',
-    ('lexical', 'macos-arm64-py312'): '769ba2f9a4020549a976a06406e2a387772c50d33531de966a27110eea8db5cc',
-    ('lexical', 'macos-arm64-py313'): 'f7068c427ab1de814fa891afa8875e092d82a842e6532b28f532ee257fd9d8eb',
-    ('lexical', 'ubuntu2404-arm64-py311'): 'ce22752cb9ee6ac527c12aa87264db8f0b8c2437ebcae9983f7e20f21efe194d',
-    ('lexical', 'ubuntu2404-x86_64-py311'): '9c4b36b32fde100e5419e3cda7632f0b59ea9ca223dbc6b4c099e63ee68aa0b8',
-    ('lexical', 'windows-x86_64-py311'): '7bf4fba61aff8f0302be637af7a77234848deba968e5a577aa54f4cb8da47fdf',
+    ('semantic', 'macos-arm64-py311'): '94e4ceed1f752ccbe9d3e51cac96cb3ee19b0e3701851897e258903c4f2739e6',
+    ('lexical', 'macos-arm64-py311'): 'ddc59fb57b90ec589fb9d23430396e9b77280b7108e35ccda83d7ff5ac19d165',
+    ('lexical', 'macos-arm64-py312'): '411d6734ef475ebe936f672819532fb07650868bfe646cd9ab0cca3cd67acc20',
+    ('lexical', 'macos-arm64-py313'): 'b80c78bdc3dbaec9210454f15a40928ecabc3c08dbd608f6396de48c9930d5da',
+    ('lexical', 'ubuntu2404-arm64-py311'): '7f855a20e0263d5353534680a55ec1fbce99ca9ee2c9d5e76f2de7fdb649a5f0',
+    ('lexical', 'ubuntu2404-x86_64-py311'): '1fc525552b3f763e76f74c18a5051126cbd80cafee002855513ed36f075f8672',
+    ('lexical', 'windows-x86_64-py311'): '9d9db9d8ca2e20a3a7091872aad4f8e2adc7c35df7995114b53384e6fdf3db9d',
 }
 # END GENERATED CELL_CONSTRAINTS_DIGESTS
 _HEX64 = re.compile(r"^[0-9a-f]{64}$")

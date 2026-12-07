@@ -10,7 +10,13 @@ Reads, with zero network, the frozen resolution of each retained cell (contract 
 Every manifest is ``frozen`` (schema 2): each package lists the wheels admitted for the cell,
 ``{filename, url, sha256, size}``. The ``preliminary`` state of lot L5 is no longer produced.
 
-    generate_cell_locks_411.py --input-dir ~/memory-os-local/tools/411/locks-figes-20261124 [--check]
+4.3.1 (Lot 1A): the generator also REGENERATES the files it used to keep byte for byte, from the same frozen
+input directory: the catalog and constraints of the lexical cell 1 (``macos-arm64-py311``, historical filenames
+kept) like every other cell, and the semantic pair (``qualified_runtime_v1.json``,
+``qualified_runtime_constraints_v1.txt``, no manifest) from ``semantic-macos-arm64-py311.txt`` and
+``pylock.semantic-macos-arm64-py311.toml``. The semantic lock must carry the lexical pins of cell 1 exactly.
+
+    generate_cell_locks_411.py --input-dir ~/memory-os-local/tools/411/locks-figes-20261207 [--check]
 """
 from __future__ import annotations
 
@@ -101,22 +107,41 @@ CELL_RESOLUTION = {
     "windows-x86_64-py311": ("3.11", "x86_64-pc-windows-msvc"),
 }
 RESOLVER = "uv 0.13.9"
-DEFAULT_RESOLVED_AT = "2026-11-24"
-# Resolution date of a cell resolved later with the same frozen recipe (same uv, same --exclude-newer): the
-# x86_64 lock comes from GitHub Actions run 45879240439 (2026-11-26). Used when no --resolved-at is given.
-# 4.3.0 (W3): the Windows lock comes from the job w3-lock of windows-dev.yml (run 46504533387, artifact
-# lock-windows-x86_64-py311, 2026-11-30), the same recipe on windows-2025; its closure has 38 packages: the 36 pins of the input file plus colorama (a Windows
-# dependency of click) and pywin32 (a Windows dependency of mcp).
-CELL_RESOLVED_AT = {"ubuntu2404-x86_64-py311": "2026-11-26", "windows-x86_64-py311": "2026-11-30"}
+# Release whose frozen resolution the generated catalogs describe (written in their ``basis``).
+LOCK_RELEASE = "4.3.1"
+DEFAULT_RESOLVED_AT = "2026-12-07"
+# Resolution date of a cell resolved on another day with the same frozen recipe (same uv, same --exclude-newer).
+# Used when no --resolved-at is given. 4.3.1 (Lot 1A): the SEVEN locks (six lexical cells and the semantic pair) are
+# resolved LOCALLY on 2026-12-07 by uv 0.13.9 with --python-platform (tools/411/locks-figes-20261207); in 4.1.3 and
+# 4.3.0 the x86_64 and Windows locks came from GitHub Actions runs (45879240439, 46504533387). Recipe deviation: the
+# agreement with a CI resolution is re-checked by the runs of Lot 3 (resolve-lock-x86_64, w3-lock).
+CELL_RESOLVED_AT: dict[str, str] = {}
 # Extra words of the catalog ``basis`` of a cell whose closure differs from the input file (other cells unchanged).
-CELL_BASIS_NOTES = {"windows-x86_64-py311": " (38 packages on Windows: colorama via click, pywin32 via mcp)"}
-DEFAULT_EXCLUDE_NEWER = "2026-11-24T00:00:00Z"
+# 4.3.1: the Windows closure has 37 packages, the 36 pins of the input file plus pywin32 (a Windows dependency of mcp,
+# marker ``python_full_version < '3.14' and sys_platform == 'win32'``); colorama is gone, click >= 8.5.0 no longer
+# requires it on Windows.
+CELL_BASIS_NOTES = {"windows-x86_64-py311": " (37 packages on Windows: pywin32 via mcp)"}
+DEFAULT_EXCLUDE_NEWER = "2026-12-07T00:00:00Z"
+# 4.3.1 (Lot 1A): the semantic pair (macos-arm64-py311, no manifest) is regenerated from these frozen inputs.
+SEMANTIC_CELL = "macos-arm64-py311"
+FROZEN_SEMANTIC_INPUT_FILES = (f"semantic-{SEMANTIC_CELL}.txt", f"pylock.semantic-{SEMANTIC_CELL}.toml")
+SEMANTIC_RESOURCE_NAMES = ("qualified_runtime_v1.json", "qualified_runtime_constraints_v1.txt")
+SEMANTIC_PROFILE_ID = "granite-macos-arm64-py311-v1"
+# faiss-cpu has macOS arm64 wheels from macosx_14_0 only: the semantic resolution uses MACOSX_DEPLOYMENT_TARGET=14.0
+# (unchanged since 4.1.1), so its wheels are checked against macOS 14.0 arm64 CPython 3.11, not the lexical 11.0 target.
+SEMANTIC_MACOS_VERSION = (14, 0)
+# Release-specific words of the semantic ``basis`` (D4 of 4.3.1).
+SEMANTIC_BASIS_NOTE = (
+    ": the 36 lexical pins of the release, the 29 packages proper to the semantic profile kept at their 4.3.0 "
+    "versions (D4 of 4.3.1)"
+)
 MANIFEST_SCHEMA_VERSION = 2
 _PYLOCK_TOP_KEYS = frozenset({"lock-version", "created-by", "requires-python", "packages"})
 _PYLOCK_PACKAGE_KEYS = frozenset({"name", "version", "wheels"})
 # 4.3.0 (W3): PEP 751 keeps the environment marker of a package that only some platforms install, even when the
-# resolution targets one platform (the Windows pylock of run 46504533387: colorama and pywin32 carry
-# ``sys_platform == 'win32'``). A marker is admitted only for a cell named here, and only when it is TRUE in the exact
+# resolution targets one platform (the Windows pylock of run 46504533387: colorama and pywin32 carried
+# ``sys_platform == 'win32'``; 4.3.1: only pywin32, ``python_full_version < '3.14' and sys_platform == 'win32'``).
+# A marker is admitted only for a cell named here, and only when it is TRUE in the exact
 # environment of that cell; anywhere else a marker is still refused. It is never written to the manifest.
 CELL_MARKER_ENVIRONMENTS = {
     "windows-x86_64-py311": {
@@ -446,7 +471,7 @@ def build_cell_lock_files(
     catalog_doc = {
         "basis": (
             f"Lexical runtime closure for {label} ({cell_id}), resolved via uv pip compile "
-            "--generate-hashes (binary wheels only) from the 36-package lexical profile"
+            f"--generate-hashes (binary wheels only) from the 36-package lexical profile of {LOCK_RELEASE}"
             + CELL_BASIS_NOTES.get(cell_id, "") + "; no ML package, no model, no developer extras"
         ),
         "cell_id": cell_id,
@@ -511,6 +536,118 @@ def build_cell_lock_files(
         ),
     }
     return catalog_doc, constraints_text, manifest_doc
+
+
+def frozen_semantic_input_files(input_dir: Path) -> tuple[Path, Path]:
+    """4.3.1: ``(semantic-<cell>.txt, pylock.semantic-<cell>.toml)`` of the semantic pair inside ``input_dir``."""
+    txt, lock = FROZEN_SEMANTIC_INPUT_FILES
+    return input_dir / txt, input_dir / lock
+
+
+def _semantic_wheel_compatible(filename: str) -> bool:
+    """A semantic wheel must install on macOS ``SEMANTIC_MACOS_VERSION`` arm64 CPython 3.11 (``packaging.tags``)."""
+    from packaging import tags
+    from packaging.utils import InvalidWheelFilename, parse_wheel_filename
+    from packaging.version import InvalidVersion
+
+    platforms = list(tags.mac_platforms(SEMANTIC_MACOS_VERSION, "arm64"))
+    admitted = frozenset((
+        *tags.cpython_tags(python_version=(3, 11), abis=["cp311"], platforms=platforms),
+        *tags.compatible_tags(python_version=(3, 11), interpreter="cp311", platforms=platforms),
+    ))
+    try:
+        return not parse_wheel_filename(filename)[3].isdisjoint(admitted)
+    except (InvalidWheelFilename, InvalidVersion, ValueError):
+        return False
+
+
+def build_semantic_lock_files(
+    compiled_text: str,
+    pylock_bytes: bytes,
+    *,
+    reference_catalog: dict,
+    lexical_versions: dict[str, str],
+    resolved_at: str = DEFAULT_RESOLVED_AT,
+    exclude_newer: str = DEFAULT_EXCLUDE_NEWER,
+) -> tuple[dict, str]:
+    """4.3.1: produce ``(catalog_dict, constraints_text)`` of the semantic pair (``macos-arm64-py311``, no manifest).
+
+    Same strict parsing as a lexical cell (hashed requirements and PEP 751 lock agreeing package by package, every
+    wheel hash one of the compiled hashes, no marker, no sdist); every wheel must install on macOS 14.0 arm64
+    CPython 3.11. The lock must hold EXACTLY the lexical pins of cell 1 (``lexical_versions``) plus packages of its
+    own, among them the ML floor (torch, sentence-transformers, transformers, faiss-cpu). The ``brief`` group and the
+    ``encoding_runtime_keys`` are those of ``reference_catalog`` (the semantic catalog in place).
+    """
+    if not isinstance(resolved_at, str) or not _DATE_RE.fullmatch(resolved_at):
+        raise ValueError(f"invalid resolved_at (YYYY-MM-DD): {resolved_at!r}")
+    if not isinstance(exclude_newer, str) or not _UTC_SECOND_RE.fullmatch(exclude_newer):
+        raise ValueError(f"invalid exclude_newer (YYYY-MM-DDTHH:MM:SSZ): {exclude_newer!r}")
+    artifacts = parse_uv_compiled_lock(compiled_text)
+    by_name = {item["name"]: item["version"] for item in artifacts}
+    try:
+        locked = parse_pylock(pylock_bytes.decode("utf-8"))
+    except UnicodeDecodeError:
+        raise ValueError("semantic: pylock is not UTF-8") from None
+    except ValueError as exc:
+        raise ValueError(f"semantic: {exc}") from None
+    locked_versions = {item["name"]: item["version"] for item in locked}
+    if locked_versions != by_name:
+        differing = sorted(
+            name for name in set(locked_versions) | set(by_name) if locked_versions.get(name) != by_name.get(name)
+        )
+        raise ValueError(f"semantic: pylock packages or versions disagree with the constraints: {', '.join(differing)}")
+    admitted = {item["name"]: set(item["sha256"]) for item in artifacts}
+    for item in locked:
+        for wheel in item["wheels"]:
+            if not _semantic_wheel_compatible(wheel["filename"]):
+                raise ValueError(f"semantic: wheel {wheel['filename']} is not compatible with macOS 14.0 arm64 cp311")
+            if wheel["sha256"] not in admitted[item["name"]]:
+                raise ValueError(f"semantic: wheel {wheel['filename']} sha256 is not a hash of the compiled lock")
+    lexical = {canonical_name(name): version for name, version in lexical_versions.items()}
+    differing = sorted(name for name in lexical if by_name.get(name) != lexical[name])
+    if differing:
+        raise ValueError(f"semantic: the lexical pins of cell 1 are not carried exactly: {', '.join(differing)}")
+    own = set(by_name) - set(lexical)
+    missing_ml = sorted({"torch", "sentence-transformers", "transformers", "faiss-cpu"} - own)
+    if missing_ml:
+        raise ValueError(f"semantic: ML floor packages missing: {', '.join(missing_ml)}")
+
+    brief_keys = {canonical_name(k) for k in reference_catalog.get("extra_versions", {}).get("brief", {})}
+    if not brief_keys <= set(by_name):
+        raise ValueError(f"semantic: missing brief extra packages: {', '.join(sorted(brief_keys - set(by_name)))}")
+    encoding_keys = reference_catalog.get("encoding_runtime_keys")
+    if (not isinstance(encoding_keys, list) or not encoding_keys
+            or not {canonical_name(k) for k in encoding_keys} <= set(by_name)):
+        raise ValueError("semantic: encoding_runtime_keys of the reference catalog are not in the lock")
+    label = CELL_LABELS[SEMANTIC_CELL]
+    catalog_doc = {
+        "basis": (
+            f"Semantic runtime closure for {label} ({SEMANTIC_CELL}) of {LOCK_RELEASE}, resolved via uv pip compile "
+            "--generate-hashes (binary wheels only, MACOSX_DEPLOYMENT_TARGET=14.0) from entree_semantique.txt"
+            + SEMANTIC_BASIS_NOTE + "; no model, no developer extras; not a pip freeze"
+        ),
+        "closure_resource": "qualified_runtime_closure_v1.json",
+        "encoding_runtime_keys": list(encoding_keys),
+        "extra_versions": {
+            "brief": {name: by_name[name] for name in sorted(brief_keys)},
+            "ops": {},
+        },
+        "limits": (
+            f"Exact active runtime closure for {label}; version attestation, not artifact hashes/signatures or "
+            f"numerical equivalence. Lock state: frozen (resolved {resolved_at}, exclude-newer {exclude_newer}, "
+            f"{FROZEN_SEMANTIC_INPUT_FILES[1]} sha256 {_sha256_bytes(pylock_bytes)})."
+        ),
+        "profile_id": SEMANTIC_PROFILE_ID,
+        "recorded_at": resolved_at,
+        "schema_version": 1,
+        "versions": {name: by_name[name] for name in sorted(by_name) if name not in brief_keys},
+    }
+    header = (
+        f"# Semantic profile, {label} ({SEMANTIC_CELL}): core + ops + brief + semantic; "
+        "no model, no developer extras.\n"
+    )
+    constraints_text = header + "".join(f"{name}=={by_name[name]}\n" for name in sorted(by_name))
+    return catalog_doc, constraints_text
 
 
 def _load_bootstrap_module():
@@ -807,12 +944,17 @@ def generate_all(
     check_only: bool = False,
     qualified_runtime_path: Path | None = None,
     constraints_script_path: Path | None = None,
+    semantic_input: tuple[Path, Path] | None = None,
 ) -> dict[str, list[str]]:
     """Generate (or verify with ``check_only=True``) flat per-cell lexical lock resources and anchored digests.
 
     ``input_files`` maps each retained cell to ``(<cell>.txt, pylock.<cell>.toml)``. Validates all
     7 lock triplets (including historical semantic and Cell-1 lexical files) with
     ``qualified_runtime`` before writing anything, after writing, and during ``--check``.
+
+    4.3.1: with ``semantic_input`` (``frozen_semantic_input_files``), the catalog and constraints of cell 1 are
+    generated like every other cell and the semantic pair is generated by ``build_semantic_lock_files`` (the command
+    line always passes it); without it, both stay the historical files, verified only (previous behaviour).
     """
     qr = _load_qualified_runtime()
     base_dir = output_dir.absolute()
@@ -825,10 +967,11 @@ def generate_all(
     planned_writes: list[tuple[Path, bytes]] = []
     candidate_triplets: list[tuple[str, str, bytes, bytes, bytes | None]] = []
 
+    regenerate = semantic_input is not None
     # Validate the historical semantic triplet first (must always satisfy runtime invariants).
-    sem_cat_path = base_dir / "qualified_runtime_v1.json"
-    sem_con_path = base_dir / "qualified_runtime_constraints_v1.txt"
-    sem_ok = qr.validate_lock_files(
+    sem_cat_path = base_dir / SEMANTIC_RESOURCE_NAMES[0]
+    sem_con_path = base_dir / SEMANTIC_RESOURCE_NAMES[1]
+    sem_ok = None if regenerate else qr.validate_lock_files(
         "macos-arm64-py311",
         profile="semantic",
         catalog_path=sem_cat_path,
@@ -836,7 +979,7 @@ def generate_all(
         manifest_path=None,
         resources_dir=base_dir,
     )
-    if sem_ok is None:
+    if sem_ok is None and not regenerate:
         if check_only:
             mismatches.append("attestation:semantic:macos-arm64-py311")
         else:
@@ -849,8 +992,8 @@ def generate_all(
         cat_name, con_name, man_name = CELL_RESOURCE_NAMES[cell_id]
         cat_path, con_path, man_path = base_dir / cat_name, base_dir / con_name, base_dir / man_name
 
-        # Cell 1 preserves the historical catalog and constraints files byte-for-byte.
-        preserve_historical = cell_id == "macos-arm64-py311"
+        # Without semantic_input, cell 1 preserves the historical catalog and constraints files byte-for-byte.
+        preserve_historical = cell_id == "macos-arm64-py311" and not regenerate
         existing_con = con_path.read_bytes() if preserve_historical else None
         try:
             catalog_doc, constraints_text, manifest_doc = build_cell_lock_files(
@@ -885,8 +1028,37 @@ def generate_all(
             planned_writes.append((con_path, con_bytes))
         planned_writes.append((man_path, man_bytes))
         candidate_triplets.append(("lexical", cell_id, cat_bytes, con_bytes, man_bytes))
+        if cell_id == SEMANTIC_CELL:
+            cell1_versions = dict(catalog_doc["versions"])
+            for group in catalog_doc["extra_versions"].values():
+                cell1_versions.update(group)
 
-    # Validate all 6 lexical triplets (including historical Cell-1 catalog/constraints) BEFORE any write.
+    if regenerate:
+        sem_reference = json.loads(sem_cat_path.read_text(encoding="utf-8"))
+        try:
+            if "cell1_versions" not in locals():
+                raise ValueError("the lexical lock of cell 1 is not available")
+            sem_catalog, sem_constraints = build_semantic_lock_files(
+                semantic_input[0].read_text(encoding="utf-8"),
+                semantic_input[1].read_bytes(),
+                reference_catalog=sem_reference,
+                lexical_versions=cell1_versions,
+                resolved_at=resolved_at or DEFAULT_RESOLVED_AT,
+                exclude_newer=exclude_newer,
+            )
+        except (OSError, ValueError) as exc:
+            if not check_only:
+                raise
+            mismatches.append(f"input:semantic:{SEMANTIC_CELL} ({exc})")
+        else:
+            sem_cat_bytes = (json.dumps(sem_catalog, indent=2, sort_keys=True) + "\n").encode("utf-8")
+            sem_con_bytes = sem_constraints.encode("utf-8")
+            planned_writes.append((sem_cat_path, sem_cat_bytes))
+            planned_writes.append((sem_con_path, sem_con_bytes))
+            candidate_triplets.append(("semantic", SEMANTIC_CELL, sem_cat_bytes, sem_con_bytes, None))
+
+    # Validate all 6 lexical triplets (including historical Cell-1 catalog/constraints) and, when regenerated, the
+    # semantic pair BEFORE any write.
     if not check_only:
         for profile, cell_id, cat_bytes, con_bytes, man_bytes in candidate_triplets:
             attested = qr.validate_lock_bytes(
@@ -962,7 +1134,8 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument(
         "--input-dir", type=Path,
-        help="Frozen input directory holding <cell>.txt and pylock.<cell>.toml for the six retained cells",
+        help="Frozen input directory holding <cell>.txt and pylock.<cell>.toml for the six retained cells, and "
+             "semantic-macos-arm64-py311.txt and pylock.semantic-macos-arm64-py311.toml (4.3.1)",
     )
     parser.add_argument("--output-dir", type=Path, default=RESOURCES)
     parser.add_argument(
@@ -992,6 +1165,7 @@ def main(argv: list[str] | None = None) -> int:
             check_only=args.check,
             qualified_runtime_path=args.qualified_runtime,
             constraints_script_path=args.constraints_script,
+            semantic_input=frozen_semantic_input_files(args.input_dir),
         )
         if args.check:
             if result["mismatches"]:
