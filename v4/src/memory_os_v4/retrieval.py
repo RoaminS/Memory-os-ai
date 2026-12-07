@@ -21,6 +21,7 @@ from .config import Config, LEXICAL_POLICY, PROFILE_LEXICAL
 from .embed import Embedder, HashEmbedder
 from .entities import JUNK_ENTITY_WORDS, EntityIndex, extract_entities
 from .facets import FacetIndex, normalize_facet, rank_facet_pool
+from .model_loading import VerifiedCrossEncoderReranker
 from .rerank import CrossEncoderReranker
 from .store import MemoryItem, Store
 from .temporal import is_valid_at, parse_dates, recency_weight
@@ -370,7 +371,8 @@ class HybridRetriever:
         if not self.config.rerank_model:
             return None
         if self._reranker is None:
-            self._reranker = CrossEncoderReranker(self.config.rerank_model, self.config.rerank_device)
+            # 4.3.1 (D4 option A): verified absolute path only, as the encoder (model_loading).
+            self._reranker = VerifiedCrossEncoderReranker(self.config.rerank_model, self.config.rerank_device)
         return self._reranker
 
     # --------------------------------------------------------- E1 multi_vector

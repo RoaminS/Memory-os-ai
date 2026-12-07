@@ -79,6 +79,20 @@ def checked_ref(path: Path, revision: str) -> bool:
     return True
 
 
+def hub_cache_setting(cache_dir=None) -> Path:
+    """The Hugging Face hub cache as configured (user-expanded, NOT made absolute).
+
+    One rule for provision and for the semantic model loader (``model_loading``), which refuses a relative value.
+    """
+    return Path(cache_dir or os.environ.get("HF_HUB_CACHE") or
+                Path(os.environ.get("HF_HOME", Path.home() / ".cache/huggingface")) / "hub").expanduser()
+
+
+def model_dir(cache: Path, model_id: str) -> Path:
+    """Hugging Face hub cache layout: ``models--<org>--<name>``."""
+    return cache / ("models--" + model_id.replace("/", "--"))
+
+
 def plan(*, resources=("granite", "cl100k"), cache_dir=None, table_path=None) -> dict:
     """Read-only plan used by quickstart. Environment returned contains paths, not secrets."""
     min_free_bytes()  # Invalid operator policies are refused even in a read-only preview.
@@ -86,8 +100,7 @@ def plan(*, resources=("granite", "cl100k"), cache_dir=None, table_path=None) ->
     if not chosen or len(set(chosen)) != len(chosen) or set(chosen) - {"granite", "cl100k"}:
         raise ProvisionError("Select granite and/or cl100k, without duplicate resources")
     record = catalog()
-    cache = Path(cache_dir or os.environ.get("HF_HUB_CACHE") or
-                 Path(os.environ.get("HF_HOME", Path.home() / ".cache/huggingface")) / "hub").expanduser().absolute()
+    cache = hub_cache_setting(cache_dir).absolute()
     # 4.1.3 (D3): the attested table ships in the package. Without an explicit table (argument or
     # MEMORY_V4_CL100K_PATH), the embedded copy is used as is: nothing to download, no env key to write. A damaged
     # installation without it falls back to the explicit, consented download of 4.1.2.
@@ -106,7 +119,7 @@ def plan(*, resources=("granite", "cl100k"), cache_dir=None, table_path=None) ->
     table = embedded or Path(explicit_table if explicit_table is not None else
                              Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "memory-os/cl100k_base.tiktoken").expanduser().absolute()
     table_source = "embedded" if embedded else ("explicit" if explicit_table is not None else "download")
-    model = cache / ("models--" + record["model_id"].replace("/", "--"))
+    model = model_dir(cache, record["model_id"])
     snapshot = model / "snapshots" / record["revision"]
     files = []
     ref_present = False
