@@ -411,11 +411,17 @@ def _transformer_case(env, case: str) -> Path:
         "config_not_object": ("sentence_bert_config.json", ["model_args"]),
         "roberta_variant": ("sentence_roberta_config.json", {"model_args": {"weights_only": False}}),
     }
+    # Codex r3: an EMPTY first file is skipped by the library, which then applies the next one (Transformer.load_config)
+    empty_first = {"sentence_bert_config.json": {},
+                   "sentence_roberta_config.json": {"model_args": {"weights_only": False, "use_safetensors": False,
+                                                                   "dtype": "auto"}}}
     if case == "bin_only":
         del files["model.safetensors"]
     elif case == "root_without_modules_json":
         del files["modules.json"]
         files["sentence_bert_config.json"] = json.dumps({"model_args": {"use_safetensors": False}}).encode()
+    elif case == "empty_first_config":
+        files.update((name, json.dumps(config).encode()) for name, config in empty_first.items())
     else:
         name, config = settings[case]
         files[name] = json.dumps(config).encode()
@@ -425,7 +431,7 @@ def _transformer_case(env, case: str) -> Path:
 
 TRANSFORMER_CASES = ["weights_only_off", "bin_only", "trust_remote_code", "code_revision", "tokenizer_redirect",
                      "dtype_auto", "unknown_key", "args_not_object", "config_not_object", "roberta_variant",
-                     "root_without_modules_json"]
+                     "root_without_modules_json", "empty_first_config"]
 
 
 def test_pickle_trap_fixture_is_armed(isolated):
@@ -444,7 +450,18 @@ def test_transformer_settings_and_pickle_weights_refused(isolated, spy, case):
     assert spy.calls == [] and not witness.exists()
 
 
-@pytest.mark.parametrize("case", ["weights_only_off", "bin_only", "root_without_modules_json"])
+def test_empty_first_config_fixture_is_armed(isolated):
+    """Control (semantic profile): the library skips the empty sentence_bert_config.json and applies the forbidden
+    settings of sentence_roberta_config.json; the guard must therefore check every present file."""
+    pytest.importorskip("sentence_transformers")
+    from sentence_transformers.models import Transformer
+    _transformer_case(isolated, "empty_first_config")
+    snapshot = isolated.cache / ("models--" + NESTED.replace("/", "--")) / "snapshots" / MINILM_REVISION
+    config = Transformer.load_config(str(snapshot), local_files_only=True)
+    assert config["model_args"] == {"weights_only": False, "use_safetensors": False, "dtype": "auto"}
+
+
+@pytest.mark.parametrize("case", ["weights_only_off", "bin_only", "root_without_modules_json", "empty_first_config"])
 def test_transformer_refusals_import_no_ml_module(isolated, case):
     witness = _transformer_case(isolated, case)
     assert _cold(isolated, [NESTED]) == {NESTED: REFUSED_COLD}

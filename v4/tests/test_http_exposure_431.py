@@ -201,12 +201,16 @@ def _raw(port: int, request: bytes) -> bytes:
     with socket.create_connection(("127.0.0.1", port), timeout=10) as sock:
         try:
             sock.sendall(request)
-            sock.shutdown(socket.SHUT_WR)
         except (BrokenPipeError, ConnectionResetError):
             pass                         # the server answered and closed before reading the whole body
-        except OSError as exc:           # macOS: shutdown() after that early close raises ENOTCONN (Point A v4, py313)
-            if exc.errno != errno.ENOTCONN:
-                raise
+        else:
+            try:
+                sock.shutdown(socket.SHUT_WR)
+            except (BrokenPipeError, ConnectionResetError):
+                pass                     # same early close, seen at shutdown()
+            except OSError as exc:       # macOS: shutdown() after that early close raises ENOTCONN (Point A v4, py313)
+                if exc.errno != errno.ENOTCONN:
+                    raise
         data = b""
         try:
             while chunk := sock.recv(65536):

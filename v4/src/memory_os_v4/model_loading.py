@@ -60,7 +60,8 @@ LEAF_MODULES = frozenset("sentence_transformers.models." + name for name in (
 _DENSE = "sentence_transformers.models.Dense"
 _TRANSFORMER = "sentence_transformers.models.Transformer"
 # Codex r2: what a Transformer module hands to AutoModel / AutoConfig / AutoTokenizer comes from these files (the
-# first present one). ALLOW-list of keys and values; anything else (weights_only, use_safetensors, gguf_file,
+# library takes the first NON-EMPTY one, skipping empty ones: Codex r3, so EVERY present file is checked). ALLOW-list
+# of keys and values; anything else (weights_only, use_safetensors, gguf_file,
 # trust_remote_code, code_revision, tokenizer_name_or_path, dtype "auto", custom loaders...) is refused.
 _TRANSFORMER_CONFIGS = ("sentence_bert_config.json", "sentence_roberta_config.json", "sentence_distilbert_config.json",
                         "sentence_camembert_config.json", "sentence_albert_config.json",
@@ -204,7 +205,7 @@ def _checked_transformer(folder: Path, model_id: str) -> None:
                         raise ModelPathRefused(f"Model {model_id}: {name}: {key} setting not allowed: {arg!s:.40}")
             else:
                 raise ModelPathRefused(f"Model {model_id}: {name}: key not allowed: {key!s:.40}")
-        return  # the library reads the first configuration file present, as here
+        # no early return (Codex r3): an empty file is skipped by the library, which then reads the next one
 
 
 def _checked_modules(snapshot: Path, model_id: str) -> None:
