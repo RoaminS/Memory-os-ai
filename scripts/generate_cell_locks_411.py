@@ -864,7 +864,8 @@ def _sync_generated_block(
         return current_block == expected_block
     updated = text[: matches[0].start()] + expected_block + text[matches[0].end() :]
     if updated != text:
-        target_path.write_text(updated, encoding="utf-8")
+        # Codex Lot 1 r2: never written through a link (new file, then os.replace), like the resources.
+        _replace_file(target_path, updated.encode("utf-8"))
     return True
 
 
@@ -1126,10 +1127,13 @@ def generate_all(
                     f"{profile}/{cell_id} lock triplet failed runtime attestation (including historical files); "
                     "nothing written"
                 )
-        unsafe = _unsafe_targets([path for path, _ in planned_writes])
+        # Codex Lot 1 r1/r2: EVERY file this run may replace (the resources AND the two modules of anchored digests)
+        # is checked before the first write; a trapped module stops the run with nothing written.
+        modules = [path.absolute() for path in (qualified_runtime_path, constraints_script_path) if path is not None]
+        unsafe = _unsafe_targets([path for path, _ in planned_writes] + modules)
         if unsafe:
-            raise ValueError("unsafe lock resource (link, several links or not a file): " + ", ".join(unsafe)
-                             + "; nothing written")
+            raise ValueError("unsafe lock resource or digest module (link, several links or not a file): "
+                             + ", ".join(unsafe) + "; nothing written")
         for path, payload in planned_writes:
             _replace_file(path, payload)
             written.append(path.name)
@@ -1158,6 +1162,9 @@ def generate_all(
         return {"written": written, "mismatches": mismatches}
 
     # --check mode: verify generated payloads, anchored digests in both modules, AND all 7 triplets via runtime.
+    for path in (qualified_runtime_path, constraints_script_path):
+        if path is not None and _unsafe_targets([path.absolute()]):
+            mismatches.append(f"unsafe:{path.name}")
     unsafe = set(_unsafe_targets([path for path, _ in planned_writes if os.path.lexists(path)]))
     for path, payload in planned_writes:
         if not os.path.lexists(path):

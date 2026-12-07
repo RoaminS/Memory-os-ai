@@ -24,6 +24,9 @@ from setup_fixture_410 import install, prepare, setup_context, tree
 ROOT = Path(__file__).resolve().parents[2]
 RESOURCES = qualified_runtime.PROFILE.parent
 UBUNTU = 'ID=ubuntu\nVERSION_ID="24.04"\n'
+# The semantic lock exists for this cell only: tests name it explicitly, never through the detected host cell (Point A
+# of 4.3.1: on the lexical cells py312/py313 the host has no semantic lock).
+SEMANTIC_CELL = "macos-arm64-py311"
 RETAINED_CELLS = ("macos-arm64-py311", "macos-arm64-py312", "macos-arm64-py313", "ubuntu2404-arm64-py311",
                   "ubuntu2404-x86_64-py311")
 # 4.1.3: VS Code is supported on Linux through the Copilot user configuration (~/.copilot/mcp-config.json)
@@ -100,7 +103,8 @@ def write_synthetic_frozen_inputs(gen, in_dir: Path, expected: dict[str, str]) -
     cell's. 4.3.1: plus the semantic pair (the embedded semantic versions, the lexical ones taken from ``expected``)."""
     in_dir.mkdir()
     inputs = gen.frozen_input_files(in_dir)
-    semantic = {**qualified_runtime.expected_versions(profile="semantic", extras=("ops", "brief")), **expected}
+    semantic = {**qualified_runtime.expected_versions(profile="semantic", extras=("ops", "brief"), cell_id=SEMANTIC_CELL),
+                **expected}
     for path, text in zip(gen.frozen_semantic_input_files(in_dir), synthetic_frozen_texts(semantic)):
         path.write_text(text, encoding="utf-8")
     for cell_id, (txt_path, pylock_path) in inputs.items():
@@ -1767,7 +1771,7 @@ def test_the_generator_rebuilds_the_semantic_pair_and_refuses_what_d4_forbids():
     cat_path, con_path, man_path = qualified_runtime.CELL_LOCKS[("semantic", "macos-arm64-py311")]
     assert man_path is None and (cat_path.name, con_path.name) == gen.SEMANTIC_RESOURCE_NAMES
     reference = json.loads(cat_path.read_text(encoding="utf-8"))
-    semantic = qualified_runtime.expected_versions(profile="semantic", extras=("ops", "brief"))
+    semantic = qualified_runtime.expected_versions(profile="semantic", extras=("ops", "brief"), cell_id=SEMANTIC_CELL)
     lexical = qualified_runtime.expected_versions(profile="lexical", extras=("ops", "brief"), cell_id="macos-arm64-py311")
     compiled, pylock = synthetic_frozen_texts(semantic)
 
@@ -1801,9 +1805,11 @@ def test_the_generator_rebuilds_the_semantic_pair_and_refuses_what_d4_forbids():
               pylock.replace(faiss["url"], late["url"]).replace(faiss["sha256"], late["sha256"]))
 
 
-def _semantic_mode_setup(tmp_path: Path, out_dir: Path, semantic: dict[str, str] | None = None):
+def _semantic_mode_setup(tmp_path: Path, out_dir: Path, semantic: dict[str, str] | None = None,
+                         module_dir: Path | None = None):
     """Codex Lot 1 r1: a copy of the embedded resources and frozen inputs for the regeneration mode (``semantic_input``):
-    every lexical cell from its embedded manifest, the semantic pair from the embedded (or given) semantic versions."""
+    every lexical cell from its embedded manifest, the semantic pair from the embedded (or given) semantic versions.
+    The copies of the two modules of anchored digests go to ``module_dir`` (default ``tmp_path``)."""
     gen = load_script("generate_cell_locks_411")
     shutil.copytree(RESOURCES, out_dir)
     in_dir = tmp_path / "inputs"
@@ -1813,11 +1819,13 @@ def _semantic_mode_setup(tmp_path: Path, out_dir: Path, semantic: dict[str, str]
         compiled, pylock = frozen_texts_from_manifest(embedded_manifest(cell_id))
         txt_path.write_text(compiled, encoding="utf-8")
         pylock_path.write_text(pylock, encoding="utf-8")
-    versions = semantic or qualified_runtime.expected_versions(profile="semantic", extras=("ops", "brief"))
+    versions = semantic or qualified_runtime.expected_versions(profile="semantic", extras=("ops", "brief"),
+                                                               cell_id=SEMANTIC_CELL)
     semantic_input = gen.frozen_semantic_input_files(in_dir)
     for path, text in zip(semantic_input, synthetic_frozen_texts(versions)):
         path.write_text(text, encoding="utf-8")
-    qr_copy, con_copy = tmp_path / "qualified_runtime.py", tmp_path / "memory_os_constraints.py"
+    module_dir = tmp_path if module_dir is None else module_dir
+    qr_copy, con_copy = module_dir / "qualified_runtime.py", module_dir / "memory_os_constraints.py"
     shutil.copy2(ROOT / "v4/src/memory_os_v4/ops/qualified_runtime.py", qr_copy)
     shutil.copy2(ROOT / "v4/src/memory_os_constraints.py", con_copy)
 
@@ -1832,7 +1840,11 @@ def gen_cells() -> tuple[str, ...]:
 
 
 def _tree_bytes(*roots: Path) -> dict:
-    return {str(path): path.read_bytes() for root in roots for path in sorted(root.rglob("*")) if path.is_file()}
+    """Bytes of every file under each root, and of each root that is itself a file (Codex Lot 1 r2, non-blocking)."""
+    files = [root for root in roots if root.is_file()]
+    files += [path for root in roots if root.is_dir() for path in sorted(root.rglob("*")) if path.is_file()]
+    assert files, roots
+    return {str(path): path.read_bytes() for path in files}
 
 
 @pytest.mark.parametrize("name", ["qualified_runtime_constraints_v1.txt", "qualified_runtime_v1.json"])
@@ -1866,6 +1878,64 @@ def test_the_regeneration_mode_refuses_a_linked_semantic_target_before_any_write
     assert not [p for p in (real / "resources").iterdir() if ".tmp-" in p.name]
 
 
+@pytest.mark.parametrize("module", ["qualified_runtime.py", "memory_os_constraints.py"])
+@pytest.mark.parametrize("trap", ["symlink", "hardlink", "parent-symlink"])
+def test_the_generator_refuses_a_linked_digest_module_before_any_write(tmp_path, module, trap):
+    """Codex Lot 1 r2 (blocking): the two modules of anchored digests are checked with the resources BEFORE the first
+    write: a module that is a symbolic link, a hard link or under a symbolic-link parent stops the run (its digests
+    WOULD change: the synthetic pylocks move every manifest) and every byte stays: resources, modules, link target."""
+    real_modules = tmp_path / "modules"
+    real_modules.mkdir()
+    module_dir = real_modules
+    if trap == "parent-symlink":
+        (tmp_path / "linked-modules").symlink_to(real_modules, target_is_directory=True)
+        module_dir = tmp_path / "linked-modules"
+    out_dir = tmp_path / "resources"
+    run, _ = _semantic_mode_setup(tmp_path, out_dir, module_dir=module_dir)
+    target = real_modules / module
+    outside = tmp_path / f"outside-{module}"
+    if trap == "symlink":
+        target.rename(outside)
+        target.symlink_to(outside)
+    elif trap == "hardlink":
+        os.link(target, outside)
+        assert target.stat().st_nlink == 2
+    roots = (out_dir, real_modules, *(() if trap == "parent-symlink" else (outside,)))
+    before = _tree_bytes(*roots)
+    with pytest.raises(ValueError, match=f"unsafe.*{module}.*nothing written"):
+        run()
+    assert _tree_bytes(*roots) == before
+    if trap == "symlink":
+        assert target.is_symlink() and os.readlink(target) == str(outside)
+    assert not [p for root in (out_dir, real_modules) for p in root.iterdir() if ".tmp-" in p.name]
+
+
+def test_the_semantic_lock_is_read_for_its_own_cell_whatever_the_host(tmp_path):
+    """Point A of 4.3.1: the semantic lock of macos-arm64-py311 is read and attested by naming its cell, on any host
+    (the lexical cells py312/py313 included); it is never offered for another cell; and its verification still refuses
+    a tampered catalog exactly as before."""
+    semantic = qualified_runtime.expected_versions(profile="semantic", extras=("ops", "brief"), cell_id=SEMANTIC_CELL)
+    assert len(semantic) == 65 and semantic["torch"] == "2.10.0"
+    assert qualified_runtime.cell_lock(SEMANTIC_CELL, profile="semantic") is not None
+    for other in RETAINED_CELLS[1:]:
+        assert qualified_runtime.cell_lock(other, profile="semantic") is None
+        with pytest.raises(ValueError, match="No attested qualified runtime lock for profile semantic"):
+            qualified_runtime.catalog(profile="semantic", cell_id=other)
+    copy = tmp_path / "resources"
+    shutil.copytree(RESOURCES, copy)
+    catalog_path, constraints_path, _ = qualified_runtime.CELL_LOCKS[("semantic", SEMANTIC_CELL)]
+    digests = qualified_runtime.CELL_LOCK_DIGESTS[("semantic", SEMANTIC_CELL)]
+    assert qualified_runtime.validate_lock_files(
+        SEMANTIC_CELL, profile="semantic", catalog_path=copy / catalog_path.name,
+        constraints_path=copy / constraints_path.name, expected_digests=digests, resources_dir=copy) is not None
+    record = json.loads((copy / catalog_path.name).read_text(encoding="utf-8"))
+    record["versions"]["torch"] = "2.10.1"
+    (copy / catalog_path.name).write_text(json.dumps(record, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    assert qualified_runtime.validate_lock_files(
+        SEMANTIC_CELL, profile="semantic", catalog_path=copy / catalog_path.name,
+        constraints_path=copy / constraints_path.name, expected_digests=digests, resources_dir=copy) is None
+
+
 def test_the_regeneration_mode_writes_identical_bytes_without_following_and_refuses_d4_drift(tmp_path):
     """Positive control of the regeneration mode (the files are replaced by new single-link regular files, no temporary
     file is left, only the files naming the synthetic pylock digests change), then the D4 witnesses through
@@ -1886,7 +1956,7 @@ def test_the_regeneration_mode_writes_identical_bytes_without_following_and_refu
     for name in after:
         info = os.lstat(name)
         assert stat.S_ISREG(info.st_mode) and info.st_nlink == 1, name
-    semantic = qualified_runtime.expected_versions(profile="semantic", extras=("ops", "brief"))
+    semantic = qualified_runtime.expected_versions(profile="semantic", extras=("ops", "brief"), cell_id=SEMANTIC_CELL)
     for index, versions in enumerate((
         {**semantic, "transformers": "5.2.1"},
         {k: v for k, v in semantic.items() if k != "scipy"},
@@ -2228,7 +2298,7 @@ def test_check_reports_invalid_or_missing_inputs_as_mismatches_without_traceback
         txt_path.write_text(compiled, encoding="utf-8")
         pylock_path.write_text(pylock, encoding="utf-8")
     # 4.3.1: the semantic pair, from the embedded semantic versions (another pylock text: only its catalog differs).
-    semantic = qualified_runtime.expected_versions(profile="semantic", extras=("ops", "brief"))
+    semantic = qualified_runtime.expected_versions(profile="semantic", extras=("ops", "brief"), cell_id=SEMANTIC_CELL)
     for path, text in zip(gen.frozen_semantic_input_files(in_dir), synthetic_frozen_texts(semantic)):
         path.write_text(text, encoding="utf-8")
     qr_copy = tmp_path / "qualified_runtime.py"
