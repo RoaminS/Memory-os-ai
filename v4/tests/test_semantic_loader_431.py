@@ -12,6 +12,7 @@ import importlib
 import importlib.util
 import json
 import os
+import pickle
 from pathlib import Path
 import re
 import shutil
@@ -368,13 +369,146 @@ def test_allowed_leaf_modules_and_torch_dense_activation_pass(isolated):
                for i, (kind, path) in enumerate([("Transformer", ""), ("Pooling", "1_Pooling"), ("Dense", "2_Dense"),
                                                  ("Normalize", "3_Normalize")])]
     snapshot = _snapshot(isolated.cache, NESTED, MINILM_REVISION, {
-        "modules.json": json.dumps(modules).encode(), "1_Pooling/config.json": b"{}",
+        "modules.json": json.dumps(modules).encode(), "1_Pooling/config.json": b"{}", "model.safetensors": b"w",
+        "sentence_bert_config.json": json.dumps({"max_seq_length": 256, "do_lower_case": False,
+                                                 "model_args": {"torch_dtype": "float32"},
+                                                 "tokenizer_args": {"model_max_length": 256}}).encode(),
         "2_Dense/config.json": json.dumps({"activation_function": "torch.nn.modules.activation.Tanh"}).encode()})
     assert resolve_model_path(NESTED) == str(snapshot.resolve())
     assert model_loading.LEAF_MODULES.isdisjoint({"sentence_transformers.SentenceTransformer",
                                                   "sentence_transformers.models.Router",
                                                   "sentence_transformers.models.Asym",
                                                   "sentence_transformers.cross_encoder.CrossEncoder"})
+
+
+# Codex r2, blocker 1: what the Transformer module hands to AutoModel / AutoConfig / AutoTokenizer
+
+TRANSFORMER_ONLY = [{"idx": 0, "name": "0", "path": "", "type": "sentence_transformers.models.Transformer"}]
+
+
+class _PickleTrap:
+    def __init__(self, witness):
+        self.code = f"open({str(witness)!r}, 'w').write('ran')"
+
+    def __reduce__(self):
+        return exec, (self.code,)
+
+
+def _transformer_case(env, case: str) -> Path:
+    """A cached org/name snapshot whose Transformer settings or weights try to reach a pickle checkpoint."""
+    witness = env.root / "witness-pickle-executed"
+    files = {"config.json": b"{}", "model.safetensors": b"w", "modules.json": json.dumps(TRANSFORMER_ONLY).encode(),
+             "pytorch_model.bin": pickle.dumps(_PickleTrap(witness))}
+    settings = {
+        "weights_only_off": ("sentence_bert_config.json", {"model_args": {"weights_only": False,
+                                                                          "use_safetensors": False}}),
+        "trust_remote_code": ("sentence_bert_config.json", {"config_args": {"trust_remote_code": True}}),
+        "code_revision": ("sentence_bert_config.json", {"model_args": {"code_revision": "main"}}),
+        "tokenizer_redirect": ("sentence_bert_config.json", {"tokenizer_name_or_path": "other/tokenizer"}),
+        "dtype_auto": ("sentence_bert_config.json", {"model_args": {"dtype": "auto"}}),
+        "unknown_key": ("sentence_bert_config.json", {"backend": "onnx"}),
+        "args_not_object": ("sentence_bert_config.json", {"model_args": ["weights_only"]}),
+        "config_not_object": ("sentence_bert_config.json", ["model_args"]),
+        "roberta_variant": ("sentence_roberta_config.json", {"model_args": {"weights_only": False}}),
+    }
+    if case == "bin_only":
+        del files["model.safetensors"]
+    elif case == "root_without_modules_json":
+        del files["modules.json"]
+        files["sentence_bert_config.json"] = json.dumps({"model_args": {"use_safetensors": False}}).encode()
+    else:
+        name, config = settings[case]
+        files[name] = json.dumps(config).encode()
+    _snapshot(env.cache, NESTED, MINILM_REVISION, files)
+    return witness
+
+
+TRANSFORMER_CASES = ["weights_only_off", "bin_only", "trust_remote_code", "code_revision", "tokenizer_redirect",
+                     "dtype_auto", "unknown_key", "args_not_object", "config_not_object", "roberta_variant",
+                     "root_without_modules_json"]
+
+
+def test_pickle_trap_fixture_is_armed(isolated):
+    """Control: unpickling the planted checkpoint (what torch.load(weights_only=False) does) runs its code."""
+    witness = _transformer_case(isolated, "bin_only")
+    snapshot = isolated.cache / ("models--" + NESTED.replace("/", "--")) / "snapshots" / MINILM_REVISION
+    pickle.loads((snapshot / "pytorch_model.bin").read_bytes())
+    assert witness.read_text() == "ran"
+
+
+@pytest.mark.parametrize("case", TRANSFORMER_CASES)
+def test_transformer_settings_and_pickle_weights_refused(isolated, spy, case):
+    witness = _transformer_case(isolated, case)
+    with pytest.raises(ModelPathRefused, match="safetensors|not allowed|not an object|invalid|config"):
+        VerifiedEmbedder(NESTED, device="cpu")._ensure_model()
+    assert spy.calls == [] and not witness.exists()
+
+
+@pytest.mark.parametrize("case", ["weights_only_off", "bin_only", "root_without_modules_json"])
+def test_transformer_refusals_import_no_ml_module(isolated, case):
+    witness = _transformer_case(isolated, case)
+    assert _cold(isolated, [NESTED]) == {NESTED: REFUSED_COLD}
+    assert not witness.exists()
+
+
+# Codex r2, blocker 2: malformed modules.json -> ModelPathRefused; the optional reranker stays non-fatal
+
+MALFORMED_MODULES = {
+    "type_list": b'[{"type": [], "path": ""}]',
+    "type_object": b'[{"type": {"a": 1}, "path": ""}]',
+    "path_list": b'[{"type": "sentence_transformers.models.Pooling", "path": []}]',
+    "type_missing": b'[{"path": ""}]',
+    "root_object": b'{"type": "sentence_transformers.models.Pooling", "path": ""}',
+    "entry_number": b"[1]",
+    "invalid_json": b"[{not json",
+}
+
+
+def _malformed(env, case):
+    _snapshot(env.cache, NESTED, MINILM_REVISION, {"modules.json": MALFORMED_MODULES[case], "config.json": b"{}",
+                                                   "model.safetensors": b"w"})
+
+
+@pytest.mark.parametrize("case", sorted(MALFORMED_MODULES))
+def test_malformed_modules_json_refuses_the_encoder_cleanly(isolated, case):
+    _malformed(isolated, case)
+    with pytest.raises(ModelPathRefused, match="modules.json"):
+        VerifiedEmbedder(NESTED, device="cpu")
+    with pytest.raises(ModelPathRefused, match="modules.json"):
+        resolve_model_path(NESTED)
+
+
+def _search_with_reranker(root):
+    pytest.importorskip("faiss")  # the semantic engine (hash encoder) needs faiss; the reranker part runs everywhere
+    config = Config(embed_model="hash", data_dir=str(root / "store"), rerank_model=NESTED, rerank_device="auto",
+                    rerank_top_n=10)
+    with memory.MemoryV4(config=config) as engine:
+        engine.add_episode("We chose FAISS FlatL2 for the vector index.", project="p")
+        engine.add_episode("The weather was nice today.", project="p")
+        hits = engine.search("vector index choice FAISS", top_k=5, rerank=True)
+        reranker = engine.retriever._reranker
+    return hits, reranker
+
+
+@pytest.mark.parametrize("case", sorted(MALFORMED_MODULES))
+def test_malformed_modules_json_disables_the_reranker_and_search_completes(isolated, case):
+    _malformed(isolated, case)
+    reranker = VerifiedCrossEncoderReranker(NESTED, device="auto")
+    assert reranker.available() is False and reranker.score("q", ["a"]) is None
+    hits, used = _search_with_reranker(isolated.root)
+    assert hits and "FAISS" in hits[0].item.text and "rerank" not in hits[0].signals
+    assert isinstance(used, VerifiedCrossEncoderReranker) and used.available() is False
+
+
+def test_any_reranker_validation_error_stays_non_fatal(isolated, monkeypatch):
+    def broken(name):
+        raise TypeError("unexpected validation failure")
+
+    monkeypatch.setattr(model_loading, "resolve_model_path", broken)
+    reranker = VerifiedCrossEncoderReranker(NESTED, device="auto")
+    assert reranker.available() is False
+    hits, _used = _search_with_reranker(isolated.root)
+    assert hits and "FAISS" in hits[0].item.text
 
 
 # Codex r1, blocker 2: spellings of the catalogue id

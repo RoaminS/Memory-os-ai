@@ -17,7 +17,11 @@ falling back to another location:
       contained as in (i), no hash (the catalogue has none). Its ``modules.json`` may only name LEAF module classes
       of an explicit allow-list (``LEAF_MODULES``: never ``SentenceTransformer``, ``CrossEncoder``, ``Router`` or
       any other loader of nested models), each with a relative ``path`` inside the snapshot, and a ``Dense``
-      activation only from ``torch.nn``; a local path would otherwise lift the library's guard on other classes;
+      activation only from ``torch.nn``; a local path would otherwise lift the library's guard on other classes.
+      Every ``Transformer`` module (the root one when there is no ``modules.json``) must provide safetensors
+      weights, and its ``sentence_*_config.json`` may only carry allow-listed keys and loading arguments
+      (never ``weights_only``, ``use_safetensors``, ``trust_remote_code``, ``tokenizer_name_or_path``...);
+      malformed JSON or JSON types are refused (``ModelPathRefused``, never a ``TypeError``);
 (iii) an explicit absolute path: used as is. That is the operator's choice: nothing is verified, so never point
       ``MEMORY_V4_EMBED_MODEL`` / ``MEMORY_V4_RERANK_MODEL`` at a folder you do not trust;
 (iv)  anything else, any name that exists as a path relative to the current directory, or a relative hub cache
@@ -54,6 +58,27 @@ _REVISION = re.compile(r"[0-9a-f]{40}")
 LEAF_MODULES = frozenset("sentence_transformers.models." + name for name in (
     "Transformer", "Pooling", "Normalize", "Dense", "Dropout", "LayerNorm", "WeightedLayerPooling"))
 _DENSE = "sentence_transformers.models.Dense"
+_TRANSFORMER = "sentence_transformers.models.Transformer"
+# Codex r2: what a Transformer module hands to AutoModel / AutoConfig / AutoTokenizer comes from these files (the
+# first present one). ALLOW-list of keys and values; anything else (weights_only, use_safetensors, gguf_file,
+# trust_remote_code, code_revision, tokenizer_name_or_path, dtype "auto", custom loaders...) is refused.
+_TRANSFORMER_CONFIGS = ("sentence_bert_config.json", "sentence_roberta_config.json", "sentence_distilbert_config.json",
+                        "sentence_camembert_config.json", "sentence_albert_config.json",
+                        "sentence_xlm-roberta_config.json", "sentence_xlnet_config.json")
+_DTYPES = frozenset({"float32", "float16", "bfloat16"})
+
+
+def _is_int(value) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+_TRANSFORMER_ARGS = {
+    "model_args": {"torch_dtype": lambda v: v in _DTYPES, "dtype": lambda v: v in _DTYPES},
+    "tokenizer_args": {"model_max_length": _is_int, "do_lower_case": lambda v: isinstance(v, bool)},
+    "config_args": {},
+}
+_TRANSFORMER_TOP = {"max_seq_length": lambda v: v is None or _is_int(v), "do_lower_case": lambda v: isinstance(v, bool)}
+_SAFETENSORS = ("model.safetensors", "model.safetensors.index.json")
 
 
 class ModelPathRefused(RuntimeError):
@@ -151,17 +176,54 @@ def _module_folder(snapshot: Path, raw, model_id: str) -> Path:
     return folder
 
 
+def _checked_transformer(folder: Path, model_id: str) -> None:
+    """Weights in safetensors, and only allow-listed loading arguments (read before any import of the ML stack)."""
+    if not any((folder / name).is_file() for name in _SAFETENSORS):
+        raise ModelPathRefused(f"Model {model_id}: Transformer weights not provided as safetensors; pickle "
+                               "checkpoints (pytorch_model.bin) are never loaded outside the catalogue")
+    for name in _TRANSFORMER_CONFIGS:
+        path = folder / name
+        if not path.exists():
+            continue
+        try:
+            config = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            raise ModelPathRefused(f"Model {model_id}: unreadable {name}") from None
+        if not isinstance(config, dict):
+            raise ModelPathRefused(f"Model {model_id}: {name} is not an object")
+        for key, value in config.items():
+            if key in _TRANSFORMER_TOP:
+                if not _TRANSFORMER_TOP[key](value):
+                    raise ModelPathRefused(f"Model {model_id}: {name}: invalid {key}")
+            elif key in _TRANSFORMER_ARGS:
+                allowed = _TRANSFORMER_ARGS[key]
+                if not isinstance(value, dict):
+                    raise ModelPathRefused(f"Model {model_id}: {name}: {key} is not an object")
+                for arg, setting in value.items():
+                    if arg not in allowed or not allowed[arg](setting):
+                        raise ModelPathRefused(f"Model {model_id}: {name}: {key} setting not allowed: {arg!s:.40}")
+            else:
+                raise ModelPathRefused(f"Model {model_id}: {name}: key not allowed: {key!s:.40}")
+        return  # the library reads the first configuration file present, as here
+
+
 def _checked_modules(snapshot: Path, model_id: str) -> None:
-    """Leaf modules of the allow-list, relative paths inside the snapshot; ``Dense`` activations from torch.nn."""
+    """Leaf modules of the allow-list, relative paths inside the snapshot; ``Dense`` activations from torch.nn;
+    ``Transformer`` weights in safetensors and allow-listed loading arguments. Every JSON type is checked."""
     modules = snapshot / "modules.json"
     if not modules.exists():
-        return  # the library then builds Transformer + mean Pooling itself
+        _checked_transformer(snapshot, model_id)  # the library then builds Transformer (root) + mean Pooling itself
+        return
     try:
         declared = json.loads(modules.read_text(encoding="utf-8"))
-        entries = [(entry["type"], entry["path"]) for entry in declared]
-    except (OSError, ValueError, TypeError, KeyError):
+    except (OSError, ValueError):
         raise ModelPathRefused(f"Model {model_id}: unreadable modules.json") from None
-    for kind, raw in entries:
+    if not isinstance(declared, list) or not all(
+            isinstance(entry, dict) and isinstance(entry.get("type"), str) and isinstance(entry.get("path"), str)
+            for entry in declared):
+        raise ModelPathRefused(f"Model {model_id}: malformed modules.json (a list of objects with string type and "
+                               "path)")
+    for kind, raw in ((entry["type"], entry["path"]) for entry in declared):
         if kind not in LEAF_MODULES:
             raise ModelPathRefused(f"Model {model_id}: modules.json declares a module outside the allowed leaf "
                                    "modules; nested models and custom code are never loaded")
@@ -174,6 +236,8 @@ def _checked_modules(snapshot: Path, model_id: str) -> None:
                 raise ModelPathRefused(f"Model {model_id}: unreadable Dense configuration") from None
             if not isinstance(activation, str) or not activation.startswith("torch.nn."):
                 raise ModelPathRefused(f"Model {model_id}: Dense activation outside torch.nn")
+        elif kind == _TRANSFORMER:
+            _checked_transformer(folder, model_id)
 
 
 def _cached_hub_snapshot(model_id: str, record: dict) -> Path:
@@ -262,8 +326,9 @@ class VerifiedEmbedder(Embedder):
 class VerifiedCrossEncoderReranker(CrossEncoderReranker):
     """``CrossEncoderReranker`` loading only from ``resolve_model_path``; never raises.
 
-    The name is verified in the constructor: a refusal marks the reranker failed (logged once, as an unavailable
-    model) before ``_ensure`` could resolve the device (``auto`` imports torch), so reranking is simply skipped.
+    The name is verified in the constructor: a refusal (or any other validation error) marks the reranker failed,
+    logged once as an unavailable model, before ``_ensure`` could resolve the device (``auto`` imports torch), so
+    reranking is simply skipped and the search continues, as before 4.3.1.
     """
 
     def __init__(self, model_name: str, device: str = "auto") -> None:
@@ -271,7 +336,7 @@ class VerifiedCrossEncoderReranker(CrossEncoderReranker):
         self._verified_path = None
         try:
             self._verified_path = resolve_model_path(model_name)
-        except ModelPathRefused as exc:
+        except Exception as exc:  # noqa: BLE001 - optional reranker: any validation failure is non-fatal
             self._failed = self._warned = True
             logger.warning("cross-encoder %s unavailable (%s); continuing without rerank", model_name,
                            exception_types(exc))
