@@ -24,8 +24,8 @@ def load(name):
 
 
 # ---------------------------------------------------------------- workflow
-def test_windows_dev_runs_on_feature_430_pinned_like_linux_cells_and_read_only():
-    assert re.search(r"^on:\n  push:\n    branches: \[\"feature/4.3.0\"\]\n\n", WORKFLOW, re.M)
+def test_windows_dev_runs_on_feature_431_pinned_like_linux_cells_and_read_only():
+    assert re.search(r"^on:\n  push:\n    branches: \[\"feature/4.3.1\"\]\n\n", WORKFLOW, re.M)   # 4.3.1 (Lot 0.4)
     for forbidden in ("workflow_dispatch", "pull_request", "secrets.", "windows-latest", "main"):
         assert forbidden not in WORKFLOW.split("\non:")[1], forbidden
     uses = re.findall(r"uses:\s*(\S+)", WORKFLOW)
