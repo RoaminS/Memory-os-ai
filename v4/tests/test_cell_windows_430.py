@@ -907,7 +907,8 @@ def test_windows_e8_the_p4_check_passes_on_the_cell_and_refuses_one_package_more
     measure("e8_extra", venv=extra_venv, extra=extra["extra"])
     assert extra["runtime"]["ok"] is True
     assert extra["extra"]["ok"] is False and extra["extra"]["unexpected"] == {"iniconfig": "2.3.0"}
-    assert extra["extra"]["installed_count"] == 40
+    # 37 packages of the lexical Windows lock (no colorama since the 4.3.1 lock) + memory-os-ai + iniconfig
+    assert extra["extra"]["installed_count"] == 39
 
 
 def test_windows_e1_the_bootstrap_product_script_admits_the_installed_wheel():

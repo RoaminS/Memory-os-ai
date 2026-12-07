@@ -34,6 +34,13 @@ LINUX_SUPPORTED = ("claude-code", "codex", "vscode", "cursor", "antigravity", "g
 LINUX_UNSUPPORTED = ("windsurf", "claude-desktop")
 
 
+def _link_text(path):
+    """``os.readlink`` as written by the test. CI windows-p1 (741b3dd): on Windows it returns the target with the
+    ``\\\\?\\`` prefix; only that prefix is removed, only there, and the comparison stays exact (POSIX unchanged)."""
+    text = os.readlink(path)
+    return text.removeprefix("\\\\?\\") if sys.platform == "win32" else text
+
+
 def mac_cell(py=(3, 11, 14)) -> dict:
     return cell.detect(
         sys_platform="darwin", machine="arm64", python_version=py, implementation="CPython",
@@ -1874,7 +1881,7 @@ def test_the_regeneration_mode_refuses_a_linked_semantic_target_before_any_write
         run()
     assert _tree_bytes(real, *modules, *(() if trap == "parent-symlink" else (outside,))) == before
     if trap == "symlink":
-        assert target.is_symlink() and os.readlink(target) == str(outside)
+        assert target.is_symlink() and _link_text(target) == str(outside)
     assert not [p for p in (real / "resources").iterdir() if ".tmp-" in p.name]
 
 
@@ -1906,7 +1913,7 @@ def test_the_generator_refuses_a_linked_digest_module_before_any_write(tmp_path,
         run()
     assert _tree_bytes(*roots) == before
     if trap == "symlink":
-        assert target.is_symlink() and os.readlink(target) == str(outside)
+        assert target.is_symlink() and _link_text(target) == str(outside)
     assert not [p for root in (out_dir, real_modules) for p in root.iterdir() if ".tmp-" in p.name]
 
 

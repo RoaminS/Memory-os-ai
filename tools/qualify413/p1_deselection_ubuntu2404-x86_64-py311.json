@@ -2881,6 +2881,36 @@
    "site_413": [
     "test_r1_tooling_420.py:1265"
    ]
+  },
+  {
+   "fichier": "test_semantic_loader_431.py",
+   "raison": "torch",
+   "motif": "importorskip(\"torch\") (4.3.1 D4, chargeur sémantique) : paquet ML absent de l'environnement lexical ; 42 nœuds sautés sur 741b3dd (52 au total : torch 42, sentence_transformers 2, faiss 8), les 96 nœuds du fichier verts dans la suite sémantique macOS",
+   "origine": "4.3.1 (run CI 47805132751, 741b3dd)",
+   "site_413": [
+    "test_semantic_loader_431.py:168"
+   ]
+  },
+  {
+   "fichier": "test_semantic_loader_431.py",
+   "raison": "sentence_transformers",
+   "motif": "importorskip(\"sentence_transformers\") (4.3.1 D4, chargeur sémantique) : paquet ML absent de l'environnement lexical ; 2 nœuds sautés sur 741b3dd (52 au total : torch 42, sentence_transformers 2, faiss 8), les 96 nœuds du fichier verts dans la suite sémantique macOS",
+   "origine": "4.3.1 (run CI 47805132751, 741b3dd)",
+   "site_413": [
+    "test_semantic_loader_431.py:169",
+    "test_semantic_loader_431.py:456",
+    "test_semantic_loader_431.py:743"
+   ]
+  },
+  {
+   "fichier": "test_semantic_loader_431.py",
+   "raison": "faiss",
+   "motif": "importorskip(\"faiss\") (4.3.1 D4, chargeur sémantique) : paquet ML absent de l'environnement lexical ; 8 nœuds sautés sur 741b3dd (52 au total : torch 42, sentence_transformers 2, faiss 8), les 96 nœuds du fichier verts dans la suite sémantique macOS",
+   "origine": "4.3.1 (run CI 47805132751, 741b3dd)",
+   "site_413": [
+    "test_semantic_loader_431.py:499",
+    "test_semantic_loader_431.py:585"
+   ]
   }
  ],
  "retirees": [
@@ -2942,7 +2972,7 @@
   "deselect_commun": 160,
   "deselect_cellule": 92,
   "cas_commun": 240,
-  "sauts_prevus": 11,
+  "sauts_prevus": 14,
   "retirees": 9,
   "b_new": 43,
   "b_port": 108,

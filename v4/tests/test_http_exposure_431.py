@@ -16,13 +16,14 @@ from __future__ import annotations
 import asyncio
 import errno
 import json
+import os
 import socket
 import threading
 from contextlib import asynccontextmanager
 
 import pytest
 
-from memory_os_v4 import server
+from memory_os_v4 import _winfs, server
 
 TOKEN = b"synthetic-test-token-" + b"y" * 32
 PORT = 8765          # only the value checked by the guard (allowed authorities); nothing listens on it
@@ -30,9 +31,13 @@ PORT = 8765          # only the value checked by the guard (allowed authorities)
 
 @pytest.fixture
 def token_file(tmp_path):
+    # CI windows-p1 (741b3dd): chmod(0o600) does not make a file private on Windows, where load_http_token checks the
+    # private DACL (_winfs.is_private); the product's own private creation does, on every platform. Only the set-up of
+    # this VALID token changes: the refusals of non-private token files are tested elsewhere, unchanged.
     path = tmp_path / "token"
-    path.write_bytes(TOKEN + b"\n")
-    path.chmod(0o600)
+    fd = _winfs.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | _winfs.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "wb") as fh:
+        fh.write(TOKEN + b"\n")
     return path
 
 
