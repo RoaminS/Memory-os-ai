@@ -13,10 +13,11 @@ name: Linux cells and container
 #   records the artifact SHA-256 values for the P9 manifest. x86_64 runs only on request (workflow_dispatch input qualify_x86_64).
 # - container-arm64: build the image from the qualified wheel, wait for /ready, stop it, require exit code 0.
 # Actions are pinned by commit SHA; tools by exact version.
+# 4.3.1 (Lot 0.4): the push trigger follows the working branch feature/4.3.1 (feature/4.3.0 in 4.3.0); no other change.
 
 on:
   push:
-    branches: ["feature/4.3.0"]   # 4.3.0 (Lot 0.1): the working branch of this cycle
+    branches: ["feature/4.3.1"]   # 4.3.1 (Lot 0.4; 4.3.0 Lot 0.1: feature/4.3.0): the working branch of this cycle
   workflow_dispatch:
     inputs:
       qualify_x86_64:

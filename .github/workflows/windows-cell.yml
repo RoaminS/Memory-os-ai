@@ -29,17 +29,18 @@ name: Windows cell (windows-x86_64-py311)
 # restores itself AND which this workflow saves before the gates (auditpol /backup) and restores and verifies after
 # them in an always() step (Codex W7 r3). Never the production port; no secret;
 # checkout without persisted credentials; actions pinned by SHA (the pins of linux-cells.yml), tools by exact version.
+# 4.3.1 (Lot 0.4): feature/4.3.1 and qualify/4.3.1 (trigger, concurrency, W7_MODE, fork guards); p8bw-store: the PUBLISHED 4.3.0 wheel (digest of the 4.3.0 qualification) replaces 4.2.0; same logic, the 4.3.0 comments keep their words.
 
 on:
   push:
-    branches: ["feature/4.3.0", "qualify/4.3.0"]
+    branches: ["feature/4.3.1", "qualify/4.3.1"]
 
 permissions:
   contents: read
 
-# One qualifying run at a time on qualify/4.3.0, never cancelled in progress; trials are not grouped (one group each).
+# One qualifying run at a time on qualify/4.3.1, never cancelled in progress; trials are not grouped (one group each).
 concurrency:
-  group: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/qualify/4.3.0') && 'windows-cell-qualify-4.3.0' || format('windows-cell-trial-{0}', github.run_id) }}
+  group: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/qualify/4.3.1') && 'windows-cell-qualify-4.3.1' || format('windows-cell-trial-{0}', github.run_id) }}
   cancel-in-progress: false
 
 env:
@@ -47,7 +48,7 @@ env:
   CPYTHON: "3.11.18"
   UV_NO_CONFIG: "1"
   PYTHONUTF8: "1"
-  W7_MODE: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/qualify/4.3.0') && 'qualifying' || 'trial' }}
+  W7_MODE: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/qualify/4.3.1') && 'qualifying' || 'trial' }}
 
 jobs:
   build:
@@ -92,7 +93,7 @@ jobs:
         with:
           python-version: "3.11"
       - run: python -m pip install "uv==${UV_VERSION}"
-      - name: Synthetic store made by the published 4.2.0 wheel (digest checked)
+      - name: Synthetic store made by the published 4.3.0 wheel (digest checked)
         run: python -B tools/qualify413/p8bw_create.py --cpython "${CPYTHON}" --output p8bw-store
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -106,7 +107,7 @@ jobs:
     # B-4 r1 (Codex r1, fork): a push of qualify/4.3.0 runs this job in the authorized repository only (name, repository
     # id and owner id of RoaminS/Memory-os-ai, read by `gh api repos/RoaminS/Memory-os-ai` on 2026-12-03); the tool
     # refuses a fork again itself, before any git or API action.
-    if: github.ref != 'refs/heads/qualify/4.3.0' || (github.repository == 'RoaminS/Memory-os-ai' && github.repository_id == '952458446' && github.repository_owner_id == '197639244')
+    if: github.ref != 'refs/heads/qualify/4.3.1' || (github.repository == 'RoaminS/Memory-os-ai' && github.repository_id == '952458446' && github.repository_owner_id == '197639244')
     runs-on: windows-2025
     permissions:
       contents: read
@@ -209,7 +210,7 @@ jobs:
     # B-4 r1 (Codex r1, fork): a push of qualify/4.3.0 runs this job in the authorized repository only (name, repository
     # id and owner id of RoaminS/Memory-os-ai, read by `gh api repos/RoaminS/Memory-os-ai` on 2026-12-03); the tool
     # refuses a fork again itself, before any git or API action.
-    if: github.ref != 'refs/heads/qualify/4.3.0' || (github.repository == 'RoaminS/Memory-os-ai' && github.repository_id == '952458446' && github.repository_owner_id == '197639244')
+    if: github.ref != 'refs/heads/qualify/4.3.1' || (github.repository == 'RoaminS/Memory-os-ai' && github.repository_id == '952458446' && github.repository_owner_id == '197639244')
     runs-on: windows-2025
     permissions:
       contents: read

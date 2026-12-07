@@ -84,15 +84,16 @@ name: Windows development measure (no gate)
 #   under C:\mos-w1, pytest must return 0 and the exact inventory of the module must pass, no skip (--no-skip). This
 #   step decides too; its outputs are uploaded as windows-dev-w6 right after it.
 #
-# Trigger: a push of feature/4.3.0 only. Actions pinned by SHA (the pins of linux-cells.yml), tools by exact version.
+# Trigger: a push of feature/4.3.1 only. Actions pinned by SHA (the pins of linux-cells.yml), tools by exact version.
 # Writes: tools, caches, the uv Python, TEMP/TMP of suite A and the outputs under RUNNER_TEMP. Declared exceptions:
 # setup-python's tool cache (preinstalled on the image), used only to install uv; C:\mos-w1 (TEMP of the _winfs tests
 # and of suite B), removed by the last step.
 # Never the production port; no secret; checkout without persisted credentials; artifacts only.
+# 4.3.1 (Lot 0.4): the trigger follows the working branch feature/4.3.1 (feature/4.3.0 in 4.3.0); no other change.
 
 on:
   push:
-    branches: ["feature/4.3.0"]
+    branches: ["feature/4.3.1"]
 
 permissions:
   contents: read
