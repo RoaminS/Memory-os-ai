@@ -4,15 +4,20 @@ sentence-transformers 5.2.3 loads ``SentenceTransformer(<relative id>)`` from a 
 directory when one exists under that name, and may then run the code of a class declared in its ``modules.json``
 despite ``trust_remote_code=False``. The library is not upgraded (the qualified embeddings stay identical): instead
 the engine never hands it a relative name. ``resolve_model_path`` turns the configured name into an absolute path,
-or refuses BEFORE any model import or load, never falling back to another location:
+or refuses BEFORE any import of the ML stack (torch, transformers, sentence-transformers) and any load, never
+falling back to another location:
 
-(i)   the catalogue model (``resources/provision_v1.json``, Granite): only its pinned snapshot in the hub cache that
-      provision uses, ``refs/main`` equal to the pinned revision (``provision.checked_ref``), every catalogue file
-      with its size and sha256 (``provision.matches``), every link of the snapshot resolving INSIDE the model's own
-      cache folder, no linked directory;
+(i)   the catalogue model (``resources/provision_v1.json``, Granite), under its EXACT catalogue spelling only: its
+      pinned snapshot in the hub cache that provision uses, ``refs/main`` equal to the pinned revision
+      (``provision.checked_ref``), every catalogue file with its size and sha256 (``provision.matches``), every link
+      of the snapshot resolving INSIDE the model's own cache folder, no linked directory. Any other spelling of the
+      catalogue id (case, Unicode normalisation) is refused, and so is any other id whose cache folder is the
+      catalogue model's folder (same file, e.g. on a case-insensitive volume);
 (ii)  another ``org/name`` id: its snapshot in the same hub cache, through ``refs/main`` (a 40-hex revision), links
-      contained as in (i), no hash (the catalogue has none), and every ``modules.json`` class under
-      ``sentence_transformers.`` (a local path would otherwise lift the library's guard on other classes);
+      contained as in (i), no hash (the catalogue has none). Its ``modules.json`` may only name LEAF module classes
+      of an explicit allow-list (``LEAF_MODULES``: never ``SentenceTransformer``, ``CrossEncoder``, ``Router`` or
+      any other loader of nested models), each with a relative ``path`` inside the snapshot, and a ``Dense``
+      activation only from ``torch.nn``; a local path would otherwise lift the library's guard on other classes;
 (iii) an explicit absolute path: used as is. That is the operator's choice: nothing is verified, so never point
       ``MEMORY_V4_EMBED_MODEL`` / ``MEMORY_V4_RERANK_MODEL`` at a folder you do not trust;
 (iv)  anything else, any name that exists as a path relative to the current directory, or a relative hub cache
@@ -22,7 +27,8 @@ or refuses BEFORE any model import or load, never falling back to another locati
 ``trust_remote_code`` is never passed.
 
 ``embed.py`` is byte-frozen (its sha256 is the ``encoder_source_sha256`` of every encoding profile and enters the
-corpus-vector cache key), so the loader lives here, in a subclass that replaces only the load step:
+corpus-vector cache key), and ``rerank.py`` is kept as is, so the loader lives here, in subclasses that validate
+the name BEFORE the inherited device resolution (``device="auto"`` imports torch) and replace only the load step:
 ``model_name`` and ``encoding_profile()`` are unchanged. Limit: ``encoder_source_sha256`` attests the encoding code
 (``embed.py``), not this loading module. The files are verified, then opened by the library: a concurrent writer of
 the cache between the two is outside this guard (the cache belongs to the operator's account).
@@ -30,15 +36,24 @@ the cache between the two is outside this guard (the cache belongs to the operat
 from __future__ import annotations
 
 import json
+import logging
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import re
+import unicodedata
 
 from .embed import Embedder
+from .logsafe import exception_types
 from .rerank import CrossEncoderReranker
+
+logger = logging.getLogger("memory_os_v4")
 
 _HUB_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,95}/[A-Za-z0-9][A-Za-z0-9._-]{0,95}")
 _REVISION = re.compile(r"[0-9a-f]{40}")
+# Leaf modules only: none of them loads a nested model or a class named by the model files (Dense: see below).
+LEAF_MODULES = frozenset("sentence_transformers.models." + name for name in (
+    "Transformer", "Pooling", "Normalize", "Dense", "Dropout", "LayerNorm", "WeightedLayerPooling"))
+_DENSE = "sentence_transformers.models.Dense"
 
 
 class ModelPathRefused(RuntimeError):
@@ -51,6 +66,10 @@ def _inside(path: Path, root: Path) -> bool:
     except ValueError:
         return False
     return True
+
+
+def _folded(name: str) -> str:
+    return unicodedata.normalize("NFKC", name).casefold()
 
 
 def _contained_snapshot(model: Path, revision: str, model_id: str) -> Path:
@@ -111,11 +130,61 @@ def _verified_catalogue_snapshot(record: dict) -> Path:
     return snapshot
 
 
-def _cached_hub_snapshot(model_id: str) -> Path:
+def _same_folder(a: Path, b: Path) -> bool:
+    try:
+        if a.exists() and b.exists() and os.path.samefile(a, b):
+            return True
+    except OSError:
+        return True  # undecidable: treated as the catalogue folder (refused)
+    return os.path.realpath(a) == os.path.realpath(b) or _folded(os.path.realpath(a)) == _folded(os.path.realpath(b))
+
+
+def _module_folder(snapshot: Path, raw, model_id: str) -> Path:
+    if not isinstance(raw, str) or "\\" in raw or ":" in raw or "\0" in raw:
+        raise ModelPathRefused(f"Model {model_id}: invalid module path in modules.json")
+    path = PurePosixPath(raw)
+    if path.is_absolute() or ".." in path.parts or os.path.isabs(raw):
+        raise ModelPathRefused(f"Model {model_id}: module path outside the snapshot in modules.json")
+    folder = snapshot.joinpath(*path.parts)
+    if not _inside(Path(os.path.realpath(folder)), snapshot):
+        raise ModelPathRefused(f"Model {model_id}: module path outside the snapshot in modules.json")
+    return folder
+
+
+def _checked_modules(snapshot: Path, model_id: str) -> None:
+    """Leaf modules of the allow-list, relative paths inside the snapshot; ``Dense`` activations from torch.nn."""
+    modules = snapshot / "modules.json"
+    if not modules.exists():
+        return  # the library then builds Transformer + mean Pooling itself
+    try:
+        declared = json.loads(modules.read_text(encoding="utf-8"))
+        entries = [(entry["type"], entry["path"]) for entry in declared]
+    except (OSError, ValueError, TypeError, KeyError):
+        raise ModelPathRefused(f"Model {model_id}: unreadable modules.json") from None
+    for kind, raw in entries:
+        if kind not in LEAF_MODULES:
+            raise ModelPathRefused(f"Model {model_id}: modules.json declares a module outside the allowed leaf "
+                                   "modules; nested models and custom code are never loaded")
+        folder = _module_folder(snapshot, raw, model_id)
+        if kind == _DENSE:
+            try:
+                activation = json.loads((folder / "config.json").read_text(encoding="utf-8")).get(
+                    "activation_function", "torch.nn.modules.activation.Tanh")
+            except (OSError, ValueError, AttributeError):
+                raise ModelPathRefused(f"Model {model_id}: unreadable Dense configuration") from None
+            if not isinstance(activation, str) or not activation.startswith("torch.nn."):
+                raise ModelPathRefused(f"Model {model_id}: Dense activation outside torch.nn")
+
+
+def _cached_hub_snapshot(model_id: str, record: dict) -> Path:
     from . import _winfs
     from .ops import provision
 
-    model = provision.model_dir(_hub_cache(), model_id)
+    cache = _hub_cache()
+    model = provision.model_dir(cache, model_id)
+    if _same_folder(model, provision.model_dir(cache, record["model_id"])):
+        raise ModelPathRefused(f"Model {model_id} designates the cache folder of the catalogue model: only its exact "
+                               "catalogue id, with all its checks, loads it")
     ref = model / "refs/main"
     try:
         if _winfs.is_link(ref) or not ref.is_file():
@@ -127,20 +196,15 @@ def _cached_hub_snapshot(model_id: str) -> Path:
     if not _REVISION.fullmatch(revision):
         raise ModelPathRefused(f"Model {model_id}: refs/main is not a commit revision")
     snapshot = _contained_snapshot(model, revision, model_id)
-    modules = snapshot / "modules.json"
-    if modules.exists():
-        try:
-            declared = [entry["type"] for entry in json.loads(modules.read_text(encoding="utf-8"))]
-        except (OSError, ValueError, TypeError, KeyError):
-            raise ModelPathRefused(f"Model {model_id}: unreadable modules.json") from None
-        if not all(isinstance(kind, str) and kind.startswith("sentence_transformers.") for kind in declared):
-            raise ModelPathRefused(f"Model {model_id}: modules.json declares a class outside sentence_transformers; "
-                                   "custom code is never loaded")
+    _checked_modules(snapshot, model_id)
     return snapshot
 
 
 def resolve_model_path(name: str) -> str:
-    """The absolute path to hand to sentence-transformers for ``name``, or ``ModelPathRefused`` (see module doc)."""
+    """The absolute path to hand to sentence-transformers for ``name``, or ``ModelPathRefused`` (see module doc).
+
+    Imports nothing from the ML stack.
+    """
     from .ops import provision
 
     if not isinstance(name, str) or not name or "\0" in name:
@@ -155,25 +219,39 @@ def resolve_model_path(name: str) -> str:
     record = provision.catalog()
     if name == record["model_id"]:
         return str(_verified_catalogue_snapshot(record))  # (i)
-    return str(_cached_hub_snapshot(name))  # (ii)
+    if _folded(name) == _folded(record["model_id"]):
+        raise ModelPathRefused(f"Model {name}: another spelling of the catalogue model; use exactly "
+                               f"{record['model_id']}")
+    return str(_cached_hub_snapshot(name, record))  # (ii)
 
 
 _VERIFIED_MODELS: dict[tuple[str, str, int, str], object] = {}
 
 
+def _loaded(name: str) -> bool:
+    return any(key[0] == name for key in _VERIFIED_MODELS)
+
+
 class VerifiedEmbedder(Embedder):
     """``Embedder`` loading only from ``resolve_model_path``; ``model_name`` stays the configured id.
 
-    The load itself is ``Embedder._ensure_model`` of a helper bound to the absolute path (offline defaults, threads,
-    dtype, max_seq_length, warm-up: same code, same bytes of ``embed.py``). Only verified loads are memoised here.
+    The name is verified in the constructor, BEFORE ``Embedder.__init__`` resolves the device (``auto`` imports
+    torch); a model already loaded verified in this process is not re-hashed. The load itself is
+    ``Embedder._ensure_model`` of a helper bound to the absolute path (offline defaults, threads, dtype,
+    max_seq_length, warm-up: same code, same bytes of ``embed.py``). Only verified loads are memoised here.
     """
+
+    def __init__(self, model_name: str, device: str = "auto", max_seq_length: int = 512, batch_size: int = 32,
+                 dtype: str = "native") -> None:
+        self._verified_path = None if _loaded(model_name) else resolve_model_path(model_name)
+        super().__init__(model_name, device, max_seq_length, batch_size, dtype)
 
     def _ensure_model(self):
         if self._model is None:
             key = (self.model_name, self.device, self.max_seq_length, self.dtype)
             model = _VERIFIED_MODELS.get(key)
             if model is None:
-                path = resolve_model_path(self.model_name)  # refuses before any import of the ML stack
+                path = self._verified_path or resolve_model_path(self.model_name)
                 model = Embedder(path, self.device, self.max_seq_length, self.batch_size, self.dtype)._ensure_model()
                 _VERIFIED_MODELS[key] = model
             self._model = model
@@ -182,7 +260,23 @@ class VerifiedEmbedder(Embedder):
 
 
 class VerifiedCrossEncoderReranker(CrossEncoderReranker):
-    """``CrossEncoderReranker`` loading only from ``resolve_model_path``; a refusal disables reranking (logged)."""
+    """``CrossEncoderReranker`` loading only from ``resolve_model_path``; never raises.
+
+    The name is verified in the constructor: a refusal marks the reranker failed (logged once, as an unavailable
+    model) before ``_ensure`` could resolve the device (``auto`` imports torch), so reranking is simply skipped.
+    """
+
+    def __init__(self, model_name: str, device: str = "auto") -> None:
+        super().__init__(model_name, device)
+        self._verified_path = None
+        try:
+            self._verified_path = resolve_model_path(model_name)
+        except ModelPathRefused as exc:
+            self._failed = self._warned = True
+            logger.warning("cross-encoder %s unavailable (%s); continuing without rerank", model_name,
+                           exception_types(exc))
 
     def _load(self, device: str):
-        return CrossEncoderReranker(resolve_model_path(self.model_name), self.device)._load(device)
+        if self._verified_path is None:
+            raise ModelPathRefused("Reranker model refused")
+        return CrossEncoderReranker(self._verified_path, self.device)._load(device)

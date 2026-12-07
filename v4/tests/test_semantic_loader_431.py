@@ -14,6 +14,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 from types import SimpleNamespace
@@ -296,8 +297,8 @@ def test_other_hub_id_resolves_to_its_absolute_cached_snapshot_without_hashes(is
 @pytest.mark.parametrize("damage", ["absent", "bad_ref", "link_out", "foreign_class"])
 def test_other_hub_id_refusals(isolated, damage):
     if damage != "absent":
-        snapshot = _minilm(isolated, modules=json.dumps([{"type": "evil.Module"}]) if damage == "foreign_class"
-                           else ST_MODULES)
+        snapshot = _minilm(isolated, modules=json.dumps([{"type": "evil.Module", "path": ""}])
+                           if damage == "foreign_class" else ST_MODULES)
         if damage == "bad_ref":
             (snapshot.parents[1] / "refs/main").write_text("main")
         elif damage == "link_out":
@@ -306,6 +307,100 @@ def test_other_hub_id_refusals(isolated, damage):
             (snapshot / "config.json").unlink()
             (snapshot / "config.json").symlink_to(outside)
     _refused(MINILM)
+
+
+# Codex r1, blocker 1: nested models and module paths (another org/name id, no hash)
+NESTED = "other/nested-model"
+
+
+def _modules_case(env, case: str) -> Path | None:
+    """A cached org/name snapshot whose modules.json tries one escape; returns the trap witness when there is one."""
+    witness = env.root / "witness-nested-trap"
+    files = {"config.json": b"{}", "model.safetensors": b"w"}
+    if case == "nested_sentence_transformer":  # SentenceTransformer loads sub/ with its own, unguarded modules.json
+        modules = [{"idx": 0, "name": "0", "path": "sub", "type": "sentence_transformers.SentenceTransformer"}]
+        files["sub/modules.json"] = json.dumps([{"idx": 0, "name": "0", "path": "",
+                                                  "type": "nested_trap_431.Trap"}]).encode()
+        files["sub/nested_trap_431.py"] = (f"from pathlib import Path\nPath({str(witness)!r}).write_text('ran')\n"
+                                           "class Trap:\n    pass\n").encode()
+    elif case == "cross_encoder":
+        modules = [{"idx": 0, "name": "0", "path": "", "type": "sentence_transformers.cross_encoder.CrossEncoder"}]
+    elif case == "router":
+        modules = [{"idx": 0, "name": "0", "path": "", "type": "sentence_transformers.models.Router"}]
+    elif case == "dotdot":
+        modules = [{"idx": 0, "name": "0", "path": "../../../elsewhere", "type": "sentence_transformers.models.Pooling"}]
+    elif case == "dotdot_inside":
+        modules = [{"idx": 0, "name": "0", "path": "a/../..", "type": "sentence_transformers.models.Pooling"}]
+    elif case == "absolute":
+        modules = [{"idx": 0, "name": "0", "path": str(env.root), "type": "sentence_transformers.models.Pooling"}]
+    elif case == "backslash":
+        modules = [{"idx": 0, "name": "0", "path": "..\\x", "type": "sentence_transformers.models.Pooling"}]
+    elif case == "dense_activation":
+        modules = [{"idx": 0, "name": "0", "path": "2_Dense", "type": "sentence_transformers.models.Dense"}]
+        files["2_Dense/config.json"] = json.dumps({"activation_function": "os.system"}).encode()
+    else:
+        raise AssertionError(case)
+    files["modules.json"] = json.dumps(modules).encode()
+    _snapshot(env.cache, NESTED, MINILM_REVISION, files)
+    return witness
+
+
+@pytest.mark.parametrize("case", ["nested_sentence_transformer", "cross_encoder", "router", "dotdot", "dotdot_inside",
+                                  "absolute", "backslash", "dense_activation"])
+def test_other_hub_id_modules_guard(isolated, spy, case):
+    witness = _modules_case(isolated, case)
+    with pytest.raises(ModelPathRefused, match="modules.json|Dense"):
+        VerifiedEmbedder(NESTED, device="cpu")._ensure_model()
+    assert spy.calls == [] and not witness.exists() and "nested_trap_431" not in sys.modules
+
+
+def test_nested_trap_fixture_is_armed(isolated, spy):
+    """Control: the emulated loader, pointed at the nested sub-model, runs its class."""
+    witness = _modules_case(isolated, "nested_sentence_transformer")
+    snapshot = isolated.cache / ("models--" + NESTED.replace("/", "--")) / "snapshots" / MINILM_REVISION
+    spy(str(snapshot / "sub"), device="cpu")
+    assert witness.read_text() == "ran"
+    sys.modules.pop("nested_trap_431", None)
+
+
+def test_allowed_leaf_modules_and_torch_dense_activation_pass(isolated):
+    modules = [{"idx": i, "name": str(i), "path": path, "type": "sentence_transformers.models." + kind}
+               for i, (kind, path) in enumerate([("Transformer", ""), ("Pooling", "1_Pooling"), ("Dense", "2_Dense"),
+                                                 ("Normalize", "3_Normalize")])]
+    snapshot = _snapshot(isolated.cache, NESTED, MINILM_REVISION, {
+        "modules.json": json.dumps(modules).encode(), "1_Pooling/config.json": b"{}",
+        "2_Dense/config.json": json.dumps({"activation_function": "torch.nn.modules.activation.Tanh"}).encode()})
+    assert resolve_model_path(NESTED) == str(snapshot.resolve())
+    assert model_loading.LEAF_MODULES.isdisjoint({"sentence_transformers.SentenceTransformer",
+                                                  "sentence_transformers.models.Router",
+                                                  "sentence_transformers.models.Asym",
+                                                  "sentence_transformers.cross_encoder.CrossEncoder"})
+
+
+# Codex r1, blocker 2: spellings of the catalogue id
+
+
+@pytest.mark.parametrize("variant", ["IBM-GRANITE/granite-embedding-97m-multilingual-r2",
+                                     "ibm-granite/Granite-Embedding-97m-Multilingual-R2",
+                                     "IBM-Granite/GRANITE-EMBEDDING-97M-MULTILINGUAL-R2"])
+def test_catalogue_id_spelling_variants_are_refused(isolated, spy, variant):
+    """Altered weights and another refs/main under the variant: without this refusal the (ii) branch (no hash, no
+    pinned revision) would load them; on a case-insensitive volume the variant designates the Granite folder."""
+    snapshot = _granite(isolated)
+    model = snapshot.parents[1]
+    altered = {**GRANITE_FILES, "model.safetensors": b"altered weights"}
+    _snapshot(isolated.cache, variant, OTHER_REVISION, altered)  # same folder on a case-insensitive volume
+    (model / "refs/main").write_bytes(OTHER_REVISION.encode())
+    with pytest.raises(ModelPathRefused, match="another spelling|catalogue"):
+        VerifiedEmbedder(variant, device="cpu")._ensure_model()
+    assert spy.calls == []
+
+
+def test_other_id_aliasing_the_catalogue_folder_is_refused(isolated):
+    snapshot = _granite(isolated)
+    alias = isolated.cache / "models--other--alias"
+    alias.symlink_to(snapshot.parents[1], target_is_directory=True)
+    _refused("other/alias", "cache folder of the catalogue model")
 
 
 def test_explicit_absolute_path_is_admitted_as_is(isolated):
@@ -377,10 +472,10 @@ def test_slow_minilm_integration_is_collected_and_goes_through_the_verified_load
     spec.loader.exec_module(module)
     test = module.test_real_embedder_semantic_search_and_supersession
     assert any(mark.name == "slow" for mark in getattr(test, "pytestmark", []))
+    snapshot = _minilm(isolated)
     encoder = memory._make_embedder(Config(embed_model=MINILM, device="cpu"))
     assert isinstance(encoder, VerifiedEmbedder) and encoder.model_name == MINILM
-    snapshot = _minilm(isolated)
-    assert resolve_model_path(encoder.model_name) == str(snapshot.resolve())
+    assert encoder._verified_path == str(snapshot.resolve())
 
 
 def test_loader_module_imports_no_ml_stack():
@@ -389,6 +484,89 @@ def test_loader_module_imports_no_ml_stack():
             "print(sorted(m for m in ('torch', 'sentence_transformers', 'transformers') if m in sys.modules))" % str(src))
     out = subprocess.run([sys.executable, "-I", "-c", code], capture_output=True, text=True, timeout=120, check=True)
     assert out.stdout.strip() == "[]"
+
+
+# Codex r1, blocker 3: every refusal happens before any import of the ML stack, device="auto" included
+
+_COLD_SCRIPT = r"""
+import json, sys
+sys.path.insert(0, sys.argv[1])
+BLOCKED = ("torch", "sentence_transformers", "transformers")
+attempts = []
+
+
+class Blocker:
+    def find_spec(self, name, path=None, target=None):
+        if name.split(".")[0] in BLOCKED:
+            attempts.append(name)
+            raise ImportError("blocked by the test: " + name)
+        return None
+
+
+sys.meta_path.insert(0, Blocker())
+from memory_os_v4.ops import provision
+record = json.loads(sys.argv[2])
+provision.catalog = lambda: record
+from memory_os_v4.model_loading import ModelPathRefused, VerifiedCrossEncoderReranker, VerifiedEmbedder
+results = {}
+for name in json.loads(sys.argv[3]):
+    attempts.clear()
+    try:
+        VerifiedEmbedder(name, device="auto")._ensure_model()
+        outcome = "loaded"
+    except ModelPathRefused:
+        outcome = "refused"
+    except Exception as exc:
+        outcome = type(exc).__name__
+    embedder = [outcome, sorted(set(attempts))]
+    attempts.clear()
+    reranker = VerifiedCrossEncoderReranker(name, device="auto")
+    results[name] = {"embedder": embedder, "reranker": [reranker.available(), reranker.score("q", ["a"]),
+                                                         sorted(set(attempts))]}
+print(json.dumps(results))
+"""
+
+
+def _cold(env, names):
+    src = str(Path(model_loading.__file__).resolve().parents[1])
+    run_env = {key: value for key, value in os.environ.items() if key not in ("HF_HUB_OFFLINE", "TRANSFORMERS_OFFLINE")}
+    out = subprocess.run([sys.executable, "-I", "-c", _COLD_SCRIPT, src, json.dumps(env.record), json.dumps(names)],
+                         capture_output=True, text=True, timeout=120, check=True, cwd=env.cwd, env=run_env)
+    return json.loads(out.stdout.splitlines()[-1])
+
+
+REFUSED_COLD = {"embedder": ["refused", []], "reranker": [False, None, []]}
+
+
+def test_refusals_with_device_auto_import_no_ml_module(isolated):
+    _granite(isolated)
+    _minilm(isolated)
+    for case in ("nested_sentence_transformer", "dotdot", "absolute"):
+        _modules_case(isolated, case)
+        names = ["IBM-GRANITE/granite-embedding-97m-multilingual-r2", "relative-model", "./x", "absent/model",
+                 NESTED]
+        assert _cold(isolated, names) == {name: REFUSED_COLD for name in names}, case
+        shutil.rmtree(isolated.cache / ("models--" + NESTED.replace("/", "--")))
+    conformant = _cold(isolated, [GRANITE, MINILM])
+    for name in (GRANITE, MINILM):  # unchanged behaviour: verified, then the ML stack is imported as before
+        assert conformant[name]["embedder"][1] and conformant[name]["embedder"][1][0].startswith("torch"), name
+        assert conformant[name]["reranker"][0] is False and conformant[name]["reranker"][2], name
+
+
+@pytest.mark.parametrize("damage", ["sha256", "trap_in_cwd", "other_ref", "no_cache"])
+def test_granite_refusals_with_device_auto_import_no_ml_module(isolated, damage):
+    if damage != "no_cache":
+        snapshot = _granite(isolated)
+        if damage == "sha256":
+            data = bytearray(GRANITE_FILES["model.safetensors"])
+            data[0] ^= 1
+            (snapshot / "model.safetensors").unlink()
+            (snapshot / "model.safetensors").write_bytes(bytes(data))
+        elif damage == "trap_in_cwd":
+            _trap(isolated)
+        elif damage == "other_ref":
+            (snapshot.parents[1] / "refs/main").write_bytes(OTHER_REVISION.encode())
+    assert _cold(isolated, [GRANITE]) == {GRANITE: REFUSED_COLD}
 
 
 # ---------------------------------------------------------------- reranker
