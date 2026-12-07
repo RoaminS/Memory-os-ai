@@ -170,7 +170,10 @@ async def test_file_like_paths_are_not_served(tmp_path, token_file, monkeypatch,
 async def test_form_bodies_are_never_parsed(tmp_path, token_file, monkeypatch, content_type):
     from starlette.requests import Request
 
-    def never(self, *args, **kwargs):
+    form_calls = []
+
+    def never(self, *args, **kwargs):           # Codex Lot 1 r1: record, then require zero calls (an exception could
+        form_calls.append((self.method, self.url.path))   # be swallowed by a handler)
         raise AssertionError("request.form() must never be called")
 
     monkeypatch.setattr(Request, "form", never)
@@ -182,6 +185,7 @@ async def test_form_bodies_are_never_parsed(tmp_path, token_file, monkeypatch, c
                                body)
         assert status in (400, 406, 415), status
         assert snapshot(engine) == before and engine.store.all() == []
+    assert form_calls == []
 
 
 # --- real uvicorn server on the loopback ------------------------------------------------------------------------
@@ -249,6 +253,19 @@ def test_real_loopback_server_refuses_poisoned_requests(tmp_path, token_file, mo
             status = int(answer.split(b" ", 2)[1]) if answer.startswith(b"HTTP/1.1 ") else 0
             assert status in (400, 404, 405, 421), (head, answer[:80])
             assert b'"ok": true' not in answer and b'"ok":true' not in answer
+        # Codex Lot 1 r1 (blocking): a duplicated Host and a missing Authorization, on the real server, refused before
+        # any dispatch (/ready is used only here, so that the recorded calls prove it).
+        host_line = b"Host: 127.0.0.1:" + str(port).encode() + b"\r\n"
+        for request in (b"GET /ready HTTP/1.1\r\n" + host_line + host_line + bearer + b"Connection: close\r\n\r\n",
+                        b"GET /ready HTTP/1.1\r\n" + host_line + b"Host: attacker.invalid\r\n" + bearer +
+                        b"Connection: close\r\n\r\n",
+                        b"GET /ready HTTP/1.1\r\n" + host_line + b"Connection: close\r\n\r\n",
+                        b"GET /ready HTTP/1.1\r\n" + host_line + b"Authorization: Bearer wrong\r\nConnection: close\r\n\r\n",
+                        b"GET /ready HTTP/1.1\r\n" + host_line + bearer + bearer + b"Connection: close\r\n\r\n"):
+            answer = _raw(port, request)
+            status = int(answer.split(b" ", 2)[1]) if answer.startswith(b"HTTP/1.1 ") else 0
+            assert status in (400, 401), (request[:60], answer[:80])
+            assert TOKEN not in answer
         form = b"a=1&" * (256 * 1024)
         answer = _raw(port, b"POST /mcp/ HTTP/1.1\r\nHost: 127.0.0.1:" + str(port).encode() + b"\r\n" + bearer +
                       b"Content-Type: application/x-www-form-urlencoded\r\nAccept: application/json, text/event-stream\r\n"
@@ -261,6 +278,7 @@ def test_real_loopback_server_refuses_poisoned_requests(tmp_path, token_file, mo
     assert box["after"] == box["before"] and box["engine"].store.all() == []
     # Only the exact-authority requests pass the guard (the good GET, PROPFIND -> 405, the // path -> 404);
     # the poisoned hosts and the form POST never reach the application.
+    # The duplicated Host, the missing or wrong Authorization and the duplicated Authorization never reach it either.
     assert box["calls"] == [("GET", "/health"), ("PROPFIND", "/health"), ("GET", "//attacker.invalid/share/x")]
 
 
@@ -297,22 +315,46 @@ def test_backup_round_trip_and_tamper_detection():
         backup.decrypt(blob, bytes(32))
 
 
-def test_streaming_archive_writer_matches_the_one_shot_format(tmp_path):
-    import io
+def test_encrypted_archive_build_and_unpack_round_trip(tmp_path):
+    """Codex Lot 1 r1 (non-blocking): the real writer (``build``, ``finish()`` included) and the real reader
+    (``unpacked``), plus the one-shot AES-GCM view of the same file and tamper detection by the reader."""
+    import sqlite3
+    import tarfile
     from cryptography.hazmat.primitives.ciphers.aead import AESGCM
     from memory_os_v4.ops import sqlite_archive
+    from memory_os_v4.ops.backup import BackupError
 
     class Limits:
-        def check(self, size, label):
-            assert size < 1 << 30, label
+        db = manifest = unpacked = 1 << 26
 
-    out = io.BytesIO()                                   # finish() (fsync) is replaced by its two writes below
-    writer = sqlite_archive.EncryptWriter(out, KEY, Limits(), lambda: None)
-    for part in (PLAIN[:10], PLAIN[10:], b""):
-        writer.write(part)
-    writer.output.write(writer.encryptor.finalize())
-    writer.output.write(writer.encryptor.tag)
-    blob = out.getvalue()
+        def check(self, size, label):
+            assert size < 1 << 26, label
+
+    database = tmp_path / "store.sqlite3"
+    with sqlite3.connect(database) as connection:
+        connection.execute("create table t (x text)")
+        connection.execute("insert into t values ('Neptune')")
+    connection.close()
+    manifest = {"kind": "d5-test", "items": 1}
+    archive = tmp_path / "archive.mosb"
+    sqlite_archive.build(database, manifest, archive, KEY, Limits(), lambda: None)
+    blob = archive.read_bytes()
     assert blob[:5] == sqlite_archive.MAGIC
-    nonce, body = blob[5:17], blob[17:]
-    assert AESGCM(KEY).decrypt(nonce, body, sqlite_archive.MAGIC) == PLAIN
+    clear_one_shot = AESGCM(KEY).decrypt(blob[5:17], blob[17:], sqlite_archive.MAGIC)
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    with sqlite_archive.unpacked(archive, KEY, Limits(), lambda: None, scratch) as clear:
+        data = clear.read()
+    import gzip
+    assert gzip.decompress(clear_one_shot) == data
+    import io
+    with tarfile.open(fileobj=io.BytesIO(data)) as tar:
+        names = {m.name.rsplit("/", 1)[-1]: tar.extractfile(m).read() for m in tar.getmembers()}
+    assert json.loads(names["MANIFEST.json"]) == manifest and names["store.sqlite3"] == database.read_bytes()
+    tampered = tmp_path / "tampered.mosb"
+    raw = bytearray(blob)
+    raw[len(raw) // 2] ^= 1
+    tampered.write_bytes(bytes(raw))
+    with pytest.raises(BackupError, match="authentication failed"):
+        with sqlite_archive.unpacked(tampered, KEY, Limits(), lambda: None, scratch):
+            pass
