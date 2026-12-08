@@ -1,7 +1,7 @@
 <!-- mcp-name: io.github.RoaminS/memory-os-ai -->
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/RoaminS/Memory-os-ai/main/docs/assets/memory-os-ai-logo-animated.svg" width="88" height="88" alt="Memory OS AI logo" />
+  <a href="https://github.com/RoaminS/Memory-os-ai"><img src="https://raw.githubusercontent.com/RoaminS/Memory-os-ai/main/docs/assets/memory-os-ai-cube-animated.svg" height="140" alt="Memory OS AI logo" /></a>
 </p>
 
 # Memory OS AI
@@ -11,6 +11,15 @@
 **One local memory, shared by your AI assistants.**
 Connected assistants — Claude Code, Codex, Cursor, VS Code Copilot, Gemini CLI, Grok, Zed… — can read and update
 the same project state on your machine: dated decisions, open tasks and verifiable history.
+
+<div align="center">
+
+[![Memory OS AI demo video (84 s), click to play](https://raw.githubusercontent.com/RoaminS/Memory-os-ai/main/docs/assets/memory-os-ai-demo-poster.png)](https://github.com/user-attachments/assets/f2b8b684-4a3e-4d6e-8637-c40c0087aa38)
+
+<sub>84-second demo, with music. Rendered from a real run of memory-os-ai 4.2.0 on 2026-12-04, in an isolated
+sandbox with synthetic project data.</sub>
+
+</div>
 
 > **Status: ALPHA.** Six [platform cells](#platform-cells) are retained; every other platform is refused. Local
 > clients on the same machine; remote/cloud agents are not qualified. Current release: **4.3.0**.
