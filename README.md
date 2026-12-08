@@ -1,10 +1,8 @@
 <!-- mcp-name: io.github.RoaminS/memory-os-ai -->
 
-<p align="center">
-  <a href="https://github.com/RoaminS/Memory-os-ai"><img src="https://raw.githubusercontent.com/RoaminS/Memory-os-ai/main/docs/assets/memory-os-ai-cube-animated.svg" height="140" alt="Memory OS AI logo" /></a>
-</p>
-
-# Memory OS AI
+<h1 align="center">
+  <a href="https://github.com/RoaminS/Memory-os-ai"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/RoaminS/Memory-os-ai/main/docs/assets/memory-os-ai-cube-wordmark-on-dark.svg"><source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/RoaminS/Memory-os-ai/main/docs/assets/memory-os-ai-cube-wordmark-on-light.svg"><img src="https://raw.githubusercontent.com/RoaminS/Memory-os-ai/main/docs/assets/memory-os-ai-cube-wordmark-on-light.svg" height="188" alt="Memory OS AI" /></picture></a>
+</h1>
 
 [![Memory OS AI MCP server](https://glama.ai/mcp/servers/RoaminS/Memory-os-ai/badges/score.svg)](https://glama.ai/mcp/servers/RoaminS/Memory-os-ai)
 
