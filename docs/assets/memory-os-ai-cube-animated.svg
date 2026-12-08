@@ -1,0 +1,101 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-86.7598 -94.3879 173.5197 188.7759" width="128.69" height="140" role="img" aria-label="Memory OS AI">
+<title>Memory OS AI</title>
+<style>
+.c{animation:b 2s ease-in-out infinite}
+.s{animation:s 1.6s ease-in-out infinite}
+.g{opacity:0;animation:g 1.6s ease-in-out infinite}
+@keyframes b{0%,100%{opacity:.3}45%{opacity:1}}
+@keyframes s{0%,100%{opacity:.7}50%{opacity:1}}
+@keyframes g{0%,100%{opacity:0}50%{opacity:1}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}}
+</style>
+<defs><filter id="glow" x="-1" y="-1" width="3" height="3" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="5"/></filter></defs>
+<polygon fill="#050506" points="-67.8823,-41.5692 0,-75.5103 67.8823,-41.5692 67.8823,41.5692 0,75.5103 -67.8823,41.5692"/>
+<g transform="matrix(0.7071 0.3536 0 0.866 -67.8823 -41.5692)"><rect width="32" height="32" fill="#050506"/>
+<rect class="c" style="animation-delay:-0.87s" x="2" y="2" width="28" height="28" rx="4" fill="#5A5A62"/>
+</g>
+<g transform="matrix(0.7071 -0.3536 0.7071 0.3536 -67.8823 -41.5692)"><rect width="32" height="32" fill="#050506"/>
+<rect class="c" style="animation-delay:-0.89s" x="2" y="2" width="28" height="28" rx="4" fill="#F2F2F4"/>
+</g>
+<g transform="matrix(0.7071 0.3536 0 0.866 -45.2548 -30.2555)"><rect width="32" height="32" fill="#050506"/>
+<rect class="c" style="animation-delay:-0.76s" x="2" y="2" width="28" height="28" rx="4" fill="#5A5A62"/>
+</g>
+<g transform="matrix(0.7071 -0.3536 0.7071 0.3536 -45.2548 -30.2555)"><rect width="32" height="32" fill="#050506"/>
+<rect class="c" style="animation-delay:-0.79s" x="2" y="2" width="28" height="28" rx="4" fill="#F2F2F4"/>
+</g>
+<g transform="matrix(0.7071 -0.3536 0 0.866 0 -7.6281)"><rect width="32" height="32" fill="#050506"/>
+<rect class="c" style="animation-delay:-0.59s" x="2" y="2" width="28" height="28" rx="4" fill="#9A9AA3"/>
+</g>
+<g transform="matrix(0.7071 0.3536 0 0.866 -22.6274 -18.9418)"><rect width="32" height="32" fill="#050506"/>
+<rect class="c" style="animation-delay:-0.66s" x="2" y="2" width="28" height="28" rx="4" fill="#5A5A62"/>
+</g>
+<g transform="matrix(0.7071 -0.3536 0.7071 0.3536 -22.6274 -18.9418)"><rect width="32" height="32" fill="#050506"/>
+<rect class="c" style="animation-delay:-0.68s" x="2" y="2" width="28" height="28" rx="4" fill="#F2F2F4"/>
+</g>
+<g transform="matrix(0.7071 0.3536 0 0.866 -67.8823 -13.8564)"><rect width="32" height="32" fill="#050506"/>
+<rect class="c" style="animation-delay:-0.78s" x="2" y="2" width="28" height="28" rx="4" fill="#5A5A62"/>
+</g>
+<g transform="matrix(0.7071 0.3536 0 0.866 -45.2548 -2.5427)"><rect width="32" height="32" fill="#050506"/>
+<g class="s" style="animation-delay:0.65s">
+<rect class="g" style="animation-delay:0.65s" x="2" y="2" width="28" height="28" rx="4" fill="#FF4D4D" filter="url(#glow)"/>
+<rect x="2" y="2" width="28" height="28" rx="4" fill="#FF4D4D"/></g>
+</g>
+<g transform="matrix(0.7071 -0.3536 0 0.866 0 20.0847)"><rect width="32" height="32" fill="#050506"/>
+<rect class="c" style="animation-delay:-0.50s" x="2" y="2" width="28" height="28" rx="4" fill="#9A9AA3"/>
+</g>
+<g transform="matrix(0.7071 0.3536 0 0.866 -22.6274 8.771)"><rect width="32" height="32" fill="#050506"/>
+<rect class="c" style="animation-delay:-0.57s" x="2" y="2" width="28" height="28" rx="4" fill="#5A5A62"/>
+</g>
+<g transform="matrix(0.7071 0.3536 0 0.866 -67.8823 13.8564)"><rect width="32" height="32" fill="#050506"/>
+<rect class="c" style="animation-delay:-0.70s" x="2" y="2" width="28" height="28" rx="4" fill="#5A5A62"/>
+</g>
+<g transform="matrix(0.7071 0.3536 0 0.866 -45.2548 25.1701)"><rect width="32" height="32" fill="#050506"/>
+<rect class="c" style="animation-delay:-0.59s" x="2" y="2" width="28" height="28" rx="4" fill="#5A5A62"/>
+</g>
+<g transform="matrix(0.7071 -0.3536 0 0.866 0 47.7975)"><rect width="32" height="32" fill="#050506"/>
+<rect class="c" style="animation-delay:-0.42s" x="2" y="2" width="28" height="28" rx="4" fill="#9A9AA3"/>
+</g>
+<g transform="matrix(0.7071 0.3536 0 0.866 -22.6274 36.4838)"><rect width="32" height="32" fill="#050506"/>
+<rect class="c" style="animation-delay:-0.49s" x="2" y="2" width="28" height="28" rx="4" fill="#5A5A62"/>
+</g>
+<g transform="matrix(0.7071 -0.3536 0.7071 0.3536 -45.2548 -52.8829)"><rect width="32" height="32" fill="#050506"/>
+<rect class="c" style="animation-delay:-0.86s" x="2" y="2" width="28" height="28" rx="4" fill="#F2F2F4"/>
+</g>
+<g transform="matrix(0.7071 -0.3536 0.7071 0.3536 -22.6274 -41.5692)"><rect width="32" height="32" fill="#050506"/>
+<g class="s" style="animation-delay:0.72s">
+<rect class="g" style="animation-delay:0.72s" x="2" y="2" width="28" height="28" rx="4" fill="#FF4D4D" filter="url(#glow)"/>
+<rect x="2" y="2" width="28" height="28" rx="4" fill="#FF4D4D"/></g>
+</g>
+<g transform="matrix(0.7071 -0.3536 0 0.866 22.6274 -18.9418)"><rect width="32" height="32" fill="#050506"/>
+<rect class="c" style="animation-delay:-0.55s" x="2" y="2" width="28" height="28" rx="4" fill="#9A9AA3"/>
+</g>
+<g transform="matrix(0.7071 -0.3536 0.7071 0.3536 0 -30.2555)"><rect width="32" height="32" fill="#050506"/>
+<rect class="c" style="animation-delay:-0.65s" x="2" y="2" width="28" height="28" rx="4" fill="#F2F2F4"/>
+</g>
+<g transform="matrix(0.7071 -0.3536 0 0.866 22.6274 8.771)"><rect width="32" height="32" fill="#050506"/>
+<g class="s" style="animation-delay:0.88s">
+<rect class="g" style="animation-delay:0.88s" x="2" y="2" width="28" height="28" rx="4" fill="#FF4D4D" filter="url(#glow)"/>
+<rect x="2" y="2" width="28" height="28" rx="4" fill="#FF4D4D"/></g>
+</g>
+<g transform="matrix(0.7071 -0.3536 0 0.866 22.6274 36.4838)"><rect width="32" height="32" fill="#050506"/>
+<rect class="c" style="animation-delay:-0.38s" x="2" y="2" width="28" height="28" rx="4" fill="#9A9AA3"/>
+</g>
+<g transform="matrix(0.7071 -0.3536 0.7071 0.3536 -22.6274 -64.1966)"><rect width="32" height="32" fill="#050506"/>
+<rect class="c" style="animation-delay:-0.82s" x="2" y="2" width="28" height="28" rx="4" fill="#F2F2F4"/>
+</g>
+<g transform="matrix(0.7071 -0.3536 0.7071 0.3536 0 -52.8829)"><rect width="32" height="32" fill="#050506"/>
+<rect class="c" style="animation-delay:-0.72s" x="2" y="2" width="28" height="28" rx="4" fill="#F2F2F4"/>
+</g>
+<g transform="matrix(0.7071 -0.3536 0 0.866 45.2548 -30.2555)"><rect width="32" height="32" fill="#050506"/>
+<rect class="c" style="animation-delay:-0.52s" x="2" y="2" width="28" height="28" rx="4" fill="#9A9AA3"/>
+</g>
+<g transform="matrix(0.7071 -0.3536 0.7071 0.3536 22.6274 -41.5692)"><rect width="32" height="32" fill="#050506"/>
+<rect class="c" style="animation-delay:-0.61s" x="2" y="2" width="28" height="28" rx="4" fill="#F2F2F4"/>
+</g>
+<g transform="matrix(0.7071 -0.3536 0 0.866 45.2548 -2.5427)"><rect width="32" height="32" fill="#050506"/>
+<rect class="c" style="animation-delay:-0.43s" x="2" y="2" width="28" height="28" rx="4" fill="#9A9AA3"/>
+</g>
+<g transform="matrix(0.7071 -0.3536 0 0.866 45.2548 25.1701)"><rect width="32" height="32" fill="#050506"/>
+<rect class="c" style="animation-delay:-0.35s" x="2" y="2" width="28" height="28" rx="4" fill="#9A9AA3"/>
+</g>
+</svg>

@@ -1,7 +1,7 @@
 <!-- mcp-name: io.github.RoaminS/memory-os-ai -->
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/RoaminS/Memory-os-ai/main/docs/assets/memory-os-ai-logo-animated.svg" width="88" height="88" alt="Memory OS AI logo" />
+  <a href="https://github.com/RoaminS/Memory-os-ai"><img src="https://raw.githubusercontent.com/RoaminS/Memory-os-ai/main/docs/assets/memory-os-ai-cube-animated.svg" height="140" alt="Memory OS AI logo" /></a>
 </p>
 
 # Memory OS AI
