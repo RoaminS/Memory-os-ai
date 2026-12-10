@@ -6,8 +6,9 @@
 
 | | |
 |---|---|
-| Release | 4.3.0 |
-| Measured on 4.3.0 | **nothing** — no replay is planned for 4.3.0 without a separate GO |
+| Release | 4.3.1 |
+| Measured on 4.3.1 | **nothing** — no replay is planned for 4.3.1 without a separate GO |
+| Measured on 4.3.0 | **nothing** — no replay was run for 4.3.0 |
 | Latest attested measurement | R1: H2 replayed, unchanged, on **4.2.0** (commit `ec19331`), lexical vs semantic on BEAM 100K (§6) |
 | Public summary of that measurement | [`v4/bench/results/beam_h2_420_r1_summary.json`](v4/bench/results/beam_h2_420_r1_summary.json), SHA-256 `dfd17c145ea256d6d4e2da522f013af12fbef1d526fcf05b4553da54c6680a5b` |
 | Previous measurement | H2 on **4.1.0** (commit `60700d2`, §5): [`v4/bench/results/beam_h2_410_summary.json`](v4/bench/results/beam_h2_410_summary.json), SHA-256 `43410e41e782a60e20eaca29d7008c1ddb628f87d71df63c6b3749ebf9f7fa15` |
@@ -104,6 +105,7 @@ commit `ec1933147c4ee2e71e084efdedc32727b15561e2`: BEAM 100K, no LLM judge, one 
   (SHA-256 `e6e069f96d8c75ddd8db36f2ec63f08f646e09ebf658791f2a664cd31d9f4bde`); the summary and the record are also
   assets of the GitHub Release `v4.2.0`, with the same bytes.
 - These numbers belong to **4.2.0**. **Nothing is claimed for 4.3.0** without a new run.
+- **Nothing is claimed for 4.3.1** either: no replay was run for it.
 
 How R1 was run (separate GOs for the dataset download and for the run). The bench tooling exists since 4.2.0; each
 piece is checked by construction and refuses otherwise:

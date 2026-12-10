@@ -1,6 +1,6 @@
 & {
 # Memory OS AI: one-command install on Windows (4.3.0, W6; contract 4.3.0 E9, D16, D20; 4.2.0 Lot 2 W6), published as
-# a Release asset next to memory_os_bootstrap.py and SHA256SUMS, which lists it. This copy pins v4.3.0. It is run, in
+# a Release asset next to memory_os_bootstrap.py and SHA256SUMS, which lists it. This copy pins v4.3.1. It is run, in
 # Windows PowerShell 5.1 or PowerShell 7, by the command of the README, never by "irm | iex":
 #
 #   curl.exe (strict: -q -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2) downloads this file into a NEW
@@ -215,7 +215,7 @@ function Install-MemoryOsAi {
         exit 1
     }
 
-    $ReleaseTag = 'v4.3.0'
+    $ReleaseTag = 'v4.3.1'
     $ReleaseBase = "https://github.com/RoaminS/Memory-os-ai/releases/download/$ReleaseTag"
     $CurlProto = '=https'
     $UvMinimum = '0.13.9'

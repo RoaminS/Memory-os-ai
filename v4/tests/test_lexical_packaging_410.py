@@ -103,4 +103,4 @@ def test_release_identity_is_4_3_0_everywhere(name):
     """Version identities move together (test_distribution_d1a.py:39 is kept as strict as today)."""
     import memory_os_v4
 
-    assert tomllib.loads((ROOT / name).read_text())["project"]["version"] == memory_os_v4.__version__ == "4.3.0"
+    assert tomllib.loads((ROOT / name).read_text())["project"]["version"] == memory_os_v4.__version__ == "4.3.1"

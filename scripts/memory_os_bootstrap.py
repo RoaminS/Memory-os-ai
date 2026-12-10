@@ -262,10 +262,10 @@ WINDOWS_CLIENT_OVERRIDE_ENV = {"vscode": ("COPILOT_HOME",)}
 CLAUDE_DESKTOP_PACKAGE_PREFIX = "claude_"
 CLAUDE_DESKTOP_EDIT_HINT = ("open Claude Desktop, Settings > Developer > Edit Config, and paste the memory-os-ai "
                             "entry of manual_snippet into mcpServers")
-_WINDOWS_UNDOCUMENTED = ("{name} ({key}) is not configured automatically on Windows in 4.3.0: its documentation "
+_WINDOWS_UNDOCUMENTED = ("{name} ({key}) is not configured automatically on Windows in 4.3.1: its documentation "
                          "gives {where}, no Windows location (contract D14: a path that is not documented is never "
                          "written); no path guessed, nothing written: {action}")
-_WINDOWS_REFUSED = ("{name} ({key}) is not supported on Windows in 4.3.0 (no Windows documentation; contract D14); "
+_WINDOWS_REFUSED = ("{name} ({key}) is not supported on Windows in 4.3.1 (no Windows documentation; contract D14); "
                     "no path guessed, nothing written: paste the memory-os-ai entry of manual_snippet by hand")
 WINDOWS_UNSUPPORTED_REASONS = {
     "codex": _WINDOWS_UNDOCUMENTED.format(name="Codex (CLI/app)", key="codex", where="only ~/.codex/config.toml",
@@ -281,9 +281,9 @@ WINDOWS_UNSUPPORTED_REASONS = {
 }
 # Same text as ``ops/clients.py`` LINUX_UNSUPPORTED_REASONS.
 LINUX_UNSUPPORTED_REASONS = {
-    "windsurf": ("Windsurf is not supported on Linux in 4.3.0 (official documentation cites conflicting user-level "
+    "windsurf": ("Windsurf is not supported on Linux in 4.3.1 (official documentation cites conflicting user-level "
                  "paths; re-evaluated in 4.1.3, still refused); no path guessed, nothing written"),
-    "claude-desktop": ("Claude Desktop is not supported on Linux in 4.3.0 (official Linux version is in beta; "
+    "claude-desktop": ("Claude Desktop is not supported on Linux in 4.3.1 (official Linux version is in beta; "
                        "re-evaluated in 4.1.3, still refused); no path guessed, nothing written"),
 }
 # What a quickstart run from the venv uses when no MEMORY_V4_* variable reaches it (OpsSettings.from_env defaults).
@@ -2399,7 +2399,7 @@ def client_path(key: str, home, *, os_kind, environ) -> tuple:
         relative = record["linux"]
         if relative is None:
             return None, "client_unsupported_on_os", LINUX_UNSUPPORTED_REASONS.get(
-                key, f"{name} ({key}) is not supported on Linux in 4.3.0; no path guessed, nothing written")
+                key, f"{name} ({key}) is not supported on Linux in 4.3.1; no path guessed, nothing written")
     elif os_kind == "win32":
         return windows_client_path(key, home, environ=environ)
     else:

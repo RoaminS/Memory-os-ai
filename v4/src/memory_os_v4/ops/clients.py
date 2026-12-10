@@ -61,11 +61,11 @@ RELAY_MARKERS = ("memory_os_v4.ops.relay", "memory-os-relay", "stdio_relay.py")
 GEMINI_SYSTEM_SETTINGS = Path("/etc/gemini-cli/settings.json")
 LINUX_UNSUPPORTED_REASONS = {
     "windsurf": (
-        "Windsurf is not supported on Linux in 4.3.0 (official documentation cites conflicting user-level "
+        "Windsurf is not supported on Linux in 4.3.1 (official documentation cites conflicting user-level "
         "paths; re-evaluated in 4.1.3, still refused); no path guessed, nothing written"
     ),
     "claude-desktop": (
-        "Claude Desktop is not supported on Linux in 4.3.0 (official Linux version is in beta; "
+        "Claude Desktop is not supported on Linux in 4.3.1 (official Linux version is in beta; "
         "re-evaluated in 4.1.3, still refused); no path guessed, nothing written"
     ),
 }
@@ -86,10 +86,10 @@ GEMINI_SYSTEM_SETTINGS_WINDOWS = PureWindowsPath("C:\\ProgramData\\gemini-cli\\s
 CLAUDE_DESKTOP_PACKAGE_PREFIX = "claude_"   # %LOCALAPPDATA%\Packages\Claude_<publisher id> (compared case-folded)
 CLAUDE_DESKTOP_EDIT_HINT = ("open Claude Desktop, Settings > Developer > Edit Config, and paste the memory-os-ai "
                             "entry of manual_snippet into mcpServers")
-_WINDOWS_UNDOCUMENTED = ("{name} ({key}) is not configured automatically on Windows in 4.3.0: its documentation "
+_WINDOWS_UNDOCUMENTED = ("{name} ({key}) is not configured automatically on Windows in 4.3.1: its documentation "
                          "gives {where}, no Windows location (contract D14: a path that is not documented is never "
                          "written); no path guessed, nothing written: {action}")
-_WINDOWS_REFUSED = ("{name} ({key}) is not supported on Windows in 4.3.0 (no Windows documentation; contract D14); "
+_WINDOWS_REFUSED = ("{name} ({key}) is not supported on Windows in 4.3.1 (no Windows documentation; contract D14); "
                     "no path guessed, nothing written: paste the memory-os-ai entry of manual_snippet by hand")
 WINDOWS_UNSUPPORTED_REASONS = {
     "codex": _WINDOWS_UNDOCUMENTED.format(name="Codex (CLI/app)", key="codex", where="only ~/.codex/config.toml",
@@ -372,7 +372,7 @@ class Client:
             if self.linux_path is None:
                 reason = LINUX_UNSUPPORTED_REASONS.get(
                     self.key,
-                    f"{self.name} ({self.key}) is not supported on Linux in 4.3.0; no path guessed, nothing written",
+                    f"{self.name} ({self.key}) is not supported on Linux in 4.3.1; no path guessed, nothing written",
                 )
                 raise ClientPathError(reason, code="client_unsupported_on_os")
             rel_path = self.linux_path

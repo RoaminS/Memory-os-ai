@@ -1,5 +1,28 @@
 # Changelog
 
+## 4.3.1 — dépendances de transport HTTP/MCP et de chiffrement relevées, chargeur sémantique par chemin absolu vérifié
+
+- Entrée figée au gel de la version, avant la qualification de l'artefact exact 4.3.1 : elle décrit un périmètre et
+  n'annonce aucun résultat. Aucun gain mesuré ; P-A et P-B non lancés (dérogation D8, motif dans
+  `docs/releases/v4.3.1.md`).
+- Dépendances (plan A) : toute la fermeture lexicale (36 paquets, commune aux sept couples) relevée aux dernières
+  versions des séries autorisées à la date figée du 2026-12-07, dont le transport HTTP/MCP (mcp 1.30.0, starlette
+  1.10.0, sse-starlette 3.7.1, uvicorn 0.55.0, python-multipart 0.0.34) et le chiffrement des sauvegardes
+  (cryptography 50.0.2) ; bornes hautes inchangées ; tiktoken 0.12.0 et numpy 2.4.2 gardés. Sept verrous régénérés ;
+  cellule Windows à 37 paquets (colorama retiré). Tests de non-exposition de l'application HTTP locale réelle et du
+  format AES-GCM des sauvegardes (D5).
+- Profil sémantique (D4, option A) : modèles chargés seulement depuis un chemin absolu vérifié, jamais par un nom
+  relatif (GHSA-jhr6-gm9c-rqjv) ; les 29 paquets propres ML du profil, les poids et les embeddings Granite sont
+  inchangés.
+- Portabilité Python 3.12/3.13 : borne explicite de profondeur JSON (64 niveaux) des réponses auxiliaires ; faux
+  `lstat` des tests accepté par CPython 3.13. CI : épingle trufflehog mise à jour.
+- README : en-tête de `main` repris (logo cube 3D, vidéo de démonstration) et bloc « Status » à 4.3.1.
+- Version 4.3.1 : deux `pyproject.toml`, `memory_os_v4.__version__`, `server.json`, `install.sh`
+  (`RELEASE_TAG="v4.3.1"`), `install.ps1` (`$ReleaseTag = 'v4.3.1'`), README, liens Cursor / VS Code, messages de
+  refus qui nomment la version, versions du relais de `installed_relay_case`.
+- Limites déclarées : `docs/releases/v4.3.1.md` (dont la réserve MiniLM et macOS Intel : cryptography ≥ 49 sans
+  roue x86_64) et README (« Limits and evaluations »).
+
 ## 4.3.0 — Windows natif (cellule `windows-x86_64-py311`, profil lexical)
 
 - Entrée figée au gel de la version, avant la qualification de l'artefact exact 4.3.0 : elle décrit un périmètre et
