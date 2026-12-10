@@ -36,7 +36,7 @@ REPO = "RoaminS/Memory-os-ai"
 # (written here as literals: the tests do not take them from the tool they judge)
 REPO_ID, OWNER_ID = "952458446", "197639244"
 REPO_URL = "https://github.com/RoaminS/Memory-os-ai.git"
-QUALIFYING = {"GITHUB_ACTIONS": "true", "GITHUB_EVENT_NAME": "push", "GITHUB_REF": "refs/heads/qualify/4.3.0",
+QUALIFYING = {"GITHUB_ACTIONS": "true", "GITHUB_EVENT_NAME": "push", "GITHUB_REF": "refs/heads/qualify/4.3.1",
               "GITHUB_RUN_ATTEMPT": "1", "GITHUB_SHA": SHA, "GITHUB_REPOSITORY": REPO, "GITHUB_RUN_ID": "7",
               "GITHUB_REPOSITORY_ID": REPO_ID, "GITHUB_REPOSITORY_OWNER_ID": OWNER_ID}
 DEV_WORKFLOW = ROOT / ".github/workflows/windows-dev.yml"
@@ -56,9 +56,9 @@ REFUSED_ENVIRONMENTS = [
     *[{"GITHUB_EVENT_NAME": e} for e in ("workflow_dispatch", "pull_request", "pull_request_target", "schedule",
                                          "workflow_run", "repository_dispatch", "create", "", None)],
     # ref
-    *[{"GITHUB_REF": r} for r in ("refs/heads/feature/4.3.0", "refs/heads/main", "refs/tags/qualify/4.3.0",
-                                  "refs/heads/qualify/4.3.0-x", "refs/heads/Qualify/4.3.0", "refs/heads/qualify/4.3.1",
-                                  "refs/pull/1/merge", "qualify/4.3.0", "", None)],
+    *[{"GITHUB_REF": r} for r in ("refs/heads/feature/4.3.1", "refs/heads/main", "refs/tags/qualify/4.3.1",
+                                  "refs/heads/qualify/4.3.1-x", "refs/heads/Qualify/4.3.1", "refs/heads/qualify/4.3.0",
+                                  "refs/pull/1/merge", "qualify/4.3.1", "", None)],
     # re-run
     *[{"GITHUB_RUN_ATTEMPT": a} for a in ("2", "3", "0", "01", "", None)],
     # commit
@@ -78,9 +78,9 @@ def _env(change):
     return {k: v for k, v in env.items() if v is not None}
 
 
-def test_b4_a_qualifying_run_is_a_push_of_qualify_430_at_its_first_attempt_only():
+def test_b4_a_qualifying_run_is_a_push_of_qualify_431_at_its_first_attempt_only():
     assert wc.qualifying_refusal("qualifying", QUALIFYING) is None
-    assert wc.QUALIFY_REF == "refs/heads/qualify/4.3.0" and wc.FEATURE_BRANCH == "feature/4.3.0"
+    assert wc.QUALIFY_REF == "refs/heads/qualify/4.3.1" and wc.FEATURE_BRANCH == "feature/4.3.1"
     assert not hasattr(wc, "QUALIFYING_INPUT")                 # the dispatch path is removed, not kept aside
 
 
@@ -125,7 +125,7 @@ def test_the_tool_refuses_a_qualifying_run_before_doing_anything(tmp_path, capsy
 
 
 class Git:
-    """A simulated git: HEAD, the explicit fetch of feature/4.3.0 and its head."""
+    """A simulated git: HEAD, the explicit fetch of feature/4.3.1 and its head."""
 
     def __init__(self, head=SHA, feature=SHA, fetch_rc=0):
         self.head, self.feature, self.fetch_rc, self.calls = head, feature, fetch_rc, []
@@ -150,16 +150,16 @@ def test_b4_the_feature_head_is_fetched_explicitly_and_compared_by_equality():
     assert got["head"] == got["feature_head"] == SHA
     fetch = next(c for c in git.calls if c[0] == "fetch")
     # B-4 r1: from the URL of the authorized repository, never origin (a fork's checkout points at the fork)
-    assert REPO_URL in fetch and "origin" not in fetch and f"+refs/heads/feature/4.3.0:{wc.FEATURE_FETCHED}" in fetch
+    assert REPO_URL in fetch and "origin" not in fetch and f"+refs/heads/feature/4.3.1:{wc.FEATURE_FETCHED}" in fetch
     assert wc.candidate_problems(QUALIFYING, SHA, SHA) == []
 
 
 @pytest.mark.parametrize("git, expected", [
     (Git(head=OTHER_SHA), "is not GITHUB_SHA"),
-    (Git(feature=OTHER_SHA), "is not the head of feature/4.3.0"),         # an older commit of the branch: refused
-    (Git(fetch_rc=128), "head of feature/4.3.0 unreadable"),
+    (Git(feature=OTHER_SHA), "is not the head of feature/4.3.1"),         # an older commit of the branch: refused
+    (Git(fetch_rc=128), "head of feature/4.3.1 unreadable"),
     (Git(head=None), "HEAD of the checkout unreadable"),
-    (Git(feature=None), "head of feature/4.3.0 unreadable"),
+    (Git(feature=None), "head of feature/4.3.1 unreadable"),
 ])
 def test_b4_a_commit_that_is_not_the_head_of_feature_is_refused_before_any_gate(tmp_path, capsys, monkeypatch, git,
                                                                                  expected):
@@ -250,13 +250,13 @@ class DevApi:
                            "created_at": T(minute), "updated_at": T(minute),
                            "digest": ("sha256:" + hashlib.sha256(self.blobs[aid]).hexdigest()) if digest is True
                            else digest,
-                           "workflow_run": {"id": artifacts_run, "head_sha": sha, "head_branch": "feature/4.3.0",
+                           "workflow_run": {"id": artifacts_run, "head_sha": sha, "head_branch": "feature/4.3.1",
                                             "repository_id": int(REPO_ID), "head_repository_id": int(REPO_ID)}}
                           for (aid, name), minute in zip(((100, "windows-dev-w1"), (101, "windows-dev-w6")),
                                                          artifact_minutes) if name not in drop]
 
     @staticmethod
-    def run(run_id, sha, status="completed", conclusion="success", event="push", branch="feature/4.3.0",
+    def run(run_id, sha, status="completed", conclusion="success", event="push", branch="feature/4.3.1",
             path=".github/workflows/windows-dev.yml", attempt=1, start=0, end=60, repository_id=int(REPO_ID)):
         """ONE attempt of a run (a run is the list of its attempts; the listing shows its latest)."""
         return {"id": run_id, "head_sha": sha, "status": status, "conclusion": conclusion, "event": event,
@@ -359,8 +359,8 @@ def test_b6_a_green_windows_dev_of_the_same_commit_is_recorded_node_by_node(tmp_
      "concluded 'failure'"),                                                                       # latest fails
     ([DevApi.run(41, SHA), DevApi.run(42, SHA, status="in_progress", conclusion=None, start=100, end=110)],
      "not completed"),
-    ([DevApi.run(41, SHA, event="workflow_dispatch")], "not a push of feature/4.3.0"),
-    ([DevApi.run(41, SHA, branch="qualify/4.3.0")], "not a push of feature/4.3.0"),
+    ([DevApi.run(41, SHA, event="workflow_dispatch")], "not a push of feature/4.3.1"),
+    ([DevApi.run(41, SHA, branch="qualify/4.3.1")], "not a push of feature/4.3.1"),
 ], ids=["absent", "in_progress", "queued", "cancelled", "failure", "timed_out", "skipped", "other_sha",
         "other_workflow", "latest_failure", "latest_in_progress", "dispatch", "other_branch"])
 def test_b6_every_state_but_a_completed_success_of_the_same_commit_is_refused(tmp_path, runs, expected):
@@ -553,7 +553,7 @@ def test_b4_r1_git_and_api_name_the_authorized_repository_never_the_one_of_the_r
     """In a trial of a fork (or anywhere), the fetch targets the authorized URL and B-6 reads the authorized
     repository's runs: never origin, never GITHUB_REPOSITORY."""
     git, api = Git(), DevApi()
-    environ = {**QUALIFYING, "GITHUB_REF": "refs/heads/feature/4.3.0", "GITHUB_REPOSITORY": "evil/Memory-os-ai",
+    environ = {**QUALIFYING, "GITHUB_REF": "refs/heads/feature/4.3.1", "GITHUB_REPOSITORY": "evil/Memory-os-ai",
                "GITHUB_REPOSITORY_ID": "1", wc.TOKEN_VARIABLE: "t"}
     rc, seen = _main(tmp_path, monkeypatch, "trial", environ, api, git=git)
     assert rc == 0 and api.calls and all(c.startswith(f"/repos/{REPO}/") for c in api.calls)
@@ -568,9 +568,9 @@ def test_b4_r1_the_authorized_identity_is_the_one_read_from_github():
 
 
 @pytest.mark.parametrize("environ, api", [
-    ({**QUALIFYING, "GITHUB_REF": "refs/heads/feature/4.3.0"}, lambda: DevApi(runs=[DevApi.run(41, SHA, "in_progress", None)])),
-    ({**QUALIFYING, "GITHUB_REF": "refs/heads/feature/4.3.0", "GITHUB_RUN_ATTEMPT": "2"}, lambda: DevApi()),
-    ({**QUALIFYING, "GITHUB_REF": "refs/heads/feature/4.3.0"}, lambda: DevApi(error=OSError("unreachable"))),
+    ({**QUALIFYING, "GITHUB_REF": "refs/heads/feature/4.3.1"}, lambda: DevApi(runs=[DevApi.run(41, SHA, "in_progress", None)])),
+    ({**QUALIFYING, "GITHUB_REF": "refs/heads/feature/4.3.1", "GITHUB_RUN_ATTEMPT": "2"}, lambda: DevApi()),
+    ({**QUALIFYING, "GITHUB_REF": "refs/heads/feature/4.3.1"}, lambda: DevApi(error=OSError("unreachable"))),
 ], ids=["in_progress", "green_rerun", "api_error"])
 def test_b6_in_a_trial_the_lookup_is_information_only(tmp_path, monkeypatch, environ, api):
     rc, seen = _main(tmp_path, monkeypatch, "trial", {**environ, wc.TOKEN_VARIABLE: "t"}, api(), git=Git(feature=OTHER_SHA))
@@ -652,7 +652,7 @@ def test_b6_the_inventory_is_the_one_of_the_verdict_tool():
         assert wc.module_inventory(module) == report.inventory(module, "windows") != []
 
 
-def test_the_workflow_qualifies_only_on_a_push_of_qualify_430():
+def test_the_workflow_qualifies_only_on_a_push_of_qualify_431():
     text = WORKFLOW.read_text(encoding="utf-8")
     assert re.findall(r"runs-on: (\S+)", text) and all(
         label in ("windows-2025", "ubuntu-24.04") for label in re.findall(r"runs-on: (\S+)", text))
@@ -661,23 +661,23 @@ def test_the_workflow_qualifies_only_on_a_push_of_qualify_430():
     uses = re.findall(r"uses: (\S+)", text)
     assert uses and all(re.fullmatch(r"[\w.-]+/[\w.-]+@[0-9a-f]{40}", use) for use in uses), uses
     # B-4 (b): the only triggers; the only place where the mode can become "qualifying"
-    assert re.search(r'\non:\n  push:\n    branches: \["feature/4\.3\.0", "qualify/4\.3\.0"\]\n\n', code)
+    assert re.search(r'\non:\n  push:\n    branches: \["feature/4\.3\.1", "qualify/4\.3\.1"\]\n\n', code)
     assert "workflow_dispatch" not in code and "inputs." not in code and "QUALIFYING_INPUT" not in code
     assert "--mode qualifying" not in text
-    condition = "(github.event_name == 'push' && github.ref == 'refs/heads/qualify/4.3.0')"
+    condition = "(github.event_name == 'push' && github.ref == 'refs/heads/qualify/4.3.1')"
     assert f"W7_MODE: ${{{{ {condition} && 'qualifying' || 'trial' }}}}" in code
     assert code.count(condition) == 2
     # one qualifying run at a time, never cancelled in progress; trials in a group of their own
     assert re.search(r"\nconcurrency:\n  group: \$\{\{ " + re.escape(condition)
-                     + r" && 'windows-cell-qualify-4\.3\.0' \|\| format\('windows-cell-trial-\{0\}', github\.run_id\) "
+                     + r" && 'windows-cell-qualify-4\.3\.1' \|\| format\('windows-cell-trial-\{0\}', github\.run_id\) "
                      r"\}\}\n  cancel-in-progress: false\n", code)
     # actions: read on the two Windows jobs only; the token only in the environment of the tool's two steps
     assert re.search(r"\npermissions:\n  contents: read\n\n", code)
     jobs = re.split(r"\n  (?=[\w-]+:\n)", code.split("\njobs:\n", 1)[1])
     by_name = {job.split(":", 1)[0].strip(): job for job in jobs}
     assert sorted(by_name) == ["build", "p8bw-store", "windows-gates", "windows-p1"]
-    # B-4 r1: the two jobs that can qualify run for a push of qualify/4.3.0 in the authorized repository only
-    fork_guard = ("    if: github.ref != 'refs/heads/qualify/4.3.0' || (github.repository == 'RoaminS/Memory-os-ai' && "
+    # B-4 r1: the two jobs that can qualify run for a push of qualify/4.3.1 in the authorized repository only
+    fork_guard = ("    if: github.ref != 'refs/heads/qualify/4.3.1' || (github.repository == 'RoaminS/Memory-os-ai' && "
                   "github.repository_id == '952458446' && github.repository_owner_id == '197639244')\n")
     for name, job in by_name.items():
         assert (fork_guard in job) == (name in ("windows-gates", "windows-p1")), name
@@ -697,7 +697,7 @@ def test_the_workflow_qualifies_only_on_a_push_of_qualify_430():
 def test_windows_dev_runs_w4_w5_w6_without_any_skip_and_only_on_feature():
     text = DEV_WORKFLOW.read_text(encoding="utf-8")
     code = "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("#"))
-    assert re.search(r'\non:\n  push:\n    branches: \["feature/4\.3\.0"\]\n\n', code)
+    assert re.search(r'\non:\n  push:\n    branches: \["feature/4\.3\.1"\]\n\n', code)
     steps = re.split(r"\n      - ", code)
     for key, spec in wc.DEV_STEPS.items():
         found = [s for s in steps if s.startswith(f"name: {spec['step']}")]
@@ -2013,10 +2013,10 @@ def test_the_token_is_only_ever_an_authorization_header():
     assert "token" not in json.dumps(wc.P5W_CLIENT_FILES)
 
 
-def test_p8bw_admits_only_the_published_420_wheel():
+def test_p8bw_admits_only_the_published_430_wheel():
     create = _load("p8bw_create")
-    assert create.P8BW_WHEEL_420 == wc.P8BW_WHEEL_420
-    assert wc.P8BW_WHEEL_420["sha256"] == "2782308691d7968bbe4e115ab05efe56114886ba00d4dbc74597f4b6af49a2af"
+    assert create.P8BW_WHEEL_430 == wc.P8BW_WHEEL_430
+    assert wc.P8BW_WHEEL_430["sha256"] == "6876c55b3e11678b193ac5deb530f6b3fb4a8a7e6b523ca3cdf91be3d745687c"
 
 
 def test_p8bw_sums_cover_every_file_but_themselves(tmp_path):

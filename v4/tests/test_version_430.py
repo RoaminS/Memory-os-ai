@@ -29,7 +29,7 @@ def read(name: str) -> str:
 
 
 def test_one_version_everywhere_it_is_declared():
-    assert re.fullmatch(r"\d+\.\d+\.\d+", V) and V == "4.3.0"
+    assert re.fullmatch(r"\d+\.\d+\.\d+", V) and V == "4.3.1"
     for name in ("pyproject.toml", "v4/pyproject.toml"):
         assert tomllib.loads(read(name))["project"]["version"] == V, name
     registry = json.loads(read("server.json"))

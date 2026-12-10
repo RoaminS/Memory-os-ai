@@ -14,7 +14,7 @@
        empty before the first witness; inventory of the whole P3 root identical before/after.
 * P4   real install outside the checkout (the README's manual route): package under ``Lib\\site-packages``, no
        PYTHONPATH, no ML, versions = lock, the extra-package control through ``_winfs`` (E8, D13), inventory of the
-       38 packages of the lock (``colorama``, ``pywin32`` 312), pywin32 importable under ``-I -S`` through the
+       37 packages of the lock (``pywin32`` 312; ``colorama`` absent since 4.3.1), pywin32 importable under ``-I -S`` through the
        product's isolated launcher and not without it (E7, D12).
 * P5W  ``quickstart --apply`` without a service manager (Windows plan: a temporary foreground child proves /ready),
        client files attested, ``serve`` in the background in a console of its own, ``/ready`` AUTHENTICATED,
@@ -26,21 +26,21 @@
        reads the closed store without writing and reads it live while another process runs the engine.
 * P7   installed relay (``windows_relay_case.py``) and MCP SDK under ``-I -S`` with pywin32 (D12), stops by
        ``CTRL_BREAK_EVENT``.
-* P8BW a lexical store made on Linux by the PUBLISHED 4.2.0 wheel (``p8bw_create.py``, digest checked), handed over by
+* P8BW a lexical store made on Linux by the PUBLISHED 4.3.0 wheel (``p8bw_create.py``, digest checked), handed over by
        its ``SHA256SUMS``, opened, backed up and restored by the candidate here (D18).
 
 Trial or qualifying (4.3.0, B-4 option (b) and B-6 of Point B, D22 extended to ``qualify/4.3.0``): every run is a
-TRIAL (``"trial": true, "qualifying": false``) except a PUSH of the dedicated branch ``qualify/4.3.0``. A qualifying
+TRIAL (``"trial": true, "qualifying": false``) except a PUSH of the dedicated branch ``qualify/4.3.1``. A qualifying
 report needs ``--mode qualifying`` and the tool checks AGAIN, before doing anything (exit code 2, no output, no
-report): a GitHub Actions ``push`` of ``refs/heads/qualify/4.3.0``, first attempt only (a re-run is not a new
+report): a GitHub Actions ``push`` of ``refs/heads/qualify/4.3.1``, first attempt only (a re-run is not a new
 decision), in the AUTHORIZED repository only (``RoaminS/Memory-os-ai``: its name, repository id and owner id, from the
 environment, before any git or API action: a fork is refused), ``GITHUB_SHA`` = the HEAD checked out = the head of
-``feature/4.3.0`` fetched explicitly from the URL of that repository (equality), and a ``windows-dev.yml`` run of that
+``feature/4.3.1`` fetched explicitly from the URL of that repository (equality), and a ``windows-dev.yml`` run of that
 repository COMPLETED WITH SUCCESS for exactly this ``head_sha`` (the latest attempt in time of all its runs and
 attempts, none in progress nor failed after it; its W4/W5/W6 steps, their exact inventories without any skip read from
 the artifacts of that attempt, digests required and checked, every ``w`` node of the P1 list passed there; everything
 read again and identical just before the verdict). This is a guard of the workflow, NOT an authentication of Romain's
-decision (Codex W7 r1); the workflow and this guard come from the triggering commit, and the head of feature/4.3.0 is
+decision (Codex W7 r1); the workflow and this guard come from the triggering commit, and the head of feature/4.3.1 is
 the one observed by the fetch (Codex B-4/B-6 r1, a limit kept). In a trial the same lookups are made and recorded as
 information only, without any effect on the mode.
 
@@ -93,11 +93,11 @@ CELLS = (CELL,)
 ALL_GATES = ("P1", "P3", "P4", "P5W", "P6W", "P7", "P8BW")
 NEEDS_P4 = ("P5W", "P6W", "P7", "P8BW")
 MODES = ("trial", "qualifying")
-QUALIFY_REF = "refs/heads/qualify/4.3.0"      # B-4 (b): the ONLY qualifying trigger is a push of this branch
-FEATURE_BRANCH = "feature/4.3.0"               # the candidate must be its head (equality, fetched explicitly)
-FEATURE_FETCHED = "refs/remotes/qualify-check/feature-4.3.0"
+QUALIFY_REF = "refs/heads/qualify/4.3.1"      # B-4 (b): the ONLY qualifying trigger is a push of this branch
+FEATURE_BRANCH = "feature/4.3.1"               # the candidate must be its head (equality, fetched explicitly)
+FEATURE_FETCHED = "refs/remotes/qualify-check/feature-4.3.1"
 # B-4 r1 (Codex r1: a fork could qualify): the qualification is anchored to THIS repository, by its name AND its numeric
-# identity, checked from the environment before any git or API action; the fetch of feature/4.3.0 and every B-6 call
+# identity, checked from the environment before any git or API action; the fetch of feature/4.3.1 and every B-6 call
 # name it explicitly (never ``origin``, never GITHUB_REPOSITORY). Source of the numbers: ``gh api
 # repos/RoaminS/Memory-os-ai`` read on 2026-12-03 (``id`` 952458446, ``owner.login`` RoaminS, ``owner.id`` 197639244,
 # ``fork`` false). A fork has another repository id, even under the same name, and another owner id.
@@ -124,7 +124,7 @@ IMAGE_OS = "win25"                 # D6: the label windows-2025 (never windows-l
 # (run 46916707868: ImageOS "win25-vs2026", ImageVersion 20261123.321.1: the image family is the part before "-")
 UV_VERSION = "0.13.9"
 MIN_SQLITE = (3, 51, 3)            # E1
-LOCK_PACKAGES = 38                 # E8/D13 (D19 of 4.2.0)
+LOCK_PACKAGES = 37                 # E8/D13 (D19 of 4.2.0); 4.3.1: 36 + pywin32 312, colorama gone (click >= 8.5)
 FORBIDDEN_PORTS = (8765, 8799)
 P5W_CLIENTS = ("claude-desktop", "vscode", "gemini-cli")
 P5W_CLIENT_FILES = {"claude-desktop": "AppData/Roaming/Claude/claude_desktop_config.json",
@@ -164,8 +164,8 @@ P1_REQUIRED = {"ignore": ("fichier", "categorie", "motif", "couverture"),
                "deselect": ("noeud", "categorie", "motif", "preuve", "couverture"),
                "sauts_prevus": ("fichier", "raison", "motif"),
                "famille": ("motif", "preuve", "couverture", "decision")}
-P8BW_WHEEL_420 = {"filename": "memory_os_ai-4.2.0-py3-none-any.whl", "version": "4.2.0",
-                  "sha256": "2782308691d7968bbe4e115ab05efe56114886ba00d4dbc74597f4b6af49a2af"}
+P8BW_WHEEL_430 = {"filename": "memory_os_ai-4.3.0-py3-none-any.whl", "version": "4.3.0",
+                  "sha256": "6876c55b3e11678b193ac5deb530f6b3fb4a8a7e6b523ca3cdf91be3d745687c"}
 # Windows variables a child needs (W6: without SYSTEMROOT a Python child fails, WinError 10106); never inherited
 # otherwise: every environment of the gates is rebuilt from these, the gate's own, and nothing else.
 # PSMODULEANALYSISCACHEPATH (4.3.0, W7-P1b r4): the path the hosted image gives Windows PowerShell 5.1 for its module
@@ -183,7 +183,7 @@ WINDOWS_KEEP = ("SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT", "SYSTEMDRIVE", "PR
 # ---------------------------------------------------------------- mode (pure, tested on every system)
 def qualifying_refusal(mode: str, environ) -> str | None:
     """Why a run in ``mode`` is refused before anything (None: allowed), from the environment alone. A trial is always
-    allowed; a qualifying run only in GitHub Actions, for a ``push`` of ``refs/heads/qualify/4.3.0`` (B-4 (b)), at its
+    allowed; a qualifying run only in GitHub Actions, for a ``push`` of ``refs/heads/qualify/4.3.1`` (B-4 (b)), at its
     first attempt (a re-run is not a new decision of Romain: refused, never downgraded), with a full commit SHA."""
     if mode not in MODES:
         return f"unknown mode {mode!r}"
@@ -212,9 +212,9 @@ def qualifying_refusal(mode: str, environ) -> str | None:
 
 
 def candidate_problems(environ, head, feature_head) -> list:
-    """B-4: the commit of the run is the HEAD checked out, and it IS the head of ``feature/4.3.0`` fetched explicitly.
+    """B-4: the commit of the run is the HEAD checked out, and it IS the head of ``feature/4.3.1`` fetched explicitly.
     Equality rather than ``merge-base --is-ancestor``: the qualified commit is then the candidate of the branch at the
-    moment of the decision, never an older commit of it, nor one made on ``qualify/4.3.0`` alone."""
+    moment of the decision, never an older commit of it, nor one made on ``qualify/4.3.1`` alone."""
     sha = environ.get("GITHUB_SHA")
     problems = []
     if not (isinstance(head, str) and re.fullmatch(r"[0-9a-f]{40}", head)):
@@ -229,7 +229,7 @@ def candidate_problems(environ, head, feature_head) -> list:
 
 
 def git_candidate(git=None) -> dict:
-    """HEAD of the checkout and the head of ``feature/4.3.0``, fetched explicitly from the URL of the AUTHORIZED
+    """HEAD of the checkout and the head of ``feature/4.3.1``, fetched explicitly from the URL of the AUTHORIZED
     repository (never ``origin``, which a fork's checkout points at its own copy; a public repository: no credential,
     ``persist-credentials: false``)."""
     git = git or (lambda *argv: subprocess.run(["git", *argv], cwd=ROOT, capture_output=True, text=True,
@@ -459,7 +459,7 @@ def dev_attempt_state(api, repository: str, run_id, attempt: int) -> dict:
 def windows_dev_evidence(api, repository: str, sha: str, listed, tests_root: Path | None = None) -> tuple:
     """B-6 (r1): the windows-dev.yml run of exactly ``sha``, judged on the chronology of ALL its attempts. Every run of
     this ``head_sha`` and every attempt of each is read; the attempt retained is the latest in time (``dev_chronology``)
-    and must be a completed success, a push of feature/4.3.0 in the authorized repository; its ``windows-dev`` job is
+    and must be a completed success, a push of feature/4.3.1 in the authorized repository; its ``windows-dev`` job is
     the one of THAT attempt (``/attempts/{n}/jobs``) with W4/W5/W6 success; the artifacts windows-dev-w1 and
     windows-dev-w6 of its run, each once, unexpired, created INSIDE that job's time span (an artifact of another attempt
     is refused), with a digest given by GitHub (absent: refused, closed by default) equal to the SHA-256 of the zip read
@@ -1800,8 +1800,8 @@ class Run:
         locked = {a["name"]: a["version"] for a in self.manifest["artifacts"]}
         self.report["lock"] = {"packages": len(locked), "colorama": locked.get("colorama"),
                                "pywin32": locked.get("pywin32")}
-        self.check(f"D13: the lock of the cell holds {LOCK_PACKAGES} packages, colorama and pywin32 312",
-                   len(locked) == LOCK_PACKAGES and "colorama" in locked and locked.get("pywin32") == "312",
+        self.check(f"D13: the lock of the cell holds {LOCK_PACKAGES} packages, pywin32 312 and no colorama",
+                   len(locked) == LOCK_PACKAGES and "colorama" not in locked and locked.get("pywin32") == "312",
                    self.report["lock"])
 
     def venv(self, name) -> Path:
@@ -2322,11 +2322,11 @@ class Run:
         locked = {norm(a["name"]): a["version"] for a in self.manifest["artifacts"]}
         self.note("installed", {"count": len(installed), "lock": len(locked),
                                 "outside_lock": sorted(set(installed) - set(locked))})
-        self.check(f"D13: the installed set is exactly the {LOCK_PACKAGES} packages of the lock (colorama, pywin32 312) "
+        self.check(f"D13: the installed set is exactly the {LOCK_PACKAGES} packages of the lock (pywin32 312, no colorama) "
                    "plus memory-os-ai, pip, setuptools", set(installed) == set(locked) | {"memory-os-ai", "pip",
                                                                                          "setuptools"}
                    and all(installed[name] == version for name, version in locked.items())
-                   and installed.get("pywin32") == "312" and "colorama" in installed,
+                   and installed.get("pywin32") == "312" and "colorama" not in installed,
                    {"missing": sorted(set(locked) - set(installed)),
                     "extra": sorted(set(installed) - set(locked) - {"memory-os-ai", "pip", "setuptools"})})
         d12 = ("import json, subprocess, sys\nfrom pathlib import Path\nfrom memory_os_v4.ops import isolated\n"
@@ -2687,9 +2687,9 @@ class Run:
         made = json.loads((art / "report.json").read_text(encoding="utf-8"))
         created = json.loads((art / "create.json").read_text(encoding="utf-8"))
         self.note("made_by", {k: made.get(k) for k in ("commit", "run_id", "downloaded", "interpreter", "ok")})
-        self.check("made by the PUBLISHED 4.2.0 wheel (SHA-256 of the 4.2.0 qualification)",
-                   made.get("ok") is True and made.get("downloaded") == {P8BW_WHEEL_420["filename"]: P8BW_WHEEL_420["sha256"]}
-                   and created.get("version") == "4.2.0" and created.get("ok") is True
+        self.check("made by the PUBLISHED 4.3.0 wheel (SHA-256 of the 4.3.0 qualification)",
+                   made.get("ok") is True and made.get("downloaded") == {P8BW_WHEEL_430["filename"]: P8BW_WHEEL_430["sha256"]}
+                   and created.get("version") == "4.3.0" and created.get("ok") is True
                    and made.get("commit") == self.report["commit"], {k: made.get(k) for k in ("downloaded", "commit")})
         d = self.R / "p8bw"
         d.mkdir()
@@ -2705,7 +2705,7 @@ class Run:
         self.report["artifacts"]["p8bw-check.json"] = sha256(out)
         self.note("same", check.get("same"))
         problems = p8bw_same_problems(check.get("same"))
-        self.check("the candidate opens the 4.2.0 store and its restoration: the five comparisons (rankings, facts, "
+        self.check("the candidate opens the 4.3.0 store and its restoration: the five comparisons (rankings, facts, "
                    "facts digest, identity, marker) true at both moments", check.get("version") == self.version
                    and not problems, {"error": check.get("error"), "problems": problems})
         self.check("backup, restore drill and verified archive by the candidate",

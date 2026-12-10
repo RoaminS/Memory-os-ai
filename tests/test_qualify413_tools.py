@@ -32,7 +32,7 @@ def test_the_workflow_runs_the_tools_that_exist_on_the_retained_runners():
                  "tools/locks/411/entree_lexical.txt"):
         assert path in WORKFLOW and (ROOT / path).is_file(), path
     assert "runs-on: ubuntu-24.04-arm" in WORKFLOW and "runs-on: ubuntu-24.04\n" in WORKFLOW
-    assert 'UV_VERSION: "0.13.9"' in WORKFLOW and "--exclude-newer 2026-11-24T00:00:00Z" in WORKFLOW
+    assert 'UV_VERSION: "0.13.9"' in WORKFLOW and "--exclude-newer 2026-12-07T00:00:00Z" in WORKFLOW
     assert "x86_64-manylinux_2_28" in WORKFLOW
     # x86_64 is qualified only on request, once its lock is embedded
     assert "if: github.event_name == 'workflow_dispatch' && inputs.qualify_x86_64" in WORKFLOW
@@ -263,7 +263,7 @@ def test_the_tz_matrix_jobs():
     aggregate = WORKFLOW.split("\n  tz-aggregate:\n", 1)[1].split("\n  container-arm64:\n", 1)[0]
     assert "needs: tz-matrix" in aggregate and "tools/qualify413/tz_aggregate.py" in aggregate
     assert "pattern: tz-report-*" in aggregate and (ROOT / "tools/qualify413/tz_aggregate.py").is_file()
-    assert "\n  container-x86_64:\n" in WORKFLOW and 'branches: ["feature/4.3.0"]' in WORKFLOW   # 4.3.0 (Lot 0.1)
+    assert "\n  container-x86_64:\n" in WORKFLOW and 'branches: ["feature/4.3.1"]' in WORKFLOW   # 4.3.1 (Lot 0.4; 4.3.0 Lot 0.1)
 
 
 def test_tz_selection_readmits_only_the_time_policy_nodes():

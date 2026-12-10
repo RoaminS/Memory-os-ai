@@ -22,7 +22,7 @@ from test_release_assets_413 import PAIRS, X86, make_wheel, p9_manifest, put_pin
 ROOT = Path(__file__).resolve().parents[2]
 INSTALL_SH = ROOT / "scripts" / "install.sh"
 INSTALL_PS1 = ROOT / "scripts" / "install.ps1"
-PS1_TAG = "    $ReleaseTag = 'v4.3.0'\n"
+PS1_TAG = "    $ReleaseTag = 'v4.3.1'\n"
 
 
 def _load():
@@ -63,7 +63,7 @@ def assemble(directory: Path, *, version: str = V, ps1: str | None = None) -> di
 
 def test_the_shipped_install_ps1_is_pinned_and_guarded():
     text = INSTALL_PS1.read_text(encoding="ascii")
-    assert ra.release_tag_ps1(text) == "v4.3.0" and text.count(PS1_TAG) == 1
+    assert ra.release_tag_ps1(text) == "v4.3.1" and text.count(PS1_TAG) == 1
     assert text.splitlines()[0] == ra.INSTALL_PS1_FIRST_LINE and text.splitlines()[-1] == ra.INSTALL_PS1_LAST_LINE
 
 

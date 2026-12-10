@@ -234,20 +234,28 @@ def test_project_pins_match_shipped_qualified_profile():
 
 
 def test_shipped_closure_and_constraints_match_ledger():
+    """4.3.1 (Lot 1A, option "historical ledger"): qualified_runtime_closure_v1.json stays the sealed METADATA ledger of
+    the 4.0.5 runtime (byte-pinned in test_lexical_packaging_410); the semantic lock regenerated in 4.3.1 keeps its
+    closure SHAPE (same package names, same extra groups) and the 29 packages proper to the semantic profile at their
+    sealed versions (D4), while the 36 lexical pins move to 4.3.1."""
     resource = runtime.PROFILE.parent
     sealed = json.loads((resource / 'qualified_runtime_closure_v1.json').read_text())
-    assert sealed['versions'] == runtime.catalog()['versions']
-    assert sealed['extra_versions'] == runtime.catalog()['extra_versions']
+    catalog = runtime.catalog()
+    assert set(sealed['versions']) == set(catalog['versions'])
+    assert {k: set(v) for k, v in sealed['extra_versions'].items()} == {k: set(v) for k, v in catalog['extra_versions'].items()}
+    lexical = runtime.expected_versions(profile='lexical', extras=('ops', 'brief'), cell_id='macos-arm64-py311')
+    own = {name: version for name, version in sealed['versions'].items() if name not in lexical}
+    assert len(own) == 29 and all(catalog['versions'][name] == version for name, version in own.items())
     actual = dict(line.split('==') for line in (resource / 'qualified_runtime_constraints_v1.txt').read_text().splitlines()
                   if line and not line.startswith('#'))
     assert actual == runtime.expected_versions(extras=('ops', 'brief'))
     assert sealed['source_package_version'] == '4.0.5'
-    assert 'mcp-types' not in actual and actual['mcp'] == '1.26.0'
+    assert 'mcp-types' not in actual and actual['mcp'] == '1.30.0'
 
 
 def test_transport_and_optional_drift_refused_without_model():
     values = runtime.expected_versions(extras=('ops', 'brief'))
-    for name, version in [('mcp', '2.3.0'), ('cryptography', '50.0.2'), ('tiktoken', '0.13.0')]:
+    for name, version in [('mcp', '2.3.0'), ('cryptography', '46.0.5'), ('tiktoken', '0.13.0')]:
         proof = runtime.compare({**values, name: version}, extras=('ops', 'brief'))
         assert not proof['ok'] and set(proof['mismatches']) == {name}
 

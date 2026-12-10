@@ -391,7 +391,7 @@ def test_guard_install_ps1_is_fail_closed_by_construction():
                          "$SumLines = @(& $Curl -q -fsSL --proto $CurlProto --proto-redir $CurlProto --tlsv1.2 -o - "
                          "\"$ReleaseBase/$Sums\")"]                       # r3: SHA256SUMS read into memory only
     assert "    $CurlProto = '=https'" in lines and "$Curl = Join-Path $SystemRoot 'System32\\curl.exe'" in body
-    assert ps1_tag(text) == "v4.3.0"
+    assert ps1_tag(text) == "v4.3.1"
     assert "    $ReleaseBase = \"https://github.com/RoaminS/Memory-os-ai/releases/download/$ReleaseTag\"" in lines
     first_curl = body.index("& $Curl")
     assert body.index("Remove-Item -LiteralPath 'Env:SSLKEYLOGFILE'") < first_curl
@@ -451,7 +451,7 @@ def test_guard_the_readme_command_is_the_d16_text():
     for forbidden in ("irm", "iex", "Invoke-Expression", "Invoke-RestMethod", "Invoke-WebRequest", "Set-ExecutionPolicy"):
         assert re.search(r"(?<![\w-])" + re.escape(forbidden) + r"(?![\w-])", command, re.I) is None, forbidden
     urls = RELEASE_URL.findall(command)
-    assert urls == [ps1_tag(INSTALL_PS1.read_text(encoding="utf-8"))] == ["v4.3.0"]
+    assert urls == [ps1_tag(INSTALL_PS1.read_text(encoding="utf-8"))] == ["v4.3.1"]
 
 
 # --------------------------------------------------------------------------------------------- Windows: helpers
@@ -1841,7 +1841,7 @@ README_CANDIDATE = (
     "$a.AreAccessRulesProtected -or @($a.Access).Count -ne 1) { throw \"$d is not private\" }; $f = Join-Path $d "
     "'install.ps1'; Remove-Item -LiteralPath Env:SSLKEYLOGFILE -ErrorAction SilentlyContinue; curl.exe -q -fsSL "
     "--proto '=https' --proto-redir '=https' --tlsv1.2 -o $f "
-    "https://github.com/RoaminS/Memory-os-ai/releases/download/v4.3.0/install.ps1; if ($LASTEXITCODE -eq 0) { "
+    "https://github.com/RoaminS/Memory-os-ai/releases/download/v4.3.1/install.ps1; if ($LASTEXITCODE -eq 0) { "
     "powershell -NoProfile -ExecutionPolicy Bypass -File $f } } finally { Remove-Item -LiteralPath $d -Recurse -Force "
     "-ErrorAction SilentlyContinue }")
 

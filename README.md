@@ -20,8 +20,15 @@ sandbox with synthetic project data.</sub>
 </div>
 
 > **Status: ALPHA.** Six [platform cells](#platform-cells) are retained; every other platform is refused. Local
-> clients on the same machine; remote/cloud agents are not qualified. Current release: **4.3.0**.
-> Limits and evaluation results: [see below](#limits-and-evaluations).
+> clients on the same machine; remote/cloud agents are not qualified. Current release: **4.3.1**.
+> **Zero internal LLM, 0 server-side background tokens**: the server never calls an LLM; your assistant extracts the
+> facts and spends tokens only when it asks (the compact session brief is capped at 1,500 tokens).
+> **Security in 4.3.1**: loopback-only service by default, bearer token in a private file (`0600` on POSIX, owner-only
+> ACL on Windows); a malformed, poisoned or duplicated `Host` and a missing, wrong or duplicated `Authorization` are
+> refused before any dispatch (tested on the real server); a Hub model id (`org/name`) resolves only to a verified
+> absolute snapshot and relative paths are refused ([GHSA-jhr6-gm9c-rqjv](https://github.com/advisories/GHSA-jhr6-gm9c-rqjv)); an explicit absolute path stays an operator choice, used as is.
+> Quick links: [Install on macOS / Ubuntu](#install-on-macos-and-ubuntu-2404) ·
+> [Install on Windows](#install-on-windows) · [Limits and evaluations](#limits-and-evaluations).
 >
 > **Repository and release assets.** `RoaminS/Memory-os-ai` is the active repository; it replaces the frozen
 > mirror `romainsantoli-web/Memory-os-ai`. Each [GitHub Release](https://github.com/RoaminS/Memory-os-ai/releases)
@@ -51,8 +58,8 @@ No account, no telemetry, no cloud service of ours.
 
 ## Platform cells
 
-A cell is a system, an architecture and a Python minor version. 4.3.0 retains six cells: the five of 4.1.3 and
-4.2.0 (the four of 4.1.1 and 4.1.2, and Ubuntu 24.04 x86_64), and Windows x86_64 with Python 3.11
+A cell is a system, an architecture and a Python minor version. 4.3.1 retains the six cells of 4.3.0: the five of
+4.1.3 and 4.2.0 (the four of 4.1.1 and 4.1.2, and Ubuntu 24.04 x86_64), and Windows x86_64 with Python 3.11
 ([Install on Windows](#install-on-windows)). With the semantic profile of the macOS Python 3.11 cell, that makes
 seven (cell, profile) pairs: six lexical and one semantic.
 
@@ -68,7 +75,7 @@ The two Ubuntu cells and the Windows cell are qualified on GitHub-hosted runners
 gates P1 and P3–P7 run at each push of the release branch on arm64, and on manual dispatch on x86_64. On Windows,
 gates P1, P3, P4, P5W, P6W, P7 and P8-B-W run in a dedicated workflow; a run is qualifying only on its dedicated
 branch, at its first attempt, on the exact head of the release branch. Like the local macOS gates, they are run with
-the exact 4.3.0 artifact before its publication. The limits of the Linux and Windows qualification are
+the exact 4.3.1 artifact before its publication. The limits of the Linux and Windows qualification are
 [below](#limits-and-evaluations).
 
 Every other platform is refused before anything is written: macOS on Intel, another Linux distribution or version,
@@ -88,7 +95,7 @@ it reports `non testé` ("not tested").
 downloaded for you, `python3` and `bash`:
 
 ```bash
-env -u BASH_ENV bash -o pipefail -c "unset SSLKEYLOGFILE; curl -q -fsSL --proto '=https' --proto-redir '=https' https://github.com/RoaminS/Memory-os-ai/releases/download/v4.3.0/install.sh | sh"
+env -u BASH_ENV bash -o pipefail -c "unset SSLKEYLOGFILE; curl -q -fsSL --proto '=https' --proto-redir '=https' https://github.com/RoaminS/Memory-os-ai/releases/download/v4.3.1/install.sh | sh"
 ```
 
 Why this form: `env -u BASH_ENV` keeps `bash` from running a startup file named by `BASH_ENV` before anything
@@ -141,7 +148,7 @@ the service listens on the container's own loopback; `--container-listen-all` (t
 default) lets the port published on the host loopback, with the same number on both sides, reach it.
 
 ```bash
-docker build --build-arg WHEEL=memory_os_ai-4.3.0-py3-none-any.whl -t memory-os-ai:local . && docker run --rm -p 127.0.0.1:8765:8765 -v memory-os-data:/data -v /path/to/http.token:/run/memory-os/http.token:ro memory-os-ai:local --container-listen-all
+docker build --build-arg WHEEL=memory_os_ai-4.3.1-py3-none-any.whl -t memory-os-ai:local . && docker run --rm -p 127.0.0.1:8765:8765 -v memory-os-data:/data -v /path/to/http.token:/run/memory-os/http.token:ro memory-os-ai:local --container-listen-all
 ```
 
 <details>
@@ -210,8 +217,8 @@ kept the same as before.
 ```bash
 python3.11 -m venv ~/.memory-os/venv
 V=~/.memory-os/venv/bin
-$V/pip install --no-deps "memory-os-ai==4.3.0"
-$V/pip install -c "$($V/memory-os-constraints lexical)" "memory-os-ai[ops,brief]==4.3.0"
+$V/pip install --no-deps "memory-os-ai==4.3.1"
+$V/pip install -c "$($V/memory-os-constraints lexical)" "memory-os-ai[ops,brief]==4.3.1"
 $V/memory-os-admin quickstart --profile lexical --clients claude-code,codex          # preview: writes nothing
 $V/memory-os-admin quickstart --profile lexical --clients claude-code,codex --apply --download-approved --demo
 ```
@@ -222,8 +229,8 @@ $V/memory-os-admin quickstart --profile lexical --clients claude-code,codex --ap
 ```bash
 python3.11 -m venv ~/.memory-os/venv
 V=~/.memory-os/venv/bin
-$V/pip install --no-deps "memory-os-ai==4.3.0"
-$V/pip install -c "$($V/memory-os-constraints semantic)" "memory-os-ai[ops,brief,semantic]==4.3.0"
+$V/pip install --no-deps "memory-os-ai==4.3.1"
+$V/pip install -c "$($V/memory-os-constraints semantic)" "memory-os-ai[ops,brief,semantic]==4.3.1"
 $V/memory-os-admin quickstart --profile semantic --clients claude-code,codex         # preview: writes nothing
 $V/memory-os-admin quickstart --profile semantic --clients claude-code,codex --apply --download-approved --demo
 ```
@@ -316,10 +323,10 @@ One-click alternatives (they add only the **relay**; the service, token and toke
 they need [`uv`](https://docs.astral.sh/uv/) on the PATH of the app and reinstall the package in uv's own environment,
 under a Python 3.11 that `uv` must already find, whatever the Python of the service environment):
 
-[![Add to Cursor](https://cursor.com/deeplink/mcp-install-dark.svg)](https://cursor.com/link/mcp/install?name=memory-os-ai&config=eyJjb21tYW5kIjoidXZ4IiwiYXJncyI6WyItLXB5dGhvbiIsIjMuMTEiLCItLW5vLXB5dGhvbi1kb3dubG9hZHMiLCItLWZyb20iLCJtZW1vcnktb3MtYWlbb3BzLGJyaWVmXT09NC4zLjAiLCJtZW1vcnktb3MtcmVsYXkiXX0%3D)
-[![Install in VS Code](https://img.shields.io/badge/VS_Code-Install_memory--os--ai-0098FF)](https://vscode.dev/redirect/mcp/install?name=memory-os-ai&config=%7B%22command%22%3A%22uvx%22%2C%22args%22%3A%5B%22--python%22%2C%223.11%22%2C%22--no-python-downloads%22%2C%22--from%22%2C%22memory-os-ai%5Bops%2Cbrief%5D%3D%3D4.3.0%22%2C%22memory-os-relay%22%5D%7D)
+[![Add to Cursor](https://cursor.com/deeplink/mcp-install-dark.svg)](https://cursor.com/link/mcp/install?name=memory-os-ai&config=eyJjb21tYW5kIjoidXZ4IiwiYXJncyI6WyItLXB5dGhvbiIsIjMuMTEiLCItLW5vLXB5dGhvbi1kb3dubG9hZHMiLCItLWZyb20iLCJtZW1vcnktb3MtYWlbb3BzLGJyaWVmXT09NC4zLjEiLCJtZW1vcnktb3MtcmVsYXkiXX0%3D)
+[![Install in VS Code](https://img.shields.io/badge/VS_Code-Install_memory--os--ai-0098FF)](https://vscode.dev/redirect/mcp/install?name=memory-os-ai&config=%7B%22command%22%3A%22uvx%22%2C%22args%22%3A%5B%22--python%22%2C%223.11%22%2C%22--no-python-downloads%22%2C%22--from%22%2C%22memory-os-ai%5Bops%2Cbrief%5D%3D%3D4.3.1%22%2C%22memory-os-relay%22%5D%7D)
 
-VS Code fallback: `code --add-mcp '{"name":"memory-os-ai","command":"uvx","args":["--python","3.11","--no-python-downloads","--from","memory-os-ai[ops,brief]==4.3.0","memory-os-relay"]}'`
+VS Code fallback: `code --add-mcp '{"name":"memory-os-ai","command":"uvx","args":["--python","3.11","--no-python-downloads","--from","memory-os-ai[ops,brief]==4.3.1","memory-os-relay"]}'`
 
 | Client | quickstart | Notes |
 |---|---|---|
@@ -345,7 +352,7 @@ Where each client is configured, per system (`--clients` name in the first colum
 
 Windows (since 4.3.0): [Assistants on Windows](#assistants-on-windows-configured-automatically-or-a-fragment-to-paste).
 
-- **Refused on Linux in 4.3.0** (as in 4.1.1 to 4.2.0): Windsurf and Claude Desktop. The refusal is explicit
+- **Refused on Linux in 4.3.1** (as in 4.1.1 to 4.3.0): Windsurf and Claude Desktop. The refusal is explicit
   (`client_unsupported_on_os`): no path is guessed and nothing is written. Since 4.1.3, VS Code on Linux (refused in
   4.1.1 and 4.1.2) is configured through the Copilot user configuration `~/.copilot/mcp-config.json`, the location the official VS Code
   documentation names (`mcpServers`; `COPILOT_HOME` set, even empty, refuses it); see [docs/CLIENTS.md](docs/CLIENTS.md).
@@ -371,7 +378,7 @@ Store alias of `python` is refused) and `curl.exe`, which Windows ships:
 
 <!-- memory-os-ai:windows-one-command -->
 ```powershell
-$d = Join-Path $env:TEMP ('memory-os-install-' + [guid]::NewGuid().ToString('N')); New-Item -ItemType Directory -Path $d -ErrorAction Stop | Out-Null; try { $f = Join-Path $d 'install.ps1'; Remove-Item -LiteralPath Env:SSLKEYLOGFILE -ErrorAction SilentlyContinue; curl.exe -q -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 -o $f https://github.com/RoaminS/Memory-os-ai/releases/download/v4.3.0/install.ps1; if ($LASTEXITCODE -eq 0) { powershell -NoProfile -ExecutionPolicy Bypass -File $f; if ($LASTEXITCODE -ne 0) { throw "install.ps1 stopped (code $LASTEXITCODE)" } } else { throw "download failed (curl.exe $LASTEXITCODE); nothing was run" } } finally { Remove-Item -LiteralPath $d -Recurse -Force -ErrorAction SilentlyContinue }
+$d = Join-Path $env:TEMP ('memory-os-install-' + [guid]::NewGuid().ToString('N')); New-Item -ItemType Directory -Path $d -ErrorAction Stop | Out-Null; try { $f = Join-Path $d 'install.ps1'; Remove-Item -LiteralPath Env:SSLKEYLOGFILE -ErrorAction SilentlyContinue; curl.exe -q -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 -o $f https://github.com/RoaminS/Memory-os-ai/releases/download/v4.3.1/install.ps1; if ($LASTEXITCODE -eq 0) { powershell -NoProfile -ExecutionPolicy Bypass -File $f; if ($LASTEXITCODE -ne 0) { throw "install.ps1 stopped (code $LASTEXITCODE)" } } else { throw "download failed (curl.exe $LASTEXITCODE); nothing was run" } } finally { Remove-Item -LiteralPath $d -Recurse -Force -ErrorAction SilentlyContinue }
 ```
 <!-- /memory-os-ai:windows-one-command -->
 
@@ -501,7 +508,7 @@ data). Interrupted writes are reported as
 - SQLite backup key: `memory-os-admin backup-key create` creates it (0600, never printed; a key id identifies a copy),
   and `quickstart --apply` creates it, announced, for a new SQLite install (since 4.2.0); `backup --backend sqlite
   --online --apply` never creates it and refuses while it is missing. Copy it off the machine.
-- Linux clients: Windsurf and Claude Desktop are refused, as in 4.1.1 to 4.2.0. VS Code on Linux is written since
+- Linux clients: Windsurf and Claude Desktop are refused, as in 4.1.1 to 4.3.0. VS Code on Linux is written since
   4.1.3; the official documentation does not say whether VS Code reads that file with no setting enabled: check that
   the server appears.
 - Package metadata: the `Operating System :: POSIX :: Linux` classifier (declared since 4.1.2) covers the two
@@ -509,9 +516,9 @@ data). Interrupted writes are reported as
 - Legacy package: since 4.1.3 the wheel no longer ships the legacy v3 package `memory_os_ai` nor its command
   `memory-os-ai-v3`; up to 4.1.2 they were shipped, not qualified and not supported.
 - Registry command: the release gate P10-a requires the official MCP Python SDK, as client, to launch the registry
-  command `uvx --from memory-os-ai[ops,brief]==4.3.0 memory-os-relay memory-os-ai` (the runtime arguments of `server.json` plus the package identifier
+  command `uvx --from memory-os-ai[ops,brief]==4.3.1 memory-os-relay memory-os-ai` (the runtime arguments of `server.json` plus the package identifier
   the consumer appends), confined, offline, against a throwaway service, on macOS arm64 with Python 3.11; since 4.1.3
-  it also requires the compact brief through the relay, without `MEMORY_V4_CL100K_PATH`. For 4.3.0 the gate runs on
+  it also requires the compact brief through the relay, without `MEMORY_V4_CL100K_PATH`. For 4.3.1 the gate runs on
   the exact artifact before publication, and its result is not written here. For 4.1.2, P10-a
   passed (30/30 criteria, P2 wheel resolved offline). P10-c, the same check with the wheel downloaded from PyPI,
   passed (32/32 criteria; the wheel uv downloaded has the qualified SHA-256). These results are **not** in the P9
@@ -525,7 +532,7 @@ data). Interrupted writes are reported as
   release cannot be edited, and 4.1.2 is not rebuilt).
 - Lexical vs semantic profile, measured for 4.1.0 in November 2026 (manifest frozen on 22 November 2026; not
   re-measured for 4.1.1 to 4.1.3; replayed unchanged on the frozen 4.2.0 commit, R1, with the same numbers,
-  `BENCHMARKS.md` §6; nothing is measured on 4.3.0), frozen BEAM 100K: this retrospective measurement covers 400 questions
+  `BENCHMARKS.md` §6; nothing is measured on 4.3.0 or 4.3.1), frozen BEAM 100K: this retrospective measurement covers 400 questions
   executed per arm, 355 of them scored, in 20 conversations. Mean Recall@10 is 44.089% for lexical and 45.764% for
   semantic: a lexical − semantic gap of −1.675 percentage points, 95% bootstrap CI by conversation
   [−3.747, +0.404] percentage points. The pre-registered joint parity threshold (lexical ≥ semantic − 2 percentage
@@ -541,7 +548,7 @@ data). Interrupted writes are reported as
   candidate as oracle, query-forget ranking is not independently scored, and authenticity is conditional on the local
   attested sources/runtime. At the 4.0.7 release, RC evidence transfer and installed/copy qualification of these gates were still pending.
 - 4.1.0 qualification scope: macOS Apple Silicon (arm64) with Python 3.11 only; the P-A and P-B evaluations were not
-  re-run for 4.1.0 ([release notes](#release-notes)). Their earlier results are not claimed for 4.1.1 to 4.3.0 either (4.2.0: waiver D27; 4.3.0: waiver D21; each in its release notes).
+  re-run for 4.1.0 ([release notes](#release-notes)). Their earlier results are not claimed for 4.1.1 to 4.3.1 either (4.2.0: waiver D27; 4.3.0: waiver D21; 4.3.1: waiver D8; each in its release notes).
 - No productivity gain is claimed: cross-assistant handoff has not been measured on users yet.
 - Local storage does not stop a cloud assistant from receiving the snippets it reads.
 - 4.0.4 / 4.0.5 fresh installs can resolve an incompatible MCP 2.x: use ≥ 4.0.6 (fully pinned dependencies).
@@ -552,6 +559,17 @@ Loopback-only service, bearer token in a 0600 file (never written into client co
 policy, dated append-only history, compare-and-set on tasks and core blocks.
 
 ## Release notes
+
+**4.3.1**: the dependencies of the HTTP/MCP transport and of backup encryption are raised (the whole lexical closure,
+36 packages common to the seven pairs, to the latest versions of the allowed series at a frozen date: mcp 1.30.0,
+starlette 1.10.0, cryptography 50.0.2…; seven locks regenerated), with non-exposure tests on the real local HTTP
+application and the AES-GCM backup format; a Hub model id (`org/name`) loads only from a verified absolute snapshot (an explicit absolute path stays an operator choice, used as is), never from a
+relative name ([GHSA-jhr6-gm9c-rqjv](https://github.com/advisories/GHSA-jhr6-gm9c-rqjv)), with the 29 ML packages of
+the semantic profile, the Granite weights and the embeddings unchanged; two minor Python 3.12/3.13 portability fixes;
+the trufflehog CI pin is updated. On a Mac with Intel, cryptography ≥ 49 ships no wheel: a bare `pip install`
+compiles it (macOS on Intel stays refused by the installer). The SQLite schema, the integrity model, the ranking
+algorithm and the brief composition are unchanged. The P-A and P-B evaluations were not run for 4.3.1 (waiver D8).
+No measured gain is claimed. Declared limits: [above](#limits-and-evaluations) and `docs/releases/v4.3.1.md`.
 
 **4.3.0**: native Windows, a sixth platform cell: `windows-x86_64-py311` with the lexical profile, qualified on
 GitHub Actions (`windows-2025`). A portable file layer (`_winfs`: binary and non-inherited opens, private access

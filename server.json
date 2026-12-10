@@ -20,19 +20,19 @@
       "sizes": ["512x512"]
     }
   ],
-  "version": "4.3.0",
+  "version": "4.3.1",
   "packages": [
     {
       "registryType": "pypi",
       "registryBaseUrl": "https://pypi.org",
       "identifier": "memory-os-ai",
-      "version": "4.3.0",
+      "version": "4.3.1",
       "runtimeHint": "uvx",
       "runtimeArguments": [
         {
           "type": "named",
           "name": "--from",
-          "value": "memory-os-ai[ops,brief]==4.3.0"
+          "value": "memory-os-ai[ops,brief]==4.3.1"
         },
         {
           "type": "positional",
@@ -63,12 +63,12 @@
   "_meta": {
     "io.modelcontextprotocol.registry/publisher-provided": {
       "publication_ready": true,
-      "status": "published-only-if-P9-and-gate-P10a-pass-for-4.3.0-results-in-4.3.0-release-P9-manifest-and-proof-complement",
+      "status": "published-only-if-P9-and-gate-P10a-pass-for-4.3.1-results-in-4.3.1-release-P9-manifest-and-proof-complement",
       "launch": {
         "command": "memory-os-relay",
         "requires_existing_shared_service": true,
         "consumer_argument_convention": "runtimeArguments before the consumer-appended package identifier; trailing identifier ignored by relay.main",
-        "manual_pinned_command": "uvx --from memory-os-ai[ops,brief]==4.3.0 memory-os-relay"
+        "manual_pinned_command": "uvx --from memory-os-ai[ops,brief]==4.3.1 memory-os-relay"
       },
       "public_source_status": "github-RoaminS-active"
     }

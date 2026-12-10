@@ -3,7 +3,7 @@
 # this script never runs anything and never exits 0).
 trap 'printf "%s\n" "memory-os-ai install: this script is incomplete (truncated download); nothing was run" >&2; exit 1' EXIT
 #
-# Memory OS AI: one-command install (since 4.1.3; this copy pins v4.3.0), published as a Release asset next to memory_os_bootstrap.py and
+# Memory OS AI: one-command install (since 4.1.3; this copy pins v4.3.1), published as a Release asset next to memory_os_bootstrap.py and
 # SHA256SUMS. Run it so that a failed download is a failure (pipefail), with curl ignoring any curlrc (-q) and
 # speaking HTTPS only, redirects included:
 #
@@ -61,7 +61,7 @@ main() {
   # curl writes a TLS key log wherever SSLKEYLOGFILE points (-q does not disable it): never before the answer.
   unset SSLKEYLOGFILE
 
-  RELEASE_TAG="v4.3.0"
+  RELEASE_TAG="v4.3.1"
   RELEASE_BASE="https://github.com/RoaminS/Memory-os-ai/releases/download/$RELEASE_TAG"
   CURL_PROTO="=https"
   UV_MINIMUM="0.13.9"

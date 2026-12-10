@@ -2,25 +2,25 @@
   "artifacts": [
     {
       "name": "annotated-types",
-      "version": "0.7.0",
+      "version": "0.8.0",
       "wheels": [
         {
-          "filename": "annotated_types-0.7.0-py3-none-any.whl",
-          "sha256": "1f02e8b43a8fbbc3f3e0d4f0f4bfc8131bcb4eebe8849b8e5c773f3a1c582a53",
-          "size": 13643,
-          "url": "https://files.pythonhosted.org/packages/78/b6/6307fbef88d9b5ee7421e68d78a9f162e0da4900bc5f5793f6d3d0e34fb8/annotated_types-0.7.0-py3-none-any.whl"
+          "filename": "annotated_types-0.8.0-py3-none-any.whl",
+          "sha256": "f072f4d804ea359e4eaf198b1af7a8b0943881a87f31bb764f8bf219bb9419e0",
+          "size": 13427,
+          "url": "https://files.pythonhosted.org/packages/99/91/8acff4f5e50511b911bbccb72b8628a49c68ce14148cd9f6431094859a90/annotated_types-0.8.0-py3-none-any.whl"
         }
       ]
     },
     {
       "name": "anyio",
-      "version": "4.12.1",
+      "version": "4.16.0",
       "wheels": [
         {
-          "filename": "anyio-4.12.1-py3-none-any.whl",
-          "sha256": "d405828884fc140aa80a3c667b8beed277f1dfedec42ba031bd6ac3db606ab6c",
-          "size": 113592,
-          "url": "https://files.pythonhosted.org/packages/38/0e/27be9fdef66e72d64c0cdc3cc2823101b80585f8119b5c112c2e8f5f7dab/anyio-4.12.1-py3-none-any.whl"
+          "filename": "anyio-4.16.0-py3-none-any.whl",
+          "sha256": "c66ae634e0b8228396b801741beb3294326d4b6102f7bba4041c0dfb58c29026",
+          "size": 134521,
+          "url": "https://files.pythonhosted.org/packages/a9/16/7757fb84c819accc7d7e9af5291b261e4abb8627ee040f99e7d35ef2457a/anyio-4.16.0-py3-none-any.whl"
         }
       ]
     },
@@ -38,85 +38,79 @@
     },
     {
       "name": "certifi",
-      "version": "2026.2.25",
+      "version": "2026.11.20",
       "wheels": [
         {
-          "filename": "certifi-2026.2.25-py3-none-any.whl",
-          "sha256": "027692e4402ad994f1c42e52a4997a9763c646b73e4096e4d5d6db8af1d6f0fa",
-          "size": 153684,
-          "url": "https://files.pythonhosted.org/packages/9a/3c/c17fb3ca2d9c3acff52e30b309f538586f9f5b9c9cf454f3845fc9af4881/certifi-2026.2.25-py3-none-any.whl"
+          "filename": "certifi-2026.11.20-py3-none-any.whl",
+          "sha256": "7422df25243767b9877031a2248cb14d09ddac9beee846f4cef3d5c9191d488f",
+          "size": 127913,
+          "url": "https://files.pythonhosted.org/packages/6d/39/5eec3296860b94ac20bb8ed807725b88f6adfab3f343df592afd975f5f86/certifi-2026.11.20-py3-none-any.whl"
         }
       ]
     },
     {
       "name": "cffi",
-      "version": "2.0.0",
+      "version": "2.1.1",
       "wheels": [
         {
-          "filename": "cffi-2.0.0-cp311-cp311-win_amd64.whl",
-          "sha256": "66f011380d0e49ed280c789fbd08ff0d40968ee7b665575489afa95c98196ab5",
-          "size": 182820,
-          "url": "https://files.pythonhosted.org/packages/ae/8f/dc5531155e7070361eb1b7e4c1a9d896d0cb21c49f807a6c03fd63fc877e/cffi-2.0.0-cp311-cp311-win_amd64.whl"
+          "filename": "cffi-2.1.1-cp311-cp311-win_amd64.whl",
+          "sha256": "42f6930c31dc7f50732c9ae793c2786c7b6b044195967bbdde40bb9be81c4cc0",
+          "size": 185096,
+          "url": "https://files.pythonhosted.org/packages/73/c0/77ba02423c2f7d7091143c45cd49e0e6575c4c1967394bb542bd923a9b74/cffi-2.1.1-cp311-cp311-win_amd64.whl"
         }
       ]
     },
     {
       "name": "charset-normalizer",
-      "version": "3.4.4",
+      "version": "3.5.3",
       "wheels": [
         {
-          "filename": "charset_normalizer-3.4.4-cp311-cp311-win_amd64.whl",
-          "sha256": "5ae497466c7901d54b639cf42d5b8c1b6a4fead55215500d2f486d34db48d016",
-          "size": 106978,
-          "url": "https://files.pythonhosted.org/packages/65/f6/62fdd5feb60530f50f7e38b4f6a1d5203f4d16ff4f9f0952962c044e919a/charset_normalizer-3.4.4-cp311-cp311-win_amd64.whl"
+          "filename": "charset_normalizer-3.5.3-cp311-cp311-win_amd64.whl",
+          "sha256": "cd5422fd4f8a7859846c9289e310dd95c0d1890c31819667942753e510f88f69",
+          "size": 212879,
+          "url": "https://files.pythonhosted.org/packages/50/92/529dd4a3af41874d0cac3c495ec9622c1457cbe7b8276fa8b767235ab8d2/charset_normalizer-3.5.3-cp311-cp311-win_amd64.whl"
         },
         {
-          "filename": "charset_normalizer-3.4.4-py3-none-any.whl",
-          "sha256": "7a32c560861a02ff789ad905a2fe94e3f840803362c84fecf1851cb4cf3dc37f",
-          "size": 53402,
-          "url": "https://files.pythonhosted.org/packages/0a/4c/925909008ed5a988ccbb72dcc897407e5d6d3bd72410d69e051fc0c14647/charset_normalizer-3.4.4-py3-none-any.whl"
+          "filename": "charset_normalizer-3.5.3-cp37-abi3-win_amd64.whl",
+          "sha256": "a5a7e0326566759f9a7bc44f4b9a179cc40a297e09e759b0bc7c848c06347527",
+          "size": 200667,
+          "url": "https://files.pythonhosted.org/packages/a3/a5/cc188879ab8e8a36d295f888335f0a2875e39bcdacc6fe3207427c14036f/charset_normalizer-3.5.3-cp37-abi3-win_amd64.whl"
+        },
+        {
+          "filename": "charset_normalizer-3.5.3-py3-none-any.whl",
+          "sha256": "96e268b0cbda016ac519513294fcd17032264085b600abaac58b93049477e132",
+          "size": 68878,
+          "url": "https://files.pythonhosted.org/packages/d2/0d/07ab8eb9b7015274353eac2add4067bde1ab1b51912bbae505392905eedd/charset_normalizer-3.5.3-py3-none-any.whl"
         }
       ]
     },
     {
       "name": "click",
-      "version": "8.3.1",
+      "version": "8.5.1",
       "wheels": [
         {
-          "filename": "click-8.3.1-py3-none-any.whl",
-          "sha256": "981153a64e25f12d547d3426c367a4857371575ee7ad18df2a6183ab0545b2a6",
-          "size": 108274,
-          "url": "https://files.pythonhosted.org/packages/98/78/01c019cdb5d6498122777c1a43056ebb3ebfeef2076d9d026bfe15583b2b/click-8.3.1-py3-none-any.whl"
-        }
-      ]
-    },
-    {
-      "name": "colorama",
-      "version": "0.4.6",
-      "wheels": [
-        {
-          "filename": "colorama-0.4.6-py2.py3-none-any.whl",
-          "sha256": "4f1d9991f5acc0ca119f9d443620b77f9d6b33703e51011c16baf57afb285fc6",
-          "size": 25335,
-          "url": "https://files.pythonhosted.org/packages/d1/d6/3965ed04c63042e047cb6a3e6ed1a63a35087b6a609aa3a15ed8ac56c221/colorama-0.4.6-py2.py3-none-any.whl"
+          "filename": "click-8.5.1-py3-none-any.whl",
+          "sha256": "8bb5376d2006950386f8c6427613334a2acadc5f559cb80e638d00b4df957e37",
+          "size": 126163,
+          "url": "https://files.pythonhosted.org/packages/31/7d/164b7ffc8624fe9efb4221bf9af485d5c1e41b9ae118045d2b6dc5457d8b/click-8.5.1-py3-none-any.whl"
         }
       ]
     },
     {
       "name": "cryptography",
-      "version": "46.0.5",
+      "version": "50.0.2",
       "wheels": [
         {
-          "filename": "cryptography-46.0.5-cp311-abi3-win_amd64.whl",
-          "sha256": "38946c54b16c885c72c4f59846be9743d699eee2b69b6988e0a00a01f46a61a4",
-          "size": 3480909,
-          "url": "https://files.pythonhosted.org/packages/e9/5a/ac0f49e48063ab4255d9e3b79f5def51697fce1a95ea1370f03dc9db76f6/cryptography-46.0.5-cp311-abi3-win_amd64.whl"
+          "filename": "cryptography-50.0.2-cp311-abi3-win_amd64.whl",
+          "sha256": "7afa5a6602a9f29af1f3a2965f831bae7c9d5d597b7cbb716d41ab3b7d89879c",
+          "size": 3824692,
+          "url": "https://files.pythonhosted.org/packages/9a/4f/adfc442765721292fff86d314ce385d3249d22db42295c0dd057727b60f3/cryptography-50.0.2-cp311-abi3-win_amd64.whl"
         },
         {
-          "filename": "cryptography-46.0.5-cp38-abi3-win_amd64.whl",
-          "sha256": "556e106ee01aa13484ce9b0239bca667be5004efb0aabbed28d353df86445595",
-          "size": 3467050,
-          "url": "https://files.pythonhosted.org/packages/48/ef/0c2f4a8e31018a986949d34a01115dd057bf536905dca38897bacd21fac3/cryptography-46.0.5-cp38-abi3-win_amd64.whl"
+          "filename": "cryptography-50.0.2-cp39-abi3-win_amd64.whl",
+          "sha256": "4e81d95e5bafc2d6e34e4bed780e53e4d5b9a2f928573428aa4d35fbec1eb0de",
+          "size": 3854095,
+          "url": "https://files.pythonhosted.org/packages/f6/b6/a1faf3a27ae9405fb34b1713cc73b2d8a26b04d5c561578fa2e6ef3e5bb9/cryptography-50.0.2-cp39-abi3-win_amd64.whl"
         }
       ]
     },
@@ -146,13 +140,13 @@
     },
     {
       "name": "httpx",
-      "version": "0.28.1",
+      "version": "0.29.0",
       "wheels": [
         {
-          "filename": "httpx-0.28.1-py3-none-any.whl",
-          "sha256": "d909fcccc110f8c7faf814ca82a9a4d816bc5a6dbfea25d6591d6985b8ba59ad",
-          "size": 73517,
-          "url": "https://files.pythonhosted.org/packages/2a/39/e50c7c3a983047577ee07d2a9e53faf5a69493943ec3f6a384bdc792deb2/httpx-0.28.1-py3-none-any.whl"
+          "filename": "httpx-0.29.0-py3-none-any.whl",
+          "sha256": "6734dcf742ced6e8018e45d3f9f7728975b6b3e1085a24f3e2c056069d858bd1",
+          "size": 73532,
+          "url": "https://files.pythonhosted.org/packages/82/c6/dddba524648da23345e446e6413530474e19e44122dba752d34ae7c4ae57/httpx-0.29.0-py3-none-any.whl"
         }
       ]
     },
@@ -170,13 +164,13 @@
     },
     {
       "name": "idna",
-      "version": "3.11",
+      "version": "3.21",
       "wheels": [
         {
-          "filename": "idna-3.11-py3-none-any.whl",
-          "sha256": "771a87f49d9defaf64091e6e6fe9c18d4833f140bd19464795bc32d966ca37ea",
-          "size": 71008,
-          "url": "https://files.pythonhosted.org/packages/0e/61/66938bbb5fc52dbdf84594873d5b51fb1f7c7794e9c0f5bd885f30bc507b/idna-3.11-py3-none-any.whl"
+          "filename": "idna-3.21-py3-none-any.whl",
+          "sha256": "387ab0bbea1ee7a196ea5b24eb007bad0242cc3127fe96713939942bc9e720d7",
+          "size": 69750,
+          "url": "https://files.pythonhosted.org/packages/1a/b2/3b613e8a32f9de30d202ae40031f4946248eb716797a3ecb4fc9d9610ef5/idna-3.21-py3-none-any.whl"
         }
       ]
     },
@@ -206,13 +200,13 @@
     },
     {
       "name": "mcp",
-      "version": "1.26.0",
+      "version": "1.30.0",
       "wheels": [
         {
-          "filename": "mcp-1.26.0-py3-none-any.whl",
-          "sha256": "904a21c33c25aa98ddbeb47273033c435e595bbacfdb177f4bd87f6dceebe1ca",
-          "size": 233615,
-          "url": "https://files.pythonhosted.org/packages/fd/d9/eaa1f80170d2b7c5ba23f3b59f766f3a0bb41155fbc32a69adfa1adaaef9/mcp-1.26.0-py3-none-any.whl"
+          "filename": "mcp-1.30.0-py3-none-any.whl",
+          "sha256": "666edb5009503e1047c9d60346a756f94b261f05cc2625f23d41c728ffc484d0",
+          "size": 234581,
+          "url": "https://files.pythonhosted.org/packages/f5/f4/e58bc33317c92a0203664daaf00bf6f41166cc0149e5d6870a03f7cd004a/mcp-1.30.0-py3-none-any.whl"
         }
       ]
     },
@@ -230,97 +224,97 @@
     },
     {
       "name": "packaging",
-      "version": "26.3",
+      "version": "26.4",
       "wheels": [
         {
-          "filename": "packaging-26.3-py3-none-any.whl",
-          "sha256": "d7193f7c8e4e93f444fde0262bf90af30e16fa0ad0ad44cb553c87339b23cd1c",
-          "size": 129956,
-          "url": "https://files.pythonhosted.org/packages/63/34/ba1c580383c9eada3711951fef0795c80b829a078d72188184bcab9dd527/packaging-26.3-py3-none-any.whl"
+          "filename": "packaging-26.4-py3-none-any.whl",
+          "sha256": "81383611a09c1bc0b08b76e0fd5829d7c6824c65b27a6aee339da133f4233ea2",
+          "size": 140049,
+          "url": "https://files.pythonhosted.org/packages/ba/7b/5504f91c9c2733f693d7759e50ede5d27119d4da7e5836c46d3b5ff81d56/packaging-26.4-py3-none-any.whl"
         }
       ]
     },
     {
       "name": "pycparser",
-      "version": "3.0",
+      "version": "3.12",
       "wheels": [
         {
-          "filename": "pycparser-3.0-py3-none-any.whl",
-          "sha256": "b727414169a36b7d524c1c3e31839a521725078d7b2ff038656844266160a992",
-          "size": 48172,
-          "url": "https://files.pythonhosted.org/packages/0c/c3/44f3fbbfa403ea2a7c779186dc20772604442dde72947e7d01069cbe98e3/pycparser-3.0-py3-none-any.whl"
+          "filename": "pycparser-3.12-py3-none-any.whl",
+          "sha256": "a076f3f489b39b43ed13563a1dafe42447445bec2e294154ec5c57fcdda4c85e",
+          "size": 62600,
+          "url": "https://files.pythonhosted.org/packages/b6/ae/315bbeee126a769cbde43cf4908acb4b40408d8bf8bbf334dd7368d8dadf/pycparser-3.12-py3-none-any.whl"
         }
       ]
     },
     {
       "name": "pydantic",
-      "version": "2.12.5",
+      "version": "2.14.4",
       "wheels": [
         {
-          "filename": "pydantic-2.12.5-py3-none-any.whl",
-          "sha256": "e561593fccf61e8a20fc46dfc2dfe075b8be7d0188df33f221ad1f0139180f9d",
-          "size": 463580,
-          "url": "https://files.pythonhosted.org/packages/5a/87/b70ad306ebb6f9b585f114d0ac2137d792b48be34d732d60e597c2f8465a/pydantic-2.12.5-py3-none-any.whl"
+          "filename": "pydantic-2.14.4-py3-none-any.whl",
+          "sha256": "653a2ad9f6d8858529c77c72717d0ea991d6c6837fe683246b2f4b2bbfc3fadc",
+          "size": 494865,
+          "url": "https://files.pythonhosted.org/packages/8a/8c/824a686c4ba815ddb0722f9e66272088bccd4e1ae1d2f7015375e4a4fc7f/pydantic-2.14.4-py3-none-any.whl"
         }
       ]
     },
     {
       "name": "pydantic-core",
-      "version": "2.41.5",
+      "version": "2.50.5",
       "wheels": [
         {
-          "filename": "pydantic_core-2.41.5-cp311-cp311-win_amd64.whl",
-          "sha256": "76ee27c6e9c7f16f47db7a94157112a2f3a00e958bc626e2f4ee8bec5c328fbe",
-          "size": 2011305,
-          "url": "https://files.pythonhosted.org/packages/11/66/f14d1d978ea94d1bc21fc98fcf570f9542fe55bfcc40269d4e1a21c19bf7/pydantic_core-2.41.5-cp311-cp311-win_amd64.whl"
+          "filename": "pydantic_core-2.50.5-cp311-cp311-win_amd64.whl",
+          "sha256": "d4ebf349b1b60049e80df5d9ea6725b1b7e434a7d006474b0f664fa72a6b3c75",
+          "size": 2271411,
+          "url": "https://files.pythonhosted.org/packages/ac/61/5948dca31a355a03bbc4284cfb6f93e9d8add875ebcb38c90b848c28b522/pydantic_core-2.50.5-cp311-cp311-win_amd64.whl"
         }
       ]
     },
     {
       "name": "pydantic-settings",
-      "version": "2.13.1",
+      "version": "2.16.4",
       "wheels": [
         {
-          "filename": "pydantic_settings-2.13.1-py3-none-any.whl",
-          "sha256": "d56fd801823dbeae7f0975e1f8c8e25c258eb75d278ea7abb5d9cebb01b56237",
-          "size": 58929,
-          "url": "https://files.pythonhosted.org/packages/00/4b/ccc026168948fec4f7555b9164c724cf4125eac006e176541483d2c959be/pydantic_settings-2.13.1-py3-none-any.whl"
+          "filename": "pydantic_settings-2.16.4-py3-none-any.whl",
+          "sha256": "4847e7bee4579e8cc3c74beb22e462807270811e6aaadb4d07271a481e9daa75",
+          "size": 85055,
+          "url": "https://files.pythonhosted.org/packages/d3/35/b4540541f66c9bd9508e44e1147af2032a43bed1f279a696c22dfa4e0e4e/pydantic_settings-2.16.4-py3-none-any.whl"
         }
       ]
     },
     {
       "name": "pyjwt",
-      "version": "2.11.0",
+      "version": "2.15.1",
       "wheels": [
         {
-          "filename": "pyjwt-2.11.0-py3-none-any.whl",
-          "sha256": "94a6bde30eb5c8e04fee991062b534071fd1439ef58d2adc9ccb823e7bcd0469",
-          "size": 28224,
-          "url": "https://files.pythonhosted.org/packages/6f/01/c26ce75ba460d5cd503da9e13b21a33804d38c2165dec7b716d06b13010c/pyjwt-2.11.0-py3-none-any.whl"
+          "filename": "pyjwt-2.15.1-py3-none-any.whl",
+          "sha256": "42d59d631f7768a1028a64c7ff581a9bf7519804daf91fc5b6c56e30eec5e193",
+          "size": 33860,
+          "url": "https://files.pythonhosted.org/packages/50/ca/44de4e75f8aadc457f0634be3b542815078ded46dca30efb960edeecad6e/pyjwt-2.15.1-py3-none-any.whl"
         }
       ]
     },
     {
       "name": "python-dotenv",
-      "version": "1.2.2",
+      "version": "1.2.4",
       "wheels": [
         {
-          "filename": "python_dotenv-1.2.2-py3-none-any.whl",
-          "sha256": "1d8214789a24de455a8b8bd8ae6fe3c6b69a5e3d64aa8a8e5d68e694bbcb285a",
-          "size": 22101,
-          "url": "https://files.pythonhosted.org/packages/0b/d7/1959b9648791274998a9c3526f6d0ec8fd2233e4d4acce81bbae76b44b2a/python_dotenv-1.2.2-py3-none-any.whl"
+          "filename": "python_dotenv-1.2.4-py3-none-any.whl",
+          "sha256": "42269a8a5b3fd54ffa6f3d84b18abed50064717576b4ecf03dc4a55d8aa04fdc",
+          "size": 23266,
+          "url": "https://files.pythonhosted.org/packages/60/d1/38f3a3405989a89ac18390803e70c6ad7c7760da4f9b83cbeca0c44a0c72/python_dotenv-1.2.4-py3-none-any.whl"
         }
       ]
     },
     {
       "name": "python-multipart",
-      "version": "0.0.22",
+      "version": "0.0.34",
       "wheels": [
         {
-          "filename": "python_multipart-0.0.22-py3-none-any.whl",
-          "sha256": "2b2cd894c83d21bf49d702499531c7bafd057d730c201782048f7945d82de155",
-          "size": 24579,
-          "url": "https://files.pythonhosted.org/packages/1b/d0/397f9626e711ff749a95d96b7af99b9c566a9bb5129b8e4c10fc4d100304/python_multipart-0.0.22-py3-none-any.whl"
+          "filename": "python_multipart-0.0.34-py3-none-any.whl",
+          "sha256": "ebacd224bd686eee2f9aa1066a657affe07435a185834e05e5235e2e59173e91",
+          "size": 32585,
+          "url": "https://files.pythonhosted.org/packages/f5/0e/090c52b122d8ec5fa37942c1410fea9cf04ce98bca0c84dde7f0aa11594d/python_multipart-0.0.34-py3-none-any.whl"
         }
       ]
     },
@@ -350,25 +344,25 @@
     },
     {
       "name": "regex",
-      "version": "2026.2.28",
+      "version": "2026.12.6",
       "wheels": [
         {
-          "filename": "regex-2026.2.28-cp311-cp311-win_amd64.whl",
-          "sha256": "fd63453f10d29097cc3dc62d070746523973fb5aa1c66d25f8558bebd47fed61",
-          "size": 277978,
-          "url": "https://files.pythonhosted.org/packages/42/8b/1483de1c57024e89296cbcceb9cccb3f625d416ddb46e570be185c9b05a9/regex-2026.2.28-cp311-cp311-win_amd64.whl"
+          "filename": "regex-2026.12.6-cp311-cp311-win_amd64.whl",
+          "sha256": "ba60a335984a92ec29edc474333387195faa16bb791579ce586412bd0acca6e0",
+          "size": 284722,
+          "url": "https://files.pythonhosted.org/packages/23/06/b2c9b5bedf34d20b3b8b2a34af7bd292d240f24e67a0ac2efb7317fcbb67/regex-2026.12.6-cp311-cp311-win_amd64.whl"
         }
       ]
     },
     {
       "name": "requests",
-      "version": "2.32.5",
+      "version": "2.34.2",
       "wheels": [
         {
-          "filename": "requests-2.32.5-py3-none-any.whl",
-          "sha256": "2462f94637a34fd532264295e186976db0f5d453d1cdd31473c85a6a161affb6",
-          "size": 64738,
-          "url": "https://files.pythonhosted.org/packages/1e/db/4254e3eabe8020b458f1a747140d32277ec7a271daf1d235b70dc0b4e6e3/requests-2.32.5-py3-none-any.whl"
+          "filename": "requests-2.34.2-py3-none-any.whl",
+          "sha256": "2a0d60c172f83ac6ab31e4554906c0f3b3588d37b5cb939b1c061f4907e278e0",
+          "size": 73075,
+          "url": "https://files.pythonhosted.org/packages/a0/f4/c67b0b3f1b9245e8d266f0f112c500d50e5b4e83cb6f3b71b6528104182a/requests-2.34.2-py3-none-any.whl"
         }
       ]
     },
@@ -386,25 +380,25 @@
     },
     {
       "name": "sse-starlette",
-      "version": "3.3.2",
+      "version": "3.7.1",
       "wheels": [
         {
-          "filename": "sse_starlette-3.3.2-py3-none-any.whl",
-          "sha256": "5c3ea3dad425c601236726af2f27689b74494643f57017cafcb6f8c9acfbb862",
-          "size": 14270,
-          "url": "https://files.pythonhosted.org/packages/61/28/8cb142d3fe80c4a2d8af54ca0b003f47ce0ba920974e7990fa6e016402d1/sse_starlette-3.3.2-py3-none-any.whl"
+          "filename": "sse_starlette-3.7.1-py3-none-any.whl",
+          "sha256": "c1bb3af0508c6c24cd4ab6257047654bbec01456a424bed36b36e8020cd7a37f",
+          "size": 18969,
+          "url": "https://files.pythonhosted.org/packages/78/4d/6b0380b7dbb965b84c3368c0bfd85aa6ba1b9b825e9b8f42b8643efbab11/sse_starlette-3.7.1-py3-none-any.whl"
         }
       ]
     },
     {
       "name": "starlette",
-      "version": "0.52.1",
+      "version": "1.10.0",
       "wheels": [
         {
-          "filename": "starlette-0.52.1-py3-none-any.whl",
-          "sha256": "0029d43eb3d273bc4f83a08720b4912ea4b071087a3b48db01b7c839f7954d74",
-          "size": 74272,
-          "url": "https://files.pythonhosted.org/packages/81/0d/13d1d239a25cbfb19e740db83143e95c772a1fe10202dda4b76792b114dd/starlette-0.52.1-py3-none-any.whl"
+          "filename": "starlette-1.10.0-py3-none-any.whl",
+          "sha256": "478c0ab3b4ced6e82719849c118fa406f0278a3499c1a898cd15cd31bdc38ce4",
+          "size": 80571,
+          "url": "https://files.pythonhosted.org/packages/88/2e/947cfe02def9371c07cd5bf5b6b61c829e9aecb9904db02a66cfafbc1eec/starlette-1.10.0-py3-none-any.whl"
         }
       ]
     },
@@ -422,61 +416,61 @@
     },
     {
       "name": "typing-extensions",
-      "version": "4.15.0",
+      "version": "4.16.0",
       "wheels": [
         {
-          "filename": "typing_extensions-4.15.0-py3-none-any.whl",
-          "sha256": "f0fa19c6845758ab08074a0cfa8b7aecb71c999ca73d62883bc25cc018c4e548",
-          "size": 44614,
-          "url": "https://files.pythonhosted.org/packages/18/67/36e9267722cc04a6b9f15c7f3441c2363321a3ea07da7ae0c0707beb2a9c/typing_extensions-4.15.0-py3-none-any.whl"
+          "filename": "typing_extensions-4.16.0-py3-none-any.whl",
+          "sha256": "481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8",
+          "size": 45571,
+          "url": "https://files.pythonhosted.org/packages/49/d3/b8441a820a491ddfc024b0b0cf0393375b75ea13866d9c66727e54c2fc80/typing_extensions-4.16.0-py3-none-any.whl"
         }
       ]
     },
     {
       "name": "typing-inspection",
-      "version": "0.4.2",
+      "version": "0.4.5",
       "wheels": [
         {
-          "filename": "typing_inspection-0.4.2-py3-none-any.whl",
-          "sha256": "4ed1cacbdc298c220f1bd249ed5287caa16f34d44ef4e9c3d0cbad5b521545e7",
-          "size": 14611,
-          "url": "https://files.pythonhosted.org/packages/dc/9b/47798a6c91d8bdb567fe2698fe81e0c6b7cb7ef4d13da4114b41d239f65d/typing_inspection-0.4.2-py3-none-any.whl"
+          "filename": "typing_inspection-0.4.5-py3-none-any.whl",
+          "sha256": "bc210535442b39e1bf2805e0c7a17dfd6a4ace760c84c7f7d16245d23a6b1c39",
+          "size": 14874,
+          "url": "https://files.pythonhosted.org/packages/de/0c/ea2544850a7c135e15033a5c7a8e7211136184b7ae63e2239d557c2b3019/typing_inspection-0.4.5-py3-none-any.whl"
         }
       ]
     },
     {
       "name": "urllib3",
-      "version": "2.6.3",
+      "version": "2.8.0",
       "wheels": [
         {
-          "filename": "urllib3-2.6.3-py3-none-any.whl",
-          "sha256": "bf272323e553dfb2e87d9bfd225ca7b0f467b919d7bbd355436d3fd37cb0acd4",
-          "size": 131584,
-          "url": "https://files.pythonhosted.org/packages/39/08/aaaad47bc4e9dc8c725e68f9d04865dbcb2052843ff09c97b08904852d84/urllib3-2.6.3-py3-none-any.whl"
+          "filename": "urllib3-2.8.0-py3-none-any.whl",
+          "sha256": "0cf3cae568d36aa9576b28dfb35f11328f1cb974ca7647d9475ebb86c75ac6e3",
+          "size": 135717,
+          "url": "https://files.pythonhosted.org/packages/92/9d/c4e665119135114480843e7ab388fa94d8480650450e6f8e26b70d323a4c/urllib3-2.8.0-py3-none-any.whl"
         }
       ]
     },
     {
       "name": "uvicorn",
-      "version": "0.41.0",
+      "version": "0.55.0",
       "wheels": [
         {
-          "filename": "uvicorn-0.41.0-py3-none-any.whl",
-          "sha256": "29e35b1d2c36a04b9e180d4007ede3bcb32a85fbdfd6c6aeb3f26839de088187",
-          "size": 68783,
-          "url": "https://files.pythonhosted.org/packages/83/e4/d04a086285c20886c0daad0e026f250869201013d18f81d9ff5eada73a88/uvicorn-0.41.0-py3-none-any.whl"
+          "filename": "uvicorn-0.55.0-py3-none-any.whl",
+          "sha256": "bee604c5af6e15fb0584913c632b222c09db1048c26fc05053203207c4b9e37d",
+          "size": 87457,
+          "url": "https://files.pythonhosted.org/packages/d2/05/3f8e143f2180eb21ed5e28b3c319143960c797c68852744c4d9116480928/uvicorn-0.55.0-py3-none-any.whl"
         }
       ]
     }
   ],
   "cell_id": "windows-x86_64-py311",
-  "constraints_sha256": "7bf4fba61aff8f0302be637af7a77234848deba968e5a577aa54f4cb8da47fdf",
-  "exclude_newer": "2026-11-24T00:00:00Z",
+  "constraints_sha256": "9d9db9d8ca2e20a3a7091872aad4f8e2adc7c35df7995114b53384e6fdf3db9d",
+  "exclude_newer": "2026-12-07T00:00:00Z",
   "lock_state": "frozen",
   "profile": "lexical",
   "profile_id": "lexical-windows-x86_64-py311-v1",
-  "pylock_sha256": "a2a9183c3e531e48a65bfdf5deb3d4ebc9d8bb0d3fe06f82859fc106f3c8fe7c",
-  "resolved_at": "2026-11-30",
+  "pylock_sha256": "c58f312f05598c63351e2fc9ca6c0fc67d0a113070e901acb0f22c581a3164ca",
+  "resolved_at": "2026-12-07",
   "schema_version": 2,
-  "source": "uv 0.13.9: uv pip compile entree_lexical.txt --python-version 3.11 --python-platform x86_64-pc-windows-msvc --only-binary :all: --no-header --exclude-newer 2026-11-24T00:00:00Z --format pylock.toml -o pylock.windows-x86_64-py311.toml (resolved 2026-11-30; binary wheels only; every wheel admitted for the cell is listed)"
+  "source": "uv 0.13.9: uv pip compile entree_lexical.txt --python-version 3.11 --python-platform x86_64-pc-windows-msvc --only-binary :all: --no-header --exclude-newer 2026-12-07T00:00:00Z --format pylock.toml -o pylock.windows-x86_64-py311.toml (resolved 2026-12-07; binary wheels only; every wheel admitted for the cell is listed)"
 }

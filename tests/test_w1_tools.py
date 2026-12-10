@@ -24,8 +24,8 @@ def load(name):
 
 
 # ---------------------------------------------------------------- workflow
-def test_windows_dev_runs_on_feature_430_pinned_like_linux_cells_and_read_only():
-    assert re.search(r"^on:\n  push:\n    branches: \[\"feature/4.3.0\"\]\n\n", WORKFLOW, re.M)
+def test_windows_dev_runs_on_feature_431_pinned_like_linux_cells_and_read_only():
+    assert re.search(r"^on:\n  push:\n    branches: \[\"feature/4.3.1\"\]\n\n", WORKFLOW, re.M)   # 4.3.1 (Lot 0.4)
     for forbidden in ("workflow_dispatch", "pull_request", "secrets.", "windows-latest", "main"):
         assert forbidden not in WORKFLOW.split("\non:")[1], forbidden
     uses = re.findall(r"uses:\s*(\S+)", WORKFLOW)
@@ -43,8 +43,8 @@ def test_windows_dev_confines_writes_and_pins_its_tools():
     for variable in ("UV_CACHE_DIR=$t\\uv-cache", "UV_PYTHON_INSTALL_DIR=$t\\uv-python", "UV_PYTHON_BIN_DIR=$t\\uv-bin",
                      "PIP_CACHE_DIR=$t\\pip-cache", "TEMP=$t\\w1tmp", "TMP=$t\\w1tmp", "W1OUT=$t\\w1-out"):
         assert variable in WORKFLOW, variable
-    for pin in ('UV_VERSION: "0.13.9"', 'CPYTHON: "3.11.18"', '"uvicorn==0.41.0"', '"pywin32==312"',
-                '"pytest-asyncio==1.3.0"', "scripts/qualify_410_pytest_pins.txt", 'UV_EXCLUDE_NEWER: "2026-11-24'):
+    for pin in ('UV_VERSION: "0.13.9"', 'CPYTHON: "3.11.18"', '"uvicorn==0.55.0"', '"pywin32==312"',
+                '"pytest-asyncio==1.3.0"', "scripts/qualify_410_pytest_pins.txt", 'UV_EXCLUDE_NEWER: "2026-12-07'):
         assert pin in WORKFLOW, pin
     assert "path: ${{ runner.temp }}/w1-out/" in WORKFLOW
     # E1: the SQLite version is read by running the venv's interpreter, and below 3.51.3 the step fails.
@@ -175,7 +175,7 @@ def test_w3_lock_job_resolves_the_windows_lock_with_the_frozen_recipe_and_reads_
     # The same recipe token for token, the platform excepted.
     assert [t for t in linux if t != "x86_64-manylinux_2_28"] == [t for t in windows if t != "x86_64-pc-windows-msvc"]
     assert "x86_64-manylinux_2_28" in linux and "x86_64-pc-windows-msvc" in windows
-    assert {"tools/locks/411/entree_lexical.txt", "--no-header", ":all:", "2026-11-24T00:00:00Z"} <= set(windows)
+    assert {"tools/locks/411/entree_lexical.txt", "--no-header", ":all:", "2026-12-07T00:00:00Z"} <= set(windows)
     assert "--generate-hashes -o lock/windows-x86_64-py311.txt" in job
     assert "--format pylock.toml -o lock/pylock.windows-x86_64-py311.toml" in job
     assert "name: lock-windows-x86_64-py311" in job and "path: lock/" in job and "lock/SHA256SUMS" in job

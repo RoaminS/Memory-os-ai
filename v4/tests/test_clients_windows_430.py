@@ -573,16 +573,16 @@ PINNED = {
     "product": {
         'CLAUDE_DESKTOP_EDIT_HINT': "2001f171153e21082fc011b6399a26fbb176683ead08a35c4041132a903413a8",
         'CLAUDE_DESKTOP_PACKAGE_PREFIX': "dcb6f5cea9a6748689f29b76f8443a1cc5f0a45d10c06b231cc07b113d87e988",
-        'Client': "ffb0ab8ee965e2892664e44a451701b90f38e658c4cc8d3625d757d9639e5a9e",
+        'Client': "1aea190ce97655228808f52bdd02d1196a2476cb1732a5328ab94800e45ab75b",
         'ClientPathError': "aaacfec9f02c0acf22040fb2c0e23eba90f1a6457e858dbb0e8da0b994c54786",
-        'LINUX_UNSUPPORTED_REASONS': "68198bfa446262fc39e08eebe9eb203a4899d7278c9a36d2654cce8d62701b9d",
+        'LINUX_UNSUPPORTED_REASONS': "2c282ebb2d002b431d27c2db528ba9f465be5a461027306ea52347a74e087f4b",
         'WINDOWS_FMT': "ec7ea89ceaf13b3c56921a4e774b27f72c64e2537ee1032cefc147e48c81fe68",
         'WINDOWS_OS': "f6fc961f62b77980524272a909939d23902bdb8dff1257a6178ef71d1d3ad7e7",
         'WINDOWS_OVERRIDE_ENV': "d7ff26c48a1afb8c163c8a6a274107a220e72903fad495c7b706ae077828d3a6",
         'WINDOWS_PATHS': "b32556340bbf7b3e1c362b77fadae8a64825d6e36808e617949a4b628d0ef126",
         'WINDOWS_UNSUPPORTED_REASONS': "c1aa8dd444ecb8888c4a74fdf96da54ceccb5701e398017ddb6a0451b506d369",
-        '_WINDOWS_REFUSED': "f2271b2e857869bf5de36779eceb469b21ea104c4763171bd50ed1b746a43ddc",
-        '_WINDOWS_UNDOCUMENTED': "c49a5df296c107512d1f1bc501d6f188f2c2ffa5bc6e70eee13a267bedaeaac9",
+        '_WINDOWS_REFUSED': "f703a78f65c567e76a8a74f2d4ef7d230c26905a012933650792df2fcc8d7809",
+        '_WINDOWS_UNDOCUMENTED': "aca5ea12936cb70ec7a11ca4eb4c50b48a7ab8f82878bd579a59572ad433fc01",
         'desktop_decision': "0a02f21bf8d89157f48e3997badb373ee9af13c0ee3b95253cfc4082e00c1314",
         'desktop_install_kind': "e1507146eb3f6f488a95bb3168de4d42568977e0be4f8be0867857f2f7a8cfc7",
         'desktop_observations': "9469c38b9688faa4808123482f7fb3a1f072958103917693a0f4908aa9523747",
@@ -610,16 +610,16 @@ PINNED = {
         'CLIENT_OVERRIDE_ENV': "085f034c62a8596d3690b4ca1bca0990ba1e2fdac05cf9fe19446905586146af",
         'CLIENT_TABLE': "65d2e66b2be6034b277b3cee50ebbb30eb4293dc9123dd86ebda802d08d796fd",
         'LINUX_CLIENT_OVERRIDE_ENV': "a68fca808c32a7b8edf9c10fdf8410fac3bc40dd0e5df413a02139746d7ad9bd",
-        'LINUX_UNSUPPORTED_REASONS': "68198bfa446262fc39e08eebe9eb203a4899d7278c9a36d2654cce8d62701b9d",
+        'LINUX_UNSUPPORTED_REASONS': "2c282ebb2d002b431d27c2db528ba9f465be5a461027306ea52347a74e087f4b",
         'WINDOWS_CLIENT_OVERRIDE_ENV': "51823053896d416e58facec985060a784c3038caa6e74b9edcf0c0a9ff849fe7",
         'WINDOWS_CLIENT_TABLE': "60c20f0605218188734c03fa22bc4eac714cf1c9aa32812c719b9cad466bec7d",
         'WINDOWS_UNSUPPORTED_REASONS': "c1aa8dd444ecb8888c4a74fdf96da54ceccb5701e398017ddb6a0451b506d369",
-        '_WINDOWS_REFUSED': "f2271b2e857869bf5de36779eceb469b21ea104c4763171bd50ed1b746a43ddc",
-        '_WINDOWS_UNDOCUMENTED': "c49a5df296c107512d1f1bc501d6f188f2c2ffa5bc6e70eee13a267bedaeaac9",
+        '_WINDOWS_REFUSED': "f703a78f65c567e76a8a74f2d4ef7d230c26905a012933650792df2fcc8d7809",
+        '_WINDOWS_UNDOCUMENTED': "aca5ea12936cb70ec7a11ca4eb4c50b48a7ab8f82878bd579a59572ad433fc01",
         '_WindowsRefusal': "885c2e5bca091c6960ddcdbe22fdaf76c8d229b8719b7ff5081bef6b98aa3989",
         '_under': "06f3dd94b117ab1269019a095b33dde306c4f0f2e60368df4ed0806eff8df18f",
         'client_override_env': "fe221d1618af210587b822202244512d6adf858e2b59108d67f9ded5bd2a94c7",
-        'client_path': "4d96c2f7bc9cd948ab2d5bafaf722b96c6c68a1cd2435ab8fc233cab5fc6b627",
+        'client_path': "caa6bf21812273d66848ffdce652dd8a2b5f843f8916393daa20696d4aef5440",
         'desktop_decision': "0a02f21bf8d89157f48e3997badb373ee9af13c0ee3b95253cfc4082e00c1314",
         'desktop_install_kind': "e1507146eb3f6f488a95bb3168de4d42568977e0be4f8be0867857f2f7a8cfc7",
         'desktop_observations': "9469c38b9688faa4808123482f7fb3a1f072958103917693a0f4908aa9523747",
@@ -651,8 +651,8 @@ PINNED = {
     },
 }
 PINNED_MODULE = {
-    "product": "7b379b4edaaf790cc4d141438037a73f5042a8cefd5a16c1f866398164bdcac1",
-    "bootstrap": "9a9d8fecb446230fd8d4aa020666541f0c9154620f4bf7ca2494302f16613087",
+    "product": "238e1f3cc730ca3981512f05505c0eb81676ac353f7bba825830df2d75463f67",
+    "bootstrap": "002ca0b036fd00ee4db3c39e13c6004ea33e2175d286764752b093619b20bfbf",
 }
 PINNED_SKELETON = {
     "product": [
@@ -671,7 +671,7 @@ PINNED_SKELETON = {
         ('assign SERVER', "15172caccb63f444"),
         ('assign RELAY_MARKERS', "03571a51b958ecae"),
         ('assign GEMINI_SYSTEM_SETTINGS', "f65f1e29b02037ec"),
-        ('assign LINUX_UNSUPPORTED_REASONS', "68198bfa446262fc"),
+        ('assign LINUX_UNSUPPORTED_REASONS', "2c282ebb2d002b43"),
         ('assign WINDOWS_OS', "f6fc961f62b77980"),
         ('assign WINDOWS_PATHS', "b32556340bbf7b3e"),
         ('assign WINDOWS_FMT', "ec7ea89ceaf13b3c"),
@@ -679,8 +679,8 @@ PINNED_SKELETON = {
         ('assign GEMINI_SYSTEM_SETTINGS_WINDOWS', "a0c6509ebb94e1de"),
         ('assign CLAUDE_DESKTOP_PACKAGE_PREFIX', "dcb6f5cea9a67486"),
         ('assign CLAUDE_DESKTOP_EDIT_HINT', "2001f171153e2108"),
-        ('assign _WINDOWS_UNDOCUMENTED', "c49a5df296c10751"),
-        ('assign _WINDOWS_REFUSED', "f2271b2e857869bf"),
+        ('assign _WINDOWS_UNDOCUMENTED', "aca5ea12936cb70e"),
+        ('assign _WINDOWS_REFUSED', "f703a78f65c567e7"),
         ('assign WINDOWS_UNSUPPORTED_REASONS', "c1aa8dd444ecb888"),
         ('def windows_display', "e732caf460cb1b5e"),
         ('def install_observation_kind', "4bcfc73b5d72b022"),
@@ -694,7 +694,7 @@ PINNED_SKELETON = {
         ('def normalize_platform', "a7a78651e28bc3b8"),
         ('def host_platform', "11821e969c4fb65a"),
         ('def is_macos', "6d988ba7a639e182"),
-        ('class Client', "ffb0ab8ee965e289"),
+        ('class Client', "1aea190ce9765522"),
         ('annassign CLIENTS', "0e5c6e52b4672dfc"),
         ('def platform_clients', "798d6a18bb49b082"),
         ('def clients_for_platform', "eae6674be9cd1709"),
@@ -785,10 +785,10 @@ PINNED_SKELETON = {
         ('assign WINDOWS_CLIENT_OVERRIDE_ENV', "51823053896d416e"),
         ('assign CLAUDE_DESKTOP_PACKAGE_PREFIX', "dcb6f5cea9a67486"),
         ('assign CLAUDE_DESKTOP_EDIT_HINT', "2001f171153e2108"),
-        ('assign _WINDOWS_UNDOCUMENTED', "c49a5df296c10751"),
-        ('assign _WINDOWS_REFUSED', "f2271b2e857869bf"),
+        ('assign _WINDOWS_UNDOCUMENTED', "aca5ea12936cb70e"),
+        ('assign _WINDOWS_REFUSED', "f703a78f65c567e7"),
         ('assign WINDOWS_UNSUPPORTED_REASONS', "c1aa8dd444ecb888"),
-        ('assign LINUX_UNSUPPORTED_REASONS', "68198bfa446262fc"),
+        ('assign LINUX_UNSUPPORTED_REASONS', "2c282ebb2d002b43"),
         ('assign (SERVICE_LABEL, SERVICE_PORT)', "28a11980204e484d"),
         ('assign SERVICE_URL', "b2b19a86a0171570"),
         ('assign READY_URL', "f0cccb389eab221c"),
@@ -901,7 +901,7 @@ PINNED_SKELETON = {
         ('def apply_plan', "9a2e40ec70fc76d1"),
         ('def _public', "12394d6207da1690"),
         ('def _under', "06f3dd94b117ab12"),
-        ('def client_path', "4d96c2f7bc9cd948"),
+        ('def client_path', "caa6bf21812273d6"),
         ('class _WindowsRefusal', "885c2e5bca091c69"),
         ('def install_observation_kind', "4bcfc73b5d72b022"),
         ('def windows_folder_decision', "7f1890905df91256"),
@@ -1279,6 +1279,20 @@ def test_decision_w5r3_desktop_install_kind_table():
         assert kind(steps, listing)[0] == expected, (steps, listing)
 
 
+class _FakeLstat:
+    """4.3.1 Lot 2: the answer of the fake ``lstat``. ``os.stat_result(..., {"st_file_attributes": ...})`` is refused
+    by CPython 3.13 off Windows (a field of Windows only; 3.11 and 3.12 ignored it), so the attribute is carried
+    here; every other field comes from a real ``os.stat_result``. The code under test reads ``st_mode`` and
+    ``getattr(info, "st_file_attributes", 0)`` (``ops/clients.py``), identically on every platform."""
+
+    def __init__(self, base, attributes):
+        self._base = base
+        self.st_file_attributes = attributes
+
+    def __getattr__(self, name):
+        return getattr(self._base, name)
+
+
 class StrictFS:
     """W5 r4 (Codex W5 r3, blocking 2): a fake file system for the parity runs. ``os.lstat`` and ``os.scandir``
     answer from a script (one answer consumed per call, per path); ``os.stat``, ``os.listdir``, ``os.access``,
@@ -1318,7 +1332,7 @@ class StrictFS:
             raise PermissionError(13, "denied", str(path))
         mode = {"directory": 0o040755, "reparse": 0o120777, "other": 0o100644}[answer]
         attributes = {"directory": 0x10, "reparse": 0x400, "other": 0x80}[answer]
-        return os.stat_result((mode, 1, 1, 1, 0, 0, 0, 0, 0, 0), {"st_file_attributes": attributes})
+        return _FakeLstat(os.stat_result((mode, 1, 1, 1, 0, 0, 0, 0, 0, 0)), attributes)
 
     def scandir(self, path=".", *args, **kwargs):
         answer = self._answer("scandir", path)

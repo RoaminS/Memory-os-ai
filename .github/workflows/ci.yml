@@ -8,7 +8,8 @@ name: CI — lint and secrets
 # Tools are pinned to the versions used by the last successful lint and secrets-scan jobs (run 45457000824,
 # 2026-11-24; the other jobs of that run failed and are not carried over). Actions are pinned by commit SHA; since
 # 4.3.0 (Lot 0.1) the pins are the Dependabot proposals of 2026-11-30 (#2 to #6), to be qualified by a linux-cells
-# run on feature/4.3.0 (the run is recorded in the 4.3.0 release notes once green).
+# run on feature/4.3.0 (the run is recorded in the 4.3.0 release notes once green). 4.3.1 (Lot 0.2): trufflehog pinned to
+# the SHA proposed by Dependabot PR #7 (main of trufflesecurity/trufflehog as of 2026-12-04).
 
 on:
   push:
@@ -40,6 +41,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-      - uses: trufflesecurity/trufflehog@23255461ddf3958c4d949d89925b03eaf263d838 # main as of 2026-11-24
+      - uses: trufflesecurity/trufflehog@f0e85943d890fd2dd7752fa050cad4749bf4a954 # main as of 2026-12-04
         with:
           extra_args: --only-verified

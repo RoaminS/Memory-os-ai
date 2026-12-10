@@ -24,6 +24,7 @@ from .bm25 import BM25Index
 from .config import Config, LEXICAL_MARKER, PROFILE_LEXICAL, ProfileError
 from .projects import ProjectRegistry, matches
 from .embed import Embedder, HashEmbedder
+from .model_loading import VerifiedEmbedder
 from .entities import EntityIndex, extract_entities
 from .extract import normalize_client_facts
 from .facets import FacetIndex, normalize_facets
@@ -54,8 +55,9 @@ _PENDING_RE = re.compile(r"\bTODO\b|\ba faire\b|\bà faire\b|\bnext step\b|\bpro
 def _make_embedder(config: Config) -> Embedder | HashEmbedder:
     if config.embed_model == "hash":
         return HashEmbedder(dim=config.hash_dim)
-    return Embedder(config.embed_model, config.device, config.embed_max_seq_length,
-                    config.embed_batch_size, config.embed_dtype)
+    # 4.3.1 (D4 option A): loaded from a verified absolute path only, never a name relative to the cwd.
+    return VerifiedEmbedder(config.embed_model, config.device, config.embed_max_seq_length,
+                            config.embed_batch_size, config.embed_dtype)
 
 
 def _module_available(name: str) -> bool:
