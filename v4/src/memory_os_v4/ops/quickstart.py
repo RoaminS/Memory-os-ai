@@ -2082,8 +2082,9 @@ def prepare(settings, *, clients=DEFAULT_CLIENTS, home=None, python=None, backen
         block('runtime_unqualified', 'absolute durable Python executable required (no uvx ephemeral runtime)')
     if importlib.util.find_spec('tiktoken') is None:
         block('runtime_unqualified', 'install memory-os-ai[ops,brief] before apply; no implicit dependency install')
-    if result['unknown_clients']:
-        block('client_unknown', 'unknown clients')
+    if result['unknown_clients']:   # 4.4.0 (C5): a fragment target is named, with the command that prints it
+        from .client_fragments import unknown_hint
+        block('client_unknown', 'unknown clients' + unknown_hint(result['unknown_clients']))
     path_refusal_codes = ('client_unsupported_on_os', 'client_env_override',
                           'client_xdg_outside_home', 'client_xdg_invalid')
     if _winfs.WINDOWS:

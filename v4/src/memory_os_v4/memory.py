@@ -18,6 +18,7 @@ from threading import RLock
 
 import numpy as np
 
+from . import code_anchors as anchors_mod
 from . import consolidate as consolidate_mod
 from .blocks import BlockStore
 from .bm25 import BM25Index
@@ -861,6 +862,8 @@ class MemoryV4:
                 keywords=list(spec.get("keywords") or []),
                 facets=normalize_facets(spec.get("facets") or []),
                 identity=spec.get("identity"),
+                # 4.4.0 (K2): already canonical (code_anchors.normalize at the entry of add_facts); never indexed.
+                code_anchors=[dict(anchor) for anchor in spec.get("code_anchors") or []],
                 replaces=list(spec.get("replaces") or []),
                 importance=float(spec.get("importance", 0.5)),
                 confidence=float(spec.get("confidence", 1.0)),
@@ -982,6 +985,8 @@ class MemoryV4:
             if verified and mode != 'preview':
                 corr.precheck(self.store, expected_revisions, project)
             normalized = normalize_client_facts(facts)  # Validate the complete batch before writes.
+            for raw in facts:  # 4.4.0 (K1): the anchors of the whole batch too (strict), before any plan or write.
+                anchors_mod.normalize(raw.get("code_anchors") if isinstance(raw, dict) else None)
             potential = any(n.get('replaces') or (n.get('identity') or {}).get('cardinality') == 'single' for n in normalized)
             plan = None
             if verified or potential:
@@ -1040,6 +1045,10 @@ class MemoryV4:
                 fac = raw.get("facets") if isinstance(raw, dict) else None
                 if fac:
                     nf["facets"] = fac
+                # 4.4.0 (K2): the anchors, canonical, re-attached the same way (absent when empty).
+                anchors = anchors_mod.normalize(raw.get("code_anchors")) if isinstance(raw, dict) else []
+                if anchors:
+                    nf["code_anchors"] = anchors
 
             added: list[str] = []
             deduped: list[str] = []
@@ -1337,11 +1346,12 @@ class MemoryV4:
             focus_hits = [hit for hit in focus_hits if hit.item.id in live_ids]
             sections: dict = {
                 "blocks": self.blocks.all(project=project),
-                "recent_episodes": [it.to_dict() for it in recent_episodes],
-                "key_facts": [it.to_dict() for it in key_facts],
-                "procedures": [it.to_dict() for it in procedures],
-                "focus": [h.item.to_dict() for h in focus_hits],
-                "pending": [it.to_dict() for it in pending],
+                # 4.4.0 (D17): the brief's composition is unchanged, anchors are never part of it.
+                "recent_episodes": [it.to_dict(with_anchors=False) for it in recent_episodes],
+                "key_facts": [it.to_dict(with_anchors=False) for it in key_facts],
+                "procedures": [it.to_dict(with_anchors=False) for it in procedures],
+                "focus": [h.item.to_dict(with_anchors=False) for h in focus_hits],
+                "pending": [it.to_dict(with_anchors=False) for it in pending],
                 "stats": self.status(project=project),
             }
             sections["text"] = self._render_brief(sections, max_tokens)

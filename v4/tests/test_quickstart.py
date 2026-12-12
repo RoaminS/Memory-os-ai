@@ -323,6 +323,22 @@ def test_crashing_new_service_fails_fast_with_masked_tail_and_attested_stop(
     assert c.settings.token_file.exists()  # Evidence retained, no unsafe cleanup.
 
 
+def test_fragment_only_clients_are_named_in_client_unknown(install_context):
+    """4.4.0 (C5): a client configured by hand (``ops/client_fragments.py``) stays ``client_unknown`` and nothing is
+    written; the message names the fragment targets only (never the raw input) and the command that prints them."""
+    c = install_context
+    before = tree(c.home)
+    p = installation(c, clients=('hermes', 'stdio', 'no-such-client'))
+    assert not p['ok'] and 'client_unknown' in p['blocker_codes']
+    assert p['unknown_clients'] == ['hermes', 'no-such-client', 'stdio']
+    [message] = [text for code, text in zip(p['blocker_codes'], p['blockers']) if code == 'client_unknown']
+    assert message == ('unknown clients; hermes, stdio: configured by hand only, nothing written (print the fragment '
+                       'with memory-os-admin snippet <client>)')
+    assert 'no-such-client' not in message
+    assert tree(c.home) == before
+    assert not any(a[1] in ('bootstrap', 'bootout') for a in c.calls)
+
+
 @pytest.mark.parametrize('case', ['unknown', 'json-invalid', 'foreign-port', 'foreign-job',
                                   'foreign-plist', 'store-nonempty', 'token-mode', 'bad-build'])
 def test_preflight_refuses_before_any_write(install_context, monkeypatch, case):

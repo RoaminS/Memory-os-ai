@@ -115,7 +115,8 @@ function plural(n, one, many) {
   return String(n) + " " + (n === 1 ? one : many);
 }
 
-// A code anchor of any reasonable shape (Lot 4 interface): a string, or {path|file, line, symbol}.
+// A code anchor of any reasonable shape: a string, or {path|file, line, symbol, commit}. Lot 4 (K3, K8): the server
+// sends {path, symbol?, line?, commit?} (code_anchors.render: validated, masked); the commit is shown short (12).
 function anchorText(anchor) {
   if (typeof anchor === "string") return anchor;
   if (!anchor || typeof anchor !== "object") return String(anchor);
@@ -123,7 +124,8 @@ function anchorText(anchor) {
   if (!path) return JSON.stringify(anchor).slice(0, 200);
   var line = typeof anchor.line === "number" || typeof anchor.line === "string" ? ":" + anchor.line : "";
   var symbol = typeof anchor.symbol === "string" && anchor.symbol ? " " + anchor.symbol : "";
-  return path + line + symbol;
+  var commit = typeof anchor.commit === "string" && anchor.commit ? " @" + anchor.commit.slice(0, 12) : "";
+  return path + line + symbol + commit;
 }
 
 function valueText(value) {

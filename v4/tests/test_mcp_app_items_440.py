@@ -296,28 +296,22 @@ def test_list_items_on_a_cold_server_asks_for_a_model_free_engine(tmp_path, monk
         server.set_engine(None)
 
 
-def test_list_items_reads_code_anchors_from_the_logical_record_only_when_present(lexical):
+def test_list_items_shows_code_anchors_only_when_the_item_has_some(lexical):
+    """4.4.0, Lot 4 (K3, critique B3): the anchors written by ``memory_add_facts`` (no raw SQL any more: the listing
+    reads the item, ``code_anchors.render``, JSONL and SQLite alike) are listed in canonical form, after a reopening
+    too; an item without anchors has no key. The JSONL listing: ``test_code_anchors_jsonl_440``."""
     engine = lexical()
-    ok("memory_add_facts", project="P", facts=[fact("Anchored fact.", "2026-07-01T00:00:00Z", item_id="k"),
+    anchors = [{"path": "src/app.py", "line": 12}, {"path": "src/app.py", "symbol": "main", "commit": "abcdef0"}]
+    ok("memory_add_facts", project="P", facts=[fact("Anchored fact.", "2026-07-01T00:00:00Z", item_id="k",
+                                                    code_anchors=anchors),
                                                fact("Plain fact.", "2026-07-02T00:00:00Z", item_id="p")])
-    assert "code_anchors" not in listed(project="P", ids=["k"])[0]
-    # The interface with Lot 4 (D11): a writer stores the anchors in the item's logical record (schema 8 unchanged).
-    # Versions are immutable: a new one, as the store appends them (unknown fields are kept by later versions).
-    import hashlib
-    import time
-    from memory_os_v4.sqlite_store import _json
-    connection, anchors = engine.store._connection, [{"path": "src/app.py", "line": 12}]
-    with engine.store.transaction():
-        head = connection.execute("SELECT current_revision FROM items WHERE id='k'").fetchone()[0]
-        previous = connection.execute("SELECT record_json FROM item_versions WHERE item_id='k' AND revision=?",
-                                      (head,)).fetchone()[0]
-        record = _json({**json.loads(previous), "code_anchors": anchors})
-        engine.store.write("item_version", "INSERT INTO item_versions VALUES(?,?,?,?,?)",
-                           ("k", head + 1, record, hashlib.sha256(record.encode()).hexdigest(), time.time()))
-        engine.store.write("item_head", "UPDATE items SET current_revision=? WHERE id='k'", (head + 1,))
     by_id = {item["id"]: item for item in listed(project="P")}
     assert by_id["k"]["code_anchors"] == anchors and "code_anchors" not in by_id["p"]
     assert by_id["k"]["revision"] == revision(engine.store.get("k"), engine.store)
+    assert list(by_id["k"])[-1] == "code_anchors" and set(by_id["k"]) == FIELDS | {"code_anchors"}
+    engine.close()
+    lexical()
+    assert {item["id"]: item.get("code_anchors") for item in listed(project="P")} == {"k": anchors, "p": None}
 
 
 def test_list_items_resolves_projects_through_the_registry(lexical, tmp_path):
@@ -403,7 +397,12 @@ def test_docs_name_the_masked_fields_and_the_keys_of_the_listing(lexical):
     import textwrap
     from pathlib import Path
     masked = set()
-    for node in ast.walk(ast.parse(textwrap.dedent(inspect.getsource(server._listed_item)))):
+    source = textwrap.dedent(inspect.getsource(server._listed_item))
+    # 4.4.0, Lot 4 (K3): the anchors are masked by code_anchors.render (validated again, then secret_guard.mask).
+    if ("anchors = code_anchors.render(item.code_anchors).anchors" in source
+            and 'out["code_anchors"] = anchors' in source):
+        masked.add("code_anchors")
+    for node in ast.walk(ast.parse(source)):
         pairs = zip(node.keys, node.values) if isinstance(node, ast.Dict) else ()
         if isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Subscript):
             pairs = [(node.targets[0].slice, node.value)]

@@ -1,0 +1,99 @@
+{
+ "base": "07c2725",
+ "records": {
+  "compat-f1": {
+   "access_count": "<volatile>",
+   "confidence": 1.0,
+   "created_at": "<volatile>",
+   "deleted": false,
+   "doc_ref": null,
+   "entities": [],
+   "event_time": 1780300800.0,
+   "facets": [],
+   "hash": "6784eadb7e7a01534639a9f74a93d9171b6eae91",
+   "id": "compat-f1",
+   "identity": null,
+   "importance": 0.5,
+   "invalidated_by": null,
+   "keywords": [
+    "billing",
+    "cluster"
+   ],
+   "kind": "fact",
+   "last_accessed": "<volatile>",
+   "parent_ids": "<volatile>",
+   "project": "compat",
+   "replaces": [],
+   "role": "system",
+   "source": "client",
+   "tags": [
+    "infra"
+   ],
+   "text": "The compat billing service runs on the blue cluster.",
+   "valid_from": 1780300800.0,
+   "valid_until": null
+  },
+  "compat-f2": {
+   "access_count": "<volatile>",
+   "confidence": 1.0,
+   "created_at": "<volatile>",
+   "deleted": false,
+   "doc_ref": null,
+   "entities": [
+    "lyon"
+   ],
+   "event_time": 1780385400.0,
+   "facets": [],
+   "hash": "018ab76237fffc461b4d91ef15b5fde3c58686ae",
+   "id": "compat-f2",
+   "identity": {
+    "cardinality": "single",
+    "predicate": "office_city",
+    "subject_id": "compat-office"
+   },
+   "importance": 0.7,
+   "invalidated_by": null,
+   "keywords": [],
+   "kind": "fact",
+   "last_accessed": "<volatile>",
+   "parent_ids": "<volatile>",
+   "project": "compat",
+   "replaces": [],
+   "role": "system",
+   "source": "client",
+   "tags": [],
+   "text": "The compat office is in Lyon.",
+   "valid_from": 1780385400.0,
+   "valid_until": null
+  },
+  "compat-f3": {
+   "access_count": "<volatile>",
+   "confidence": 1.0,
+   "created_at": "<volatile>",
+   "deleted": false,
+   "doc_ref": null,
+   "entities": [
+    "compat billing service"
+   ],
+   "event_time": 1780480800.0,
+   "facets": [],
+   "hash": "3ff9774b255bd02ea6e0050a87de5e792d556aa9",
+   "id": "compat-f3",
+   "identity": null,
+   "importance": 0.5,
+   "invalidated_by": null,
+   "keywords": [],
+   "kind": "fact",
+   "last_accessed": "<volatile>",
+   "parent_ids": "<volatile>",
+   "project": "compat",
+   "replaces": [],
+   "role": "system",
+   "source": "client",
+   "tags": [],
+   "text": "The compat billing service moved to the green cluster.",
+   "valid_from": 1780480800.0,
+   "valid_until": null
+  }
+ }
+}

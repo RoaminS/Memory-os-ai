@@ -103,6 +103,10 @@ Not in v1, noted for 4.5.0: Slack `xox*`, Stripe `sk_live_`, generic JWT, HTTP B
 - `field` is the declared path of the argument (`facts.1.facets.0.object`; a free key is `<key>`, never the key);
   `files.<i>` is the i-th text the tool read, with its relative `file` and 1-based `line`; `files.<i>.name` is a
   file NAME that looks like a secret (that name is then never echoed). `pattern` is the rule id.
+- 4.4.0 (Lot 4): the code anchors of a fact are scanned like any declared field, at
+  `facts.<i>.code_anchors.<j>.path`, `facts.<i>.code_anchors.<j>.symbol` and `facts.<i>.code_anchors.<j>.commit`
+  (`memory_add_facts`, `memory_chat_save` and their preflight); when displayed or exported, an anchor is validated
+  again, then masked (`code_anchors.render`).
 - At most 32 findings, deduplicated by (field, pattern); beyond, `findings_truncated` is true and the scan stops.
 - `secret_scan_failed`: the scan could not complete (an internal failure, a nesting deeper than 64); same form, no
   finding: the call is refused (fail-closed).

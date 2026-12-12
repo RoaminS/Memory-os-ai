@@ -12,6 +12,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from .code_anchors import MAX_ANCHORS, CodeAnchorIn, check_list
 from .identity_policy import validate_new_identity
 
 _PROJECT_DESC = (
@@ -40,6 +41,11 @@ _FACETS_DESC = (
     "bench/data/enrich/PREDICATES.md); anything else normalizes to 'other'. Indexed for exact "
     "(subject, predicate) lookup; only fused into ranking when the server's facet channel is "
     "enabled, otherwise stored but unused."
+)
+# 4.4.0 (chantier 5, K1): the anchors of a statement; see code_anchors.py (no credit in what the model reads, K7).
+_CODE_ANCHORS_DESC = (
+    "Optional, max 8: code this statement points to (path relative to the repository root, POSIX, no ..; "
+    "optional symbol, line, commit hex). Shown, never used for ranking."
 )
 _QUERY_FACETS_DESC = (
     "0-8 (subject, predicate) pairs this question is about -- no object, this is a query pattern "
@@ -136,6 +142,13 @@ class FactIn(BaseModel):
     facets: list[FacetIn] | None = Field(None, max_length=8, description=_FACETS_DESC)
     identity: FactIdentityIn | None = Field(None, description="Explicit subject/property identity for facts. Names or retrieval facets alone do not authorize replacement.")
     replaces: list[str] | None = Field(None, description="Ids of facts explicitly replaced in the same project; new validity must start later.")
+    code_anchors: list[CodeAnchorIn] | None = Field(None, max_length=MAX_ANCHORS, description=_CODE_ANCHORS_DESC)
+
+    @field_validator("code_anchors")
+    @classmethod
+    def anchors_list(cls, value):
+        # 4.4.0 (K1): [] is absent; a repeated anchor refuses the call (fail-closed, fixed message).
+        return check_list(value)
 
 
 class MessageIn(BaseModel):

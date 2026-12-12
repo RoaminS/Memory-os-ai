@@ -8,6 +8,8 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
+# The one message of an invalid MEMORY_V4_URL (fixed: never the value, which urlsplit may quote).
+URL_RULE = "MEMORY_V4_URL must be http://<loopback>:<port>/mcp/ (no userinfo, query or fragment)"
 
 
 def _path(name: str, default: str) -> Path:
@@ -28,7 +30,7 @@ def validate_url(url: str) -> str:
         or parts.query
         or parts.fragment
     ):
-        raise ValueError("MEMORY_V4_URL must be http://<loopback>:<port>/mcp/ (no userinfo, query or fragment)")
+        raise ValueError(URL_RULE)
     return url
 
 

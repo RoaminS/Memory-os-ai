@@ -1,0 +1,235 @@
+{
+ "base": "07c2725",
+ "fingerprints": {
+  "memory_add_facts": {
+   "fingerprint": "ee3e31c2a42b32868111d0c3091a419c324ee5f457140317d81feb3e8ab8f67b",
+   "operation": "memory_add_facts",
+   "payload": {
+    "client_provenance": null,
+    "confirmed_impacts": null,
+    "expected_revisions": null,
+    "facts": [
+     {
+      "compensates": null,
+      "confidence": 1.0,
+      "entities": null,
+      "event_time": "2026-06-01T08:00:00Z",
+      "facets": null,
+      "identity": null,
+      "importance": 0.5,
+      "item_id": "compat-f1",
+      "keywords": [
+       "billing",
+       "cluster"
+      ],
+      "kind": "fact",
+      "replaces": null,
+      "tags": [
+       "infra"
+      ],
+      "text": "The compat billing service runs on the blue cluster.",
+      "valid_from": null,
+      "valid_until": null
+     },
+     {
+      "compensates": null,
+      "confidence": 1.0,
+      "entities": null,
+      "event_time": "2026-06-02T09:30:00+02:00",
+      "facets": null,
+      "identity": {
+       "cardinality": "single",
+       "predicate": "office_city",
+       "subject_id": "compat-office"
+      },
+      "importance": 0.7,
+      "item_id": "compat-f2",
+      "keywords": null,
+      "kind": "fact",
+      "replaces": null,
+      "tags": null,
+      "text": "The compat office is in Lyon.",
+      "valid_from": null,
+      "valid_until": null
+     }
+    ],
+    "mode": null,
+    "parent_ids": null,
+    "preview_digest": null,
+    "project": "compat",
+    "reason": null
+   },
+   "scope": "[\"project\", \"compat\"]"
+  },
+  "memory_chat_save": {
+   "fingerprint": "5797c06b3fb5c9c9302d50b4605598672b089b6ac090b858c66fcf233a2c7152",
+   "operation": "memory_chat_save",
+   "payload": {
+    "client_provenance": null,
+    "confirmed_impacts": null,
+    "event_time": "2026-06-03T10:00:00Z",
+    "expected_revisions": null,
+    "facts": [
+     {
+      "confidence": 1.0,
+      "entities": [
+       "compat billing service"
+      ],
+      "event_time": "2026-06-03T10:00:00Z",
+      "facets": null,
+      "identity": null,
+      "importance": 0.5,
+      "item_id": "compat-f3",
+      "keywords": null,
+      "kind": "fact",
+      "replaces": null,
+      "tags": null,
+      "text": "The compat billing service moved to the green cluster.",
+      "valid_from": null,
+      "valid_until": null
+     }
+    ],
+    "messages": [
+     {
+      "content": "Where does the compat billing service run?",
+      "facets": null,
+      "keywords": [
+       "billing",
+       "cluster"
+      ],
+      "role": "user"
+     }
+    ],
+    "mode": null,
+    "preview_digest": null,
+    "project_label": "compat",
+    "reason": null,
+    "summary": null
+   },
+   "scope": "[\"project\", \"compat\"]"
+  }
+ },
+ "item": {
+  "revision": "3d971648fa2b2a03c4b461e79970dc10bee3a3709e0b1c8c1fb6e589eccc863e",
+  "to_dict_keys": [
+   "id",
+   "kind",
+   "text",
+   "role",
+   "project",
+   "source",
+   "doc_ref",
+   "parent_ids",
+   "created_at",
+   "event_time",
+   "valid_from",
+   "valid_until",
+   "invalidated_by",
+   "entities",
+   "tags",
+   "keywords",
+   "facets",
+   "identity",
+   "replaces",
+   "importance",
+   "confidence",
+   "access_count",
+   "last_accessed",
+   "hash",
+   "deleted"
+  ]
+ },
+ "outputs": {
+  "memory_add_facts": "{\"added\": [\"compat-f1\", \"compat-f2\"], \"deduped\": [], \"superseded\": [], \"change_event\": {\"event_id\": \"<event_id>\", \"sequence\": 1}}",
+  "memory_chat_save": "{\"episodes\": 1, \"summary_id\": null, \"facts\": {\"added\": [\"compat-f3\"], \"deduped\": [], \"superseded\": []}, \"change_event\": {\"event_id\": \"<event_id>\", \"sequence\": 2}}",
+  "memory_search": "{\"hits\": [{\"id\": \"compat-f1\", \"kind\": \"fact\", \"text\": \"The compat billing service runs on the blue cluster.\", \"score\": 1.0, \"event_time\": \"2026-06-01T08:00:00+00:00\", \"valid_from\": \"2026-06-01T08:00:00+00:00\", \"valid_until\": null, \"entities\": [], \"identity\": null, \"replaces\": [], \"project\": \"compat\", \"signals\": {\"dense\": {\"rank\": null, \"score\": null}, \"bm25\": {\"rank\": 1, \"score\": 1.4183}, \"entity\": {\"rank\": null, \"score\": null}, \"fused\": 1.5, \"recency\": 1.0, \"query_dates\": [], \"temporal_boost\": false, \"ranking_policy\": \"lex-4.1.0-v1\", \"lexical_guard_k\": 3, \"lexical_guard_anchor\": true, \"pre_guard_score\": 1.5}, \"revision\": \"<revision>\"}, {\"id\": \"compat-f3\", \"kind\": \"fact\", \"text\": \"The compat billing service moved to the green cluster.\", \"score\": 0.5, \"event_time\": \"2026-06-03T10:00:00+00:00\", \"valid_from\": \"2026-06-03T10:00:00+00:00\", \"valid_until\": null, \"entities\": [\"compat billing service\"], \"identity\": null, \"replaces\": [], \"project\": \"compat\", \"signals\": {\"dense\": {\"rank\": null, \"score\": null}, \"bm25\": {\"rank\": 2, \"score\": 1.4183}, \"entity\": {\"rank\": null, \"score\": null}, \"fused\": 1.5, \"recency\": 1.0, \"query_dates\": [], \"temporal_boost\": false, \"ranking_policy\": \"lex-4.1.0-v1\", \"lexical_guard_k\": 3, \"lexical_guard_anchor\": true, \"pre_guard_score\": 1.5}, \"revision\": \"<revision>\"}, {\"id\": \"<episode_id>\", \"kind\": \"episode\", \"text\": \"Where does the compat billing service run?\", \"score\": 0.3333, \"event_time\": \"2026-06-03T10:00:00+00:00\", \"valid_from\": \"2026-06-03T10:00:00+00:00\", \"valid_until\": null, \"entities\": [\"where\"], \"identity\": null, \"replaces\": [], \"project\": \"compat\", \"signals\": {\"dense\": {\"rank\": null, \"score\": null}, \"bm25\": {\"rank\": 3, \"score\": 0.8525}, \"entity\": {\"rank\": null, \"score\": null}, \"fused\": 0.8482, \"recency\": 1.0, \"query_dates\": [], \"temporal_boost\": false, \"ranking_policy\": \"lex-4.1.0-v1\", \"lexical_guard_k\": 3, \"lexical_guard_anchor\": true, \"pre_guard_score\": 0.8482}}, {\"id\": \"compat-f2\", \"kind\": \"fact\", \"text\": \"The compat office is in Lyon.\", \"score\": 0.25, \"event_time\": \"2026-06-02T07:30:00+00:00\", \"valid_from\": \"2026-06-02T07:30:00+00:00\", \"valid_until\": null, \"entities\": [\"lyon\"], \"identity\": {\"subject_id\": \"compat-office\", \"predicate\": \"office_city\", \"cardinality\": \"single\"}, \"replaces\": [], \"project\": \"compat\", \"signals\": {\"dense\": {\"rank\": null, \"score\": null}, \"bm25\": {\"rank\": 4, \"score\": 0.1161}, \"entity\": {\"rank\": null, \"score\": null}, \"fused\": 0.0, \"recency\": 1.0, \"query_dates\": [], \"temporal_boost\": false, \"ranking_policy\": \"lex-4.1.0-v1\", \"lexical_guard_k\": 3, \"lexical_guard_anchor\": false, \"pre_guard_score\": 0.0}, \"revision\": \"<revision>\"}]}"
+ },
+ "records": {
+  "compat-f1": [
+   "access_count",
+   "confidence",
+   "created_at",
+   "deleted",
+   "doc_ref",
+   "entities",
+   "event_time",
+   "facets",
+   "hash",
+   "id",
+   "identity",
+   "importance",
+   "invalidated_by",
+   "keywords",
+   "kind",
+   "last_accessed",
+   "parent_ids",
+   "project",
+   "replaces",
+   "role",
+   "source",
+   "tags",
+   "text",
+   "valid_from",
+   "valid_until"
+  ],
+  "compat-f2": [
+   "access_count",
+   "confidence",
+   "created_at",
+   "deleted",
+   "doc_ref",
+   "entities",
+   "event_time",
+   "facets",
+   "hash",
+   "id",
+   "identity",
+   "importance",
+   "invalidated_by",
+   "keywords",
+   "kind",
+   "last_accessed",
+   "parent_ids",
+   "project",
+   "replaces",
+   "role",
+   "source",
+   "tags",
+   "text",
+   "valid_from",
+   "valid_until"
+  ],
+  "compat-f3": [
+   "access_count",
+   "confidence",
+   "created_at",
+   "deleted",
+   "doc_ref",
+   "entities",
+   "event_time",
+   "facets",
+   "hash",
+   "id",
+   "identity",
+   "importance",
+   "invalidated_by",
+   "keywords",
+   "kind",
+   "last_accessed",
+   "parent_ids",
+   "project",
+   "replaces",
+   "role",
+   "source",
+   "tags",
+   "text",
+   "valid_from",
+   "valid_until"
+  ]
+ },
+ "schemas": {
+  "AddFactsIn": "a0543c7586653713fbe558abcd1986a6b018088f074fc8342b50e633cb4bdc20",
+  "ChatSaveIn": "4e4ae35b79ebac41d39040ae72653052bed1e886251d530633c05382bbb3ccc9",
+  "SearchIn": "9188a953bbb366a2e7e10441f016f238d30e4adfab6e9925d6cfba64a77211a3"
+ }
+}

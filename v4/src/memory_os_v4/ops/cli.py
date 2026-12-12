@@ -8,10 +8,19 @@ backup [--no-stop]           JSONL store: encrypted, consistent backup (stops/re
                              SQLite store: backup --backend sqlite --online --apply (S4; needs the backup key)
 restore-drill [--no-server]  decrypt latest backup in a temp dir, verify manifest, serve it on a temp port
 hook session-start|stop-nudge   Claude Code hooks (stdin JSON → stdout JSON)
-setup [--write-launchd DIR]  print client configs (Claude Code, Claude Desktop, Codex, hooks) and launchd jobs
+setup [--write-launchd DIR]  print client configs (the registry, then fragments to paste), hooks and launchd jobs
 quickstart --profile P       guided install: preview by default, --apply to write, --undo STAMP [--with-service]
 uninstall [--apply]          remove our client entries and our service; never deletes data
 ui [--no-open] [--project P]  local dashboard on 127.0.0.1 (one-time link; the token never reaches the browser)
+snippet TARGET               print a text to paste on stdout; writes nothing, installs no hook, never the token:
+                             agents-md (shared-memory rules for a project's AGENTS.md; reads no setting) or
+                             hermes|goose|opencode|cline|stdio (MCP fragment of a client configured by hand)
+export-md --output PATH      one-way, read-only Markdown export of a SQLite store: --project P | --all-projects,
+                             [--at ISO]; preview by default, --apply [--replace] writes the file (0600)
+serve [--profile P]          run the shared service in the foreground (no launchd/systemd); loopback only
+provision [--apply]          preview pinned resources; no download without --apply --download-approved
+journal-prune --before ISO   offline SQLite journal maintenance: preview by default, --apply
+audit-naive-times [--tz Z]   read-only: items a pre-4.1.3 server may have dated from a naive local date
 """
 
 from __future__ import annotations
@@ -25,7 +34,7 @@ import sys
 from urllib.parse import urlsplit
 from pathlib import Path
 
-from .settings import OpsSettings
+from .settings import URL_RULE, OpsSettings
 from .. import _winfs
 
 
@@ -58,6 +67,63 @@ def _ui_project(value: str) -> str:
     if not 1 <= len(value) <= 512 or any(ord(c) < 32 or ord(c) == 127 for c in value):
         raise argparse.ArgumentTypeError("a project of 1 to 512 characters, without control characters")
     return value
+
+
+def _absolute_python() -> str | None:
+    """The running interpreter as an absolute path (as quickstart and uninstall write it), for the fragments of
+    ``snippet`` and of ``setup`` section 1b; None when Python does not know it (the fragment is then refused)."""
+    return str(Path(sys.executable).absolute()) if sys.executable else None
+
+
+def cmd_snippet(args) -> int:
+    """4.4.0 (Lot 4, N1): ``snippet TARGET`` prints a text to paste on standard output and does nothing else: no file
+    is written, no hook installed, the token is never read and no connection is opened. Routed BEFORE the settings:
+    the rules block (``agents_md.SNIPPETS``) reads no setting at all; a client target (``client_fragments.KEYS``,
+    C4) reads them here (URL, token FILE, ops folder) and prints the fragment for THIS machine, where to paste it
+    going to standard error. A refusal is one line on standard error, nothing on standard output, exit 2."""
+    from .agents_md import SNIPPETS
+
+    if args.target in SNIPPETS:
+        sys.stdout.write(SNIPPETS[args.target])
+        return 0
+    from . import client_fragments
+    from .clients import normalize_platform
+
+    try:
+        s = OpsSettings.from_env()
+    except ValueError:          # MEMORY_V4_URL: a fixed message, never the exception (urlsplit may quote the value)
+        print(f"refused: settings_invalid: {URL_RULE}; nothing printed", file=sys.stderr)
+        return 2
+    platform = normalize_platform()
+    try:
+        text = client_fragments.render(args.target, s, python=_absolute_python(), platform=platform)
+    except client_fragments.FragmentError as exc:
+        print(client_fragments.refusal_text(exc), file=sys.stderr)
+        return 2
+    sys.stdout.write(text)
+    sys.stderr.write(client_fragments.help_text(args.target, platform))
+    return 0
+
+
+def _export_project(value: str) -> str:
+    from .export_md import valid_project
+
+    if not valid_project(value):
+        raise argparse.ArgumentTypeError("a project label of 1 to 512 characters, without control characters, not "
+                                         "'*' (every project: --all-projects)")
+    return value
+
+
+def cmd_export_md(args, s: OpsSettings) -> int:
+    """4.4.0 (Lot 4, E1-E5): one-way, read-only Markdown export of a SQLite store (``ops/export_md.py``); a preview
+    unless ``--apply``. One JSON report on stdout (counts and digests, never a memory text); exit 0, 1 (a refusal)
+    or 2 (invalid usage)."""
+    from .export_md import exit_status, export
+
+    report = export(s, output=args.output, project=args.project, all_projects=args.all_projects, at=args.at,
+                    apply=args.apply, replace=args.replace)
+    _print_json(report)
+    return exit_status(report)
 
 
 def cmd_token(args, s: OpsSettings) -> int:
@@ -428,6 +494,10 @@ def cmd_setup(args, s: OpsSettings) -> int:
             shown_path = f"~/{client.path if macos else client.linux_path}"
         print(f"\n## {client.name} ({shown_path}){note}")
         print(snippet(client, py, relay_env))
+    # 4.4.0 (C5): the clients configured by hand (client_fragments, C1), with the 3 relay settings of quickstart and the
+    # absolute Python; a refusal is shown in its block, never raised. Nothing else is added to the output of setup.
+    from . import client_fragments
+    print(client_fragments.setup_section(s, python=_absolute_python(), platform=os_kind), end="")
     print("\n# 2. Claude Code hooks (~/.claude/settings.json, merge into 'hooks'):")
     _print_json(
         {
@@ -575,6 +645,9 @@ def main(argv: list[str] | None = None) -> int:
         for stream in (sys.stdout, sys.stderr):
             if hasattr(stream, "reconfigure"):
                 stream.reconfigure(errors="backslashreplace")
+    from .agents_md import SNIPPETS
+    from .client_fragments import KEYS as FRAGMENT_KEYS
+
     p = argparse.ArgumentParser(
         prog="memory-os-admin", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
@@ -658,6 +731,27 @@ def main(argv: list[str] | None = None) -> int:
     st = sub.add_parser("setup")
     st.add_argument("--write-launchd", metavar="DIR")
     st.add_argument("--sqlite-s4-jobs", action="store_true", help="Generate inactive SQLite backup + weekly file-drill templates")
+    # 4.4.0 (Lot 4, N1): ONE parser for every text to paste, the rules block and the client fragments (two registries).
+    sn = sub.add_parser("snippet", allow_abbrev=False,
+                        help="print a text to paste on stdout; writes nothing, installs no hook, never the token")
+    sn.add_argument("target", choices=(*SNIPPETS, *FRAGMENT_KEYS),
+                    help="agents-md: the shared-memory rules for a project's AGENTS.md (reads no setting); "
+                         + "|".join(FRAGMENT_KEYS) + ": the MCP fragment of a client configured by hand, for this "
+                         "machine (where to paste it goes to standard error)")
+    em = sub.add_parser("export-md", allow_abbrev=False,
+                        help="one-way, read-only Markdown export of a SQLite store; preview by default, --apply writes")
+    scope = em.add_mutually_exclusive_group(required=True)
+    scope.add_argument("--project", metavar="LABEL", type=_export_project,
+                       help="one project (an alias is resolved by MEMORY_V4_PROJECT_REGISTRY when configured)")
+    scope.add_argument("--all-projects", action="store_true", help="every project that has something to export")
+    em.add_argument("--output", metavar="PATH", required=True,
+                    help="the Markdown file (e.g. MEMORY.md); its directory must exist; there is no default")
+    em.add_argument("--at", metavar="ISO", default=None,
+                    help="instant at which a fact is active (ISO 8601, a naive value is UTC; default: now)")
+    em.add_argument("--apply", action="store_true",
+                    help="write the file (created exclusively, 0600); without it, a preview that writes nothing")
+    em.add_argument("--replace", action="store_true",
+                    help="with --apply: replace a previous export only (its line 1 is the export marker)")
     args = p.parse_args(argv)
     if args.cmd == 'quickstart' and (args.download_approved or args.demo) and not args.apply:
         p.error('--download-approved/--demo require --apply')
@@ -666,7 +760,21 @@ def main(argv: list[str] | None = None) -> int:
         p.error('--expect-plan takes the 64-hex plan_digest of a preview and requires --apply')
     if args.cmd == 'quickstart' and args.with_service and not args.undo:
         p.error('--with-service requires --undo STAMP')
-    s = OpsSettings.from_env()
+    if args.cmd == "export-md" and args.replace and not args.apply:
+        em.error("--replace requires --apply (it replaces a previous export only)")
+    if args.cmd == "snippet":   # N1: before the settings (agents-md reads none; a client target reads them itself)
+        return cmd_snippet(args)
+    try:
+        s = OpsSettings.from_env()
+    except ValueError:
+        if args.cmd != "export-md":
+            raise
+        # export-md answers in JSON on stdout (never a traceback), with a fixed message (never the value).
+        from .export_md import ExportRefused, exit_status
+
+        report = ExportRefused("settings_invalid").report()
+        _print_json(report)
+        return exit_status(report)
     handler = {
         "journal-prune": cmd_journal_prune,
         "provision": cmd_provision,
@@ -683,6 +791,7 @@ def main(argv: list[str] | None = None) -> int:
         "serve": cmd_serve,
         "audit-naive-times": cmd_audit_naive_times,
         "ui": cmd_ui,
+        "export-md": cmd_export_md,
     }[args.cmd]
     return handler(args, s)
 

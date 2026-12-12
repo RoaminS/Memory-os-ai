@@ -54,6 +54,10 @@ test("ids, hashes, labels and declared actors", () => {
 test("code anchors of any reasonable shape, and plain values", () => {
   assert.equal(f.anchorText("ui/build.mjs:12"), "ui/build.mjs:12");
   assert.equal(f.anchorText({ path: "a.py", line: 3, symbol: "main" }), "a.py:3 main");
+  // Lot 4 (K3): the form of code_anchors.render, commit shown short.
+  assert.equal(f.anchorText({ path: "src/app.py", symbol: "App.main", line: 12, commit: "0123abcdef456789" }),
+    "src/app.py:12 App.main @0123abcdef45");
+  assert.equal(f.anchorText({ path: "src/app.py", commit: "abcdef0" }), "src/app.py @abcdef0");
   assert.equal(f.anchorText({ file: "b.py" }), "b.py");
   assert.equal(f.anchorText({ other: 1 }), "{\"other\":1}");
   assert.equal(f.anchorText(7), "7");

@@ -129,7 +129,9 @@ superseded ones included with their `valid_until` and `invalidated_by`).
 Each item is a fixed list of fields: `id`, `kind`, `text`, `project`, `tags`, `keywords`, `entities`, `identity`,
 `replaces`, `invalidated_by`, `source`, `origin` (declared client, never authenticated), `event_time`, `valid_from`,
 `valid_until`, `created_at` (ISO 8601 with offset), `confidence`, `revision` (the compare-and-set value of
-`memory_forget`), and `code_anchors` only when the item's logical record holds them (the interface with Lot 4).
+`memory_forget`), and `code_anchors` (4.4.0, Lot 4) only when the item has anchors to show: `[{path, symbol?, line?,
+commit?}]`, at most 8, in the stored order, read from the item itself (JSONL and SQLite alike) by
+`code_anchors.render`, which validates each stored anchor again, then masks it (an invalid one is left out).
 
 - **Masking for display**: what `secret_guard` would refuse at write time is masked (`[secret:<rule id>]`) in every
   free-text field of an item (`text`, `tags`, `keywords`, `entities`, `identity`, `source`, `origin`, `code_anchors`);

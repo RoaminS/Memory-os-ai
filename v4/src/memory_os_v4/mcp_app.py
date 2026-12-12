@@ -81,7 +81,7 @@ BRIDGE_HOST_NOTIFICATIONS = ("ui/notifications/tool-input", "ui/notifications/to
 # Exactly the files of ``resources/ui/`` and their sha256 (A9, A10). Written by the UI build (``ui/build.mjs``),
 # updated here in the same change; a file whose bytes differ is never served.
 UI_FILES = {
-    "dashboard.html": "a9fd646e920954bf11e7e23f27a8424e29cb272e3c691bfcf60756de1ae091b6",
+    "dashboard.html": "2c519a522712102fb4fe680b7c1f7c2a168175df9eb98df76d04e06db6e66646",
     "admin_host.html": "45c28e8cd7cb769f578abbc2328876a6d42dde30b6303a25a81684e336979506",
 }
 DASHBOARD_FILE = "dashboard.html"

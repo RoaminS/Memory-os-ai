@@ -1577,3 +1577,14 @@ def process_machines() -> tuple:
     if not WINDOWS:
         raise OSError(errno.ENOSYS, "IsWow64Process2 exists only on Windows")
     return _process_machines_windows()
+
+
+# ------------------------------------------- 4.4.0 (Lot 4, correction codex-r1, R2 (b)): a file of an opened directory
+def open_at(directory_fd, name, flags, mode=0o777):
+    """POSIX: ``os.open(name, flags, mode, dir_fd=directory_fd)``, the entry ``name`` of the directory opened as
+    ``directory_fd``, never reached through a path that another account could swap (``export_md`` creates its
+    temporary file and opens the previous export so). Windows: ``OSError(ENOTSUP)``, ``dir_fd`` does not exist there
+    (the callers keep their path-based branch)."""
+    if WINDOWS:
+        raise OSError(errno.ENOTSUP, "open relative to a directory descriptor exists only on POSIX")
+    return os.open(name, flags, mode, dir_fd=directory_fd)

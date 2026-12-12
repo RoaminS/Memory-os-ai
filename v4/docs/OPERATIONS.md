@@ -39,8 +39,11 @@ and the build identity, the launchd job, the strict structure of the store, the 
 known AI client configuration (Claude Code, Claude Desktop, Codex, VS Code / GitHub Copilot, Cursor, Antigravity,
 Gemini CLI, Grok CLI, Windsurf): `relay` is OK; `direct-http` will get 401 from a secured server; `legacy-v3` is a
 separate old memory. `--json` gives machine-readable output.
+Clients configured by hand from a fragment (below: Hermes Agent, Goose, OpenCode, Cline, any stdio client) are neither
+checked by `doctor` nor removed by `uninstall` (which names them as `fragment-clients`, to remove by hand).
 
-`setup` prints the client configuration. All clients go through `memory-os-relay` (stdio), which reads the token
+`setup` prints the client configuration. All clients go through the relay (stdio,
+`<python> -m memory_os_v4.ops.relay`; the `memory-os-relay` console script runs the same code), which reads the token
 file itself, so no secret is ever written into a client configuration:
 - **Claude Code** `~/.mcp.json` and **Claude Desktop** `claude_desktop_config.json` →
   `{"mcpServers": {"memory-os-ai": {"command": "<python>", "args": ["-m", "memory_os_v4.ops.relay"]}}}`.
@@ -49,14 +52,38 @@ file itself, so no secret is ever written into a client configuration:
   (each points to the same relay).
 - **Codex** → `codex mcp add memory-os-ai -- <python> -m memory_os_v4.ops.relay`; optionally
   `default_tools_approval_mode = "approve"` under `[mcp_servers.memory-os-ai]` to skip per-call approval.
+- **Hermes Agent, Goose, OpenCode, Cline, any stdio client** (4.4.0) → fragment only, pasted by hand:
+  `memory-os-admin snippet hermes|goose|opencode|cline|stdio` (also section `1b` of `setup`); nothing is read or
+  written and the token stays in its file. **Antigravity on Windows**: fragment printed by `setup` (no documented
+  Windows path). Where each client reads it: `docs/CLIENTS.md`.
 - **Claude Code hooks, optional** (printed by `setup`; merge them by hand into `~/.claude/settings.json`, no installer
   writes them): `SessionStart` → `memory-os-admin hook session-start` injects the compact project brief (framed as
   data, never instructions); `Stop` → `memory-os-admin hook stop-nudge` asks for a save with atomic facts after
   `MEMORY_NUDGE_THRESHOLD` tool calls without one.
-- Shared agent rules: `AGENTS.md` / `CLAUDE.md` at the repository root.
+- Shared agent rules (opt-in): `memory-os-admin snippet agents-md` prints a versioned block (`agents-md v1`) to paste
+  into a project's `AGENTS.md`, or `CLAUDE.md` / `GEMINI.md`; it writes no file, reads no setting and wires nothing.
+  POSIX: `memory-os-admin snippet agents-md >> AGENTS.md` (run it once; to update, replace the whole block between its
+  markers). Windows PowerShell 5.1: `>`/`>>` write UTF-16; paste the block, or pipe it to
+  `Add-Content -Encoding ascii -Path AGENTS.md`. The repository's own `AGENTS.md` carries the same block.
 
 The relay never replays a tool call after a connection loss: the result is reported as *uncertain* (the server may
 already have applied it). Do not repeat a mutation until its status is resolved.
+
+### Text to paste (4.4.0): `memory-os-admin snippet TARGET`
+The command prints one text on standard output and does nothing else: no file is written, no hook is installed, the
+token is never read (a fragment names only the path of its file) and no connection is opened.
+- `agents-md`: the rules block above. It reads no setting at all: it works without a service, even with an invalid
+  `MEMORY_V4_URL`.
+- `hermes`, `goose`, `opencode`, `cline`, `stdio`: the MCP entry of a client configured by hand, **for this machine**
+  (the absolute path of the running Python, then `MEMORY_V4_CLIENT_ID` = the target, `MEMORY_V4_URL`,
+  `MEMORY_V4_TOKEN_FILE` and `MEMORY_V4_OPS_DIR` of the current settings): run it where the client runs. The fragment
+  alone goes to standard output; where to paste it, why it is not automatic and the merge notes go to standard error
+  as `# ` lines, so `memory-os-admin snippet goose > goose-entry.yaml` keeps the fragment only.
+- Exit 0 when printed. Exit 2 when refused, with one line on standard error and nothing on standard output:
+  `refused: settings_invalid: ...` (an invalid `MEMORY_V4_URL`), `refused: fragment_<reason>: ...` (a relative path,
+  an ephemeral interpreter such as `uvx`, a control or invisible character, a value the secret guard flags: the
+  message names the field or the rule, never the value), or an unknown target (usage error). The message of
+  `settings_invalid` is fixed: it never quotes the URL.
 
 ### The backup key (4.2.0)
 ```bash
@@ -94,6 +121,7 @@ memory-os-admin backup-key create   # creates the 0600 key if missing; prints it
 | Encrypted backup | `memory-os-admin backup` | 04:00 (`<label>.backup`) | `$OPS/logs/backup.jsonl`; newest archive of 7 distinct days + 4 distinct weeks |
 | Health report | `memory-os-admin health` | 08:30 (`<label>.health`) | `$OPS/reports/YYYY-MM-DD.md`, macOS notification on anomaly |
 | Restore drill | `memory-os-admin restore-drill` | monthly and after every upgrade | `$OPS/logs/restore_drill.jsonl` |
+| Markdown export (4.4.0) | `memory-os-admin export-md --project P --output PATH`, then `--apply` | on demand, never scheduled | JSON report on stdout (`sha256`, counts) |
 
 Until the transactional SQLite store (ADR-001 S4) ships an online backup, a **qualified** backup needs positive
 evidence that no writer runs. A free `writer.lock` is NOT proof of the absence of a legacy writer (4.0.0 ignores
@@ -186,6 +214,27 @@ Ctrl+C stops the dashboard.
   keyboard only (`/`, `1` `2` `3`, arrows, Home/End, Enter, Esc); a compare-and-set conflict provoked by a concurrent
   update (banner, nothing overwritten, Reload); a browser console free of Content-Security-Policy or Trusted Types
   violations. The same list is in `ui/README.md` of the source repository (not shipped in the wheel nor the sdist).
+
+### Markdown export (4.4.0): `memory-os-admin export-md`
+`memory-os-admin export-md (--project P | --all-projects) --output PATH [--at ISO] [--apply [--replace]]` exports, one
+way, the memory of a project (its own blocks, the active decisions and facts, the tasks that are not done) to a
+Markdown file such as a repository's `MEMORY.md`; SQLite stays the only source of truth and the file is never read
+back. Preview by default: a JSON report on standard output (counts, `bytes`, `sha256`), nothing written. `--apply`
+creates the file exclusively (mode 0600); `--apply --replace` replaces only a previous export (line 1 is
+`<!-- memory-os-ai:export-md:v1 -->`), never a hand-written file (against another account; a process of the same
+account is outside this guarantee, see `EXPORT_MD_v1.md`, Limits). The store is read read-only, like `doctor` does,
+whether the service runs or not: no token, no network. The command reads `MEMORY_V4_DIR` (the store),
+`MEMORY_V4_OPS_DIR` and `MEMORY_V4_BACKUP_DIR` (never a target, nor `~/.claude`) and `MEMORY_V4_PROJECT_REGISTRY`.
+Every field is masked by the secret guard and escaped; `--at` defaults to now (compare two exports with a fixed
+`--at`). Exit 0 (preview or written), 1 (a refusal: `{"ok": false, "code": ...}`), 2 (usage: neither or both of
+`--project` and `--all-projects`, no `--output`, `--replace` without `--apply`, `--project '*'`; or the report
+`settings_invalid`: export-md never uses `MEMORY_V4_URL`, but it is checked as for every command but `snippet`). A
+failure AFTER the file is published (`written_not_synced`: the directory could not be synced; `published_unverified`:
+the directory changed meanwhile, or NFS or overlayfs kept the replaced file linked) still exits 1, but its report holds `"published": true`: the file IS in place, check
+it. A directory of `--output` (or a parent) that another account could change is refused (`target_parent_unsafe`). A
+replacement is not previewed: on a previous export the preview answers `target_exists`; run `--apply --replace` and
+compare the `sha256` of the report. Windows: refused in 4.4.0 (`readonly_open_unqualified_platform`). Format, codes
+and limits: `EXPORT_MD_v1.md`.
 
 ## 4. Runbooks
 Base commands: `U=gui/$(id -u)`; stop `launchctl bootout $U/<label>`; start `launchctl bootstrap $U <plist>`.

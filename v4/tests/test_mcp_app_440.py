@@ -5,9 +5,11 @@ of the server, in process and through REAL stdio servers.
   call (A4, D8), the registries (no new mutation, the ``secret_guard`` partition intact).
 - The gate (D24, A2): a client without the EXACT ``io.modelcontextprotocol/ui`` announcement keeps the 4.3.1 catalog
   (sealed fixture ``fixtures/mcp_app/plain_catalog_v1.json``, written from HEAD ``c2c5d9e`` before any change of
-  Lot 3 by ``ui_client_440.py write-plain-catalog``), the only difference being the optional ``expected_revision`` of
-  ``memory_forget`` (A5, ``FORGET_DELTA`` below); ``resources/list`` empty; ``resources/read`` and ``tools/call``
-  served to everyone.
+  Lot 3 by ``ui_client_440.py write-plain-catalog``, never resealed), the only differences being the optional
+  ``expected_revision`` of ``memory_forget`` (A5, ``FORGET_DELTA`` below) and, from Lot 4 (K5, the A2 promise amended),
+  the optional ``code_anchors`` of a fact in ``memory_add_facts`` and ``memory_chat_save`` (``ANCHORS_DELTA`` and its
+  definition ``CODE_ANCHOR_DEFINITION``); ``resources/list`` empty; ``resources/read`` and ``tools/call`` served to
+  everyone.
 - The packaged HTML (A9): exactly the pinned bytes, read by ``importlib.resources``; anything else is never served.
   The policy of the HTML itself (CSP, forbidden APIs, size budget) belongs to ``test_ui_build_440`` (A11): here only
   sha256, MIME, size and the round trip.
@@ -49,6 +51,33 @@ FORGET_DELTA = {
                    "soft-delete.",
     "title": "Expected Revision",
 }
+# 4.4.0, Lot 4 (K1, K5): the optional anchors of a fact, in the fact definition of each fact-writing tool, and their
+# one definition in that tool's $defs. Closed: exactly these two tools, exactly these two values.
+ANCHORS_DELTA = {
+    "anyOf": [{"items": {"$ref": "#/$defs/CodeAnchorIn"}, "maxItems": 8, "type": "array"}, {"type": "null"}],
+    "default": None,
+    "description": "Optional, max 8: code this statement points to (path relative to the repository root, POSIX, "
+                   "no ..; optional symbol, line, commit hex). Shown, never used for ranking.",
+    "title": "Code Anchors",
+}
+CODE_ANCHOR_DEFINITION = {
+    "additionalProperties": False,
+    "description": "Pointer to code; metadata, never opened.",
+    "properties": {
+        "path": {"description": "e.g. src/app.py", "maxLength": 256, "minLength": 1, "title": "Path",
+                 "type": "string"},
+        "symbol": {"anyOf": [{"maxLength": 200, "minLength": 1, "type": "string"}, {"type": "null"}],
+                   "default": None, "title": "Symbol"},
+        "line": {"anyOf": [{"maximum": 10000000, "minimum": 1, "type": "integer"}, {"type": "null"}],
+                 "default": None, "title": "Line"},
+        "commit": {"anyOf": [{"pattern": "^[0-9a-f]{7,64}$", "type": "string"}, {"type": "null"}],
+                   "default": None, "title": "Commit"},
+    },
+    "required": ["path"],
+    "title": "CodeAnchorIn",
+    "type": "object",
+}
+ANCHORED_FACTS = {"memory_add_facts": "FactAddIn", "memory_chat_save": "FactIn"}
 MUTATIONS_431 = {"memory_chat_save", "memory_add_facts", "memory_block_set", "memory_forget", "memory_ingest",
                  "memory_migrate_v3", "memory_consolidate", "memory_compact", "memory_task_create",
                  "memory_task_update", "memory_block_compare_and_set"}
@@ -59,11 +88,17 @@ def fixture_tools() -> list:
     return json.loads(FIXTURE.read_bytes())
 
 
-def without_forget_delta(tools: list) -> list:
-    """``tools`` (wire JSON) minus the one expected difference, which must be exactly ``FORGET_DELTA``."""
+def without_440_deltas(tools: list) -> list:
+    """``tools`` (wire JSON) minus the expected differences, which must be exactly ``FORGET_DELTA`` (Lot 3, A5) and,
+    in the two fact-writing tools, ``ANCHORS_DELTA`` with ``CODE_ANCHOR_DEFINITION`` (Lot 4, K5)."""
     tools = copy.deepcopy(tools)
     forget = next(tool for tool in tools if tool["name"] == "memory_forget")
     assert forget["inputSchema"]["properties"].pop("expected_revision") == FORGET_DELTA
+    for name, fact in ANCHORED_FACTS.items():
+        definitions = next(tool for tool in tools if tool["name"] == name)["inputSchema"]["$defs"]
+        assert definitions[fact]["properties"].pop("code_anchors") == ANCHORS_DELTA
+        assert definitions.pop("CodeAnchorIn") == CODE_ANCHOR_DEFINITION
+    assert "CodeAnchorIn" not in json.dumps(tools) and "code_anchors" not in json.dumps(tools)
     return tools
 
 
@@ -355,7 +390,7 @@ def test_in_process_client_without_the_exact_capability_keeps_the_431_catalog(mo
 
     initialized, tools, resources, templates, read, unknown, hidden = anyio.run(main)
     assert initialized.capabilities.model_extra["extensions"] == {mcp_app.UI_EXTENSION: {}}   # declared statically
-    assert without_forget_delta(wire(tools)) == fixture_tools()
+    assert without_440_deltas(wire(tools)) == fixture_tools()
     assert resources == [] and templates == []
     assert hashlib.sha256(read.contents[0].text.encode()).hexdigest() == mcp_app.UI_FILES["dashboard.html"]
     assert (unknown.code, unknown.message) == (-32002, "Resource not found") and "MARKER" not in str(unknown)
@@ -372,6 +407,18 @@ def test_the_plain_catalog_fixture_is_sealed_and_canonical():
     assert not {"memory_open_dashboard", "memory_list_items"} & {tool["name"] for tool in tools}
     forget = next(tool for tool in tools if tool["name"] == "memory_forget")
     assert "expected_revision" not in forget["inputSchema"]["properties"]
+    assert "code_anchors" not in data.decode() and "CodeAnchorIn" not in data.decode()     # 4.3.1, before Lot 4
+
+
+def test_the_anchors_delta_is_the_schema_the_server_publishes():
+    """K5: the closed delta above is what the models produce, for both tools and only them (the plain catalog test
+    then proves everything else unchanged)."""
+    tools = {tool["name"]: tool for tool in wire(catalog(False))}
+    for name, fact in ANCHORED_FACTS.items():
+        definitions = tools[name]["inputSchema"]["$defs"]
+        assert definitions[fact]["properties"]["code_anchors"] == ANCHORS_DELTA
+        assert definitions["CodeAnchorIn"] == CODE_ANCHOR_DEFINITION
+    assert {name for name, tool in tools.items() if "CodeAnchorIn" in json.dumps(tool)} == set(ANCHORED_FACTS)
 
 
 # ----------------------------------------------------------------------------------- the gate, real stdio
@@ -408,7 +455,7 @@ def test_a_real_stdio_plain_client_keeps_the_sealed_431_catalog(tmp_path):
 
     env = ui.child_env(tmp_path)
     raw = ui.plain_catalog(env)
-    assert without_forget_delta(raw) == fixture_tools()
+    assert without_440_deltas(raw) == fixture_tools()
 
     async def official():
         params = StdioServerParameters(command=sys.executable, args=["-B", "-m", "memory_os_v4.server"], env=env)
@@ -438,7 +485,7 @@ def test_a_real_stdio_plain_client_keeps_the_sealed_431_catalog(tmp_path):
 def test_a_real_stdio_client_with_a_malformed_announcement_gets_the_plain_catalog(tmp_path, announcement):
     _, answers, _ = ui.stdio_session(ui.child_env(tmp_path), announcement,
                                      [ui.request(0, "tools/list"), ui.request(0, "resources/list")])
-    assert without_forget_delta(answers[0]["result"]["tools"]) == fixture_tools()
+    assert without_440_deltas(answers[0]["result"]["tools"]) == fixture_tools()
     assert answers[1]["result"] == {"resources": []}
 
 

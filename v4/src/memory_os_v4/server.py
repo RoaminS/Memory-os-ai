@@ -42,7 +42,7 @@ from mcp.types import (INTERNAL_ERROR, CallToolResult, ErrorData, Resource, Reso
                        ToolAnnotations)
 from pydantic import BaseModel, ValidationError
 
-from . import _winfs, logfile, mcp_app, secret_guard
+from . import _winfs, code_anchors, logfile, mcp_app, secret_guard
 from .config import Config
 from .brief_tokens import TokenizerUnavailable
 from .instructions import build_instructions
@@ -198,6 +198,8 @@ def _hit_dict(hit, store=None) -> dict:
             "project": it.project,
             "signals": hit.signals,
             **({'revision': revision(it, store)} if it.kind == 'fact' else {}),
+            # 4.4.0 (K4): an optional key, only when the item has anchors to show; the ranking never sees them (D17).
+            **({'code_anchors': anchors} if (anchors := code_anchors.render(it.code_anchors).anchors) else {}),
         }
     )
 
@@ -454,20 +456,9 @@ def _items_position(cursor: str) -> tuple[float, str]:
         raise CorrectionError("cursor_invalid") from None
 
 
-def _code_anchors(store, item_id: str):
-    """A31 (interface with Lot 4, D11): the ``code_anchors`` of the item's latest logical record
-    (``item_versions.record_json``, read as ``corrections.revision`` reads it), or None: SQLite only, absent until a
-    writer stores them."""
-    connection = getattr(store, "_connection", None)
-    if connection is None:
-        return None
-    row = connection.execute("SELECT record_json FROM item_versions WHERE item_id=? ORDER BY revision DESC LIMIT 1",
-                             (item_id,)).fetchone()
-    return json.loads(row[0]).get("code_anchors") if row else None
-
-
 def _listed_item(item: MemoryItem, store) -> dict:
-    """One item of ``memory_list_items``: a fixed list of fields, free text masked (A15)."""
+    """One item of ``memory_list_items``: a fixed list of fields, free text masked (A15); ``code_anchors`` (4.4.0, K3)
+    by ``code_anchors.render``, which validates then masks, JSONL and SQLite alike, present only when non-empty."""
     from .brief_value import origin
     from .corrections import revision
     out = {"id": item.id, "kind": item.kind, "text": _masked(item.text), "project": item.project,
@@ -477,9 +468,9 @@ def _listed_item(item: MemoryItem, store) -> dict:
            "origin": _masked(origin(item)), "event_time": _iso(item.event_time), "valid_from": _iso(item.valid_from),
            "valid_until": _iso(item.valid_until), "created_at": _iso(item.created_at),
            "confidence": item.confidence, "revision": revision(item, store)}
-    anchors = _code_anchors(store, item.id)
-    if anchors is not None:
-        out["code_anchors"] = _masked(anchors)
+    anchors = code_anchors.render(item.code_anchors).anchors
+    if anchors:
+        out["code_anchors"] = anchors
     return _round_floats(out)
 
 
@@ -1234,6 +1225,17 @@ def _dispatch(name: str, arguments: dict | None) -> dict:
         # fingerprint of 4.3.x (and of 4.0.7), so that its retry replays a receipt written before the upgrade.
         if name == 'memory_forget' and payload.get('expected_revision') is None:
             payload.pop('expected_revision', None)
+        # 4.4.0 (Lot 4, K2): same rule for the optional anchors of a fact: a fact without them keeps the fingerprint
+        # of 4.3.x (and of 4.0.7); ``[]`` is already None (``FactIn.anchors_list``), so it replays the same receipt.
+        # An anchor enters in its canonical form (no None key): an optional anchor key added later (4.5.0) keeps the
+        # fingerprint of a 4.4.0 request, so that its retry still replays the receipt.
+        if name in {'memory_add_facts', 'memory_chat_save'}:
+            for fact in payload.get('facts') or ():
+                if fact.get('code_anchors') is None:
+                    fact.pop('code_anchors', None)
+                else:
+                    fact['code_anchors'] = [{key: value for key, value in anchor.items() if value is not None}
+                                            for anchor in fact['code_anchors']]
         scope = _request_scope(name, payload)
         operation = "memory_consolidate" if name == "memory_compact" else name
         return engine.execute_request(operation, scope, payload, getattr(parsed, "request_id", None),
