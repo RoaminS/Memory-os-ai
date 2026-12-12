@@ -125,6 +125,68 @@ and is never touched by the product; when it is large, stop the service, move it
 container, `MEMORY_V4_LOG_FILE=-` keeps the log in `docker logs` (`serve` passes the `MEMORY_V4_LOG_*` variables to
 the server).
 
+### Local dashboard (4.4.0): `memory-os-admin ui`
+`memory-os-admin ui [--no-open] [--project P]` shows the local dashboard (the MCP App `ui://memory-os/dashboard.html`:
+facts, tasks, timeline) in a browser of this machine. It needs the shared service running, of the **same version**
+(the launchd/systemd service, or `memory-os-admin serve` in another terminal; on Windows, `serve`): the command never
+starts or stops a service. It uses the relay's settings (`MEMORY_V4_URL`, `MEMORY_V4_TOKEN_FILE`, `MEMORY_V4_OPS_DIR`);
+there is no other option and no new variable. Nothing is bound or printed before these checks pass: not in a
+container; the packaged pages are their pinned bytes; the service answers as `memory-os-v4` of this exact version and
+offers every dashboard tool. Then it listens on `127.0.0.1` (an ephemeral port; no host or port option exists,
+`MEMORY_V4_HOST` is ignored) and prints, on standard output only:
+```
+memory-os-admin ui: service memory-os-v4 <VERSION> at http://127.0.0.1:<SERVICE-PORT>/mcp/ (dashboard verified, sha256 <12 HEX>)
+Open this one-time link in ONE browser within 120 s; it is spent at first use, never share it:
+http://127.0.0.1:<PORT>/s/<ONE-TIME-NONCE>
+<whether a browser is opened>
+Ctrl+C stops the dashboard.
+```
+- **Security model (D7).** The bearer token stays in this process (read by the relay's code, as `memory-os-relay`
+  does): never sent to the browser, never printed, logged nor put on a command line. The link is random (256 bits),
+  valid 120 s after it is printed and spent once; opening it (a GET) spends nothing, the page spends it by a POST once
+  the tab is visible, which sets a session cookie (`HttpOnly`, `SameSite=Strict`, `Path=/`, named after the port) and
+  gives the tab a key kept in its `sessionStorage`; every later request needs both (cookies are shared by all the
+  ports of 127.0.0.1, the key is not: a value another port sets under the same name is ignored, never a lockout).
+  Host must be exactly `127.0.0.1:<PORT>` and Origin exactly
+  `http://127.0.0.1:<PORT>` (required on every POST): DNS rebinding and other local pages are refused. GET serves only
+  the two static pinned pages; every state change is an authenticated POST (`/s/<nonce>`, `/rpc`, `/bye`). Answers
+  are `Cache-Control: no-store`, with a strict Content-Security-Policy (scripts and styles by hash, `frame-ancestors`;
+  the dashboard framed `sandbox allow-scripts`, `connect-src 'none'`), no CORS header, no access log.
+- **One browser, one session.** One session per process: another use of the link is refused (HTTP 410) and reported
+  once on standard output (`refused another use of the one-time link...`): if it was not you, stop now (Ctrl+C). A
+  second tab shows "No dashboard session in this tab". Never redirect standard output to a file (the link would stay
+  there; it is spent or expired within 120 s anyway).
+- **Limits (not configurable).** Link 120 s; session idle 30 min; session age 8 h. The process then stops by itself.
+- **Browser.** The command never puts the link on a command line of its own. macOS: the default browser, the link
+  given on `osascript`'s standard input. Windows: the default handler (`os.startfile`); Windows then starts the browser
+  with the link on the browser's command line, readable by the same user, by administrators and by process-creation
+  audit logs (the link is spent at first use, within 120 s, and a reuse is refused and reported); use `--no-open` and
+  paste the link to avoid it. Elsewhere (Linux...) and whenever `BROWSER` is set, nothing is opened: the link would be
+  on a command line, readable by other local users; paste it. `--no-open`: never.
+- **What the page may do (D8, D24).** Exactly `mcp_app.APP_TOOLS` (reads; task status transitions by compare-and-set,
+  patch keys within `mcp_app.APP_PATCH_KEYS`; the soft-delete of ONE fact by compare-and-set, `expected_revision`
+  required, never by query); the `request_id` of a change is the page's, never generated here. No free text edit, no
+  task creation, no other tool (refused before the service, `-32602`). `secret_guard` applies in the service as for
+  any client. The dashboard resource itself is served from the local pinned bytes.
+- **Journal and uncertainty.** Changes go through the relay's durable path (`l3-v2` preflight, no replay) and are
+  journaled in `$OPS/relay/admin-ui-<uuid>.jsonl` (or `MEMORY_V4_RELAY_JOURNAL_DIR`), attributed to the client
+  `memory-os-admin-ui`. A change whose answer was lost is reported "outcome unknown" and never retried: read its status
+  (`memory_request_status` with its `request_id` from a relayed client, or `memory-os-admin doctor`). A compare-and-set
+  conflict (`revision_conflict`, task ETag) is a final answer, not an uncertainty.
+- **Refusals before service.** One JSON object on standard output, `{"ok": false, "code": "...", "error": "..."}`, exit
+  1: `ui_in_container`, `ui_contract_inconsistent`, `ui_resource_invalid` (reinstall), `token_missing`,
+  `token_invalid`, `authentication_rejected`, `upstream_unavailable`, `control_timeout`, `identity_changed`,
+  `upstream_not_memory_os`, `upstream_version_mismatch` (restart the service after an upgrade), `upstream_without_ui`,
+  `bind_failed`, `bind_not_loopback`, `invalid_settings`, `interrupted`, `ui_failed`.
+- **End.** `stopped (<reason>).` on standard output: `closed_by_browser` (the page closed the session), `idle`,
+  `max_age`, `signal` (Ctrl+C, `SIGTERM`; Ctrl+Break on Windows): exit 0; `link_expired` (never used): exit 1; a usage
+  error: exit 2.
+- **Manual checks.** Always with a throwaway `MEMORY_V4_URL` (an ephemeral port, never the production one),
+  `MEMORY_V4_TOKEN_FILE`, `MEMORY_V4_OPS_DIR` and `HOME`: widths 380, 460 and 1280 px; themes auto, light and dark;
+  keyboard only (`/`, `1` `2` `3`, arrows, Home/End, Enter, Esc); a compare-and-set conflict provoked by a concurrent
+  update (banner, nothing overwritten, Reload); a browser console free of Content-Security-Policy or Trusted Types
+  violations. The same list is in `ui/README.md` of the source repository (not shipped in the wheel nor the sdist).
+
 ## 4. Runbooks
 Base commands: `U=gui/$(id -u)`; stop `launchctl bootout $U/<label>`; start `launchctl bootstrap $U <plist>`.
 **After editing a plist, `launchctl kickstart -k` does NOT reload it: use bootout + bootstrap, then check the

@@ -345,6 +345,18 @@ class ForgetIn(MutationIn):
     )
     confirm: bool = Field(False, description="Must be true when forgetting by query (safety guard).")
     reason: str = Field(..., min_length=1, description="Why this item is being forgotten (required; not stored with the item; only its length is logged).")
+    expected_revision: str | None = Field(
+        None, pattern=r"^[0-9a-f]{64}$",
+        description="Compare-and-set: the item's revision as last read; requires item_id and request_id, no query. "
+        "A different current revision forgets nothing (revision_conflict). Omit for the unconditional soft-delete.")
+
+    @model_validator(mode="after")
+    def compare_and_set(self):
+        # 4.4.0 (Lot 3, A5, D8): the controlled soft-delete targets one known item, once.
+        if self.expected_revision is not None and (self.item_id is None or self.query is not None
+                                                   or self.request_id is None):
+            raise ValueError("expected_revision requires item_id and request_id, and no query")
+        return self
 
 
 class IngestIn(MutationIn):
@@ -389,6 +401,33 @@ class SearchOccurrencesIn(BaseModel):
     keyword: str = Field(..., min_length=1, description="Keyword or short phrase to count exact occurrences of.")
     project: str | None = Field(None, description=_PROJECT_DESC)
     limit: int = Field(20, ge=1, le=200, description="Maximum number of matching snippets to return.")
+
+
+class OpenDashboardIn(BaseModel):
+    """4.4.0 (Lot 3, A6): the bootstrap of the local dashboard (MCP App); every argument optional."""
+    model_config = ConfigDict(extra="forbid")
+
+    project: str | None = Field(None, max_length=512, description=_PROJECT_DESC)
+    view: Literal["facts", "tasks", "timeline"] | None = Field(None, description="Initial view; defaults to facts.")
+
+
+class ListItemsIn(BaseModel):
+    """4.4.0 (Lot 3, A15, A29, A31): the dashboard's listing of stored statements, without a query."""
+    model_config = ConfigDict(extra="forbid")
+
+    project: str | None = Field(None, max_length=512, description=_PROJECT_DESC)
+    at_time: str | None = Field(
+        None, description="Only items valid at this time; omitted: every item not deleted, superseded ones included "
+        "(they carry valid_until and invalidated_by)." + _ISO_DESC_SUFFIX)
+    kinds: list[Literal["fact", "summary", "procedure", "belief"]] | None = Field(
+        None, min_length=1, max_length=4, description="Item kinds to list; defaults to all four.")
+    tags: list[Annotated[str, Field(min_length=1, max_length=80)]] | None = Field(
+        None, min_length=1, max_length=8,
+        description="Keep the items holding at least one of these tags (case-insensitive), e.g. ['decision'].")
+    ids: list[Annotated[str, Field(min_length=1, max_length=512)]] | None = Field(
+        None, min_length=1, max_length=100, description="Read back exactly these item ids (at most 100).")
+    limit: int = Field(50, ge=1, le=100, description="Page size; newest event_time first.")
+    cursor: str | None = Field(None, max_length=512, description="next_cursor of the previous page.")
 
 
 class RequestStatusIn(BaseModel):

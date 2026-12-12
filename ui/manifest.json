@@ -1,0 +1,20 @@
+{
+  "schema": 1,
+  "targets": [
+    {
+      "name": "dashboard",
+      "policy": "view",
+      "template": "src/dashboard.html",
+      "styles": ["src/tokens.css", "src/base.css", "src/components.css"],
+      "scripts": ["src/format.js", "src/dom.js", "src/bridge.js", "src/api.js", "src/state.js", "src/views_facts.js",
+                  "src/views_tasks.js", "src/views_timeline.js", "src/drawer.js", "src/app.js"]
+    },
+    {
+      "name": "admin_host",
+      "policy": "host",
+      "template": "src/admin_host.html",
+      "styles": ["src/tokens.css", "src/host.css"],
+      "scripts": ["src/host_bridge.js", "src/host.js"]
+    }
+  ]
+}

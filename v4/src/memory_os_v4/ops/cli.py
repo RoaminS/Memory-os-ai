@@ -11,6 +11,7 @@ hook session-start|stop-nudge   Claude Code hooks (stdin JSON → stdout JSON)
 setup [--write-launchd DIR]  print client configs (Claude Code, Claude Desktop, Codex, hooks) and launchd jobs
 quickstart --profile P       guided install: preview by default, --apply to write, --undo STAMP [--with-service]
 uninstall [--apply]          remove our client entries and our service; never deletes data
+ui [--no-open] [--project P]  local dashboard on 127.0.0.1 (one-time link; the token never reaches the browser)
 """
 
 from __future__ import annotations
@@ -37,6 +38,26 @@ def _print_json(obj) -> None:
 def cmd_serve(args, s: OpsSettings) -> int:
     from .serve import main
     return main(args, s)
+
+
+def cmd_ui(args, s: OpsSettings) -> int:
+    """4.4.0 (Lot 3, D7, A16): the local dashboard; a refusal before service is one JSON object on stdout."""
+    from .admin_ui import UiRefused, main
+    from .diagnostics import exception_label
+    try:
+        return main(args, s)
+    except UiRefused as exc:
+        _print_json({"ok": False, "code": exc.code, "error": exc.message})
+        return 1
+    except Exception as exc:  # noqa: BLE001 - never a traceback or a message of a foreign exception
+        _print_json({"ok": False, "code": "ui_failed", "error": exception_label(exc)})
+        return 1
+
+
+def _ui_project(value: str) -> str:
+    if not 1 <= len(value) <= 512 or any(ord(c) < 32 or ord(c) == 127 for c in value):
+        raise argparse.ArgumentTypeError("a project of 1 to 512 characters, without control characters")
+    return value
 
 
 def cmd_token(args, s: OpsSettings) -> int:
@@ -630,6 +651,10 @@ def main(argv: list[str] | None = None) -> int:
     sv.add_argument("--dry-run", action="store_true", help="print the resolved command and environment, start nothing")
     sv.add_argument("--container-listen-all", action="store_true",
                     help="inside a container only: listen on 0.0.0.0 (publish 127.0.0.1:PORT:PORT on the host)")
+    ui = sub.add_parser("ui", allow_abbrev=False,
+                        help="local dashboard on 127.0.0.1 only (one-time link; the token never reaches the browser)")
+    ui.add_argument("--no-open", action="store_true", help="never open a browser: the one-time link is printed only")
+    ui.add_argument("--project", type=_ui_project, default=None, help="project shown first (default: the service's)")
     st = sub.add_parser("setup")
     st.add_argument("--write-launchd", metavar="DIR")
     st.add_argument("--sqlite-s4-jobs", action="store_true", help="Generate inactive SQLite backup + weekly file-drill templates")
@@ -657,6 +682,7 @@ def main(argv: list[str] | None = None) -> int:
         "doctor": cmd_doctor,
         "serve": cmd_serve,
         "audit-naive-times": cmd_audit_naive_times,
+        "ui": cmd_ui,
     }[args.cmd]
     return handler(args, s)
 

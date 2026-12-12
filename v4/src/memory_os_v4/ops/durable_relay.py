@@ -19,6 +19,7 @@ READS = {"memory_status", "memory_request_status", "memory_session_brief", "memo
 MUTATIONS = {"memory_chat_save", "memory_add_facts", "memory_block_set", "memory_forget",
              "memory_ingest", "memory_migrate_v3", "memory_consolidate", "memory_compact"}
 READS.update({'memory_task_get', 'memory_task_list', 'memory_task_preview'})
+READS.update({'memory_open_dashboard', 'memory_list_items'})  # 4.4.0, Lot 3: MCP App reads (replayable)
 MUTATIONS.update({'memory_task_create', 'memory_task_update', 'memory_block_compare_and_set'})
 # 4.4.0 (D10): the server's write guard refuses credential-like content before any write (``secret_guard``).
 SECRET_REFUSALS = frozenset({"secret_detected", "secret_scan_failed"})
@@ -49,8 +50,11 @@ class PreflightRefusal(RuntimeError):
 
 
 class DurableRelay:
-    def __init__(self, transport, settings):
+    def __init__(self, transport, settings, *, client_label=None):
         self.transport, self.settings = transport, settings
+        # 4.4.0 (Lot 3, A16): the label of this relay's journal files and observations, given by its owner
+        # (``memory-os-admin ui``: "admin-ui"); None keeps MEMORY_V4_CLIENT_ID (the stdio relay, unchanged).
+        self.client_label = client_label
         self.journal = None
         self.identity = None
         self.connection_observation = None
@@ -58,11 +62,16 @@ class DurableRelay:
         self.brief_wire_formats = {"legacy"}
         self.brief_budget_supported = False
         self.brief_client_supported = False
+        # 4.4.0 (Lot 3, A17): set by the stdio relay at its handshake; None when not a relay serving a client.
+        self.resources = None           # "relayed" | "not_offered_upstream"
+        self.ui_extension = None        # the UI extension declared downstream (as the upstream declares it)
+
+    def label(self):
+        return self.client_label or os.environ.get("MEMORY_V4_CLIENT_ID", "unknown")
 
     def ledger(self):
         if self.journal is None:
-            self.journal = RelayJournal(directory(self.settings), self.settings.url,
-                                        os.environ.get("MEMORY_V4_CLIENT_ID", "unknown"),
+            self.journal = RelayJournal(directory(self.settings), self.settings.url, self.label(),
                                         max_bytes=int(os.environ.get("MEMORY_V4_RELAY_JOURNAL_MAX_BYTES", 10 * 1024**2)),
                                         max_days=float(os.environ.get("MEMORY_V4_RELAY_JOURNAL_MAX_DAYS", 30)))
         return self.journal
@@ -98,7 +107,8 @@ class DurableRelay:
                     "observation": self.connection_observation,
                     "live_probe": False, "control_deadline_s": 4,
                     "catalog": "session_snapshot", "relay_version": __version__,
-                    "preflight_failure": self.preflight_failure}})
+                    "preflight_failure": self.preflight_failure,
+                    "resources": self.resources, "ui_extension": self.ui_extension}})
             # Includes resolved local entries so an explicit retry is a status read, never a replay.
             from .request_journal import scan
             records = scan(journal.path.parent, exclude=journal.path)["entries"] + list(journal.records.values())
@@ -147,7 +157,7 @@ class DurableRelay:
                 if isinstance(caps, dict):
                     from .connection_proof import artifact
                     self.connection_observation = {
-                        "client_id": os.environ.get("MEMORY_V4_CLIENT_ID", "unknown"),
+                        "client_id": self.label(),
                         "endpoint_sha256": hashlib.sha256(self.settings.url.encode()).hexdigest(),
                         "observed_at": time.time(), "successful_control": True,
                         "relay": artifact(), "server": {**caps.get("engine", {}),
@@ -297,9 +307,11 @@ class DurableRelay:
             try:
                 data = body(result)
             except (ValueError, RuntimeError):
-                if name in {'memory_task_create', 'memory_task_update', 'memory_block_compare_and_set'}:
+                if name in {'memory_task_create', 'memory_task_update', 'memory_block_compare_and_set',
+                            'memory_forget'}:
                     # A CAS refusal has a final receipt too. Resolve through a
                     # read, never infer completion from an error or replay it.
+                    # 4.4.0 (Lot 3, A5): memory_forget by compare-and-set (revision_conflict) as well.
                     try:
                         resolved = await self._status(session, row)
                         if resolved.get('status') == 'completed':

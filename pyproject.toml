@@ -147,7 +147,7 @@ where = ["v4/src"]
 include = ["memory_os_v4*"]
 
 [tool.setuptools.package-data]
-memory_os_v4 = ["resources/*.json", "resources/*.txt", "resources/*.tiktoken"]
+memory_os_v4 = ["resources/*.json", "resources/*.txt", "resources/*.tiktoken", "resources/ui/*.html"]
 
 [tool.setuptools.data-files]
 "share/doc/memory-os-ai" = ["AGENTS.md", "CLAUDE.md", "CHANGELOG.md", "docs/CLIENTS.md", "docs/releases/v4.0.1.md", "docs/releases/v4.0.2.md", "docs/releases/v4.0.3.md", "docs/releases/v4.0.4.md", "docs/releases/v4.0.5.md", "docs/releases/v4.0.6.md", "docs/releases/v4.0.6.dev0.md", "docs/releases/v4.0.7.md", "docs/releases/v4.0.8.md", "docs/releases/v4.0.9.md", "docs/releases/v4.1.0.md", "docs/releases/v4.1.1.md", "docs/releases/v4.1.2.md", "docs/releases/v4.1.3.md", "docs/releases/v4.2.0.md", "docs/releases/v4.3.0.md", "docs/releases/v4.3.1.md"]

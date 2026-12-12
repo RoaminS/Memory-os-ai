@@ -24,6 +24,7 @@ entity extraction, date parsing are implemented in-house.
 | `consolidate.py` | project-scoped active dedup (facts/beliefs require conservative assertion equality), explicit replacement/identity sweep, decay/reinforce, summary proposals (clusters) |
 | `memory.py` | façade `MemoryV4`: `add_episode()`, `add_facts()`, `add_document()`, `search()`, `get_context()`, `session_brief()`, `consolidate()`, `status()`, `migrate_v3()` |
 | `server.py` | MCP stdio server: v3 tool names kept (`memory_session_brief`, `memory_chat_save`, `memory_search`, `memory_get_context`, `memory_status`, `memory_compact`→consolidate, `memory_ingest`, `memory_list_documents`) + new (`memory_add_facts`, `memory_block_get`, `memory_block_set`, `memory_consolidate`, `memory_timeline`, `memory_forget`) |
+| `mcp_app.py` | 4.4.0 (MCP App, SEP-1865): the one contract of the local dashboard, pure (no I/O at import): `ui://memory-os/dashboard.html` (`text/html;profile=mcp-app`), the packaged HTML served only as its pinned sha256 bytes (`UI_FILES`), the gate by client capability (`client_supports_ui`, `present_tools`, `present_resources`), the bootstrap, `APP_TOOLS`; imported by the server, the relay and `memory-os-admin ui` (see `MCP_APP_v1.md`) |
 | `instructions.py` | MCP server instructions: recall at start, **extract atomic ADD-only facts at save**, temporal phrasing, agent facts first-class |
 | `migrate.py` | read v3 `_conversation_log.jsonl` → episodes (+summary items) |
 
@@ -148,6 +149,7 @@ Adapters: `V3EquivRetriever` (128-char chunks, MiniLM, FlatL2, chunk→turn dedu
 ## MCP server v4 (`server.py`) — tool surface
 Compat (same names as v3, same required params, richer output): `memory_session_brief`, `memory_chat_save`, `memory_search`, `memory_get_context`, `memory_status`, `memory_ingest`, `memory_list_documents`, `memory_search_occurrences`, `memory_compact` (alias of consolidate).
 New: `memory_add_facts`, `memory_timeline`, `memory_block_get`, `memory_block_set`, `memory_consolidate`, `memory_forget`, `memory_migrate_v3`.
+4.4.0 (MCP App, app only, listed to a client that announces `io.modelcontextprotocol/ui` only): `memory_open_dashboard`, `memory_list_items`; see `MCP_APP_v1.md`.
 
 | tool | input (pydantic) | output |
 |---|---|---|
@@ -160,12 +162,14 @@ New: `memory_add_facts`, `memory_timeline`, `memory_block_get`, `memory_block_se
 | memory_block_get | name? | {blocks: {name: text}} or one |
 | memory_block_set | name, text, mode="replace"\|"append" | {name, chars, truncated: bool} |
 | memory_consolidate | dry_run=false | counts + summary_proposals |
-| memory_forget | item_id? or query?, reason | {forgotten: [ids]} (soft delete only) |
+| memory_forget | item_id? or query?, reason, expected_revision? (4.4.0 compare-and-set: with item_id and request_id, no query) | {forgotten: [ids]} (soft delete only); stale expected_revision: {ok: false, code: revision_conflict, outcome: not_started, forgotten: [], current_revision}, item unchanged and no change event; final receipt written (a retry replays the conflict) |
+| memory_open_dashboard (app) | project?, view? (facts\|tasks\|timeline) | bootstrap {ok, schema: memory_os.dashboard/1, dashboard, project, view, store{backend, work_state}, actions, text} (no engine; `text` = readable fallback) |
+| memory_list_items (app) | project?, at_time?, kinds?, tags?, ids? (≤ 100), limit=50, cursor? | {ok, items[{id, kind, text (masked), project, tags, …, revision, code_anchors?}], has_more, next_cursor, provenance: declarative_not_authenticated} newest first; pure read |
 | memory_ingest | path (file or folder), project?, extensions? | {documents, chunks} (txt/md/json/py…; pdf via pymupdf if importable) |
 | memory_migrate_v3 | log_path? (default ~/.memory-os-ai/_conversation_log.jsonl) | counts |
 `FactIn = {text: str, kind?: "fact"|"summary"|"procedure"|"belief", entities?: [str], event_time?: ISO, valid_from?: ISO, valid_until?: ISO, importance?: 0-1, tags?: [str], confidence?: 0-1, keywords?: [str], facets?: [{subject, predicate, object?}]}`
 `facets`/query-`facets` (facets.py, OFF by default via `config.facet_channel`): `predicate` should be one of `facets.PREDICATES` (else normalized to `"other"`, stored but never indexed); query-side facets carry no `object`. See "Facet channel" above.
-Transport: stdio (default) via `mcp.server.Server`; entry `python -m memory_os_v4.server`. Env: MEMORY_V4_DIR, MEMORY_V4_EMBED_MODEL, MEMORY_V4_PROJECT (default project label), MEMORY_V4_RERANK_MODEL, MEMORY_V4_LLM_URL/MODEL. Path traversal blocked for ingest/migrate (must resolve under $HOME or MEMORY_WORKSPACE).
+Transport: stdio (default) via `mcp.server.Server`; entry `python -m memory_os_v4.server`. 4.4.0: capability `resources` (one resource, `ui://memory-os/dashboard.html`) and the extension `io.modelcontextprotocol/ui` declared in `initialize`; a stdio client without that capability sees the 4.3.1 catalog and no resource; the stateless HTTP transport lists everything and delegates the gate to the relay and `memory-os-admin ui` (`MCP_APP_v1.md`). Env: MEMORY_V4_DIR, MEMORY_V4_EMBED_MODEL, MEMORY_V4_PROJECT (default project label), MEMORY_V4_RERANK_MODEL, MEMORY_V4_LLM_URL/MODEL. Path traversal blocked for ingest/migrate (must resolve under $HOME or MEMORY_WORKSPACE).
 
 ## MCP instructions (`instructions.py`) — client-side extraction protocol
 1. Start of session: call `memory_session_brief` before answering (blocks + recent + key facts + procedures + pending).

@@ -136,6 +136,12 @@ def ubuntu(c, monkeypatch):
     return c
 
 
+def tree_bytes(root: Path) -> dict:
+    """Every file below ``root`` (a copy of ``resources/``) and its bytes. 4.4.0 (Lot 3): ``resources/`` also holds the
+    ``ui/`` directory of the MCP App, which no generator touches; its files are part of the snapshot."""
+    return {path.relative_to(root).as_posix(): path.read_bytes() for path in sorted(root.rglob("*")) if path.is_file()}
+
+
 # ===================================================================== 1. Per-cell locks & packaging
 
 def test_all_embedded_cell_locks_are_flat_under_resources_and_match_package_data():
@@ -1608,7 +1614,7 @@ def test_frozen_generation_refuses_bad_pylock_before_writing_and_check_detects_d
     con_copy = tmp_path / "memory_os_constraints.py"
     shutil.copy2(ROOT / "v4/src/memory_os_v4/ops/qualified_runtime.py", qr_copy)
     shutil.copy2(ROOT / "v4/src/memory_os_constraints.py", con_copy)
-    snapshot = {path.name: path.read_bytes() for path in out_dir.iterdir()}
+    snapshot = tree_bytes(out_dir)
     snapshot_code = (qr_copy.read_bytes(), con_copy.read_bytes())
 
     def run(check_only=False):
@@ -1625,7 +1631,7 @@ def test_frozen_generation_refuses_bad_pylock_before_writing_and_check_detects_d
     ), encoding="utf-8")
     with pytest.raises(ValueError, match="sdist"):
         run()
-    assert {path.name: path.read_bytes() for path in out_dir.iterdir()} == snapshot
+    assert tree_bytes(out_dir) == snapshot
     assert (qr_copy.read_bytes(), con_copy.read_bytes()) == snapshot_code
     last_pylock.write_text(good, encoding="utf-8")
 
@@ -2155,7 +2161,7 @@ def test_lock_of_another_cell_is_refused_by_generator_check_and_runtime(tmp_path
     con_copy = tmp_path / "memory_os_constraints.py"
     shutil.copy2(ROOT / "v4/src/memory_os_v4/ops/qualified_runtime.py", qr_copy)
     shutil.copy2(ROOT / "v4/src/memory_os_constraints.py", con_copy)
-    snapshot = {path.name: path.read_bytes() for path in out_dir.iterdir()}
+    snapshot = tree_bytes(out_dir)
     common = ["--input-dir", str(in_dir), "--output-dir", str(out_dir),
               "--qualified-runtime", str(qr_copy), "--constraints-script", str(con_copy)]
     with pytest.raises(ValueError, match="not compatible with the cell"):
@@ -2166,7 +2172,7 @@ def test_lock_of_another_cell_is_refused_by_generator_check_and_runtime(tmp_path
     captured = capsys.readouterr()
     assert captured.out == "" and captured.err.startswith("MISMATCH: ")
     assert f"input:lexical:{target_cell} (" in captured.err and "not compatible with the cell" in captured.err
-    assert {path.name: path.read_bytes() for path in out_dir.iterdir()} == snapshot
+    assert tree_bytes(out_dir) == snapshot
 
     # 3. A manifest written by hand with the foreign wheels, anchors regenerated to match:
     #    --check (runtime attestation on disk) and the runtime itself both refuse it.
@@ -2320,7 +2326,7 @@ def test_check_reports_invalid_or_missing_inputs_as_mismatches_without_traceback
 
     txt_path, pylock_path = inputs["macos-arm64-py313"]
     good = pylock_path.read_text(encoding="utf-8")
-    snapshot = {path.name: path.read_bytes() for path in out_dir.iterdir()}
+    snapshot = tree_bytes(out_dir)
     for label, text in {
         "sdist": good.replace('name = "numpy"\n', 'name = "numpy"\nsdist = { url = "https://files.pythonhosted.org/packages/ab/cd/numpy-2.4.2.tar.gz" }\n'),
         "macos-26": good.replace("macosx_11_0_arm64", "macosx_26_0_arm64"),
@@ -2337,7 +2343,7 @@ def test_check_reports_invalid_or_missing_inputs_as_mismatches_without_traceback
         assert captured.out == "" and captured.err.startswith("MISMATCH: "), label
         assert "input:lexical:macos-arm64-py313 (" in captured.err and "Traceback" not in captured.err, label
         assert "input:lexical:macos-arm64-py312" not in captured.err, label
-    assert {path.name: path.read_bytes() for path in out_dir.iterdir()} == snapshot
+    assert tree_bytes(out_dir) == snapshot
 
 
 # ===================================================================== 4.1.3 Lot 3: VS Code on Linux
