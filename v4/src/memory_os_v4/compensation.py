@@ -5,11 +5,20 @@ import re
 import time
 from urllib.parse import urlsplit
 
+from . import secret_guard
 from .corrections import CorrectionError, digest
 from .extract import _coerce_time
 
 
 def secret_like(text):
+    """The sealed b4 heuristic (unchanged) OR the write guard's catalog (4.4.0, D10: ``secret_guard.DEFAULT``).
+
+    Used to refuse the restoration of a credential-like source (``check``) and to redact the ``reason`` of a change
+    event (``changes``). The catalog only ADDS verdicts: every text the b4 heuristic flags is still flagged."""
+    return _b4_secret_like(text) or secret_guard.DEFAULT.matches(text)
+
+
+def _b4_secret_like(text):
     # Synthetic FR/EN controls sealed before implementation. Heuristic, not DLP.
     if re.search(r'-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----|'
                  r'\b(?:sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|AKIA[A-Z0-9]{16})\b|'

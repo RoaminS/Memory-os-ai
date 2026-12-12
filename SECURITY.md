@@ -22,7 +22,9 @@ release note once it is ready.
 In scope: the `memory-os-ai` package and its service, the install and bootstrap scripts of this repository, and the
 release artifacts published from it. The intended security model is described in the README
 ([Security model](README.md#security-model)): a loopback-only service, a bearer token kept in a `0600` file and never
-written into client configurations, no secret stored in memory by policy.
+written into client configurations, no secret stored in memory by policy (from 4.4.0 enforced at write time: the
+write guard refuses credential-like content before any write; catalog `secret-guard-v1`, its blind spots documented
+in [v4/docs/SECRET_GUARD_v1.md](v4/docs/SECRET_GUARD_v1.md)).
 
 Out of scope: third-party MCP clients and AI assistants, models and datasets fetched from other sites, and
 deployments that expose the service beyond loopback against that model.

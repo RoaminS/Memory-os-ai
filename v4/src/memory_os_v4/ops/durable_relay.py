@@ -20,6 +20,8 @@ MUTATIONS = {"memory_chat_save", "memory_add_facts", "memory_block_set", "memory
              "memory_ingest", "memory_migrate_v3", "memory_consolidate", "memory_compact"}
 READS.update({'memory_task_get', 'memory_task_list', 'memory_task_preview'})
 MUTATIONS.update({'memory_task_create', 'memory_task_update', 'memory_block_compare_and_set'})
+# 4.4.0 (D10): the server's write guard refuses credential-like content before any write (``secret_guard``).
+SECRET_REFUSALS = frozenset({"secret_detected", "secret_scan_failed"})
 
 
 def body(result):
@@ -210,6 +212,28 @@ class DurableRelay:
             if not checked.isError:
                 if isinstance(checked_data, dict) and checked_data.get("code") in {"maintenance_denied", "project_unknown"}:
                     return checked
+                if isinstance(checked_data, dict) and checked_data.get("code") in SECRET_REFUSALS:
+                    # 4.4.0 (D10): a definitive refusal of the CONTENT, nothing prepared or sent: no journal line,
+                    # no uncertainty, not a readiness failure. The server's answer (code, findings, catalog, outcome
+                    # not_started, retryable false) is kept and this attempt is stated as never sent. "Nothing
+                    # stored" is said of THIS attempt only: if this request_id already has an entry in a relay
+                    # journal (sent by a relay or to a server of 4.3.x, whose answer was lost, or completed), or if
+                    # the journals are uncertain, an earlier attempt may have stored the content:
+                    # logical_status_required, as for the other preflight refusals.
+                    from .request_journal import scan
+                    report = scan(journal.path.parent, exclude=journal.path)
+                    prior = report["entries"] + list(journal.records.values())
+                    status_required = bool(report["errors"] or journal.poisoned or any(
+                        r["request_id"] == request_id and r["endpoint_sha256"] == journal.endpoint for r in prior))
+                    refusal = {**checked_data, "request_id": request_id, "attempt_outcome": "not_sent",
+                               "mutation_sent": False, "automatic_retry": False,
+                               "logical_status_required": status_required}
+                    if status_required:
+                        refusal["message"] = (
+                            "No mutation sent on this attempt, but this request_id has an earlier attempt in the "
+                            "relay journal (or the journal is uncertain): that attempt may have stored this content. "
+                            "Read its status with memory_request_status and this request_id before anything else.")
+                    return response(refusal)
             # A timeout, error result or malformed body does not attest an old
             # contract. Only a successful control response can prove its absence.
             if isinstance(checked_data, dict) and checked_data.get("code") == "maintenance_window":

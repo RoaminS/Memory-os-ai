@@ -100,7 +100,8 @@ def _server(settings: OpsSettings) -> list[Check]:
                 "FAIL",
                 f"/health with token → {with_token}",
                 "start it in the foreground (memory-os-admin serve)" if _winfs.WINDOWS
-                else "start the service (launchctl bootstrap …) and check server.log",
+                else "start the service (launchctl bootstrap …) and check its logs: logs/server.err (startup), "
+                "then logs/server.log (4.4.0: what the running server logged)",
             )
         )
         return checks

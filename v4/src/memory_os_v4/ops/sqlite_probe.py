@@ -61,7 +61,10 @@ def probe(root: Path, settings, recovery, *, guard=lambda: None):
            'MEMORY_V4_EMBED_MAX_SEQ_LENGTH': str(profile['max_seq_length']),
            'PYTHONDONTWRITEBYTECODE': '1', 'HF_HUB_OFFLINE': '1', 'TRANSFORMERS_OFFLINE': '1',
            'MEMORY_V4_OPS_DIR': str(root.parent / 'private-ops'),
-           'MEMORY_V4_RELAY_JOURNAL_DIR': str(root.parent / 'private-relay')}
+           'MEMORY_V4_RELAY_JOURNAL_DIR': str(root.parent / 'private-relay'),
+           # 4.4.0 (I9): its whole log stays in private-server.log below (no private-ops/logs, no rotated file, and
+           # inherited MEMORY_V4_LOG_MAX_BYTES/BACKUPS are never validated in this mode).
+           'MEMORY_V4_LOG_FILE': '-'}
     env.pop('MEMORY_V4_PROJECT_REGISTRY', None)  # Current production registry is inactive; no external alias rewrite.
     start = time.monotonic()
     log_path = root.parent / 'private-server.log'

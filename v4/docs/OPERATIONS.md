@@ -17,6 +17,10 @@ Install the ops extra: `pip install 'memory-os-ai[ops]'` (adds `cryptography` fo
 | `MEMORY_V4_BACKUP_DIR` | `~/memory-os-backups` | Encrypted archives (`*.mosb`) |
 | `MEMORY_V4_BACKUP_KEY` | `~/.config/memory-os/backup.key` | 32-byte AES-256-GCM key, mode 0600 — created by `memory-os-admin backup-key create` (or by `quickstart --apply` on a new SQLite install); **keep a copy off the machine** |
 | `MEMORY_V4_OPS_DIR` | `~/.local/state/memory-os` | Logs, reports, hook state |
+| `MEMORY_V4_LOG_LEVEL` | `WARNING` | Server log level (a `logging` level name); other libraries log at `WARNING` and above only, their message withheld (4.4.0) |
+| `MEMORY_V4_LOG_FILE` | `$OPS/logs/server.log` (HTTP server with `MEMORY_V4_OPS_DIR` set) | 4.4.0: the shared HTTP server's own log, rotated by size; `-` keeps it on standard error; an explicit value must be absolute. Without `MEMORY_V4_OPS_DIR` (a manual `--transport http`), standard error (code `no_ops_dir`). stdio servers always log to standard error |
+| `MEMORY_V4_LOG_MAX_BYTES` | `10485760` (10 MiB) | 4.4.0: size that triggers a rotation, 65536 to 1073741824 |
+| `MEMORY_V4_LOG_BACKUPS` | `5` | 4.4.0: archives kept (`server.log.1` … `.N`), 1 to 20 |
 | `MEMORY_V4_SERVICE_LABEL` | unset | launchd label; required for consistent (server-stopped) backups |
 | `MEMORY_V4_SUPERSEDE_COS` | `0.80` | Set to `1.01` to confine automatic fact supersession (INC-001) |
 | `MEMORY_V4_DEDUP_COS` | `0.92` | Set to `1.01` to confine similarity deduplication on 4.0.0 servers (INC-002) |
@@ -45,9 +49,10 @@ file itself, so no secret is ever written into a client configuration:
   (each points to the same relay).
 - **Codex** → `codex mcp add memory-os-ai -- <python> -m memory_os_v4.ops.relay`; optionally
   `default_tools_approval_mode = "approve"` under `[mcp_servers.memory-os-ai]` to skip per-call approval.
-- **Claude Code hooks** (`~/.claude/settings.json`): `SessionStart` → `memory-os-admin hook session-start` injects the
-  project brief (framed as data, never instructions); `Stop` → `memory-os-admin hook stop-nudge` asks for a save
-  with atomic facts after `MEMORY_NUDGE_THRESHOLD` tool calls without one.
+- **Claude Code hooks, optional** (printed by `setup`; merge them by hand into `~/.claude/settings.json`, no installer
+  writes them): `SessionStart` → `memory-os-admin hook session-start` injects the compact project brief (framed as
+  data, never instructions); `Stop` → `memory-os-admin hook stop-nudge` asks for a save with atomic facts after
+  `MEMORY_NUDGE_THRESHOLD` tool calls without one.
 - Shared agent rules: `AGENTS.md` / `CLAUDE.md` at the repository root.
 
 The relay never replays a tool call after a connection loss: the result is reported as *uncertain* (the server may
@@ -103,12 +108,31 @@ The health report flags: `/health` or `/ready` not OK (404 on a 4.0.0 server is 
 truncated log, **new** fact supersessions while confined, no verified qualified backup (present, unchanged) in
 26 h, free disk under 5 GiB.
 
+### Server log (4.4.0, I9)
+The shared HTTP server writes its own log, `$OPS/logs/server.log` (`0600`, directory of this user that nobody else may
+write), and rotates it itself by size into `server.log.1` … `server.log.5` (10 MiB each by default: about 60 MiB, up
+to about 80 MiB while a rotation is deferred — the archives, a staged `server.log.0` and a live file of twice the size —,
+a single record larger than the size being written alone; `MEMORY_V4_LOG_*` above). A rotation renames the live file first (`server.log.0`, then `.1`): a `server.log.0` left by a crash is
+finished by the next rotation. It is attached once the port is bound: a server that cannot start leaves its error on
+its standard error (`server.err`) and creates no file. One writer only (`server.log.lock`): a second server on the
+same file keeps its log on standard error. Standard error keeps one JSON line per start (`{"log": "file", ...}` or
+`{"log": "stderr", "code": ...}`), the rare notices of the log itself, uncaught exceptions and warnings. On Windows a
+program that holds `server.log` open without sharing deletion delays the rotation (notice `rotation_deferred`), and no
+archive moves until the live file can; beyond twice the size, records are dropped and their count is written once the
+rotation succeeds, or when the server stops (else `{"log": "records_dropped", ...}` on standard error). The service
+definitions are unchanged: the old `server.err` (or `server.log` in the store of a `setup` install) was never rotated
+and is never touched by the product; when it is large, stop the service, move it away, start the service again. In a
+container, `MEMORY_V4_LOG_FILE=-` keeps the log in `docker logs` (`serve` passes the `MEMORY_V4_LOG_*` variables to
+the server).
+
 ## 4. Runbooks
 Base commands: `U=gui/$(id -u)`; stop `launchctl bootout $U/<label>`; start `launchctl bootstrap $U <plist>`.
 **After editing a plist, `launchctl kickstart -k` does NOT reload it: use bootout + bootstrap, then check the
 process environment** (`ps eww -p <pid> | tr ' ' '\n' | grep MEMORY_V4_`).
 
-- **RB-01 Server does not start / clients disconnected** — `launchctl print $U/<label>`, `tail server.log`.
+- **RB-01 Server does not start / clients disconnected** — `launchctl print $U/<label>`, `tail` the server's
+  standard error (`$OPS/logs/server.err`, or `server.log` in the store for a `setup` install: startup failures,
+  port in use), then `$OPS/logs/server.log` (4.4.0: what the running server logged).
   Usual causes: port in use; token file missing or not 0600 (a SEC-1 server refuses to start); broken Python env;
   memory pressure. Fix, bootout + bootstrap, `memory-os-admin health`; restart the client app if the relay gave up.
 - **RB-02 Inconsistent index** — compare `total`, `bm25_docs`, `vector_count` in `memory_status`. Stop, back up,

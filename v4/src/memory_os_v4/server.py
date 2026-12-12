@@ -6,7 +6,10 @@ Wires the pydantic input models in :mod:`memory_os_v4.models` and the
 if/elif chain); every handler validates its input, calls the façade, and
 returns a JSON-serializable dict. Exceptions never reach the client as a
 traceback: they are returned as ``{"ok": False, "error": "<message>"}``; the server log keeps only their type
-and frames, never a message or a caller value (4.2.0, D7: :mod:`memory_os_v4.logsafe`).
+and frames, never a message or a caller value (4.2.0, D7: :mod:`memory_os_v4.logsafe`). 4.4.0 (I9, D16): the log
+itself is set up by :mod:`memory_os_v4.logfile` (third-party messages withheld, third-party records at WARNING at
+least, everywhere); the shared HTTP server writes its own private ``<ops_dir>/logs/server.log``, rotated by size, once
+its port is bound.
 """
 
 from __future__ import annotations
@@ -15,6 +18,7 @@ from .projects import ProjectError, matches as project_matches
 
 import argparse
 import asyncio
+import functools
 import io
 import json
 import logging
@@ -33,7 +37,7 @@ from mcp.server.stdio import stdio_server
 from mcp.types import TextContent, Tool
 from pydantic import BaseModel, ValidationError
 
-from . import _winfs
+from . import _winfs, logfile, secret_guard
 from .config import Config
 from .brief_tokens import TokenizerUnavailable
 from .instructions import build_instructions
@@ -51,6 +55,8 @@ from . import __version__, models
 from .memory import RetrievalUnavailable
 
 logger = logging.getLogger("memory_os_v4.server")
+# 4.4.0 (I9): what ``run`` set up for the log (``logfile.configure``); the HTTP transport completes it after the bind.
+_log_setup: logfile.LogSetup | None = None
 
 DEFAULT_INGEST_EXTENSIONS = {".txt", ".md", ".markdown", ".rst", ".json", ".py", ".csv", ".log"}
 DEFAULT_V3_LOG_PATH = "~/.memory-os-ai/_conversation_log.jsonl"
@@ -514,16 +520,41 @@ def _confined_read(f: Path, source: Path, confined, skipped: list) -> bytes | No
         return None
 
 
-def _h_ingest(engine: MemoryV4, args: models.IngestIn) -> dict:
-    project = _write_project_of(args.project)
+class _ScanPass:
+    """4.4.0 (chantier 3, D10, arbitrages S2, S5): what the secret scan of a READING tool read, handed by
+    ``_dispatch`` to that tool's write pass (``memory_ingest``, ``memory_migrate_v3``), so that what is stored is
+    exactly what was scanned.
+
+    ``keep``: the direct call keeps the texts it read (``texts``, ``(f, text)`` pairs, for ``memory_ingest``); the
+    relay's preflight of the same call keeps none (it never writes). ``skipped``: the notes of the reads (4.3.1's own
+    texts). ``error``: the error the reads raised (a path not found, outside HOME/MEMORY_WORKSPACE, a Windows root
+    outside the perimeter...), raised again by the write pass, so that the answer is 4.3.1's and nothing is stored.
+    ``digests``: for ``memory_migrate_v3``, the sha256 of the log bytes the scan read, by resolved path (``""``: none
+    read)."""
+
+    __slots__ = ("keep", "texts", "skipped", "error", "digests")
+
+    def __init__(self, *, keep: bool):
+        self.keep, self.texts, self.skipped, self.error, self.digests = keep, [], [], None, {}
+
+
+def _ingest_texts(args: models.IngestIn, skipped: list):
+    """The reads of ``memory_ingest``, exactly those of 4.3.1 (resolution under HOME/MEMORY_WORKSPACE, ``path not
+    found``; POSIX by path; Windows below THE confined root, by confined reads; PDF through ``fitz``; UTF-8 with
+    errors ignored; empty texts left out), as a generator of ``(f, relative name, text)``: ``f`` the name shown and
+    recorded, the relative name POSIX-style (the file's own name for a single file). It writes nothing; its notes go
+    to ``skipped``; it raises the errors of 4.3.1. On Windows the confined root is held while it runs and released
+    when it ends or is closed."""
     extensions = {e.lower() for e in args.extensions} if args.extensions else set(DEFAULT_INGEST_EXTENSIONS)
     root = _resolve_under_home(args.path)
     if not root.exists():
         raise ValueError(f"path not found: {args.path}")
 
     if not _winfs.WINDOWS:
-        files = [root] if root.is_file() else _ingest_files(root)
-        return _ingest_entries(engine, [(f, f) for f in files], project, extensions, None)
+        single = root.is_file()
+        files = [root] if single else _ingest_files(root)
+        yield from _ingest_reads([(f, f) for f in files], root, single, extensions, None, skipped)
+        return
     # Windows (Codex 4.3.0 W1 r4): THE root, opened by handle (no reparse point followed, held without
     # FILE_SHARE_DELETE) BEFORE the inventory, and attached to HOME/MEMORY_WORKSPACE by its FINAL path, not only by
     # the text that resolve_under_home checked; the inventory walks that root's final path and every read is
@@ -535,16 +566,13 @@ def _h_ingest(engine: MemoryV4, args: models.IngestIn) -> dict:
             entries = [(root, base / root.name)]
         else:
             entries = [(root / source.relative_to(base), source) for source in _ingest_files(base)]
-        return _ingest_entries(engine, entries, project, extensions, confined)
+        yield from _ingest_reads(entries, root, single, extensions, confined, skipped)
 
 
-def _ingest_entries(engine: MemoryV4, entries: list, project, extensions: set, confined) -> dict:
-    """The reads and the ingestion of ``memory_ingest``: ``entries`` are ``(f, source)`` pairs, ``f`` the name shown
-    and recorded, ``source`` where it is read (POSIX: ``f`` itself, by path, as before; Windows: below the frozen
-    root, by a confined read)."""
-    documents = 0
-    chunks = 0
-    skipped: list[str] = []
+def _ingest_reads(entries: list, root: Path, single: bool, extensions: set, confined, skipped: list):
+    """The reads of ``memory_ingest``: ``entries`` are ``(f, source)`` pairs, ``f`` the name shown and recorded,
+    ``source`` where it is read (POSIX: ``f`` itself, by path, as before; Windows: below the frozen root, by a
+    confined read). Yields ``(f, relative name, text)`` for every non-empty text."""
     for f, source in entries:
         suffix = f.suffix.lower()
         text: str | None = None
@@ -582,12 +610,51 @@ def _ingest_entries(engine: MemoryV4, entries: list, project, extensions: set, c
 
         if text is None or not text.strip():
             continue
+        yield f, (f.name if single else f.relative_to(root).as_posix()), text
+
+
+def _ingest_scan(args: models.IngestIn, scan: _ScanPass):
+    """4.4.0 (D10, arbitrage S2): the SCAN pass of ``memory_ingest``, the ``documents`` of ``secret_guard.check``:
+    every eligible file is read once (``_ingest_texts``) and handed to the guard as ``(relative name, text)``; a
+    direct call keeps the texts for its write pass. An error of the reads ends the pass and is kept in ``scan.error``:
+    the write pass raises it again (the answer of 4.3.1, nothing stored).
+
+    Every other text the call stores is scanned too: the whole path of a file (its ``doc_ref``: a link resolved under
+    HOME, the root) is handed as its name when it holds what the relative name does not (that name is then never
+    echoed), and each note of ``skipped`` (a file NOT read, named by its path: a refused confined read, a PDF without
+    ``pymupdf`` or unreadable, a read error), stored in the answer and its durable receipt, is handed after the files
+    as a document reduced to its name (``files.<i>.name``)."""
+    try:
+        for f, name, text in _ingest_texts(args, scan.skipped):
+            if scan.keep:
+                scan.texts.append((f, text))
+            yield (str(f) if secret_guard.DEFAULT.matches(str(f)) else name), text
+    except Exception as exc:  # noqa: BLE001 - 4.3.1's own error, raised again by the write pass
+        scan.error = exc
+        return
+    for note in list(scan.skipped):
+        yield note, ""
+
+
+def _h_ingest(engine: MemoryV4, args: models.IngestIn, *, scanned: _ScanPass | None = None) -> dict:
+    """The WRITE pass of ``memory_ingest`` (4.4.0, D10, arbitrage S2): it stores exactly the texts that the scan pass
+    of ``_dispatch`` read and the guard passed, and reads no file itself: no write happens before every eligible
+    file has been scanned, and nothing can change between the scan and the write. Without a scan pass (a call that
+    does not come through ``_dispatch``): RuntimeError, nothing read or stored (fail-closed)."""
+    if scanned is None:
+        raise RuntimeError("memory_ingest stores only what the secret scan of the server dispatch has read")
+    project = _write_project_of(args.project)
+    if scanned.error is not None:
+        raise scanned.error
+    documents = 0
+    chunks = 0
+    for f, text in scanned.texts:
         result = engine.add_document(f.name, text, project=project, doc_ref=str(f))
         documents += 1
         chunks += result["chunks"]
 
     engine.flush()
-    return {"documents": documents, "chunks": chunks, "skipped": skipped}
+    return {"documents": documents, "chunks": chunks, "skipped": list(scanned.skipped)}
 
 
 def _h_list_documents(engine: MemoryV4, args: models.ListDocumentsIn) -> dict:
@@ -623,12 +690,70 @@ def _h_search_occurrences(engine: MemoryV4, args: models.SearchOccurrencesIn) ->
     return {"count": len(matches), "snippets": snippets}
 
 
-def _h_migrate_v3(engine: MemoryV4, args: models.MigrateV3In) -> dict:
+def _v3_log_parts(data: bytes):
+    """The texts of a v3 log as ``(line, text)`` parts for ``secret_guard``: every string (keys and values, at any
+    depth) of every record that parses, at its 1-based line; the same decoding as ``read_v3_log`` (strict UTF-8,
+    universal newlines). A line that does not parse is skipped by the migration and stores nothing; invalid UTF-8 or
+    a record nested too deep for ``json`` ends the parts: the migration then fails on the same bytes, storing
+    nothing."""
+    try:
+        for number, line in enumerate(io.TextIOWrapper(io.BytesIO(data), encoding="utf-8"), 1):
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                record = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            pending = [record]
+            while pending:
+                node = pending.pop()
+                if isinstance(node, str):
+                    yield number, node
+                elif isinstance(node, dict):
+                    pending.extend(reversed([text for pair in node.items() for text in pair]))
+                elif isinstance(node, list):
+                    pending.extend(reversed(node))
+    except (ValueError, RecursionError):  # invalid UTF-8 (UnicodeDecodeError), a json limit: read_v3_log fails too
+        return
+
+
+def _migrate_scan(args: models.MigrateV3In, scan: _ScanPass):
+    """4.4.0 (D10, arbitrage S5): the SCAN pass of ``memory_migrate_v3``, the ``documents`` of ``secret_guard.check``:
+    the v3 log is read once, its digest kept for the write pass, its texts handed to the guard as ONE document (the
+    log's name, its records in parts at their line). A path refused or unreadable here is refused or unreadable
+    again by the write pass (the answer of 4.3.1); a log absent here must still be absent there."""
+    try:
+        path = _resolve_under_home(args.log_path or DEFAULT_V3_LOG_PATH)
+    except Exception:  # noqa: BLE001 - 4.3.1's own error, raised again by the write pass
+        return
+    scan.digests[str(path)] = ""
+    try:
+        if not path.exists():
+            return
+        data = path.read_bytes()
+    except OSError:
+        return
+    from .migrate import log_digest
+    scan.digests[str(path)] = log_digest(data)
+    yield path.name, _v3_log_parts(data)
+
+
+def _h_migrate_v3(engine: MemoryV4, args: models.MigrateV3In, *, scanned: _ScanPass | None = None) -> dict:
+    """The WRITE pass of ``memory_migrate_v3`` (4.4.0, D10, arbitrage S5): the log is migrated only if its bytes are
+    those the scan pass of ``_dispatch`` read and the guard passed (``expected_sha256``), else refused before any
+    write. Without a scan pass: RuntimeError, nothing read or stored (fail-closed)."""
+    if scanned is None:
+        raise RuntimeError("memory_migrate_v3 migrates only what the secret scan of the server dispatch has read")
     log_path = args.log_path or DEFAULT_V3_LOG_PATH
     resolved = _resolve_under_home(log_path)
-    result = engine.migrate_v3(str(resolved))
+    result = engine.migrate_v3(str(resolved), expected_sha256=scanned.digests.get(str(resolved), ""))
     engine.flush()
     return result
+
+
+# 4.4.0 (D10): the tools that READ texts before storing them; their scan pass and their write pass.
+_SCAN_PASSES = {"memory_ingest": _ingest_scan, "memory_migrate_v3": _migrate_scan}
 
 
 def _h_request_status(engine: MemoryV4, args: models.RequestStatusIn) -> dict:
@@ -845,6 +970,25 @@ def _with_time_notices(handler):
     return run
 
 
+def _secret_guard_target(name: str, parsed: BaseModel) -> tuple[str, BaseModel] | None:
+    """4.4.0 (chantier 3, D10): the operation and the validated arguments ``secret_guard`` scans for this call, or None.
+
+    A guarded write tool is scanned as called. The relay's preflight of one (``memory_request_status`` with
+    ``operation`` and ``arguments``, without ``request_id``) is scanned as the call it announces, with the same model:
+    the preflight and the direct call get the SAME verdict and the same field paths. Preflight arguments that do not
+    validate are left to the handler, which answers ``invalid_arguments`` as before; a status read by ID scans
+    nothing."""
+    if name == "memory_request_status":
+        if (parsed.request_id is not None or parsed.arguments is None
+                or parsed.operation not in secret_guard.GUARDED_OPERATIONS):
+            return None
+        try:
+            return parsed.operation, TOOL_MODELS[parsed.operation](**parsed.arguments)
+        except (ValidationError, ValueError, TypeError):
+            return None
+    return (name, parsed) if name in secret_guard.GUARDED_OPERATIONS else None
+
+
 def _dispatch(name: str, arguments: dict | None) -> dict:
     """Validate ``arguments`` against ``name``'s model, call its handler, and
     normalize any exception into ``{"ok": False, "error": ...}``."""
@@ -896,6 +1040,19 @@ def _dispatch(name: str, arguments: dict | None) -> dict:
         changes_read = name == 'memory_timeline' and parsed.view == 'changes'
         if changes_read and Config.from_env().store_backend != 'sqlite_s1' and _engine is None:
             return {'ok': False, 'code': 'backend_unsupported', 'outcome': 'not_started'}
+        # 4.4.0 (chantier 3, D10, arbitrages S2, S5): THE secret guard, once per call, after the cheap refusals of a
+        # cold server above and before the engine, every handler (the fact preview included), the relay's preflight
+        # and execute_request: a refusal opens no store and writes nothing, not even a pending receipt. It scans the
+        # tool's arguments and, for memory_ingest and memory_migrate_v3, every text they read (their scan pass, the
+        # preflight included); their write pass (the handler of TOOL_HANDLERS) then stores only what was scanned.
+        guarded = _secret_guard_target(name, parsed)
+        if guarded is not None:
+            guarded_name, guarded_args = guarded
+            scan = _ScanPass(keep=guarded_name == name)
+            reads = _SCAN_PASSES.get(guarded_name)
+            secret_guard.check(guarded_name, guarded_args, documents=reads(guarded_args, scan) if reads else ())
+            if name in _SCAN_PASSES:
+                handler = _with_time_notices(functools.partial(TOOL_HANDLERS[name], scanned=scan))
         model_free = name in {'memory_add_facts', 'memory_chat_save'} and (parsed.mode is not None or parsed.expected_revisions is not None or parsed.confirmed_impacts is not None or parsed.preview_digest is not None)
         engine = get_engine(model_free=True) if (model_free or changes_read) and _engine is None else get_engine()
         if changes_read:
@@ -932,6 +1089,11 @@ def _dispatch(name: str, arguments: dict | None) -> dict:
         return engine.execute_request(operation, scope, payload, getattr(parsed, "request_id", None),
                                       lambda: handler(engine, parsed),
                                       raw_args_sha256=raw_args_sha256(arguments))
+    except secret_guard.SecretRefused as exc:
+        # 4.4.0 (D10): declared field paths and rule ids only; never a value, an excerpt, a free key, a file or a line.
+        logger.warning("secret_guard refused tool %s: %s",
+                       name if exc.operation == name else f"{name} (preflight of {exc.operation})", exc.log_fields())
+        return exc.response()
     except CorrectionError as exc:
         return {'ok': False, 'code': exc.code, 'error': str(exc), 'outcome': exc.outcome, **exc.details}
     except RetrievalUnavailable:
@@ -1050,16 +1212,49 @@ def _build_http_app(host: str, port: int):
 
 
 def _run_http(host: str, port: int, *, warm: bool = False) -> None:
-    import uvicorn
-
     # A stop signal during startup (engine opening, warm-up) also ends through a normal exit that closes the engine.
     _exit_cleanly_on_stop_signals()
     # Validate credentials and transport before opening any data directory.
     app = _build_http_app(host, port)
     if warm:
         get_engine().ensure_retrieval()  # SQLite task-only startup is intentionally lazy unless --warm
-    logger.warning("memory-os-v4 streamable HTTP on http://%s:%d/mcp/", host, port)
-    uvicorn.run(app, host=host, port=port, log_level="warning")
+
+    def bound() -> None:
+        # 4.4.0 (I9, arbitrage R2): the rotated log file only once the port is ours. Before, everything stays on
+        # standard error: a server that cannot bind creates no file, and uvicorn's error reaches server.err.
+        if _log_setup is not None:
+            _log_setup.after_bind()
+        logger.warning("memory-os-v4 streamable HTTP on http://%s:%d/mcp/", host, port)
+
+    _serve_http(app, host, port, bound)
+
+
+def _serve_http(app, host: str, port: int, on_bound) -> None:
+    """``uvicorn.run(app, host=host, port=port, log_level="warning")`` for one process (no reload, no workers), plus
+    ``on_bound()`` called once uvicorn has BOUND the listening socket (4.4.0, I9, arbitrage R2: uvicorn starts the
+    lifespan before it binds, so the hook is the end of ``Server.startup``, only when it started).
+
+    ``log_config=None``: uvicorn installs no handler of its own, its ``uvicorn.error`` records reach the root logger
+    (``logfile``: standard error before the bind, the rotated file after); ``access_log=False``: no line per request
+    (client address and path), whatever the level. As ``uvicorn.run``: a server that did not start exits with
+    uvicorn's ``STARTUP_FAILURE`` (3)."""
+    import uvicorn
+    from uvicorn.config import STARTUP_FAILURE
+
+    class BoundServer(uvicorn.Server):
+        async def startup(self, sockets=None):
+            await super().startup(sockets=sockets)
+            if self.started:
+                on_bound()
+
+    http = BoundServer(uvicorn.Config(app, host=host, port=port, log_level="warning", log_config=None,
+                                      access_log=False))
+    try:
+        http.run()
+    except KeyboardInterrupt:
+        pass
+    if not http.started:
+        sys.exit(STARTUP_FAILURE)
 
 
 def _exit_cleanly_on_stop_signals() -> None:
@@ -1148,9 +1343,12 @@ def _selfcheck() -> int:
     any_error = False
     last_fact_id: str | None = None
 
-    def call(name: str, payload: dict) -> dict:
+    def call(name: str, payload: dict, *, accepted: str | None = None) -> dict:
         nonlocal any_error
         result = dispatch(name, payload)
+        if accepted is not None and isinstance(result, dict) and result.get("code") == accepted:
+            rows.append((name, f"ok ({accepted})"))   # an expected refusal, not a failure of the tool
+            return result
         ok = not (isinstance(result, dict) and result.get("ok") is False)
         rows.append((name, "ok" if ok else f"error: {result.get('error')}"))
         if not ok:
@@ -1207,7 +1405,17 @@ def _selfcheck() -> int:
                 os.environ.pop("MEMORY_WORKSPACE", None)
             else:
                 os.environ["MEMORY_WORKSPACE"] = prev_workspace
-    call("memory_migrate_v3", {})
+    # The default v3 log is the user's own (HOME), not selfcheck data: a refusal of its content by the write guard is
+    # the guard at work, not a failure of the tool (4.4.0, D10).
+    call("memory_migrate_v3", {}, accepted="secret_detected")
+    # 4.4.0 (D10): the write guard refuses a synthetic credential (built at run time, never a whole literal) before
+    # any write.
+    probe = dispatch("memory_chat_save", {"messages": [{"role": "user", "content": "Selfcheck token " + "gh" + "p_"
+                                                         + "Selfcheck" + "0123456789" * 3}], "project_label": "selfcheck"})
+    refused = probe.get("code") == "secret_detected" and probe.get("findings") == [
+        {"field": "messages.0.content", "pattern": "github_token"}]
+    rows.append(("secret_guard", "ok (secret_detected)" if refused else "error: the write guard did not refuse"))
+    any_error |= not refused
     call("memory_consolidate", {"dry_run": True})
     call("memory_compact", {"dry_run": True})
 
@@ -1243,7 +1451,10 @@ def run() -> None:
     if args.read_only:
         os.environ["MEMORY_V4_WRITE_MODE"] = "read_only"
 
-    logging.basicConfig(level=os.environ.get("MEMORY_V4_LOG_LEVEL", "WARNING"))
+    # 4.4.0 (I9, D16): replaces logging.basicConfig(level=MEMORY_V4_LOG_LEVEL); an invalid MEMORY_V4_LOG_* value
+    # refuses the start (ValueError), as an invalid level always did.
+    global _log_setup
+    _log_setup = logfile.configure("selfcheck" if args.selfcheck else args.transport)
 
     if args.selfcheck:
         sys.exit(_selfcheck())

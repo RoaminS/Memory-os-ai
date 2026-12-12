@@ -22,11 +22,17 @@ sandbox with synthetic project data.</sub>
 > **Status: ALPHA.** Six [platform cells](#platform-cells) are retained; every other platform is refused. Local
 > clients on the same machine; remote/cloud agents are not qualified. Current release: **4.3.1**.
 > **Zero internal LLM, 0 server-side background tokens**: the server never calls an LLM; your assistant extracts the
-> facts and spends tokens only when it asks (the compact session brief is capped at 1,500 tokens).
+> facts. It spends tokens on the tool list and instructions it loads and on the calls it makes. Optional Claude Code
+> hooks inject the brief at session start and ask for saves; the compact brief is capped at 1,500 `cl100k_base` tokens.
 > **Security in 4.3.1**: loopback-only service by default, bearer token in a private file (`0600` on POSIX, owner-only
 > ACL on Windows); a malformed, poisoned or duplicated `Host` and a missing, wrong or duplicated `Authorization` are
 > refused before any dispatch (tested on the real server); a Hub model id (`org/name`) resolves only to a verified
 > absolute snapshot and relative paths are refused ([GHSA-jhr6-gm9c-rqjv](https://github.com/advisories/GHSA-jhr6-gm9c-rqjv)); an explicit absolute path stays an operator choice, used as is.
+> From 4.4.0, credential-like content (private keys, provider tokens, `password=…` assignments, URLs with a password)
+> is refused before any write, in the arguments of the write tools that store caller text (all but
+> `memory_forget`, `memory_consolidate` and `memory_compact`) and in the files `memory_ingest` and
+> `memory_migrate_v3` read, naming the field (or the file and line) and the rule, never the value
+> ([write guard](v4/docs/SECRET_GUARD_v1.md)).
 > Quick links: [Install on macOS / Ubuntu](#install-on-macos-and-ubuntu-2404) ·
 > [Install on Windows](#install-on-windows) · [Limits and evaluations](#limits-and-evaluations).
 >
@@ -463,6 +469,12 @@ Handoff check: in Claude, *"project acme-api: we decided to use Postgres 17 for 
 data). Interrupted writes are reported as
 *uncertain* and **never replayed automatically**.
 
+From 4.4.0 the shared server writes its own private log, `<ops_dir>/logs/server.log`, rotated by size (10 MiB x 5
+archives by default; `MEMORY_V4_LOG_FILE`, `MEMORY_V4_LOG_MAX_BYTES`, `MEMORY_V4_LOG_BACKUPS`), with the messages of
+other libraries withheld; `server.err` keeps startup failures. A large `server.err` written before 4.4.0 is never
+rotated by the product: stop the service, move it away, start it again
+([server log](v4/docs/OPERATIONS.md#server-log-440-i9)).
+
 ## Limits and evaluations
 
 - Platforms: only the six [platform cells](#platform-cells); local clients on the same machine. The proof state of
@@ -556,7 +568,8 @@ data). Interrupted writes are reported as
 ## Security model
 
 Loopback-only service, bearer token in a 0600 file (never written into client configs), no secret stored in memory by
-policy, dated append-only history, compare-and-set on tasks and core blocks.
+policy (from 4.4.0 enforced at write time: the write guard refuses credential-like content before any write, its
+blind spots documented), dated append-only history, compare-and-set on tasks and core blocks.
 
 ## Release notes
 

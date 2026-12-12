@@ -1489,9 +1489,12 @@ class MemoryV4:
 
     @_requires_open
     @_atomic_mutation
-    def migrate_v3(self, log_path: str) -> dict:
+    def migrate_v3(self, log_path: str, *, expected_sha256: str | None = None) -> dict:
+        """Migrate a v3 conversation log. ``expected_sha256`` (4.4.0, the server after its secret scan): see
+        :func:`~memory_os_v4.migrate.read_v3_log`; a log that is not the scanned one is refused before any write."""
         with self._lock:
-            episode_specs, summary_specs, skipped = read_v3_log(log_path, self.store.items)
+            episode_specs, summary_specs, skipped = read_v3_log(log_path, self.store.items,
+                                                                expected_sha256=expected_sha256)
 
             n_episodes = 0
             if episode_specs:

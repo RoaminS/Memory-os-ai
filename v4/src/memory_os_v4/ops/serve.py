@@ -39,6 +39,10 @@ only mode allowed on an unqualified platform (decision D7).
 * Inherited ``MEMORY_V4_*`` variables are dropped: only the installation's own environment reaches the server.
   Declared exception, as for ``quickstart``: an explicit ``MEMORY_V4_CL100K_PATH`` is honoured by the provisioning
   plan (``provision.plan``) and written into the server environment, so the server uses the table the operator named.
+  Declared exception (4.4.0, I9, arbitrage R5): the log variables ``MEMORY_V4_LOG_LEVEL``, ``MEMORY_V4_LOG_FILE``
+  (``-``: standard error, e.g. for ``docker logs``), ``MEMORY_V4_LOG_MAX_BYTES`` and ``MEMORY_V4_LOG_BACKUPS``
+  (``logfile.ENV_NAMES``, none secret) are handed to the server as they are when present, and shown in ``server_env``;
+  the server validates them (an invalid value refuses its start).
 * The installation is the one quickstart set up: when a service definition exists, its RECORDED environment (store,
   token file, URL, ops directory) is used; otherwise the same new-install rule as quickstart
   (``quickstart.settings_for_install``) chooses the store. The build is attested in every case, including
@@ -146,6 +150,9 @@ def plan(settings, *, profile=None, allow_unqualified=False, home=None, environ=
         raise ServeRefused(getattr(exc, "code", None) or "serve_refused", str(exc)) from None
     env = {key: value for key, value in environ.items() if not key.startswith("MEMORY_V4_")}
     env.update(service["env"])
+    from ..logfile import ENV_NAMES as LOG_ENV_NAMES
+    log_env = {key: environ[key] for key in LOG_ENV_NAMES if key in environ}   # 4.4.0 (I9, R5): declared exception
+    env.update(log_env)
     argv = list(service["argv"])
     if unqualified:
         env[UNQUALIFIED_ENV] = "1"
@@ -159,7 +166,7 @@ def plan(settings, *, profile=None, allow_unqualified=False, home=None, environ=
                        f"127.0.0.1:{settings.port}:{settings.port} (Host/Origin stay restricted to loopback)")
     return {"ok": True, "profile": effective, "cell": detected.get("cell_id"), "cell_label": detected.get("label"),
             "unqualified": unqualified, "argv": argv, "env": env,
-            "server_env": {k: env[k] for k in (*service["env"], *([UNQUALIFIED_ENV] if unqualified else []),
+            "server_env": {k: env[k] for k in (*service["env"], *log_env, *([UNQUALIFIED_ENV] if unqualified else []),
                                                *(["MEMORY_V4_CONTAINER_LISTEN_ALL"] if container_listen_all else []))},
             "notices": notices}
 
@@ -232,9 +239,12 @@ def run_foreground_windows(argv, env, *, popen=None, signals=None, kill=None, st
     ``serve`` may come after the child already stopped on it; with the default action restored, that late delivery
     ended ``serve`` with STATUS_CONTROL_C_EXIT instead of the documented code (run 46610754512). ``popen``,
     ``signals``, ``kill`` and ``on_forward`` (called with the signal number after each forwarding) are injected by
-    the tests; ``step`` is at most ``WAIT_STEP`` (E6)."""
+    the tests; ``step`` is at most ``WAIT_STEP`` (E6). A forwarding that fails is reported by listed class name and
+    Windows error number only (``"OSError (winerror 6)"``, 4.4.0 #234, ``diagnostics.os_error_label``)."""
     import signal as signal_module
     import subprocess
+
+    from .diagnostics import os_error_label
 
     signals = signals or signal_module
     popen = popen or subprocess.Popen
@@ -248,7 +258,7 @@ def run_foreground_windows(argv, env, *, popen=None, signals=None, kill=None, st
             kill(state["child"].pid, signals.CTRL_BREAK_EVENT)
             state["forwarded"] += 1
         except OSError as exc:          # nothing else is tried: the child is never killed by serve
-            state["errors"].append(f"{type(exc).__name__}: winerror {getattr(exc, 'winerror', None)}")
+            state["errors"].append(os_error_label(exc))
 
     def handler(signum, frame):
         state["requested"].append(signum)

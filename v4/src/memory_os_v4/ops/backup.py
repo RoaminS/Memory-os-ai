@@ -1080,7 +1080,10 @@ def _serve_and_count(root: Path, settings: OpsSettings, port: int, expected: int
 
     from .auth import call_tool
 
-    env = dict(os.environ, MEMORY_V4_DIR=str(root), MEMORY_V4_PROJECT="*", MEMORY_V4_TOKEN_FILE=str(settings.token_file))
+    # 4.4.0 (I9): MEMORY_V4_LOG_FILE=-: the temporary server never writes nor locks the service's rotated log of the
+    # inherited MEMORY_V4_OPS_DIR (its standard error is discarded, as before).
+    env = dict(os.environ, MEMORY_V4_DIR=str(root), MEMORY_V4_PROJECT="*",
+               MEMORY_V4_TOKEN_FILE=str(settings.token_file), MEMORY_V4_LOG_FILE="-")
     proc = subprocess.Popen([sys.executable, "-m", "memory_os_v4.server", "--transport", "http", "--host",
                              "127.0.0.1", "--port", str(port)], env=env,
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)

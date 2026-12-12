@@ -778,3 +778,19 @@ def test_sqlite_plist_really_enables_private_task_api(install_context, monkeypat
         assert listed['tasks'][0]['title'] == 'Private install proof'
     assert (c.settings.store_dir / 'store.sqlite3').is_file()
     assert not (c.settings.store_dir / 'items.jsonl').exists()
+
+
+def test_a_linked_server_log_is_refused_like_server_err_before_any_write(install_context, tmp_path):
+    """4.4.0 (I9, review of Lot 2): the HTTP server's own log, ``logs/server.log``, is checked by the preflight like
+    ``logs/server.err`` (a link on it is refused before any write; its target is never written)."""
+    c = install_context
+    outside = tmp_path / 'outside.log'
+    outside.write_text('foreign')
+    log = c.settings.ops_dir / 'logs/server.log'
+    log.parent.mkdir(parents=True)
+    log.symlink_to(outside)
+    before = tree(c.home)
+    with pytest.raises(qs.QuickstartError, match='Symlink'):
+        installation(c)
+    assert tree(c.home) == before and outside.read_text() == 'foreign'
+    assert not any(a[1] in ('bootstrap', 'bootout') for a in c.calls)

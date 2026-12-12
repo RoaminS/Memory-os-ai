@@ -2164,10 +2164,11 @@ def prepare(settings, *, clients=DEFAULT_CLIENTS, home=None, python=None, backen
                 validate_sqlite_target(settings.store_dir)
             except ValueError:
                 block('store_not_empty', 'SQLite target refused: choose a fresh non-legacy directory; no implicit migration')
-        # Reject unexpected path redirects before any download/token write.
+        # Reject unexpected path redirects before any download/token write. 4.4.0 (I9): the HTTP server's own log
+        # (logs/server.log) too, checked like server.err (the server refuses an unsafe one at run time anyway).
         for path in (settings.token_file, settings.backup_key,
                      settings.store_dir / ('store.sqlite3' if backend == 'sqlite' else 'items.jsonl'),
-                     settings.ops_dir / 'logs/server.err'):
+                     settings.ops_dir / 'logs/server.err', settings.ops_dir / 'logs/server.log'):
             _safe_path(path, home)
     key_plan = backup_key_plan(settings, backend, new_install=service['state'] == 'absent')
     if _winfs.WINDOWS and service['state'] == 'foreground':
@@ -2504,6 +2505,7 @@ def _foreground_path_checks(block, settings, home, backend, unsafe) -> None:
     (``private_directory_unsafe``) and never turned into ``quickstart_refused`` or an exception: a path already refused
     (``unsafe``) is not read again; a link on the path, a file that is not ours, or an error of reading is refused by
     name. The token and key paths keep their 4.1 check (``_safe_path``, raising)."""
+    from .diagnostics import exception_label      # 4.4.0 #234: a listed class name or 'other', never a raw one
     store, logs = settings.store_dir, settings.ops_dir / 'logs'
     if backend == 'sqlite' and store not in unsafe:
         from ..sqlite_store import validate_sqlite_target
@@ -2514,7 +2516,7 @@ def _foreground_path_checks(block, settings, home, backend, unsafe) -> None:
         except OSError as exc:
             unsafe.append(store)
             block('private_directory_unsafe', f'private_directory_unsafe: {store} cannot be read '
-                  f'({type(exc).__name__}); it is never written into: fix or move it, then re-preview; nothing written')
+                  f'({exception_label(exc)}); it is never written into: fix or move it, then re-preview; nothing written')
     log = logs / 'server.err'
     for path, guarded in ((settings.token_file, None), (settings.backup_key, None),
                           (store / ('store.sqlite3' if backend == 'sqlite' else 'items.jsonl'), store), (log, logs)):
@@ -2528,7 +2530,7 @@ def _foreground_path_checks(block, settings, home, backend, unsafe) -> None:
         except (QuickstartError, OSError) as exc:
             unsafe.append(guarded)
             block('private_directory_unsafe', f'private_directory_unsafe: {path} may not be used '
-                  f'({type(exc).__name__}: a link on its path, not a regular file of this user with one link, or '
+                  f'({exception_label(exc)}: a link on its path, not a regular file of this user with one link, or '
                   'unreadable); it is never written into: fix or move it, then re-preview; nothing written')
 
 
@@ -2619,6 +2621,9 @@ def _foreground_call(foreground, function, *args, step=FOREGROUND_STEP, **kwargs
 RELAY_AUX_DEADLINE = 75.0       # the probe's own fail_after(60) plus the start of an interpreter and of the relay
 AUX_OUTPUT_MAX = 16 * 1024      # W4 r4: at most this many bytes of the auxiliary's answer are ever read
 AUX_JSON_MAX_DEPTH = 64         # 4.3.1 Lot 2 (D6): explicit nesting bound of that answer, checked before json.loads
+AUX_REFUSAL_CODES = frozenset({'quickstart_refused', 'relay_probe_failed'})   # 4.4.0 #234: our codes, a closed list
+AUX_ERROR_MAX = 512             # 4.4.0 #234: longest message of ours accepted from an auxiliary
+AUX_STDERR_TAIL = 8192          # 4.4.0 #234: bytes of its standard error classified (as ``_startup_failure``)
 WINDOWS_COMMAND_LINE_MAX = 32_767   # CreateProcessW's limit in UTF-16 units, NUL included, checked before creation
 RELAY_AUX_SCRIPT = r"""
 import json, sys
@@ -2634,7 +2639,7 @@ try:
 except BaseException as exc:
     from memory_os_v4.ops import quickstart
     from memory_os_v4.ops.diagnostics import exception_label
-    ours = isinstance(exc, quickstart.QuickstartError)
+    ours = isinstance(exc, quickstart.QuickstartError) and getattr(exc, "code", None) in quickstart.AUX_REFUSAL_CODES
     line = {"ok": False, "code": getattr(exc, "code", None) if ours else None,
             "error": str(exc) if ours else exception_label(exc)}
     code = 1
@@ -2671,12 +2676,14 @@ def _foreground_aux_spawn(argv, *, stdout_fd, stderr_fd, may_resume=None, resume
 
 def _foreground_end_job(job, *, clock=time.monotonic, sleep=time.sleep, budget=5.0) -> dict:
     """``TerminateJobObject``, then the job seen EMPTY (``ActiveProcesses == 0``), by waits of at most 0.5 s within
-    ``budget``: ``ended`` or ``unconfirmed`` (never assumed)."""
+    ``budget``: ``ended`` or ``unconfirmed`` (never assumed). A failure to terminate is recorded by its listed class
+    name and its Windows error number only (4.4.0 #234, ``diagnostics.os_error_label``)."""
+    from .diagnostics import os_error_label
     out = {}
     try:
         job.terminate_job(1)
     except OSError as exc:
-        out['terminate_error'] = f'{type(exc).__name__} (winerror {getattr(exc, "winerror", None)})'
+        out['terminate_error'] = os_error_label(exc)
     deadline = clock() + budget
     active = _foreground_active(job)
     while active != 0 and clock() < deadline:
@@ -2771,6 +2778,61 @@ def _aux_answer(phase, raw: bytes):
     return None, 'unexpected answer schema'
 
 
+def _aux_failure(answer) -> tuple:
+    """4.4.0 (#234): ``(error, code)`` of a failed answer. Ours only with a code of ``AUX_REFUSAL_CODES`` AND a message
+    of printable ASCII of 1 to ``AUX_ERROR_MAX`` characters (kept as written, with its code); anything else is a
+    foreign exception: a listed class name or ``other`` (W7-FIX2), code ``relay_probe_failed``; an unknown code is
+    never echoed, its message never trusted."""
+    from .diagnostics import EXCEPTION_TYPES, OTHER
+    answer = answer or {}
+    error, code = answer.get('error'), answer.get('code')
+    if (isinstance(code, str) and code in AUX_REFUSAL_CODES and isinstance(error, str)
+            and 0 < len(error) <= AUX_ERROR_MAX and error.isascii() and error.isprintable()):
+        return error, code
+    if error and error not in EXCEPTION_TYPES | {OTHER}:
+        error = OTHER
+    return error, 'relay_probe_failed'
+
+
+def _aux_stderr_facts(path) -> dict:
+    """4.4.0 (#234): what may leave the auxiliary's standard error: its size and the class names of the closed list at
+    the start of the lines of its last ``AUX_STDERR_TAIL`` bytes (``diagnostics.exception_types``), never a line. A
+    tail that starts inside the file drops its first (partial) line; nothing is read from an empty file."""
+    from .diagnostics import exception_types
+    facts = {'bytes': None, 'exception_types': []}
+    try:
+        fd = _winfs.open(path, os.O_RDONLY | _winfs.O_NOFOLLOW)
+        try:
+            size, tail = os.fstat(fd).st_size, b''
+            if size:
+                os.lseek(fd, max(0, size - AUX_STDERR_TAIL), os.SEEK_SET)
+                tail = os.read(fd, AUX_STDERR_TAIL)
+        finally:
+            os.close(fd)
+    except OSError:
+        return facts
+    text = tail.decode('utf-8', errors='replace')
+    if size > AUX_STDERR_TAIL:
+        text = text.partition('\n')[2]
+    facts.update(bytes=size, exception_types=exception_types(text))
+    return facts
+
+
+def _aux_remove_raw(record, *paths) -> None:
+    """4.4.0 (#234): the raw files of an auxiliary whose job was SEEN EMPTY leave the journal (nothing holds them any
+    more); a failure (Windows: a handle left by another program, winerror 32) is recorded by listed name and number
+    (``raw_removed`` false, ``raw_error``), never fatal."""
+    from .diagnostics import os_error_label
+    record['raw_removed'] = True
+    for path in paths:
+        try:
+            os.unlink(path)
+        except FileNotFoundError:
+            pass
+        except OSError as exc:
+            record['raw_removed'], record['raw_error'] = False, os_error_label(exc)
+
+
 def _command_line_units(argv) -> int:
     """W4 r5: the size CreateProcessW checks: UTF-16 code units of the encoded command line (``list2cmdline``, as
     ``_winfs.JobChild`` builds it), terminating NUL included (a character outside the BMP counts 2)."""
@@ -2798,7 +2860,13 @@ def _foreground_aux(foreground, phase, argv, *, workdir, step=FOREGROUND_STEP, d
     - A success needs the auxiliary's exit code 0, ONE valid line (``_aux_answer``, at most ``AUX_OUTPUT_MAX`` bytes)
       AND its job SEEN EMPTY afterwards (``ActiveProcesses == 0``, after ``TerminateJobObject`` if needed); otherwise
       ``relay_probe_failed`` (``aux_unconfirmed``). The job handle is always closed (KILL_ON_JOB_CLOSE: a last resort,
-      never the proof)."""
+      never the proof).
+    - 4.4.0 (#234): the auxiliary's raw ``{phase}-aux.out``/``.err`` (its line, its standard error and the relay's)
+      leave the journal once its job was SEEN EMPTY, whatever the outcome (``exited``, ``interrupted`` or ``expired``
+      ended): only ``stderr`` (``bytes``, ``exception_types`` of the closed list) and ``raw_removed`` (``raw_error``)
+      are recorded. A job not seen empty, or a creation refused (``ResumeRefused``), leaves both files untouched and
+      unread. A failed answer is ours only with a code of ``AUX_REFUSAL_CODES`` and a bounded message
+      (``_aux_failure``); anything else is a listed class name or ``other``, code ``relay_probe_failed``."""
     import threading
     deadline = RELAY_AUX_DEADLINE if deadline is None else deadline
     began, outcome = clock(), None
@@ -2857,6 +2925,14 @@ def _foreground_aux(foreground, phase, argv, *, workdir, step=FOREGROUND_STEP, d
     finally:
         foreground.pop('aux_job', None)
         job.close()
+    raw = None
+    if confirmed:       # 4.4.0 #234: the job seen empty, nothing holds the auxiliary's files any more
+        try:
+            if outcome == 'exited':
+                raw = _read_bounded(out_path, AUX_OUTPUT_MAX)
+        finally:
+            record['stderr'] = _aux_stderr_facts(err_path)
+            _aux_remove_raw(record, out_path, err_path)
     if outcome == 'interrupted':
         raise KeyboardInterrupt
     if outcome == 'expired':
@@ -2868,16 +2944,12 @@ def _foreground_aux(foreground, phase, argv, *, workdir, step=FOREGROUND_STEP, d
         record['error'] = 'aux_unconfirmed'
         raise QuickstartError(f'The {phase} check is not confirmed ended (aux_unconfirmed: its Job Object could not '
                               'be seen empty); journal retained, connection not proven', code='relay_probe_failed')
-    answer, reason = _aux_answer(phase, _read_bounded(out_path, AUX_OUTPUT_MAX))
+    answer, reason = _aux_answer(phase, raw)
     if record['code'] != 0 or answer is None or answer.get('ok') is not True:
-        from .diagnostics import EXCEPTION_TYPES, OTHER
-        foreign = (answer or {}).get('error')
-        if foreign and (answer or {}).get('code') is None and foreign not in EXCEPTION_TYPES | {OTHER}:
-            foreign = OTHER     # W7-FIX2 (#234): without our code, only a listed class name or the constant passes
-        error = reason or foreign or f'exit code {record["code"]}'
+        error, code = _aux_failure(answer)      # W7-FIX2 then 4.4.0 #234: our code AND a bounded message, or a name
+        error = reason or error or f'exit code {record["code"]}'
         record['error'] = error
-        raise QuickstartError(f'The {phase} check failed ({error}); journal retained, connection not proven',
-                              code=(answer or {}).get('code') or 'relay_probe_failed')
+        raise QuickstartError(f'The {phase} check failed ({error}); journal retained, connection not proven', code=code)
     return answer['result']
 
 
@@ -2917,9 +2989,11 @@ def _foreground_stop(foreground, *, kill=None, clock=time.monotonic, sleep=time.
     enumerating; rule 4). Otherwise, or when the event cannot be sent: ``TerminateJobObject`` and the same confirmation
     (waits of at most 0.5 s, 5 s in all). ``outcome``: ``stopped`` (the job emptied on the event),
     ``exited-before-stop``, ``terminated`` (confirmed) or ``unconfirmed`` (the job still holds a process, or cannot be
-    read); ``foreground['stopped']`` is set ONLY when the job was seen empty."""
+    read); ``foreground['stopped']`` is set ONLY when the job was seen empty. A failure of the event or of the
+    termination is recorded by listed class name and Windows error number only (4.4.0 #234)."""
     import signal
     from . import serve
+    from .diagnostics import os_error_label
     child = foreground['child']
     kill = kill or os.kill
     bound = serve.WAL_WAIT_SECONDS + serve.STOP_MARGIN_SECONDS
@@ -2933,7 +3007,7 @@ def _foreground_stop(foreground, *, kill=None, clock=time.monotonic, sleep=time.
             kill(child.pid, getattr(signal, 'CTRL_BREAK_EVENT', 1))     # the group of the child, even once it exited
             out['event'] = 'CTRL_BREAK_EVENT'
         except OSError as exc:
-            out['event_error'] = f'{type(exc).__name__} (winerror {getattr(exc, "winerror", None)})'
+            out['event_error'] = os_error_label(exc)
         while 'event' in out and clock() - began < bound:
             active = _foreground_active(child)
             if active == 0:
@@ -2959,7 +3033,7 @@ def _foreground_stop(foreground, *, kill=None, clock=time.monotonic, sleep=time.
         try:
             child.terminate_job(1)
         except OSError as exc:
-            out['terminate_error'] = f'{type(exc).__name__} (winerror {getattr(exc, "winerror", None)})'
+            out['terminate_error'] = os_error_label(exc)
         deadline = clock() + 5.0
         active = _foreground_active(child)
         while active != 0 and clock() < deadline:
@@ -2980,6 +3054,7 @@ def _apply_foreground(foreground, plan, settings, service, *, home, timeout, clo
     """Windows apply, stages ``service`` and ``service_ready``: the temporary foreground child, attested by /ready."""
     from . import provision
     from .auth import responder_pid
+    from .diagnostics import exception_label      # 4.4.0 #234
     if _port_state(settings.port) != 'free':
         raise QuickstartError('Port changed since the preview; token retained, nothing started', code='preflight_changed')
     if _foreground_directory_state(settings.store_dir) == 'full':     # 4.3.0, W7-FIX3: qualified before any listing
@@ -2994,7 +3069,7 @@ def _apply_foreground(foreground, plan, settings, service, *, home, timeout, clo
         try:
             _winfs.makedirs_private(directory)
         except OSError as exc:
-            raise QuickstartError(f'{directory} could not be created private ({type(exc).__name__}); nothing started',
+            raise QuickstartError(f'{directory} could not be created private ({exception_label(exc)}); nothing started',
                                   code='preflight_changed') from None
         if not _foreground_directory_safe(directory):
             raise QuickstartError(f'{directory} may not be used (not a directory of this user only); nothing started',
@@ -3065,18 +3140,20 @@ def _apply_foreground(foreground, plan, settings, service, *, home, timeout, clo
 def _foreground_finish(foreground, progress) -> None:
     """The ``finally`` of a Windows apply (Codex W4 r3): stop the temporary server (confirmed, one more attempt), then
     close every handle, then restore the signal handlers; each step runs even when the one before raised. Interruptions
-    are still only recorded here: this cleanup is not interruptible."""
+    are still only recorded here: this cleanup is not interruptible. An exception of the stop is recorded by listed
+    class name or ``other`` (4.4.0 #234)."""
+    from .diagnostics import exception_label
     try:
         if foreground.get('child') is not None and not foreground.get('stopped'):
             try:
                 progress['foreground_stop'] = _foreground_stop(foreground)
             except Exception as exc:          # noqa: BLE001 - recorded; the closes below run anyway
-                progress['foreground_stop'] = {'outcome': 'unconfirmed', 'error': type(exc).__name__}
+                progress['foreground_stop'] = {'outcome': 'unconfirmed', 'error': exception_label(exc)}
             if not foreground.get('stopped'):    # one more confirmed attempt, on the job
                 try:
                     progress['foreground_stop_retry'] = _foreground_stop(foreground)
                 except Exception as exc:      # noqa: BLE001 - recorded; the closes below run anyway
-                    progress['foreground_stop_retry'] = {'outcome': 'unconfirmed', 'error': type(exc).__name__}
+                    progress['foreground_stop_retry'] = {'outcome': 'unconfirmed', 'error': exception_label(exc)}
     finally:
         try:
             for key in ('aux_job', 'responder'):
