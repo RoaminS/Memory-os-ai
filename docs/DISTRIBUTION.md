@@ -36,15 +36,18 @@ the version of the image is recorded in each report, since a hosted image cannot
 
 - `windows-cell.yml` qualifies the cell `windows-x86_64-py311` (lexical profile): `build` (Linux) builds the wheel and
   the sdist of the pushed commit as `linux-cells.yml` does, and the Windows jobs check every byte against
-  `SHA256SUMS` (nothing is rebuilt on Windows); `p8bw-store` (Linux) makes a synthetic store with the published 4.3.0
+  `SHA256SUMS` (nothing is rebuilt on Windows); `p8bw-store` (Linux) makes a synthetic store with the published 4.3.1
   wheel; `windows-gates` runs gates P3, P4, P5W, P6W, P7 and P8-B-W, and `windows-p1` gate P1
   (`tools/qualify413/windows_cell.py`). A push of the release branch runs them as a trial; a run is qualifying only for
-  a push of the dedicated branch `qualify/4.3.1`, at its first attempt, in this repository, on the exact head of the
+  a push of the dedicated branch `qualify/4.4.0`, at its first attempt, in this repository, on the exact head of the
   release branch, with a `windows-dev.yml` run of that commit completed with success;
 - `windows-dev.yml` (a measure, without gate value) runs the native Windows tests step by step, with exact
   inventories and no skip accepted in the service, client and bootstrap steps.
 
 Neither publishes anything.
+
+Since 4.4.0 every uploaded artifact is kept 7 days (retention-days: 7): the evidence of a release is downloaded and
+sealed locally the same day; the P9 manifest and the Release assets are the durable record.
 
 ## How a release is qualified
 
@@ -111,6 +114,15 @@ is replayed with the wheel resolved from PyPI (fresh cache, dependencies constra
 `uv` downloaded must have the SHA-256 of the qualified one. Its report is a complement linked to the P9 manifest by
 its digest; the P9 manifest is never rewritten. A P10-c failure blocks the registry entry, not the published
 version.
+
+## Antigravity plugin
+
+The Antigravity plugin bundle lives in `integrations/antigravity-plugin/` (Git only: in neither the wheel nor the
+sdist, and not a release asset). Its `plugin.json` version, the `memory-os-ai[ops,brief]==X.Y.Z` pin of its
+`mcp_config.json` and the versions its texts name equal the package version, and its rules carry the `agents-md`
+block byte for byte (`v4/tests/test_antigravity_plugin_440.py`). Before a release it passes
+`agy plugin validate --strict` on the maintainer's Mac. It is submitted to the Antigravity plugin marketplace only
+after the PyPI publication, the GitHub Release and P10-c, as a separate decision.
 
 ## License provenance
 

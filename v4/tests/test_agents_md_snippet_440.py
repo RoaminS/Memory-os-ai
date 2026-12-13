@@ -8,7 +8,8 @@
 - every tool, argument and code it names exists, with the semantics it states (soft forget, operator-only
   maintenance, ``<TOKEN>`` placeholder); it keeps the rules of the server instructions, which stay as pinned (D17);
 - the repository's ``AGENTS.md`` (sdist, and ``share/doc/memory-os-ai`` of the wheel) carries it exactly once and
-  points to its source; ``CLAUDE.md`` still points to ``AGENTS.md``;
+  points to its source; ``CLAUDE.md`` still points to ``AGENTS.md``; the README "Use it" section (Lot 6) carries it
+  exactly once, in its fenced block;
 - no installer names it: neither the installers of ``test_readme_claims_440``, nor the installing commands of the CLI
   (``setup`` included), nor any module of the package but its source and the CLI.
 Static reads (UTF-8, any OS) and in-process calls; no engine, network, clock or time zone; nothing is written.
@@ -156,6 +157,12 @@ def test_the_repository_agents_md_carries_the_block_once():
     # It ships: in the sdist, and as share/doc/memory-os-ai/AGENTS.md of the wheel.
     assert "include AGENTS.md " in (ROOT / "MANIFEST.in").read_text(encoding="utf-8")
     assert '"share/doc/memory-os-ai" = ["AGENTS.md",' in (ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    # 4.4.0, Lot 6 (N2): the README "Use it" section carries the same block, once, after the command that prints it.
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    use_it = readme[readme.index("\n## Use it\n"):readme.index("\n## Operate\n")]
+    assert readme.count(AGENTS_MD) == 1 and use_it.count("```markdown\n" + AGENTS_MD + "```\n") == 1
+    assert readme.count("<!-- memory-os-ai agents-md ") == 2
+    assert "`memory-os-admin snippet agents-md` prints this block" in flat(use_it)
 
 
 def test_no_installer_names_the_snippet():

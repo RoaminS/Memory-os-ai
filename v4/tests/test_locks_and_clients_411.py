@@ -1703,7 +1703,8 @@ def test_bootstrap_cell_entry_lists_every_admitted_wheel_of_the_frozen_manifest(
 
 def test_classifiers_declare_python_312_313_and_linux():
     """Contract §10 D2: 3.12/3.13 are declared (frozen locks, attested SQLite). 4.1.2 lot A: Linux is declared; it
-    covers the retained Linux cells (4.1.3: Ubuntu 24.04 arm64 and x86_64), which the README and notes state."""
+    covers the retained Linux cells (4.1.3: Ubuntu 24.04 arm64 and x86_64), which the README and notes state.
+    4.4.0 (Lot 6, G7): Windows is declared; it covers the Windows cell only (windows-x86_64-py311, lexical profile)."""
     text = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
     project = tomllib.loads(text)["project"]
     classifiers = project["classifiers"]
@@ -1711,6 +1712,12 @@ def test_classifiers_declare_python_312_313_and_linux():
         assert f"Programming Language :: Python :: {minor}" in classifiers
     assert "Operating System :: MacOS :: MacOS X" in classifiers
     assert [item for item in classifiers if "Linux" in item or "POSIX" in item] == ["Operating System :: POSIX :: Linux"]
+    assert [item for item in classifiers if item.startswith("Operating System ::")] == [
+        "Operating System :: MacOS :: MacOS X", "Operating System :: Microsoft :: Windows",
+        "Operating System :: POSIX :: Linux"]
+    readme = " ".join((ROOT / "README.md").read_text(encoding="utf-8").split())
+    assert "the `Operating System :: Microsoft :: Windows` classifier (declared since 4.4.0) covers the Windows cell" \
+           " only" in readme
     assert "# \"Operating System" not in text     # no commented-out classifier left behind
     import memory_os_v4
     assert project["version"] == memory_os_v4.__version__ == "4.3.1"   # 4.1.3 (D2): no legacy v3 package

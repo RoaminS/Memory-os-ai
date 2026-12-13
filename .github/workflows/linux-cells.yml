@@ -14,10 +14,12 @@ name: Linux cells and container
 # - container-arm64: build the image from the qualified wheel, wait for /ready, stop it, require exit code 0.
 # Actions are pinned by commit SHA; tools by exact version.
 # 4.3.1 (Lot 0.4): the push trigger follows the working branch feature/4.3.1 (feature/4.3.0 in 4.3.0); no other change.
+# 4.4.0 (Lot 6): the push trigger follows the working branch feature/4.4.0 (feature/4.3.1 in 4.3.1); every upload
+# step keeps its artifact 7 days (retention-days: 7, the last key of its with:): download and seal the same day.
 
 on:
   push:
-    branches: ["feature/4.3.1"]   # 4.3.1 (Lot 0.4; 4.3.0 Lot 0.1: feature/4.3.0): the working branch of this cycle
+    branches: ["feature/4.4.0"]   # 4.4.0 (Lot 6; 4.3.1 Lot 0.4: feature/4.3.1): the working branch of this cycle
   workflow_dispatch:
     inputs:
       qualify_x86_64:
@@ -65,6 +67,7 @@ jobs:
           name: dist
           path: dist/
           if-no-files-found: error
+          retention-days: 7
 
   resolve-lock-x86_64:
     runs-on: ubuntu-24.04
@@ -90,6 +93,7 @@ jobs:
           name: lock-ubuntu2404-x86_64-py311
           path: lock/
           if-no-files-found: error
+          retention-days: 7
 
   qualify-arm64:
     needs: build
@@ -113,6 +117,7 @@ jobs:
           name: report-ubuntu2404-arm64-py311
           path: report/
           if-no-files-found: error
+          retention-days: 7
 
   qualify-x86_64:
     if: github.event_name == 'workflow_dispatch' && inputs.qualify_x86_64
@@ -137,6 +142,7 @@ jobs:
           name: report-ubuntu2404-x86_64-py311
           path: report/
           if-no-files-found: error
+          retention-days: 7
 
   tz-matrix:
     needs: build
@@ -164,6 +170,7 @@ jobs:
           name: tz-report-${{ strategy.job-index }}
           path: tz-report/
           if-no-files-found: error
+          retention-days: 7
 
   tz-aggregate:
     if: always()
@@ -187,6 +194,7 @@ jobs:
           name: tz-matrix
           path: tz-matrix/
           if-no-files-found: error
+          retention-days: 7
 
   container-arm64:
     needs: build
@@ -210,6 +218,7 @@ jobs:
           name: container-report-arm64
           path: container-report/
           if-no-files-found: error
+          retention-days: 7
 
   container-x86_64:
     # 4.2.0 (D8): the same smoke test on x86_64 (light; non-blocking for the release if it ever needs more).
@@ -234,3 +243,4 @@ jobs:
           name: container-report-x86_64
           path: container-report/
           if-no-files-found: error
+          retention-days: 7
