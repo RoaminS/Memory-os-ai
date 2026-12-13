@@ -1,7 +1,7 @@
 {
   "name": "memory-os-ai",
   "displayName": "Memory OS AI",
-  "version": "4.3.1",
+  "version": "4.4.0",
   "description": "Local-only SQLite MCP memory server for dated decisions, bi-temporal recall (at_time), and compare-and-set tasks across coding sessions. Zero cloud, zero internal LLM.",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [
