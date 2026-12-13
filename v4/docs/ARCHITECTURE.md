@@ -49,7 +49,7 @@ them at their default (`[]`). `facets` entries are `facets.normalize_facet`'s ou
 (closed vocabulary) or `"other"`. Unlike `keywords`, `facets` are NEVER appended to `index_text` --
 they only feed the separate `facets.FacetIndex` (see "Facet channel" below), so dense/BM25 recall
 is completely unaffected by this field.
-`code_anchors` (4.4.0, chantier 5, D11; idea and name credited to dosaygo; `code_anchors.py`): optional pointers
+`code_anchors` (4.4.0, chantier 5, D11; `code_anchors.py`): optional pointers
 from a fact to the code it is about, `[{path, symbol?, line?, commit?}]` (path relative to the repository root in
 POSIX notation, 1-based line, commit 7-64 lowercase hex; at most 8, no duplicate), given by `FactIn.code_anchors`
 (`memory_add_facts`, `memory_chat_save`) and refused as a block when invalid (an invisible, default-ignorable
@@ -65,7 +65,7 @@ compensation restores the anchors of the restored version (`code_anchors.restora
 reopened by 4.3.1, a SQLite store keeps the anchors of the existing items through every rewrite without showing them,
 but a statement that 4.3.1 creates has none (the restoration of an anchored fact by a compensation included); on
 JSONL the revision of an anchored item differs between the two versions and 4.3.1 loses the anchors at the first
-rewrite of the item (even the access flush after a search).
+rewrite of the item (even the access flush after a search). Idea and name credited to dosaygo.
 Log semantics: every mutation appends a full record; `load()` keeps the last record per id.
 
 ## Retrieval scoring (default config)

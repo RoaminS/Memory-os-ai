@@ -56,7 +56,7 @@ validated as the relay does (``relay_settings_invalid``, the names only) before 
 D14: macOS and Linux only; refused natively on Windows, before any setting, file or socket is read.
 
 Named ``ssh_bridge``: ``mcp_app.BRIDGE_*`` already names the dashboard's postMessage bridge and ``bridges/`` holds the
-client texts of v3.
+v4 client template (``bridges/shared-v4``).
 """
 from __future__ import annotations
 

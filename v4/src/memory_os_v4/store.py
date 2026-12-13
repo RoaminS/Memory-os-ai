@@ -81,10 +81,10 @@ class MemoryItem:
     last_accessed: float | None = None
     hash: str = ""
     deleted: bool = False
-    # 4.4.0 (chantier 5, D11; idea and name credited to dosaygo): pointers to code, ``{path, symbol?, line?,
-    # commit?}`` in canonical form (see code_anchors.py). Optional and OMITTED from the record when empty, like
-    # ``correction``: an item without anchors keeps the exact record, revision and preview digest of 4.3.1. Never
-    # indexed nor ranked (D17), never shown by the brief; immutable (every rewrite of the item carries them).
+    # 4.4.0 (chantier 5, D11): pointers to code, ``{path, symbol?, line?, commit?}`` in canonical form (see
+    # code_anchors.py). Optional and OMITTED from the record when empty, like ``correction``: an item without anchors
+    # keeps the exact record, revision and preview digest of 4.3.1. Never indexed nor ranked (D17), never shown by the
+    # brief; immutable (every rewrite of the item carries them). Idea and name credited to dosaygo.
     code_anchors: list[dict] = field(default_factory=list)
 
     def to_dict(self, *, with_anchors: bool = True) -> dict:

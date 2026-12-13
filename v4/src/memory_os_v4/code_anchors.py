@@ -1,8 +1,7 @@
 """4.4.0 (contract, chantier 5; decisions D11, D17; arbitrages K1-K8): ``code_anchors``, light pointers from a stored
 statement (a fact, or a decision: a fact tagged ``decision``) to the code it is about.
 
-Idea and name credited to dosaygo (the exact form of the credit in CHANGELOG, release notes and README is to be
-confirmed before the 4.4.0 release; the tool descriptions an LLM reads carry no credit, K7).
+Idea and name credited to dosaygo. The tool descriptions an LLM reads carry no credit (K7).
 
 An anchor is ``{path, symbol?, line?, commit?}``: a path relative to the repository root in POSIX notation, an optional
 symbol, an optional 1-based line, an optional commit (7-64 lowercase hex: SHA-1 or SHA-256). It is pure metadata:

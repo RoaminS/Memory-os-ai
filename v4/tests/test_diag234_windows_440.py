@@ -1,6 +1,8 @@
 """4.4.0, #234 (Lot 2, chantier 6): the last raw diagnostics of the Windows foreground path, aligned on the closed list
 of ``diagnostics`` (SETUP_4_1_0.md §8): a listed class name or ``other`` (``exception_label``), plus the Windows error
-NUMBER where there is one (``os_error_label``), never a message, a localized text or a path.
+NUMBER where there is one (``os_error_label``), never a foreign message, a localized text or a path; a refusal
+of ours keeps its own short ASCII message, and a refusal of ``serve`` may name a file (an unsafe token file
+with the error's own text), a limit declared in README.md (4.4.0, Point B PB-36 (a)).
 
 Sites (``ops/quickstart.py`` unless named; the contract's numbers are those of 46f7901):
 
