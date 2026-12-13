@@ -103,7 +103,9 @@ every `APP_TOOLS` in its unfiltered catalog. Its changes are journaled by `Durab
 ### `memory_open_dashboard` (bootstrap)
 
 Arguments, all optional: `project`, `view` (`facts`, `tasks` or `timeline`; default `facts`). It never opens the
-store nor loads a model (it runs before every policy), and returns:
+store nor loads a model (it runs before every policy; through a 4.4.0 relay, the store identity probe that
+precedes every relayed request does open the server's store, see `OPERATIONS.md`, "Relay reconnection, identity and
+timing"), and returns:
 
 ```json
 {"ok": true, "schema": "memory_os.dashboard/1", "dashboard": "ui://memory-os/dashboard.html",

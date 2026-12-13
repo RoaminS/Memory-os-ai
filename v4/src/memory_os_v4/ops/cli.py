@@ -17,6 +17,10 @@ snippet TARGET               print a text to paste on stdout; writes nothing, in
                              hermes|goose|opencode|cline|stdio (MCP fragment of a client configured by hand)
 export-md --output PATH      one-way, read-only Markdown export of a SQLite store: --project P | --all-projects,
                              [--at ISO]; preview by default, --apply [--replace] writes the file (0600)
+bridge prepare|verify        SSH tunnel to a server on another machine (macOS, Linux; runs nothing, never prints the
+                             token it reads, declared limit: SSH_BRIDGE_v1.md, section 2):
+                             prepare --ssh DEST --server-on remote|local [--port N] prints the exact ssh command;
+                             verify [--expect-store-instance-id ID] checks the token file, /health, the server identity
 serve [--profile P]          run the shared service in the foreground (no launchd/systemd); loopback only
 provision [--apply]          preview pinned resources; no download without --apply --download-approved
 journal-prune --before ISO   offline SQLite journal maintenance: preview by default, --apply
@@ -57,7 +61,8 @@ def cmd_ui(args, s: OpsSettings) -> int:
         return main(args, s)
     except UiRefused as exc:
         _print_json({"ok": False, "code": exc.code, "error": exc.message})
-        return 1
+        # 4.4.0 (Lot 5, P3): an invalid relay timing variable exits 2, as in the relay and the bridge.
+        return 2 if exc.code == "relay_settings_invalid" else 1
     except Exception as exc:  # noqa: BLE001 - never a traceback or a message of a foreign exception
         _print_json({"ok": False, "code": "ui_failed", "error": exception_label(exc)})
         return 1
@@ -638,6 +643,24 @@ def cmd_journal_prune(args, s: OpsSettings) -> int:
         return 2
 
 
+def cmd_bridge(args, fragment_keys) -> int:
+    """4.4.0 (Lot 5, P8, D13, D14): ``bridge prepare|verify`` (``ops/ssh_bridge.py``). Routed BEFORE the settings, like
+    ``snippet``: on Windows the refusal comes before any setting, file or socket is read (D14); the module reads the
+    settings and the relay timing variables itself (a refusal is a JSON report, exit 2). One JSON object on stdout;
+    exit 0, 1 (a refusal of the tunnel or of the server) or 2 (usage, platform, settings, arguments). Nothing is
+    started or written here; the token it reads is never printed (declared limit: ``SSH_BRIDGE_v1.md``, section 2).
+    ``fragment_keys``: the clients configured by hand
+    (``client_fragments.KEYS``), named in the next steps of a verified tunnel."""
+    from .diagnostics import exception_label
+    try:
+        from .ssh_bridge import main
+        code, report = main(args, fragment_keys=fragment_keys)
+    except Exception as exc:  # noqa: BLE001 - never a traceback or the message of a foreign exception
+        code, report = 1, {"ok": False, "code": "bridge_failed", "step": "internal", "error": exception_label(exc)}
+    _print_json(report)
+    return code
+
+
 def main(argv: list[str] | None = None) -> int:
     if _winfs.WINDOWS:
         # 4.3.0, W4: a text report (doctor, health) never fails on a character the code page of a redirected stream
@@ -752,6 +775,25 @@ def main(argv: list[str] | None = None) -> int:
                     help="write the file (created exclusively, 0600); without it, a preview that writes nothing")
     em.add_argument("--replace", action="store_true",
                     help="with --apply: replace a previous export only (its line 1 is the export marker)")
+    # 4.4.0 (Lot 5, P8, D13, D14): the SSH bridge; the port is checked by the module (a refusal in JSON, exit 2).
+    br = sub.add_parser("bridge", allow_abbrev=False,
+                        help="SSH tunnel to a memory server on another machine (macOS and Linux): print the ssh "
+                             "command, verify the tunnel; runs nothing, writes nothing, never prints the token it reads "
+                             "(declared limit: SSH_BRIDGE_v1.md, section 2)")
+    bs = br.add_subparsers(dest="bridge_cmd", required=True, metavar="{prepare,verify}")
+    bp = bs.add_parser("prepare", allow_abbrev=False,
+                       help="print the exact ssh command (-N, ExitOnForwardFailure, ServerAlive*, loopback, the same "
+                            "port on both ends) and the steps; starts nothing")
+    bp.add_argument("--ssh", required=True, metavar="DEST",
+                    help="host or user@host (an alias of your ssh configuration is best; never an option or a URL)")
+    bp.add_argument("--server-on", required=True, choices=("remote", "local"),
+                    help="remote: the server is on DEST (ssh -L); local: the server is on this machine (ssh -R)")
+    bp.add_argument("--port", type=int, default=None, metavar="N",
+                    help="the SAME port on both ends (default: the port of MEMORY_V4_URL; 8766 if 8765 is taken)")
+    bv = bs.add_parser("verify", allow_abbrev=False,
+                       help="on the machine of the clients: token file, /health, server identity through the port")
+    bv.add_argument("--expect-store-instance-id", metavar="ID", default=None,
+                    help="the store_instance_id a verify printed on the machine of the store (refused if it differs)")
     args = p.parse_args(argv)
     if args.cmd == 'quickstart' and (args.download_approved or args.demo) and not args.apply:
         p.error('--download-approved/--demo require --apply')
@@ -764,6 +806,8 @@ def main(argv: list[str] | None = None) -> int:
         em.error("--replace requires --apply (it replaces a previous export only)")
     if args.cmd == "snippet":   # N1: before the settings (agents-md reads none; a client target reads them itself)
         return cmd_snippet(args)
+    if args.cmd == "bridge":    # Lot 5 (P8, D14): before the settings, so that Windows is refused before any read
+        return cmd_bridge(args, FRAGMENT_KEYS)
     try:
         s = OpsSettings.from_env()
     except ValueError:

@@ -38,6 +38,9 @@ def run_owner(monkeypatch, scenario, versions=("current", "current")):
         return number, SimpleNamespace(serverInfo=SimpleNamespace(name="engine", version=versions[number]))
     monkeypatch.setattr(relay, "_open", fake_open)
     monkeypatch.setattr(relay, "read_token", lambda path: "valid")
+    async def probe(session):  # 4.4.0 (Lot 5): the fake upstream attests one store, without a call
+        return "store"
+    monkeypatch.setattr(relay, "probe_store_identity", probe)
     async def main():
         send, receive = anyio.create_memory_object_stream(16)
         ready = anyio.Event()

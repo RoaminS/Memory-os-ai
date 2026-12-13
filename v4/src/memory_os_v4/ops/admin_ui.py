@@ -30,6 +30,11 @@ the browser's command line, readable by the same user, administrators and proces
 spent at first use and expires in 120 s), never elsewhere (``BROWSER`` or ``xdg-open`` would put it on a command line
 readable by other local users).
 
+4.4.0 (Lot 5, arbitrages P3, P6): the upstream is wired by ``relay.start_upstream`` (the stdio relay's own wiring: one
+``UpstreamState``, the bounded reconnection, the store probe before every request, fail-closed at start), awaited at
+most the bound of its first sequence; the six ``MEMORY_V4_RELAY_*`` timing variables are validated first, like the
+relay (``relay_settings_invalid``, the names only, nothing contacted, exit 2).
+
 4.5.0: the ``Gateway`` and its ``CLIENT_INFO`` are the one identity point of this host; no notion of user in 4.4.0.
 """
 from __future__ import annotations
@@ -54,8 +59,11 @@ import mcp.types as types
 
 from .. import __version__, _winfs, http_security, mcp_app
 from .diagnostics import exception_label
-from .durable_relay import MUTATIONS, READS, DurableRelay, PreflightRefusal
-from .relay import Relay, SessionToolCatalog, error_code, mutation_client_arguments, owner
+from .durable_relay import MUTATIONS, READS, PreflightRefusal, _relay_error
+# ``OWNER_CLOSE_S``: the relay's own bound for its owner task to leave a connection (one constant, never redefined).
+from .relay import (OWNER_CLOSE_S, SessionToolCatalog, configure_from_env, error_code, mutation_client_arguments,
+                    owner, start_upstream)
+from .settings import RelayTimingError, relay_timing_refusal
 
 logger = logging.getLogger("memory_os_v4.ops.admin_ui")
 
@@ -65,8 +73,6 @@ SERVICE_NAME = "memory-os-v4"
 NONCE_TTL_S = 120                    # the one-time link, from its display
 IDLE_S = 30 * 60                     # a session without any authenticated request
 MAX_AGE_S = 8 * 60 * 60              # a session, whatever its activity
-READY_TIMEOUT_S = 10                 # the upstream's first handshake
-OWNER_CLOSE_S = 5                    # the relay's owner task, to close its connection
 OPEN_TIMEOUT_S = 10                  # the browser opener
 MAX_BODY = 1024 * 1024               # a POST body
 MAX_ARGS = 256 * 1024                # the JSON of the arguments of one tool call
@@ -437,7 +443,9 @@ class Gateway:
         return result.model_dump(mode="json", by_alias=True, exclude_none=True)
 
     def failure(self, exc: BaseException, mutation: bool, arguments: dict) -> RpcFailure:
-        code = (getattr(self.relay, "last_error", None) or {}).get("code") or "relay_error"
+        # 4.4.0 (Lot 5): the relay's error of THIS call (``relay_error`` on the exception) before ``last_error``,
+        # which the concurrent requests of the page share.
+        code = (_relay_error(exc) or getattr(self.relay, "last_error", None) or {}).get("code") or "relay_error"
         if mutation:
             # The relay's own refusal names its code ("memory-os: request_id=...; code=<code>; ..."): kept as a code.
             found = re.match(r"memory-os: request_id=[^;]{1,200}; code=([a-z_]{1,64});", str(exc))
@@ -819,27 +827,18 @@ async def _serve(sock: socket.socket, pages: Pages, gateway: Gateway, args, poli
     return state.exit_code
 
 
-async def _session(settings, send, box: dict, ready: anyio.Event, pages: Pages, args, policy, say, clock) -> int:
-    with anyio.move_on_after(READY_TIMEOUT_S):
-        await ready.wait()
-    init = box.get("value")
-    if init is None:
-        raise upstream_refusal("upstream_unavailable")
+async def _session(settings, upstream: tuple, pages: Pages, args, policy, say, clock) -> int:
+    """``upstream``: what ``relay.start_upstream`` returned (relay, durable, state, init)."""
+    relay, durable, _state, init = upstream
     if isinstance(init, BaseException):
         raise upstream_refusal(error_code(init))
     check_identity(init)
-    relay = Relay(send)
-    relay.handshake = {"name": init.serverInfo.name, "version": init.serverInfo.version}
     catalog = SessionToolCatalog()
     await catalog.prefetch(relay)
     check_catalog(init, catalog.names())
-    durable = DurableRelay(relay, settings, client_label=JOURNAL_LABEL)
-    try:
-        sock = bind_loopback()
-        service = f"{SERVICE_NAME} {_shown(init.serverInfo.version)} at {settings.url}"
-        return await _serve(sock, pages, Gateway(relay, durable, catalog), args, policy, say, clock, service)
-    finally:
-        durable.close()
+    sock = bind_loopback()
+    service = f"{SERVICE_NAME} {_shown(init.serverInfo.version)} at {settings.url}"
+    return await _serve(sock, pages, Gateway(relay, durable, catalog), args, policy, say, clock, service)
 
 
 async def run(args, settings, *, out=None, clock=time.monotonic, platform=None, environ=None) -> int:
@@ -853,23 +852,21 @@ async def run(args, settings, *, out=None, clock=time.monotonic, platform=None, 
     pages = Pages.load()
     policy = open_policy(bool(args.no_open), sys.platform if platform is None else platform,
                          os.environ if environ is None else environ)
-    send, receive = anyio.create_memory_object_stream(16)
-    box: dict = {}
-    ready = anyio.Event()
-
-    def on_ready(value) -> None:
-        box["value"] = value
-        ready.set()
-
     outcome: dict = {}
     async with anyio.create_task_group() as group:
-        group.start_soon(owner, settings, receive, on_ready)
+        relay = durable = None
         try:
-            outcome["value"] = await _session(settings, send, box, ready, pages, args, policy, say, clock)
+            # 4.4.0 (Lot 5, P6): the relay's one wiring; ``owner`` as named in this module (the tests replace it).
+            upstream = await start_upstream(settings, group, client_label=JOURNAL_LABEL, owner_task=owner)
+            relay, durable = upstream[0], upstream[1]
+            outcome["value"] = await _session(settings, upstream, pages, args, policy, say, clock)
         except UiRefused as exc:
             outcome["value"] = exc
         finally:
-            await send.aclose()                   # the owner closes its connection in its own task
+            if durable is not None:
+                durable.close()
+            if relay is not None:
+                await relay.aclose()              # the owner closes its connection in its own task
             group.cancel_scope.deadline = min(group.cancel_scope.deadline, anyio.current_time() + OWNER_CLOSE_S)
     value = outcome.get("value")
     if isinstance(value, UiRefused):
@@ -881,6 +878,10 @@ def main(args, settings, *, out=None) -> int:
     """``memory-os-admin ui``: logs on standard error only (``logfile``, third-party messages withheld)."""
     from .. import logfile
 
+    try:  # 4.4.0 (Lot 5, P3): the relay's timing, validated as the relay does, before anything is contacted
+        configure_from_env()
+    except RelayTimingError as exc:
+        raise UiRefused("relay_settings_invalid", f"{relay_timing_refusal(exc.names)}.") from None
     try:
         logfile.configure("stdio")
     except ValueError:

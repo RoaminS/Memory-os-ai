@@ -821,7 +821,7 @@ class FakeSession:
 
 def fake_owner(init, tools, contacts):
     """An upstream owner that answers ``initialize`` with ``init`` (or fails with it) and lists ``tools``."""
-    async def run_owner(settings, requests, ready):
+    async def run_owner(settings, requests, ready, **_):  # 4.4.0 Lot 5: start_upstream passes state=
         contacts.append(settings.url)
         ready(init)
         if isinstance(init, BaseException):

@@ -117,16 +117,86 @@ une seule reconnexion pour rotation répétée, jamais de coupure intentionnelle
 pour rejouer une mutation. Fichier absent/invalide : refus explicite.
 Liste d'outils et lectures reconnues peuvent être reprises au plus une fois.
 Les mutations, même après 401/coupure, ne sont jamais reprises automatiquement.
-Le serveur legacy peut encore servir les lectures, mais ses mutations protégées
-sont refusées : déployer serveur compatible avant les nouveaux relais.
+**Amendement 4.4.0 (Lot 5, P5) : fail-closed.** Un relais 4.4.0 ne sert rien à
+un amont qui n'atteste pas `l3-v2` : il refuse de démarrer après sa séquence de
+reconnexion bornée (`identity_unverified`, sortie 1), lectures comprises.
+Un autre service sur le port est refusé lui aussi, avec le code de sa réponse :
+`upstream_unavailable` (une erreur HTTP, une réponse codée), `connect_timeout`
+(un `initialize` jamais répondu), `authentication_rejected` (un 401 qui n'est
+pas celui du serveur mémoire).
+La sortie de chaque connexion du relais (le `DELETE` qui termine la session
+MCP, le client HTTP) est bornée par `OWNER_CLOSE_S` (5 s), au démarrage comme
+en cours de session : un tel amont qui retient aussi ce `DELETE` reçoit le
+même refus `identity_unverified` (sauf s'il fait traîner ses réponses au point
+que les tentatives et leurs sorties dépassent l'attente du démarrage :
+`connect_timeout`, sortie 1 dans la même borne de 39,75 s), et un amont qui le
+retient en cours de session ne bloque jamais la requête suivante : il la
+retarde d'au plus cette borne avant sa séquence de reconnexion bornée, plus au
+plus cette borne pour chaque tentative de cette séquence qui échoue face à lui ;
+une lecture de contrôle (`memory_status`, statut d'une requête journalisée,
+ressources), bornée par `MEMORY_V4_RELAY_CONTROL_TIMEOUT_S` (4 s par défaut,
+moins que ces 5 s), peut alors finir `control_timeout` (c'est une lecture :
+relire est sans risque).
+Jusqu'à 4.3.1, un serveur legacy pouvait encore servir les lectures (ses
+mutations protégées étaient refusées). Les serveurs 4.0.5 et suivants, 4.0.7
+compris, ont `l3-v2` : ils ne sont pas concernés. Déployer un serveur compatible
+avant les nouveaux relais.
 
-Nom/version d'initialisation comparés à chaque reconnexion ; changement →
-`identity_changed`, nouvelle initialisation cliente après revue opérateur.
-L'identité du magasin est aussi vérifiée à chaque prévalidation de mutation.
+Identité amont (amendement 4.4.0) = `serverInfo` (nom, version) +
+`store_instance_id`. À chaque connexion, un `serverInfo` différent de la
+référence verrouille sans autre requête ; sinon `memory_request_status {}`
+(contrat `l3-v2`, lecture sans reçu) atteste le magasin avant tout service. La
+même sonde précède chaque requête sur la même session, sauf une mutation
+journalisée (sa prévalidation atteste le magasin et est comparée à l'identité
+vérifiée, première mutation de la session comprise) et le préchargement du
+catalogue de la session (`tools/list` ne lit pas le magasin). Changement →
+`identity_changed`, maintenu (montée de version du serveur comprise) jusqu'à une
+nouvelle initialisation cliente après revue opérateur. La version du serveur
+n'est comparée qu'à chaque connexion du relais : un serveur relancé dans une
+autre version sur le même magasin pendant que le relais reste connecté est
+servi jusqu'à la reconnexion suivante. Fenêtres résiduelles non vues : entre la
+sonde et la requête qu'elle précède, et entre la prévalidation d'une mutation
+journalisée et la mutation (deux requêtes) ; une mutation qui atteint un autre
+magasin dans cette fenêtre y est appliquée et journalisée `completed` sous
+l'identité vérifiée, la requête suivante verrouille (en-tête serveur : 4.5.0).
+Chaque requête amont est bornée deux fois par `MEMORY_V4_RELAY_CALL_TIMEOUT_S` :
+sa remise au transport HTTP (un amont qui glisse un `ping` dans une réponse puis
+retient la réponse du client bloque le transport : toute remise suivante
+attendrait), puis sa réponse : 600 s au plus par requête avec les valeurs par
+défaut, puis `OWNER_CLOSE_S` pour quitter la connexion (`call_timeout`,
+connexion traitée comme perdue : une mutation n'est jamais reprise, non envoyée
+si sa prévalidation a échoué (non remise, sans réponse, refusée, réponse codée),
+incertaine dès que la mutation elle-même est en cours de remise ; une lecture
+est reprise une fois ; une remise retenue sur la connexion, même absorbée par
+la requête en cours (la lecture du reçu d'une mutation à comparaison refusée),
+met fin à la connexion une fois cette requête répondue). Un appel d'outil enchaîne plusieurs requêtes amont (la
+sonde, bornée en tout par `MEMORY_V4_RELAY_CALL_TIMEOUT_S` ; l'appel ; la lecture
+du catalogue par laquelle le SDK MCP valide un résultat ; la prévalidation ; la
+mutation ; la lecture d'un reçu) : sur une connexion établie, au plus 5 fois
+cette borne pour un appel qui n'est ni une mutation journalisée ni une lecture
+de contrôle (bornée en tout par `MEMORY_V4_RELAY_CONTROL_TIMEOUT_S`), 8 fois
+pour une mutation journalisée, 12 fois pour une mutation à comparaison
+(`memory_task_create`, `memory_task_update`, `memory_block_compare_and_set`,
+`memory_forget`) dont la réponse n'est pas un succès ; une lecture reprise y
+ajoute 4 fois cette borne, la sortie de la connexion et une séquence de
+reconnexion (chaque tentative : sa connexion, `MEMORY_V4_RELAY_CONNECT_TIMEOUT_S`,
+sa sonde, `MEMORY_V4_RELAY_CALL_TIMEOUT_S`, sa sortie, `OWNER_CLOSE_S`, plus les
+pauses : 1233,75 s au plus avec les valeurs par défaut) ; une lecture reprise
+une fois dure donc au plus 3938,75 s, et au plus 4877,5 s si elle a d'abord
+attendu sa propre séquence de reconnexion (5 + 1233,75 + 1200, puis autant pour
+sa reprise), ces chiffres à fichier de jeton inchangé (chaque rotation du jeton
+vue avant l'envoi d'un appel relayé ajoute une sortie et une séquence,
+1238,75 s, au plus une fois par appel relayé : une mutation journalisée,
+prévalidation, mutation et lecture du reçu comprises, est un seul appel ; une
+lecture reprise une fois en compte deux). Une réponse codée (tout
+`Content-Encoding` autre qu'`identity`) est refusée à ses en-têtes, jamais lue
+ni décodée
+(`upstream_unavailable`) ; le volume d'une réponse en clair n'est pas plafonné
+(point B).
 Le handshake d'une session cliente existante n'est pas réécrit silencieusement.
 Un statut local sans ID reste accessible sur un relais déjà démarré pendant une
-panne. Au démarrage initial sans serveur, le relais échoue : doctor reste le
-canal local de diagnostic. L4 complet doit encore traiter/qualifier toutes les
+panne. Au démarrage initial sans serveur vérifié, le relais échoue après la
+séquence bornée : doctor reste le canal local de diagnostic. L4 complet doit encore traiter/qualifier toutes les
 capacités, les diagnostics persistants de version et les hôtes clients réels.
 
 ## 5. Matrice et preuve physique restant à Claude

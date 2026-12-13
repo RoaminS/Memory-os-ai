@@ -23,6 +23,17 @@ Every child process gets a throwaway environment (``child_env``): ``MEMORY_V4_UR
 ``MEMORY_V4_TOKEN_FILE``, ``MEMORY_V4_OPS_DIR``, ``MEMORY_V4_DIR``, ``HOME``/``USERPROFILE`` below the given directory,
 and an assertion refusing the production port 8765 (B8: ``ops/settings.py`` defaults to it, never rely on that).
 
+THE ports a test never binds nor targets (Lot 5, review of Codex round 1, point B): ``FORBIDDEN_PORTS``, ONE set,
+8765 (the production service, B8) and 8766 (the recommended port of the ssh bridge, D13). Every port this module
+draws (``free_port``, hence ``child_env``: a forbidden port drawn by the OS stays bound while another is drawn, at most
+``len(FORBIDDEN_PORTS) + 1`` draws, then ``ForbiddenPort``), every URL or port it produces (``child_env``), every URL
+or port of the environment it gives a child (``assert_not_production``, hence the ``env`` of ``stdio_exchange``) and
+the URL it posts to (``http_rpc``) is checked against that set, the refusal raised explicitly (``ForbiddenPort``, an
+``AssertionError``; never an ``assert``, which ``-O`` removes). A port is read as its readers read it: ``int()`` (the
+server's ``MEMORY_V4_PORT``), ``urlsplit`` (the product's ``validate_url``), ``urllib.request`` then ``http.client``
+(``http_rpc``): a port '+8766' or '8_766', a URL port '+8766', '876_6' or '%38766', are 8766. The ``command`` of
+``stdio_exchange`` is the caller's literal: it is not inspected.
+
 Run as a script, it writes the sealed fixture of the plain catalog (Lot 3, step 0): ``tools/list`` as a client WITHOUT
 the UI capability receives it from a real stdio server of this tree::
 
@@ -30,6 +41,7 @@ the UI capability receives it from a real stdio server of this tree::
 """
 from __future__ import annotations
 
+import http.client
 import json
 import os
 from pathlib import Path
@@ -39,9 +51,12 @@ import subprocess
 import sys
 import threading
 import urllib.error
+import urllib.parse
 import urllib.request
 
 PRODUCTION_PORT = 8765
+BRIDGE_PORT = 8766                      # the recommended port of the ssh bridge (D13)
+FORBIDDEN_PORTS = frozenset({PRODUCTION_PORT, BRIDGE_PORT})     # THE set (module docstring): never bound nor targeted
 UI_EXTENSION = "io.modelcontextprotocol/ui"
 UI_MIME = "text/html;profile=mcp-app"
 PROTOCOL_VERSION = "2025-06-18"
@@ -50,25 +65,89 @@ SERVER_COMMAND = (sys.executable, "-B", "-m", "memory_os_v4.server")
 
 
 # ------------------------------------------------------------------------------------------------ environment
+class ForbiddenPort(AssertionError):
+    """A port or a URL in ``FORBIDDEN_PORTS``, refused before the network call it would lead to (the test fails)."""
+
+
+def _port_number(port):
+    """The port ``port`` names, read with ``int()`` as the server reads ``MEMORY_V4_PORT`` (``server.py``) and
+    ``http.client`` the port of a host ('+8766', ' 8766 ', '08766' and '8_766' are 8766); None if it names none (a
+    bool, another type, a string ``int()`` refuses: never refused here, never an error)."""
+    if isinstance(port, bool) or not isinstance(port, (int, str)):
+        return None
+    try:
+        return int(port)
+    except ValueError:
+        return None
+
+
+def _refuse_port(port, role: str):
+    """``port`` unchanged, unless it names a port of ``FORBIDDEN_PORTS`` (``_port_number``): ``ForbiddenPort``."""
+    value = _port_number(port)
+    if value in FORBIDDEN_PORTS:
+        raise ForbiddenPort(f"{role}: port {value} is forbidden to the tests {sorted(FORBIDDEN_PORTS)}")
+    return port
+
+
+def _refuse_url(url, role: str):
+    """``url`` unchanged, unless it names a port of ``FORBIDDEN_PORTS``: ``ForbiddenPort``. Three readings, each that
+    of a reader of the URL: ``:<port>/`` or a final ``:<port>`` (B8); the explicit port of ``urlsplit`` (the product's
+    ``validate_url``; it drops tabs and newlines first); the port ``urllib.request`` connects to (``http_rpc``: the
+    percent-decoded host of ``Request``, whose port ``http.client.HTTPConnection`` reads with ``int()``; neither opens
+    a connection)."""
+    text = url if isinstance(url, str) else ""
+    for port in sorted(FORBIDDEN_PORTS):
+        if f":{port}/" in text or text.endswith(f":{port}"):
+            raise ForbiddenPort(f"{role}: port {port} is forbidden to the tests {sorted(FORBIDDEN_PORTS)}: {text}")
+    try:
+        parsed = urllib.parse.urlsplit(text).port
+    except ValueError:
+        parsed = None
+    _refuse_port(parsed, f"{role} {text}")
+    try:
+        host = urllib.request.Request(text).host
+        connected = http.client.HTTPConnection(host).port if host else None
+    except (ValueError, http.client.HTTPException):
+        connected = None
+    _refuse_port(connected, f"{role} {text}")
+    return url
+
+
 def free_port() -> int:
-    """An ephemeral loopback port, never the production one."""
-    while True:
-        with socket.socket() as sock:
+    """An ephemeral loopback port (bound on port 0, then released), never one of ``FORBIDDEN_PORTS``. A forbidden
+    port drawn by the OS stays bound (so it cannot be drawn again) while another is drawn: at most
+    ``len(FORBIDDEN_PORTS) + 1`` draws, then ``ForbiddenPort`` (no loop without a bound); every socket is closed."""
+    held = []
+    try:
+        for _ in range(len(FORBIDDEN_PORTS) + 1):
+            sock = socket.socket()
+            held.append(sock)
             sock.bind(("127.0.0.1", 0))
             port = sock.getsockname()[1]
-        if port != PRODUCTION_PORT:
-            return port
+            if port not in FORBIDDEN_PORTS:
+                return port
+        raise ForbiddenPort(f"no allowed ephemeral port in {len(held)} draws {sorted(FORBIDDEN_PORTS)}")
+    finally:
+        for sock in held:
+            sock.close()
 
 
 def assert_not_production(env: dict) -> None:
-    """B8: a child never points at the production service (port 8765), by URL or by port."""
+    """B8: a child never points at the production service (port 8765), by URL or by port; nor at the recommended
+    port of the ssh bridge (8766, D13): no port of ``FORBIDDEN_PORTS`` (``ForbiddenPort``, even under ``-O``)."""
     url = env.get("MEMORY_V4_URL", "")
     assert url and f":{PRODUCTION_PORT}/" not in url and not url.endswith(f":{PRODUCTION_PORT}"), url
     assert env.get("MEMORY_V4_PORT", "") != str(PRODUCTION_PORT)
+    _refuse_url(url, "MEMORY_V4_URL")
+    _refuse_port(env.get("MEMORY_V4_PORT", ""), "MEMORY_V4_PORT")
 
 
 def child_env(base: Path, *, port: int | None = None, **extra) -> dict:
-    """The throwaway environment of a child server, relay or admin (A20/B8), lexical profile by default."""
+    """The throwaway environment of a child server, relay or admin (A20/B8), lexical profile by default. Its port is
+    drawn by ``free_port``, or given (``port``, refused first if forbidden); the whole environment passes
+    ``assert_not_production`` (``FORBIDDEN_PORTS``)."""
+    if port is not None:
+        _refuse_port(port, "child_env port")
     base = Path(base)
     home = base / "home"
     home.mkdir(parents=True, exist_ok=True)
@@ -178,7 +257,8 @@ def memory_session(lowlevel_server, ui=True):
 def stdio_exchange(env: dict, messages: list, *, command=SERVER_COMMAND, timeout=120):
     """A REAL stdio child (server by default, or a relay): each message is written once the answer to the previous
     request has been read (by id); standard input is then closed. Returns (exit code, answers, standard error). Both
-    pipes are drained by threads (portable: no ``select`` on a Windows pipe; a large standard error never blocks)."""
+    pipes are drained by threads (portable: no ``select`` on a Windows pipe; a large standard error never blocks).
+    ``env`` passes ``assert_not_production`` first; ``command`` (the caller's literal) is not inspected."""
     assert_not_production(env)
     process = subprocess.Popen(list(command), env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                stderr=subprocess.PIPE)
@@ -224,7 +304,9 @@ def stdio_session(env: dict, ui, requests: list, *, command=SERVER_COMMAND, name
 # ------------------------------------------------------------------------------------------------------- HTTP
 def http_rpc(url: str, token: str | None, message: dict, *, timeout=60):
     """One JSON-RPC message POSTed to a stateless streamable HTTP endpoint (its own session). Returns (HTTP status,
-    the JSON-RPC answer or None). The answer may come as JSON or as one server-sent event."""
+    the JSON-RPC answer or None). The answer may come as JSON or as one server-sent event. A ``url`` naming a port of
+    ``FORBIDDEN_PORTS`` is refused before any connection (``ForbiddenPort``)."""
+    _refuse_url(url, "http_rpc target")
     headers = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream",
                "MCP-Protocol-Version": PROTOCOL_VERSION}
     if token is not None:

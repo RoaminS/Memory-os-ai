@@ -189,6 +189,23 @@ New: `memory_add_facts`, `memory_timeline`, `memory_block_get`, `memory_block_se
 `facets`/query-`facets` (facets.py, OFF by default via `config.facet_channel`): `predicate` should be one of `facets.PREDICATES` (else normalized to `"other"`, stored but never indexed); query-side facets carry no `object`. See "Facet channel" above.
 Transport: stdio (default) via `mcp.server.Server`; entry `python -m memory_os_v4.server`. 4.4.0: capability `resources` (one resource, `ui://memory-os/dashboard.html`) and the extension `io.modelcontextprotocol/ui` declared in `initialize`; a stdio client without that capability sees the 4.3.1 catalog and no resource; the stateless HTTP transport lists everything and delegates the gate to the relay and `memory-os-admin ui` (`MCP_APP_v1.md`). Env: MEMORY_V4_DIR, MEMORY_V4_EMBED_MODEL, MEMORY_V4_PROJECT (default project label), MEMORY_V4_RERANK_MODEL, MEMORY_V4_LLM_URL/MODEL. Path traversal blocked for ingest/migrate (must resolve under $HOME or MEMORY_WORKSPACE).
 
+## Relay and SSH bridge (`ops/`, 4.4.0)
+- `ops/relay.py`: one owner task per relay process holds the upstream session; `start_upstream` is the one wiring of the
+  stdio relay, `memory-os-admin ui` and `bridge verify`. Reconnection is a bounded sequence (attempts, capped jittered
+  pauses), every upstream request is bounded twice (its hand-over to the HTTP transport, then its answer:
+  `call_timeout`; one tool call chains several upstream requests, see `OPERATIONS.md`; a hand-over held on a
+  connection ends it once the request in progress is answered, even absorbed), a coded answer is refused unread
+  (`auth.http_client`), the start is fail-closed. Identity: `UpstreamIdentity(server_name, server_version,
+  store_instance_id)` in one in-memory `UpstreamState`, attested by `memory_request_status {}` (contract `l3-v2`) at
+  every connection and before every request, except a journaled mutation (its preflight attests the store) and the
+  catalog prefetch (`tools/list` reads no store); `serverInfo` is compared at every connection. Residual windows (probe
+  to request, preflight to mutation): `SSH_BRIDGE_v1.md`. Timing: the six `MEMORY_V4_RELAY_*` variables of
+  `settings.RelayTiming`.
+- `ops/ssh_bridge.py`: client side only; prints `ssh -N -o ExitOnForwardFailure=yes -o ServerAliveInterval=15 -o
+  ServerAliveCountMax=3 -L|-R 127.0.0.1:<PORT>:127.0.0.1:<PORT> <DEST>` (the same `<PORT>` on both ends, D13) and
+  verifies through the forwarded port: token file, `/health`, identity; no process, no write, no journal; macOS and
+  Linux (D14). Details: `SSH_BRIDGE_v1.md`.
+
 ## MCP instructions (`instructions.py`) — client-side extraction protocol
 1. Start of session: call `memory_session_brief` before answering (blocks + recent + key facts + procedures + pending).
 2. After significant work, every ~10 exchanges, and before ending: call `memory_chat_save` with messages, a memo-style `summary`, AND `facts`: atomic, self-contained statements (one fact = one sentence, subject explicit, no pronouns), ADD-only (never ask the server to delete; if something changed, state the new fact with its date and `replaces` ids or an explicit single-valued `identity` — similarity alone never supersedes), include: user preferences/constraints, decisions with rationale, results with numbers, file/project locations, tasks (tag "todo"), lessons from successes AND failures (kind="procedure", title-like first clause), agent actions as facts ("Claude created ~/x/y.py on 2026-09-12"). Add `entities` (names, projects, files, tickers) and `event_time` when known.

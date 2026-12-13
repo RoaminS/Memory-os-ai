@@ -261,8 +261,8 @@ def run(monkeypatch, settings, upstream, scenario, *, ui_caps=True):
     made = {}
 
     class RecordingRelay(relay.Relay):
-        def __init__(self, send):
-            super().__init__(send)
+        def __init__(self, send, **kw):  # 4.4.0 Lot 5: state=
+            super().__init__(send, **kw)
             made["relay"] = self
 
     class RecordingDurable(relay.DurableRelay):
@@ -273,10 +273,14 @@ def run(monkeypatch, settings, upstream, scenario, *, ui_caps=True):
     async def alive(_settings):
         return True                              # the fake upstream has no TCP port
 
+    async def probe(session):
+        return "store"                           # 4.4.0 (Lot 5): the store of Upstream.tool, attested without a call
+
     monkeypatch.setattr(relay, "Relay", RecordingRelay)
     monkeypatch.setattr(relay, "DurableRelay", RecordingDurable)
     monkeypatch.setattr(relay, "_open", upstream.open)
     monkeypatch.setattr(relay, "_port_alive", alive)
+    monkeypatch.setattr(relay, "probe_store_identity", probe)
 
     async def main():
         to_relay, relay_in = anyio.create_memory_object_stream[SessionMessage | Exception](32)

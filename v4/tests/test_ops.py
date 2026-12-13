@@ -580,7 +580,7 @@ def test_relay_initialization_preserves_upstream_version(settings, monkeypatch, 
                                   instructions='Upstream instructions')
     captured = []
 
-    async def fake_owner(_settings, recv, ready):
+    async def fake_owner(_settings, recv, ready, **_):  # 4.4.0 Lot 5: start_upstream passes state=
         ready(init)
         async with recv:
             async for request in recv:
@@ -619,6 +619,19 @@ class _FakeSession:
         return {"name": name}
 
 
+def _same_store_without_pauses(monkeypatch):
+    """4.4.0 (Lot 5): the fake upstreams attest one store (the store probe answers "store" without a call) and the
+    pauses of the bounded reconnection are instantaneous."""
+    async def probe(session):
+        return "store"
+
+    async def no_pause(delay, abandoned):
+        return None
+
+    monkeypatch.setattr(relay, "probe_store_identity", probe)
+    monkeypatch.setattr(relay, "_backoff_wait", no_pause)
+
+
 def _run_owner(monkeypatch, settings, opens, scenario):
     """Run the real owner task with a fake upstream; ``opens`` lists sessions (or exceptions) per connection."""
     from contextlib import asynccontextmanager
@@ -643,6 +656,7 @@ def _run_owner(monkeypatch, settings, opens, scenario):
         return session, type("Init", (), {"serverInfo": type("I", (), {"name": "x", "version": getattr(session, "version", "test")}), "instructions": None})()
 
     monkeypatch.setattr(relay, "_open", fake_open)
+    _same_store_without_pauses(monkeypatch)
 
     async def main():
         send, recv = anyio.create_memory_object_stream(16)
@@ -701,6 +715,7 @@ def test_relay_initial_failure_is_reported(settings, monkeypatch):
         raise ConnectionError("no server")
 
     monkeypatch.setattr(relay, "_open", fake_open)
+    _same_store_without_pauses(monkeypatch)
 
     async def main():
         send, recv = anyio.create_memory_object_stream(1)
@@ -743,6 +758,7 @@ def test_relay_answers_inflight_request_when_transport_dies(settings, monkeypatc
         return session, type("Init", (), {"serverInfo": type("I", (), {"name": "x", "version": getattr(session, "version", "test")}), "instructions": None})()
 
     monkeypatch.setattr(relay, "_open", fake_open)
+    _same_store_without_pauses(monkeypatch)
 
     async def main():
         send, recv = anyio.create_memory_object_stream(16)

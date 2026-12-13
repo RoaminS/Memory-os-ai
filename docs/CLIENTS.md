@@ -168,6 +168,25 @@ servers.
   interpreter, such as `uvx`), `fragment_secret_refused` (a value matches the secret guard; only the rule ids are
   named), `fragment_env_invalid`. A message names the field or the rule, never the value.
 
+## Remote clients through the SSH bridge (4.4.0)
+
+When the server and its store run on another machine (macOS and Linux on both ends), the clients of this machine
+reach it through an `ssh` tunnel (`v4/docs/SSH_BRIDGE_v1.md` in the repository; `share/doc/memory-os-ai/v4/` in an
+installation). The client entry stays the relay form above; only its settings point to the tunnel. Everything below runs **on the machine where the clients run**:
+
+1. Set `MEMORY_V4_URL=http://127.0.0.1:<P>/mcp/`, where `<P>` is the port of the tunnel, the SAME number as the
+   server's port at the other end (8766 on both ends when 8765 is taken here), and `MEMORY_V4_TOKEN_FILE` to the token
+   file you copied out of band (0600; a file of its own if this machine also runs a memory server).
+2. `memory-os-admin bridge verify --expect-store-instance-id <ID>`, where `<ID>` is the `identity.store_instance_id`
+   that `memory-os-admin bridge verify` printed on the machine of the store: it must answer `bridge_verified` with
+   `pinned` true (without the pin, any memory store behind the port would pass).
+3. Then `memory-os-admin snippet <target>` (a client configured by hand) or `memory-os-admin setup` (the registry),
+   on this same machine: the fragment holds the Python, the URL and the token file path of this machine, never the
+   token. **Never `quickstart` on the client machine**: it would install a second server and a second store.
+
+A second entry for the same client (its local server and a remote one) needs a distinct name, edited by hand.
+`export-md`, `doctor` and backups run on the store's machine.
+
 ## Three levels of verification
 
 1. **Configured**: `memory-os-admin doctor` finds a valid entry (clients of the registry only; a client configured
