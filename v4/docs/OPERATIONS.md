@@ -279,7 +279,8 @@ rotation succeeds, or when the server stops (else `{"log": "records_dropped", ..
 definitions are unchanged: the old `server.err` (or `server.log` in the store of a `setup` install) was never rotated
 and is never touched by the product; when it is large, stop the service, move it away, start the service again. In a
 container, `MEMORY_V4_LOG_FILE=-` keeps the log in `docker logs` (`serve` passes the `MEMORY_V4_LOG_*` variables to
-the server).
+the server); the image of the repository's `Dockerfile` sets it, and `-e MEMORY_V4_LOG_FILE=<absolute path>` at
+`docker run` writes the rotated file there instead.
 
 ### Local dashboard (4.4.0): `memory-os-admin ui`
 `memory-os-admin ui [--no-open] [--project P]` shows the local dashboard (the MCP App `ui://memory-os/dashboard.html`:

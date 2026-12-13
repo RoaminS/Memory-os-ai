@@ -48,7 +48,10 @@ def digest(path: Path) -> str:
 
 
 def inventory(root: Path) -> dict[str, str]:
-    return {str(p.relative_to(root)): digest(p) for package in PACKAGES
+    # 4.4.0 (CI-J0, windows-p1): names are POSIX ("/") on every system, as in ``git archive``, the sdist seed and the
+    # wheel descriptor; ``str()`` of a relative WindowsPath joins with "\\", so neither ``selected`` nor ``seal`` could
+    # match a name inventoried on Windows. On POSIX ``as_posix()`` is ``str()``: Linux-built artifacts are unchanged.
+    return {p.relative_to(root).as_posix(): digest(p) for package in PACKAGES
             for p in sorted((root / package).rglob("*")) if p.is_file()
             and "__pycache__" not in p.parts and p.suffix not in {".pyc", ".pyo"}
             and p.name != DESCRIPTOR}
@@ -70,13 +73,13 @@ def source_inventory(root: Path) -> dict[str, str]:
             continue
         for path in candidates:
             if path.is_file():
-                result[str(path.relative_to(root))] = digest(path)
+                result[path.relative_to(root).as_posix()] = digest(path)
     data = tomllib.loads((root / "pyproject.toml").read_text())
     for patterns in data.get("tool", {}).get("setuptools", {}).get("data-files", {}).values():
         for pattern in patterns:
             for path in root.glob(pattern):
                 if path.is_file():
-                    result[str(path.relative_to(root))] = digest(path)
+                    result[path.relative_to(root).as_posix()] = digest(path)
     return {name: value for name, value in sorted(result.items()) if selected(name, root)}
 
 

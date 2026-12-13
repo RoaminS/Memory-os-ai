@@ -282,7 +282,13 @@ def test_list_items_is_a_pure_read_and_works_in_a_read_only_window(lexical, tmp_
 
 def test_list_items_on_a_cold_server_asks_for_a_model_free_engine(tmp_path, monkeypatch):
     """The dispatch opens a cold server's store for this read as for the changes feed: ``get_engine(model_free=True)``
-    (with the semantic profile: no encoder loaded, ``test_server_handlers``)."""
+    (with the semantic profile: no encoder loaded, ``test_server_handlers``).
+
+    The cold engine's options are read from the environment: every inherited ``MEMORY_V4_*`` option is removed first
+    (the session's isolated ``MEMORY_V4_OPS_DIR`` kept), so the lexical profile sees its own defaults whatever the CI
+    cell exports (the P1/TZ gates export ``MEMORY_V4_EMBED_MODEL=hash``, which that profile rightly refuses)."""
+    for name in [name for name in os.environ if name.startswith("MEMORY_V4_") and name != "MEMORY_V4_OPS_DIR"]:
+        monkeypatch.delenv(name)
     real, asked = server.get_engine, []
     monkeypatch.setattr(server, "_engine", None)
     monkeypatch.setattr(server, "get_engine", lambda **kwargs: asked.append(kwargs) or real(**kwargs))

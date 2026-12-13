@@ -421,7 +421,9 @@ def test_only_the_bridge_sources_talk_to_other_windows():
 
 
 def synthetic(tmp_path: Path) -> Path:
-    """A minimal valid ui/ tree (independent of the real one: runs in an sdist too)."""
+    """A minimal valid ui/ tree (independent of the real one: runs in an sdist too). Here and in the cases below every
+    file is written as LF bytes, never with ``write_text``: on Windows that writes CRLF, which the build refuses, so a
+    valid edit would be refused, and a malformed case refused for its CR, not its own defect (CI-J0, windows-p1)."""
     root = tmp_path / "ui"
     (root / "src").mkdir(parents=True)
     files = {"src/page.html": "<!DOCTYPE html>\n<head>\n<!--@@CSP@@-->\n<!--@@STYLE@@-->\n</head>\n<body>\n"
@@ -438,7 +440,7 @@ def synthetic(tmp_path: Path) -> Path:
 def edit_manifest(root: Path, change) -> None:
     manifest = json.loads((root / "manifest.json").read_text())
     change(manifest)
-    (root / "manifest.json").write_text(json.dumps(manifest) + "\n")
+    (root / "manifest.json").write_bytes((json.dumps(manifest) + "\n").encode("ascii"))
 
 
 def append(root: Path, rel: str, data: bytes, first: bool = False) -> None:
@@ -454,16 +456,16 @@ MALFORMED = {
     "no_final_lf": lambda r: (r / "src/a.js").write_bytes(b"var a = 1;"),
     "double_final_lf": lambda r: append(r, "src/a.js", b"\n"),
     "empty": lambda r: (r / "src/a.css").write_bytes(b""),
-    "marker_missing": lambda r: (r / "src/page.html").write_text("<!--@@CSP@@-->\n<!--@@SCRIPT@@-->\n"),
+    "marker_missing": lambda r: (r / "src/page.html").write_bytes(b"<!--@@CSP@@-->\n<!--@@SCRIPT@@-->\n"),
     "marker_twice": lambda r: append(r, "src/page.html", b"<!--@@SCRIPT@@-->\n"),
-    "markers_out_of_order": lambda r: (r / "src/page.html").write_text(
-        "<!--@@STYLE@@-->\n<!--@@CSP@@-->\n<!--@@SCRIPT@@-->\n"),
+    "markers_out_of_order": lambda r: (r / "src/page.html").write_bytes(
+        b"<!--@@STYLE@@-->\n<!--@@CSP@@-->\n<!--@@SCRIPT@@-->\n"),
     "unknown_marker": lambda r: append(r, "src/page.html", b"<!--@@X@@-->\n"),
     "close_script_in_js": lambda r: append(r, "src/b.js", b"var c = \"</SCRIPT>\";\n"),
     "open_script_in_js": lambda r: append(r, "src/b.js", b"var c = \"<script\";\n"),
     "comment_in_js": lambda r: append(r, "src/b.js", b"var c = \"<!--\";\n"),
     "close_style_in_css": lambda r: append(r, "src/a.css", b"a{content:\"</style>\"}\n"),
-    "unlisted_file": lambda r: (r / "src/c.js").write_text("var c = 1;\n"),
+    "unlisted_file": lambda r: (r / "src/c.js").write_bytes(b"var c = 1;\n"),
     "listed_missing": lambda r: (r / "src/b.js").unlink(),
     "folder_in_src": lambda r: (r / "src/x").mkdir(),
     "duplicate_entry": lambda r: edit_manifest(r, lambda m: m["targets"][0]["scripts"].append("src/a.js")),
@@ -497,7 +499,7 @@ def test_the_mirror_refuses_malformed_sources(tmp_path, case):
 def test_one_source_byte_changes_only_the_hash_of_its_block(tmp_path):
     root = synthetic(tmp_path)
     before = build_all(root)["page.html"]
-    (root / "src/a.js").write_text("var a = 2;\n")
+    (root / "src/a.js").write_bytes(b"var a = 2;\n")
     after = build_all(root)["page.html"]
     def hashes(html):
         return re.search(r"script-src ('[^']+')", html).group(1), re.search(r"style-src ('[^']+')", html).group(1)

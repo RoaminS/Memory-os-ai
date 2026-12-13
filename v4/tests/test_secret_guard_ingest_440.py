@@ -57,6 +57,22 @@ def home(tmp_path, monkeypatch):
 
 
 @pytest.fixture
+def outside(tmp_path, monkeypatch, home):
+    """A folder under neither root that ``migrate.resolve_under_home`` admits: the fixture's HOME and
+    ``MEMORY_WORKSPACE``. The root conftest sets ``MEMORY_WORKSPACE`` to the checkout, and the CI gates put the
+    basetemp (hence ``tmp_path``) inside it (``<repo>/.local-qualification``): there a bare ``tmp_path / "outside"``
+    is under the workspace and is admitted (CI J0 4.4.0). The workspace is pinned to a sibling folder, so the
+    workspace root stays in force and ``outside`` is outside both roots in every environment."""
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    monkeypatch.setenv("MEMORY_WORKSPACE", str(workspace))
+    folder = tmp_path / "outside"
+    for root in (home, workspace):
+        assert not folder.resolve().is_relative_to(root.resolve())
+    return folder
+
+
+@pytest.fixture
 def engine(tmp_path, monkeypatch, home):
     e = MemoryV4(config=Config.lexical(data_dir=str(tmp_path / "store")))
     monkeypatch.setattr(server, "_engine", e)
@@ -329,10 +345,10 @@ def test_the_preflight_scans_the_same_files_and_otherwise_attests_as_before(engi
     assert by_id.get("code") != "secret_detected"                       # a status read by ID scans nothing
 
 
-def test_path_errors_are_those_of_4_3_1(engine, home, tmp_path):
+def test_path_errors_are_those_of_4_3_1(engine, home, outside):
     missing = str(home / "nope.txt")
     assert server.dispatch("memory_ingest", {"path": missing}) == {"ok": False, "error": f"path not found: {missing}"}
-    outside = write(tmp_path / "outside" / "a.txt", "Outside document " + GH + "\n")
+    outside = write(outside / "a.txt", "Outside document " + GH + "\n")
     with pytest.raises(ValueError) as caught:
         migrate.resolve_under_home(str(outside))
     assert server.dispatch("memory_ingest", {"path": str(outside)}) == {"ok": False, "error": str(caught.value)}
@@ -474,10 +490,10 @@ def test_only_the_scanned_log_is_migrated(engine, home, monkeypatch):
     assert state(engine) == before
 
 
-def test_migrate_errors_are_those_of_4_3_1(engine, home, tmp_path):
+def test_migrate_errors_are_those_of_4_3_1(engine, home, outside):
     missing = str(home / "nope.jsonl")
     assert server.dispatch("memory_migrate_v3", {"log_path": missing}) == {"episodes": 0, "summaries": 0, "skipped": 0}
-    outside = write(tmp_path / "outside" / LOG_NAME, record(content=GH) + "\n")
+    outside = write(outside / LOG_NAME, record(content=GH) + "\n")
     with pytest.raises(ValueError) as caught:
         migrate.resolve_under_home(str(outside))
     assert server.dispatch("memory_migrate_v3", {"log_path": str(outside)}) == {"ok": False, "error": str(caught.value)}

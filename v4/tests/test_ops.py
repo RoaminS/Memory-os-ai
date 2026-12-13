@@ -726,16 +726,28 @@ def test_relay_initial_failure_is_reported(settings, monkeypatch):
     assert isinstance(box["v"], ConnectionError)
 
 
-def test_relay_answers_inflight_request_when_transport_dies(settings, monkeypatch):
-    """The MCP transport surfaces a dead server by failing its own task group, not the pending call: the in-flight
-    request must still get an answer (uncertain), and the next one must reconnect."""
+def _run_dying_transport(settings, monkeypatch, dies_during: str):
+    """The owner on a transport that dies (its own task group fails, as the MCP transport does) at a POINT of the
+    first request, never after a wall-clock delay (CI J0 4.4.0: a 0.1 s timer raced the owner on a slow runner and
+    fired during the per-request store probe, before anything was sent). ``dies_during``: ``"sent"`` (the tool call
+    has reached the transport and hangs) or ``"probe"`` (the 4.4.0 store probe that precedes it hangs). Then a second
+    request on a fresh connection. Returns (the error of the first request, the result of the second, the tool calls
+    the dying transport received, the calls of the fresh session)."""
     from contextlib import asynccontextmanager
 
+    point: dict = {}
+
     class Hanging:
+        def __init__(self):
+            self.calls: list = []
+            self.probes = 0
+
         async def call_tool(self, name, args):
+            self.calls.append(name)  # handed to the transport: from here the server may have applied it
+            point["reached"].set()
             await anyio.sleep(30)
 
-    good = _FakeSession(fail_first_call=False)
+    dying, good = Hanging(), _FakeSession(fail_first_call=False)
     opens = ["dying", good]
 
     async def fake_open(stack, _settings):
@@ -745,12 +757,12 @@ def test_relay_answers_inflight_request_when_transport_dies(settings, monkeypatc
             @asynccontextmanager
             async def transport():
                 async def killer():
-                    await anyio.sleep(0.1)
+                    await point["reached"].wait()
                     raise ConnectionError("All connection attempts failed")
 
                 async with anyio.create_task_group() as tg:
                     tg.start_soon(killer)
-                    yield Hanging()
+                    yield dying
 
             session = await stack.enter_async_context(transport())
         else:
@@ -760,7 +772,18 @@ def test_relay_answers_inflight_request_when_transport_dies(settings, monkeypatc
     monkeypatch.setattr(relay, "_open", fake_open)
     _same_store_without_pauses(monkeypatch)
 
+    async def probe(session):
+        if session is dying:
+            dying.probes += 1
+            if dying.probes > 1 and dies_during == "probe":  # the probe of the request, after the connection's
+                point["reached"].set()
+                await anyio.sleep(30)
+        return "store"
+
+    monkeypatch.setattr(relay, "probe_store_identity", probe)
+
     async def main():
+        point["reached"] = anyio.Event()
         send, recv = anyio.create_memory_object_stream(16)
         ev = anyio.Event()
         async with anyio.create_task_group() as tg:
@@ -768,13 +791,35 @@ def test_relay_answers_inflight_request_when_transport_dies(settings, monkeypatc
             await ev.wait()
             r = relay.Relay(send)
             with anyio.fail_after(5):
-                with pytest.raises(RuntimeError, match="uncertain result"):
+                with pytest.raises(RuntimeError) as first:
                     await r.submit(lambda s: s.call_tool("memory_add_facts", {}), replay=False)
                 ok = await r.submit(lambda s: s.call_tool("memory_status", {}), replay=False)
             await send.aclose()
-        return ok
+        return first.value, ok
 
-    assert anyio.run(main) == {"name": "memory_status"}
+    error, ok = anyio.run(main)
+    return error, ok, dying.calls, good.calls
+
+
+def test_relay_answers_inflight_request_when_transport_dies(settings, monkeypatch):
+    """The MCP transport surfaces a dead server by failing its own task group, not the pending call: the in-flight
+    request must still get an answer (uncertain), and the next one must reconnect. The transport dies once the call
+    has REALLY reached it (deterministic: no timer racing the owner's probe before the call)."""
+    error, ok, sent, fresh_calls = _run_dying_transport(settings, monkeypatch, "sent")
+    assert sent == ["memory_add_facts"]  # it was sent: the answer can only be "uncertain", never "nothing was sent"
+    assert "uncertain result" in str(error) and "nothing was sent" not in str(error)
+    assert ok == {"name": "memory_status"} and fresh_calls == 1  # the next request reconnects; zero replay
+
+
+def test_relay_transport_dying_during_the_request_probe_sent_nothing(settings, monkeypatch):
+    """4.4.0 (Lot 5, P1): the counterpart. The transport dies while the store probe that precedes the request runs:
+    the tool call never reached it, so the answer is "nothing was sent" (``upstream_unavailable``), never
+    "uncertain"; the next request reconnects."""
+    error, ok, sent, fresh_calls = _run_dying_transport(settings, monkeypatch, "probe")
+    assert sent == []  # the mutation never reached the transport
+    assert str(error).startswith("upstream_unavailable:") and "nothing was sent" in str(error)
+    assert "uncertain" not in str(error)
+    assert ok == {"name": "memory_status"} and fresh_calls == 1
 
 
 def test_C07_atomic_token_rotation_reconnects_before_send(settings, monkeypatch):

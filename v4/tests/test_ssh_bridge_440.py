@@ -1897,6 +1897,15 @@ def test_posix_the_identity_read_against_a_failed_probe_and_a_held_delete_is_ide
 # ================ cr2 (pre-review r2): a coded answer is never decoded; the token is never printed back; no log record
 BOMB_DECODED = 32 * 1024 * 1024     # the decoded size of the test bombs (never more than 64 MiB: the rule of the bench)
 PEAK_LIMIT = 8 * 1024 * 1024        # the traced peak of a refused bomb (decoding it would trace BOMB_DECODED at least)
+# CI J0 4.4.0: on Linux, ``verify`` inspects the listener first (``inspect_listeners``): each read of
+# ``/proc/net/tcp`` and ``tcp6`` is ``read(PROC_LIMIT + 1)``, for which CPython allocates (and traces) a buffer of that
+# size before the read shrinks it, one read at a time. That buffer, bounded by the bridge itself and independent of
+# any answer, is the only allowance added to the peak of a whole ``verify``; it is 0 where the listener is not
+# inspected (macOS, Windows). Measured on the CI runners: 8 401 577 to 8 667 509 bytes, i.e. this buffer plus less
+# than 0.3 MiB; reproduced on macOS by pointing the bridge at a fake ``/proc/net``.
+PROC_READ_BUFFER = sb.PROC_LIMIT + 1
+VERIFY_PEAK_LIMIT = PEAK_LIMIT + (PROC_READ_BUFFER if sys.platform.startswith("linux") else 0)
+assert VERIFY_PEAK_LIMIT < BOMB_DECODED  # a decoded bomb (BOMB_DECODED traced at least) still lands above it
 
 
 def deflate_twice(size: int) -> bytes:
@@ -2002,7 +2011,7 @@ def test_posix_a_coded_mcp_answer_ends_the_identity_read_at_once_without_being_d
                                               what="the bound of the identity read")
     assert (exit_code, report["code"], report.get("step")) == (1, "upstream_unavailable", "identity"), report
     assert elapsed < bounds["identity"] + MARGIN_S, (elapsed, bounds)
-    assert peak[0] < PEAK_LIMIT, peak
+    assert peak[0] < VERIFY_PEAK_LIMIT, peak  # PEAK_LIMIT, plus the Linux listener read only (VERIFY_PEAK_LIMIT)
     assert record[:2] == [(b"/health", False), (b"/health", True)] and (b"POST", "initialize") in record
     assert ((b"POST", "tools/call") in record) is (coded == "probe")
 

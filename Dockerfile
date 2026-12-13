@@ -14,6 +14,9 @@
 # * The token comes from a mounted FILE (mode 0600), never from an environment variable; the image holds no secret.
 # * Inside the container the service listens on 0.0.0.0 only behind the explicit `--container-listen-all` opt-in
 #   given at `docker run`; Host/Origin stay restricted to the loopback authorities of the port, hence the same port.
+# * The server log goes to standard error (`docker logs`), not to /data/ops/logs/server.log (4.4.0, I9:
+#   MEMORY_V4_LOG_FILE=-, handed to the server by `serve`); `-e MEMORY_V4_LOG_FILE=/data/ops/logs/server.log` at
+#   `docker run` writes the rotated file instead.
 
 ARG UV_VERSION=0.13.9
 FROM ghcr.io/astral-sh/uv:${UV_VERSION} AS uv
@@ -44,7 +47,8 @@ ENV HOME=/home/memoryos \
     MEMORY_V4_OPS_DIR=/data/ops \
     MEMORY_V4_TOKEN_FILE=/run/memory-os/http.token \
     MEMORY_V4_URL=http://127.0.0.1:8765/mcp/ \
-    MEMORY_V4_SERVICE_LABEL=local.memory-os-v4-container
+    MEMORY_V4_SERVICE_LABEL=local.memory-os-v4-container \
+    MEMORY_V4_LOG_FILE=-
 VOLUME ["/data"]
 EXPOSE 8765
 
