@@ -26,7 +26,7 @@ PINS = {
     "P": "actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0",
     "U": "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2",
     "D": "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2",
-    "T": "trufflesecurity/trufflehog@e6840542817b751afbdd6e7a751ca55b8a0bde92 # main as of 2026-12-04",
+    "T": "trufflesecurity/trufflehog@9a53ef55949e119aa8a644c91fb22374fb26cffc # main as of 2026-12-14",
 }
 STEPS_6383FE1 = {
     "ci.yml": "CP CT",
