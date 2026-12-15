@@ -100,6 +100,26 @@ def test_unqualified_plan_is_the_installation_environment(installation, monkeypa
     assert read_token(home / "token") not in json.dumps(result)  # the token value is never in the plan
 
 
+def test_serve_hands_the_log_variables_to_the_server_as_a_declared_exception(installation, monkeypatch):
+    """4.4.0 (I9, arbitrage R5): MEMORY_V4_LOG_LEVEL/FILE/MAX_BYTES/BACKUPS reach the server as they are, and
+    ``server_env`` shows them, only when present; every other inherited MEMORY_V4_* is still dropped."""
+    home, _ = installation
+    create_token(home / "token")
+    values = {"MEMORY_V4_LOG_LEVEL": "INFO", "MEMORY_V4_LOG_FILE": "-", "MEMORY_V4_LOG_MAX_BYTES": "65536",
+              "MEMORY_V4_LOG_BACKUPS": "2"}
+    for key in values:
+        monkeypatch.delenv(key, raising=False)
+    plain = serve.plan(settings(), profile="lexical", allow_unqualified=True, home=home, detected=UNRETAINED)
+    assert not [key for key in (*plain["env"], *plain["server_env"]) if key.startswith("MEMORY_V4_LOG_")]
+    for key, value in values.items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.setenv("MEMORY_V4_HOST", "0.0.0.0")
+    result = serve.plan(settings(), profile="lexical", allow_unqualified=True, home=home, detected=UNRETAINED)
+    assert {key: result["env"][key] for key in values} == values == {key: result["server_env"][key] for key in values}
+    assert "MEMORY_V4_HOST" not in result["env"]
+    assert {key: value for key, value in result["env"].items() if key not in values} == plain["env"]
+
+
 def test_retained_cell_plan_needs_a_qualified_build_and_runtime(installation, monkeypatch):
     home, _ = installation
     create_token(home / "token")

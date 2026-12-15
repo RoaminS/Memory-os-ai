@@ -81,11 +81,18 @@ class MemoryItem:
     last_accessed: float | None = None
     hash: str = ""
     deleted: bool = False
+    # 4.4.0 (chantier 5, D11): pointers to code, ``{path, symbol?, line?, commit?}`` in canonical form (see
+    # code_anchors.py). Optional and OMITTED from the record when empty, like ``correction``: an item without anchors
+    # keeps the exact record, revision and preview digest of 4.3.1. Never indexed nor ranked (D17), never shown by the
+    # brief; immutable (every rewrite of the item carries them). Idea and name credited to dosaygo.
+    code_anchors: list[dict] = field(default_factory=list)
 
-    def to_dict(self) -> dict:
+    def to_dict(self, *, with_anchors: bool = True) -> dict:
         record = asdict(self)
         if self.correction is None:
             record.pop('correction')  # Do not rewrite existing ADD-only authority on access flush.
+        if not self.code_anchors or not with_anchors:
+            record.pop('code_anchors')  # 4.4.0 (K2): absent when empty; the brief passes with_anchors=False (D17).
         return record
 
     @classmethod

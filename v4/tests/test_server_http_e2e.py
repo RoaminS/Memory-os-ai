@@ -39,7 +39,9 @@ def http_server(tmp_path, request):
                HF_HUB_OFFLINE="1", MEMORY_V4_PROJECT="e2e", MEMORY_V4_TOKEN_FILE=str(token_file),
                MEMORY_V4_BUILD_COMMIT="a" * 40,
                MEMORY_V4_MAINTENANCE_MODE=getattr(request, "param", "disabled"),
-               MEMORY_V4_QUALIFICATION_METRICS="1")
+               MEMORY_V4_QUALIFICATION_METRICS="1",
+               # 4.4.0 (I9, R6): this server's log stays on its standard error, never the session's ops log file
+               MEMORY_V4_LOG_FILE="-")
     port = _free_port()
     proc = subprocess.Popen(
         [sys.executable, "-m", "memory_os_v4.server", "--transport", "http", "--port", str(port), "--warm"],

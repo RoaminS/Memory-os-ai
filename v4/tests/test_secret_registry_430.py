@@ -5,8 +5,8 @@ construction).
 
 Portable (every system, the P1 gate included). Two kinds of proofs:
 
-- the RULE (static, ``scan``): no native module (``test_*windows_430.py``) nor its harness (``windows_guarantees_430``
-  and every string of Python code they run as a child) generates a value outside the factory of the guard, calls a
+- the RULE (static, ``scan``): no native module (``test_*windows_430.py``, 4.4.0 ``test_*windows_440.py``) nor its
+  harness (``windows_guarantees_430`` and every string of Python code they run as a child) generates a value outside the factory of the guard, calls a
   product function that creates or reads a secret file but through ``made``/``w7_made``, opens a secret path through
   ``_winfs.open``, uses ``witness_value`` outside a ``test_guard_*`` witness, runs a harness that touches a secret
   without ``child_prelude()``, or names a token or key file the sentinel would not recognise;
@@ -59,7 +59,8 @@ NOT_SECRET_NAMES = {
 
 
 def native_modules(root: Path = HERE) -> list:
-    return sorted(root.glob("test_*windows_430.py")) + [root / "windows_guarantees_430.py"]
+    # 4.4.0 (Lot 2, T1): the _440 natives too, as the guard's NATIVE (``windows_4[34]0``)
+    return sorted(root.glob("test_*windows_4[34]0.py")) + [root / "windows_guarantees_430.py"]
 
 
 def _name(func) -> str:

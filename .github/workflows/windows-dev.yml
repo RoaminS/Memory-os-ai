@@ -84,16 +84,18 @@ name: Windows development measure (no gate)
 #   under C:\mos-w1, pytest must return 0 and the exact inventory of the module must pass, no skip (--no-skip). This
 #   step decides too; its outputs are uploaded as windows-dev-w6 right after it.
 #
-# Trigger: a push of feature/4.3.1 only. Actions pinned by SHA (the pins of linux-cells.yml), tools by exact version.
+# Trigger: a push of feature/4.4.0 only. Actions pinned by SHA (the pins of linux-cells.yml), tools by exact version.
 # Writes: tools, caches, the uv Python, TEMP/TMP of suite A and the outputs under RUNNER_TEMP. Declared exceptions:
 # setup-python's tool cache (preinstalled on the image), used only to install uv; C:\mos-w1 (TEMP of the _winfs tests
 # and of suite B), removed by the last step.
 # Never the production port; no secret; checkout without persisted credentials; artifacts only.
 # 4.3.1 (Lot 0.4): the trigger follows the working branch feature/4.3.1 (feature/4.3.0 in 4.3.0); no other change.
+# 4.4.0 (Lot 6): the trigger follows the working branch feature/4.4.0 (feature/4.3.1 in 4.3.1); every upload step
+# keeps its artifact 7 days (retention-days: 7): windows-cell.yml reads windows-dev-w1/w6 only while unexpired (B-6).
 
 on:
   push:
-    branches: ["feature/4.3.1"]
+    branches: ["feature/4.4.0"]
 
 permissions:
   contents: read
@@ -451,6 +453,7 @@ jobs:
           name: windows-dev-w6
           path: ${{ runner.temp }}/w1-out/w6/
           if-no-files-found: error
+          retention-days: 7
       - name: W7-P1b r4 Windows PowerShell 5.1 start in the P1 environment, variable bisection (measure only, never blocking)
         if: ${{ !cancelled() }}
         continue-on-error: true
@@ -491,6 +494,7 @@ jobs:
           name: windows-dev-w1
           path: ${{ runner.temp }}/w1-out/
           if-no-files-found: error
+          retention-days: 7
       - name: Remove the W6 test certificate (fails if it stays)
         if: always()
         run: |
@@ -580,6 +584,7 @@ jobs:
           name: lock-windows-x86_64-py311
           path: lock/
           if-no-files-found: error
+          retention-days: 7
       - name: E1 facts of the two interpreters, each read by executing it; anchored resource bytes
         run: |
           $t = $env:RUNNER_TEMP
@@ -644,6 +649,7 @@ jobs:
           name: w3-facts
           path: ${{ runner.temp }}/w3-out/
           if-no-files-found: error
+          retention-days: 7
 
   w3-build:
     # The wheel of this commit for the W3 step of windows-dev: the build job of linux-cells.yml (CPython 3.11.18 from uv,
@@ -677,3 +683,4 @@ jobs:
           name: w3-dist
           path: dist/
           if-no-files-found: error
+          retention-days: 7

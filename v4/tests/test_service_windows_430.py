@@ -921,10 +921,12 @@ def test_decision_req5_r4_the_answer_is_bounded_strict_one_line_and_of_the_expec
     box, _, _ = _aux(monkeypatch, tmp_path / "demo", _Aux(code=0, lines=[json.dumps({"ok": True, "result": demo_ok})]),
                      phase="demo")
     assert box == {"result": demo_ok}
+    # 4.4.0 #234: the real code of ``_relay_probe`` (the fictive ``relay_version`` of 4.3.0 is now an unknown code,
+    # never trusted: test_diag234_windows_440.py).
     (tmp_path / "refusal").mkdir()
     box, _, _ = _aux(monkeypatch, tmp_path / "refusal", _Aux(code=1, lines=[json.dumps(
-        {"ok": False, "code": "relay_version", "error": "Relay handshake version differs"})]))
-    assert box["error"].code == "relay_version" and "handshake" in str(box["error"])
+        {"ok": False, "code": "quickstart_refused", "error": "Relay handshake version differs"})]))
+    assert box["error"].code == "quickstart_refused" and "handshake" in str(box["error"])
 
 
 def test_decision_req5_r4_an_interruption_before_the_first_instruction_never_starts_the_auxiliary(monkeypatch,

@@ -1,0 +1,17 @@
+*,*::before,*::after{box-sizing:border-box}
+html,body{margin:0;padding:0;background:var(--mo-bg);color:var(--mo-text);font-family:var(--mo-font-sans);font-size:13px;line-height:1.45;-webkit-font-smoothing:antialiased;-webkit-text-size-adjust:100%}
+body{overflow:hidden}
+button,input,select,textarea{font:inherit;color:inherit;letter-spacing:inherit}
+button{cursor:pointer}
+button:disabled{cursor:default;opacity:0.55}
+h1,h2,h3,p,ul,dl,dd{margin:0;padding:0}
+ul{list-style:none}
+.mono,code,kbd,time{font-family:var(--mo-font-mono);font-variant-numeric:tabular-nums;font-size:12px}
+.muted{color:var(--mo-text-2)}
+.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+[hidden]{display:none !important}
+:focus-visible{outline:2px solid var(--mo-accent);outline-offset:1px;border-radius:var(--mo-radius-sm)}
+::selection{background:rgba(37,99,235,0.24)}
+.noscript{padding:16px;color:var(--mo-text-2)}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none !important;transition:none !important;scroll-behavior:auto !important}}
+@media (forced-colors:active){.pill,.chip,.btn,.chip-btn,.seg button,.field{border:1px solid CanvasText}.row[aria-current="true"] .row-main{outline:2px solid Highlight}.skeleton{background:GrayText}}

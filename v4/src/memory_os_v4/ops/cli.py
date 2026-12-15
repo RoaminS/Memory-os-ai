@@ -8,9 +8,23 @@ backup [--no-stop]           JSONL store: encrypted, consistent backup (stops/re
                              SQLite store: backup --backend sqlite --online --apply (S4; needs the backup key)
 restore-drill [--no-server]  decrypt latest backup in a temp dir, verify manifest, serve it on a temp port
 hook session-start|stop-nudge   Claude Code hooks (stdin JSON → stdout JSON)
-setup [--write-launchd DIR]  print client configs (Claude Code, Claude Desktop, Codex, hooks) and launchd jobs
+setup [--write-launchd DIR]  print client configs (the registry, then fragments to paste), hooks and launchd jobs
 quickstart --profile P       guided install: preview by default, --apply to write, --undo STAMP [--with-service]
 uninstall [--apply]          remove our client entries and our service; never deletes data
+ui [--no-open] [--project P]  local dashboard on 127.0.0.1 (one-time link; the token never reaches the browser)
+snippet TARGET               print a text to paste on stdout; writes nothing, installs no hook, never the token:
+                             agents-md (shared-memory rules for a project's AGENTS.md; reads no setting) or
+                             hermes|goose|opencode|cline|stdio (MCP fragment of a client configured by hand)
+export-md --output PATH      one-way, read-only Markdown export of a SQLite store: --project P | --all-projects,
+                             [--at ISO]; preview by default, --apply [--replace] writes the file (0600)
+bridge prepare|verify        SSH tunnel to a server on another machine (macOS, Linux; runs nothing, never prints the
+                             token it reads, declared limit: SSH_BRIDGE_v1.md, section 2):
+                             prepare --ssh DEST --server-on remote|local [--port N] prints the exact ssh command;
+                             verify [--expect-store-instance-id ID] checks the token file, /health, the server identity
+serve [--profile P]          run the shared service in the foreground (no launchd/systemd); loopback only
+provision [--apply]          preview pinned resources; no download without --apply --download-approved
+journal-prune --before ISO   offline SQLite journal maintenance: preview by default, --apply
+audit-naive-times [--tz Z]   read-only: items a pre-4.1.3 server may have dated from a naive local date
 """
 
 from __future__ import annotations
@@ -24,7 +38,7 @@ import sys
 from urllib.parse import urlsplit
 from pathlib import Path
 
-from .settings import OpsSettings
+from .settings import URL_RULE, OpsSettings
 from .. import _winfs
 
 
@@ -37,6 +51,84 @@ def _print_json(obj) -> None:
 def cmd_serve(args, s: OpsSettings) -> int:
     from .serve import main
     return main(args, s)
+
+
+def cmd_ui(args, s: OpsSettings) -> int:
+    """4.4.0 (Lot 3, D7, A16): the local dashboard; a refusal before service is one JSON object on stdout."""
+    from .admin_ui import UiRefused, main
+    from .diagnostics import exception_label
+    try:
+        return main(args, s)
+    except UiRefused as exc:
+        _print_json({"ok": False, "code": exc.code, "error": exc.message})
+        # 4.4.0 (Lot 5, P3): an invalid relay timing variable exits 2, as in the relay and the bridge.
+        return 2 if exc.code == "relay_settings_invalid" else 1
+    except Exception as exc:  # noqa: BLE001 - never a traceback or a message of a foreign exception
+        _print_json({"ok": False, "code": "ui_failed", "error": exception_label(exc)})
+        return 1
+
+
+def _ui_project(value: str) -> str:
+    if not 1 <= len(value) <= 512 or any(ord(c) < 32 or ord(c) == 127 for c in value):
+        raise argparse.ArgumentTypeError("a project of 1 to 512 characters, without control characters")
+    return value
+
+
+def _absolute_python() -> str | None:
+    """The running interpreter as an absolute path (as quickstart and uninstall write it), for the fragments of
+    ``snippet`` and of ``setup`` section 1b; None when Python does not know it (the fragment is then refused)."""
+    return str(Path(sys.executable).absolute()) if sys.executable else None
+
+
+def cmd_snippet(args) -> int:
+    """4.4.0 (Lot 4, N1): ``snippet TARGET`` prints a text to paste on standard output and does nothing else: no file
+    is written, no hook installed, the token is never read and no connection is opened. Routed BEFORE the settings:
+    the rules block (``agents_md.SNIPPETS``) reads no setting at all; a client target (``client_fragments.KEYS``,
+    C4) reads them here (URL, token FILE, ops folder) and prints the fragment for THIS machine, where to paste it
+    going to standard error. A refusal is one line on standard error, nothing on standard output, exit 2."""
+    from .agents_md import SNIPPETS
+
+    if args.target in SNIPPETS:
+        sys.stdout.write(SNIPPETS[args.target])
+        return 0
+    from . import client_fragments
+    from .clients import normalize_platform
+
+    try:
+        s = OpsSettings.from_env()
+    except ValueError:          # MEMORY_V4_URL: a fixed message, never the exception (urlsplit may quote the value)
+        print(f"refused: settings_invalid: {URL_RULE}; nothing printed", file=sys.stderr)
+        return 2
+    platform = normalize_platform()
+    try:
+        text = client_fragments.render(args.target, s, python=_absolute_python(), platform=platform)
+    except client_fragments.FragmentError as exc:
+        print(client_fragments.refusal_text(exc), file=sys.stderr)
+        return 2
+    sys.stdout.write(text)
+    sys.stderr.write(client_fragments.help_text(args.target, platform))
+    return 0
+
+
+def _export_project(value: str) -> str:
+    from .export_md import valid_project
+
+    if not valid_project(value):
+        raise argparse.ArgumentTypeError("a project label of 1 to 512 characters, without control characters, not "
+                                         "'*' (every project: --all-projects)")
+    return value
+
+
+def cmd_export_md(args, s: OpsSettings) -> int:
+    """4.4.0 (Lot 4, E1-E5): one-way, read-only Markdown export of a SQLite store (``ops/export_md.py``); a preview
+    unless ``--apply``. One JSON report on stdout (counts and digests, never a memory text); exit 0, 1 (a refusal)
+    or 2 (invalid usage)."""
+    from .export_md import exit_status, export
+
+    report = export(s, output=args.output, project=args.project, all_projects=args.all_projects, at=args.at,
+                    apply=args.apply, replace=args.replace)
+    _print_json(report)
+    return exit_status(report)
 
 
 def cmd_token(args, s: OpsSettings) -> int:
@@ -407,6 +499,10 @@ def cmd_setup(args, s: OpsSettings) -> int:
             shown_path = f"~/{client.path if macos else client.linux_path}"
         print(f"\n## {client.name} ({shown_path}){note}")
         print(snippet(client, py, relay_env))
+    # 4.4.0 (C5): the clients configured by hand (client_fragments, C1), with the 3 relay settings of quickstart and the
+    # absolute Python; a refusal is shown in its block, never raised. Nothing else is added to the output of setup.
+    from . import client_fragments
+    print(client_fragments.setup_section(s, python=_absolute_python(), platform=os_kind), end="")
     print("\n# 2. Claude Code hooks (~/.claude/settings.json, merge into 'hooks'):")
     _print_json(
         {
@@ -547,6 +643,24 @@ def cmd_journal_prune(args, s: OpsSettings) -> int:
         return 2
 
 
+def cmd_bridge(args, fragment_keys) -> int:
+    """4.4.0 (Lot 5, P8, D13, D14): ``bridge prepare|verify`` (``ops/ssh_bridge.py``). Routed BEFORE the settings, like
+    ``snippet``: on Windows the refusal comes before any setting, file or socket is read (D14); the module reads the
+    settings and the relay timing variables itself (a refusal is a JSON report, exit 2). One JSON object on stdout;
+    exit 0, 1 (a refusal of the tunnel or of the server) or 2 (usage, platform, settings, arguments). Nothing is
+    started or written here; the token it reads is never printed (declared limit: ``SSH_BRIDGE_v1.md``, section 2).
+    ``fragment_keys``: the clients configured by hand
+    (``client_fragments.KEYS``), named in the next steps of a verified tunnel."""
+    from .diagnostics import exception_label
+    try:
+        from .ssh_bridge import main
+        code, report = main(args, fragment_keys=fragment_keys)
+    except Exception as exc:  # noqa: BLE001 - never a traceback or the message of a foreign exception
+        code, report = 1, {"ok": False, "code": "bridge_failed", "step": "internal", "error": exception_label(exc)}
+    _print_json(report)
+    return code
+
+
 def main(argv: list[str] | None = None) -> int:
     if _winfs.WINDOWS:
         # 4.3.0, W4: a text report (doctor, health) never fails on a character the code page of a redirected stream
@@ -554,6 +668,9 @@ def main(argv: list[str] | None = None) -> int:
         for stream in (sys.stdout, sys.stderr):
             if hasattr(stream, "reconfigure"):
                 stream.reconfigure(errors="backslashreplace")
+    from .agents_md import SNIPPETS
+    from .client_fragments import KEYS as FRAGMENT_KEYS
+
     p = argparse.ArgumentParser(
         prog="memory-os-admin", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
@@ -630,9 +747,53 @@ def main(argv: list[str] | None = None) -> int:
     sv.add_argument("--dry-run", action="store_true", help="print the resolved command and environment, start nothing")
     sv.add_argument("--container-listen-all", action="store_true",
                     help="inside a container only: listen on 0.0.0.0 (publish 127.0.0.1:PORT:PORT on the host)")
+    ui = sub.add_parser("ui", allow_abbrev=False,
+                        help="local dashboard on 127.0.0.1 only (one-time link; the token never reaches the browser)")
+    ui.add_argument("--no-open", action="store_true", help="never open a browser: the one-time link is printed only")
+    ui.add_argument("--project", type=_ui_project, default=None, help="project shown first (default: the service's)")
     st = sub.add_parser("setup")
     st.add_argument("--write-launchd", metavar="DIR")
     st.add_argument("--sqlite-s4-jobs", action="store_true", help="Generate inactive SQLite backup + weekly file-drill templates")
+    # 4.4.0 (Lot 4, N1): ONE parser for every text to paste, the rules block and the client fragments (two registries).
+    sn = sub.add_parser("snippet", allow_abbrev=False,
+                        help="print a text to paste on stdout; writes nothing, installs no hook, never the token")
+    sn.add_argument("target", choices=(*SNIPPETS, *FRAGMENT_KEYS),
+                    help="agents-md: the shared-memory rules for a project's AGENTS.md (reads no setting); "
+                         + "|".join(FRAGMENT_KEYS) + ": the MCP fragment of a client configured by hand, for this "
+                         "machine (where to paste it goes to standard error)")
+    em = sub.add_parser("export-md", allow_abbrev=False,
+                        help="one-way, read-only Markdown export of a SQLite store; preview by default, --apply writes")
+    scope = em.add_mutually_exclusive_group(required=True)
+    scope.add_argument("--project", metavar="LABEL", type=_export_project,
+                       help="one project (an alias is resolved by MEMORY_V4_PROJECT_REGISTRY when configured)")
+    scope.add_argument("--all-projects", action="store_true", help="every project that has something to export")
+    em.add_argument("--output", metavar="PATH", required=True,
+                    help="the Markdown file (e.g. MEMORY.md); its directory must exist; there is no default")
+    em.add_argument("--at", metavar="ISO", default=None,
+                    help="instant at which a fact is active (ISO 8601, a naive value is UTC; default: now)")
+    em.add_argument("--apply", action="store_true",
+                    help="write the file (created exclusively, 0600); without it, a preview that writes nothing")
+    em.add_argument("--replace", action="store_true",
+                    help="with --apply: replace a previous export only (its line 1 is the export marker)")
+    # 4.4.0 (Lot 5, P8, D13, D14): the SSH bridge; the port is checked by the module (a refusal in JSON, exit 2).
+    br = sub.add_parser("bridge", allow_abbrev=False,
+                        help="SSH tunnel to a memory server on another machine (macOS and Linux): print the ssh "
+                             "command, verify the tunnel; runs nothing, writes nothing, never prints the token it reads "
+                             "(declared limit: SSH_BRIDGE_v1.md, section 2)")
+    bs = br.add_subparsers(dest="bridge_cmd", required=True, metavar="{prepare,verify}")
+    bp = bs.add_parser("prepare", allow_abbrev=False,
+                       help="print the exact ssh command (-N, ExitOnForwardFailure, ServerAlive*, loopback, the same "
+                            "port on both ends) and the steps; starts nothing")
+    bp.add_argument("--ssh", required=True, metavar="DEST",
+                    help="host or user@host (an alias of your ssh configuration is best; never an option or a URL)")
+    bp.add_argument("--server-on", required=True, choices=("remote", "local"),
+                    help="remote: the server is on DEST (ssh -L); local: the server is on this machine (ssh -R)")
+    bp.add_argument("--port", type=int, default=None, metavar="N",
+                    help="the SAME port on both ends (default: the port of MEMORY_V4_URL; 8766 if 8765 is taken)")
+    bv = bs.add_parser("verify", allow_abbrev=False,
+                       help="on the machine of the clients: token file, /health, server identity through the port")
+    bv.add_argument("--expect-store-instance-id", metavar="ID", default=None,
+                    help="the store_instance_id a verify printed on the machine of the store (refused if it differs)")
     args = p.parse_args(argv)
     if args.cmd == 'quickstart' and (args.download_approved or args.demo) and not args.apply:
         p.error('--download-approved/--demo require --apply')
@@ -641,7 +802,23 @@ def main(argv: list[str] | None = None) -> int:
         p.error('--expect-plan takes the 64-hex plan_digest of a preview and requires --apply')
     if args.cmd == 'quickstart' and args.with_service and not args.undo:
         p.error('--with-service requires --undo STAMP')
-    s = OpsSettings.from_env()
+    if args.cmd == "export-md" and args.replace and not args.apply:
+        em.error("--replace requires --apply (it replaces a previous export only)")
+    if args.cmd == "snippet":   # N1: before the settings (agents-md reads none; a client target reads them itself)
+        return cmd_snippet(args)
+    if args.cmd == "bridge":    # Lot 5 (P8, D14): before the settings, so that Windows is refused before any read
+        return cmd_bridge(args, FRAGMENT_KEYS)
+    try:
+        s = OpsSettings.from_env()
+    except ValueError:
+        if args.cmd != "export-md":
+            raise
+        # export-md answers in JSON on stdout (never a traceback), with a fixed message (never the value).
+        from .export_md import ExportRefused, exit_status
+
+        report = ExportRefused("settings_invalid").report()
+        _print_json(report)
+        return exit_status(report)
     handler = {
         "journal-prune": cmd_journal_prune,
         "provision": cmd_provision,
@@ -657,6 +834,8 @@ def main(argv: list[str] | None = None) -> int:
         "doctor": cmd_doctor,
         "serve": cmd_serve,
         "audit-naive-times": cmd_audit_naive_times,
+        "ui": cmd_ui,
+        "export-md": cmd_export_md,
     }[args.cmd]
     return handler(args, s)
 

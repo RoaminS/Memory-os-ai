@@ -1,0 +1,9 @@
+*,*::before,*::after{box-sizing:border-box}
+html,body{height:100%;margin:0;padding:0;background:var(--mo-bg);color:var(--mo-text);font-family:var(--mo-font-sans);font-size:13px;line-height:1.45}
+body{overflow:hidden}
+.host{position:fixed;inset:0;display:flex;align-items:center;justify-content:center}
+.host-status{max-width:440px;margin:0;padding:16px;font-size:14px;font-weight:500;color:var(--mo-text-2);text-align:center}
+.view{position:absolute;inset:0;width:100%;height:100%;border:0;background:var(--mo-bg)}
+[hidden]{display:none !important}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none !important;transition:none !important}}
+@media (forced-colors:active){.view{border:1px solid CanvasText}}

@@ -1,0 +1,1705 @@
+{
+ "id": "secret-guard-v1",
+ "synthetic_only": true,
+ "date": "2026-12-12",
+ "catalog_sha256": "0c9a69dd54de3d67c69ed7202c2484a609c2ecb2aca953dbcfc310076c32c854",
+ "note": "Synthetic controls of secret_guard catalog secret-guard-v1. Every positive is stored as PARTS joined at test time, so that no credential-shaped string is committed. expect = the exact rule ids of Guard.scan_text, in catalog order. Re-sealed before publication after the adversarial review of Lot 2 (camelCase labels, dotted values, typographic spaces, full-width operators, indented private keys): no published secret-guard-v1 differs from it.",
+ "cases": [
+  {
+   "id": "pem-pkcs8-lf",
+   "rule": "pem_private_key",
+   "kind": "positive",
+   "parts": [
+    "-----BEGIN PRIV",
+    "ATE KEY-----\n",
+    "MIIEvQIBADANBgkqhkiG",
+    "9w0BAQEFAASCBKcwggSj\n",
+    "-----END PRIVATE KEY-----"
+   ],
+   "expect": [
+    "pem_private_key"
+   ]
+  },
+  {
+   "id": "pem-json-literal-newlines",
+   "rule": "pem_private_key",
+   "kind": "positive",
+   "parts": [
+    "{\"type\": \"service_account\", \"private_key\": \"-----BEGIN PRIV",
+    "ATE KEY-----\\n",
+    "MIIEvQIBADANBgkqhkiG",
+    "9w0BAQEFAASCBKcwggSj\\n-----END PRIVATE KEY-----\\n\"}"
+   ],
+   "expect": [
+    "pem_private_key"
+   ]
+  },
+  {
+   "id": "pem-rsa-crlf-headers",
+   "rule": "pem_private_key",
+   "kind": "positive",
+   "parts": [
+    "-----BEGIN RSA PRIV",
+    "ATE KEY-----\r\nProc-Type: 4,ENCRYPTED\r\nDEK-Info: AES-128-CBC,0123456789ABCDEF\r\n\r\n",
+    "MIIEvQIBADANBgkqhkiG",
+    "9w0BAQEFAASCBKcwggSj\r\n-----END RSA PRIVATE KEY-----"
+   ],
+   "expect": [
+    "pem_private_key"
+   ]
+  },
+  {
+   "id": "pem-openssh",
+   "rule": "pem_private_key",
+   "kind": "positive",
+   "parts": [
+    "-----BEGIN OPENSSH PRIV",
+    "ATE KEY-----\n",
+    "b3BlbnNzaC1rZXktdjEAAAAA",
+    "BG5vbmUAAAAEbm9uZQAAAAAAAAAB\n"
+   ],
+   "expect": [
+    "pem_private_key"
+   ]
+  },
+  {
+   "id": "pem-header-alone",
+   "rule": "pem_private_key",
+   "kind": "negative",
+   "parts": [
+    "-----BEGIN PR",
+    "IVATE KEY-----"
+   ],
+   "expect": []
+  },
+  {
+   "id": "pem-short-body",
+   "rule": "pem_private_key",
+   "kind": "negative",
+   "parts": [
+    "-----BEGIN PR",
+    "IVATE KEY-----\nMIIEvQIBADANBgkq\n-----END PRIVATE KEY-----"
+   ],
+   "expect": []
+  },
+  {
+   "id": "pem-public-key",
+   "rule": "pem_private_key",
+   "kind": "negative",
+   "text": "-----BEGIN PUBLIC KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSj\n-----END PUBLIC KEY-----",
+   "expect": []
+  },
+  {
+   "id": "pem-certificate",
+   "rule": "pem_private_key",
+   "kind": "negative",
+   "text": "-----BEGIN CERTIFICATE-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSj\n-----END CERTIFICATE-----",
+   "expect": []
+  },
+  {
+   "id": "pem-placeholder-body",
+   "rule": "pem_private_key",
+   "kind": "placeholder",
+   "parts": [
+    "-----BEGIN PR",
+    "IVATE KEY-----\nxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n-----END PRIVATE KEY-----"
+   ],
+   "expect": []
+  },
+  {
+   "id": "anthropic-api03",
+   "rule": "anthropic_api_key",
+   "kind": "positive",
+   "parts": [
+    "sk-an",
+    "t-api03-",
+    "Synth3ticTestValue0nly",
+    "Synth3ticTestValue0nlyAbCd"
+   ],
+   "expect": [
+    "anthropic_api_key"
+   ]
+  },
+  {
+   "id": "anthropic-admin-in-prose",
+   "rule": "anthropic_api_key",
+   "kind": "positive",
+   "parts": [
+    "The key is sk-an",
+    "t-admin01-",
+    "Synth3ticTestVa",
+    "Synth3ticTestValue0nlyXyZ1"
+   ],
+   "expect": [
+    "anthropic_api_key"
+   ]
+  },
+  {
+   "id": "anthropic-env",
+   "rule": "anthropic_api_key",
+   "kind": "positive",
+   "parts": [
+    "ANTHROPIC_API_KEY=sk-an",
+    "t-api03-",
+    "Synth3ticTestValue0nly",
+    "Synth3ticTestValue0nly"
+   ],
+   "expect": [
+    "anthropic_api_key",
+    "credential_assignment"
+   ]
+  },
+  {
+   "id": "anthropic-short",
+   "rule": "anthropic_api_key",
+   "kind": "negative",
+   "parts": [
+    "sk",
+    "-ant-api03-short1"
+   ],
+   "expect": []
+  },
+  {
+   "id": "anthropic-placeholder",
+   "rule": "anthropic_api_key",
+   "kind": "placeholder",
+   "parts": [
+    "sk",
+    "-ant-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+   ],
+   "expect": []
+  },
+  {
+   "id": "anthropic-inside-word",
+   "rule": "anthropic_api_key",
+   "kind": "negative",
+   "parts": [
+    "mask",
+    "-ant-Synth3ticTestValue0nlySynth3ticTestValue0nly"
+   ],
+   "expect": []
+  },
+  {
+   "id": "openai-proj",
+   "rule": "openai_api_key",
+   "kind": "positive",
+   "parts": [
+    "sk-pr",
+    "oj-",
+    "Synth3ticTe",
+    "stValue0nlyAb12"
+   ],
+   "expect": [
+    "openai_api_key"
+   ]
+  },
+  {
+   "id": "openai-legacy",
+   "rule": "openai_api_key",
+   "kind": "positive",
+   "parts": [
+    "sk",
+    "-",
+    "Synth3ticTes",
+    "tValue0nly98765"
+   ],
+   "expect": [
+    "openai_api_key"
+   ]
+  },
+  {
+   "id": "openai-marker-no-digit",
+   "rule": "openai_api_key",
+   "kind": "positive",
+   "parts": [
+    "sk-",
+    "abcdefghijT3Blbk",
+    "FJabcdefghijklmn"
+   ],
+   "expect": [
+    "openai_api_key"
+   ]
+  },
+  {
+   "id": "openai-svcacct",
+   "rule": "openai_api_key",
+   "kind": "positive",
+   "parts": [
+    "sk-svc",
+    "acct-",
+    "Synth3ticTestValue0nly",
+    "Q7"
+   ],
+   "expect": [
+    "openai_api_key"
+   ]
+  },
+  {
+   "id": "openai-sklearn",
+   "rule": "openai_api_key",
+   "kind": "negative",
+   "text": "sk-learn-compatible-estimator",
+   "expect": []
+  },
+  {
+   "id": "openai-inside-word",
+   "rule": "openai_api_key",
+   "kind": "negative",
+   "text": "task-versions-1234567890abcdefghij.jsonl",
+   "expect": []
+  },
+  {
+   "id": "openai-placeholder",
+   "rule": "openai_api_key",
+   "kind": "placeholder",
+   "text": "sk-xxxxxxxxxxxxxxxxxxxxxxxx",
+   "expect": []
+  },
+  {
+   "id": "openai-short",
+   "rule": "openai_api_key",
+   "kind": "negative",
+   "text": "sk-abc123",
+   "expect": []
+  },
+  {
+   "id": "github-ghp",
+   "rule": "github_token",
+   "kind": "positive",
+   "parts": [
+    "gh",
+    "p_",
+    "Synth3ticTestValue0nly",
+    "AbCdEfGh12"
+   ],
+   "expect": [
+    "github_token"
+   ]
+  },
+  {
+   "id": "github-gho-in-config",
+   "rule": "github_token",
+   "kind": "positive",
+   "parts": [
+    "oauth: gh",
+    "o_",
+    "Synth3ticTestValue0nly",
+    "ZyXwVuTs98"
+   ],
+   "expect": [
+    "github_token"
+   ]
+  },
+  {
+   "id": "github-ghs",
+   "rule": "github_token",
+   "kind": "positive",
+   "parts": [
+    "gh",
+    "s_",
+    "Synth3ticT",
+    "estValue0nlyQq0Ww1Ee2Rr3"
+   ],
+   "expect": [
+    "github_token"
+   ]
+  },
+  {
+   "id": "github-placeholder",
+   "rule": "github_token",
+   "kind": "placeholder",
+   "parts": [
+    "gh",
+    "p_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+   ],
+   "expect": []
+  },
+  {
+   "id": "github-short",
+   "rule": "github_token",
+   "kind": "negative",
+   "parts": [
+    "gh",
+    "p_abc123"
+   ],
+   "expect": []
+  },
+  {
+   "id": "github-inside-word",
+   "rule": "github_token",
+   "kind": "negative",
+   "parts": [
+    "sgh",
+    "p_Synth3ticTestValue0nlyAbCdEfGh12"
+   ],
+   "expect": []
+  },
+  {
+   "id": "github-other-prefix",
+   "rule": "github_token",
+   "kind": "negative",
+   "text": "ghx_Synth3ticTestValue0nlyAbCdEfGh12",
+   "expect": []
+  },
+  {
+   "id": "github-pat",
+   "rule": "github_pat",
+   "kind": "positive",
+   "parts": [
+    "github_p",
+    "at_11",
+    "Synth3ticTestValue0nly",
+    "_Synth3ticTestValue0nly"
+   ],
+   "expect": [
+    "github_pat"
+   ]
+  },
+  {
+   "id": "github-pat-env",
+   "rule": "github_pat",
+   "kind": "positive",
+   "parts": [
+    "GH_PAT github_p",
+    "at_",
+    "Synth3ticTestValue0nly",
+    "Synth3ticTestValue0nly",
+    "_42"
+   ],
+   "expect": [
+    "github_pat"
+   ]
+  },
+  {
+   "id": "github-pat-in-url-text",
+   "rule": "github_pat",
+   "kind": "positive",
+   "parts": [
+    "use github_p",
+    "at_A1",
+    "Synth3ticTestValue0nly",
+    "Synth3ticTestValue0nly",
+    " here"
+   ],
+   "expect": [
+    "github_pat"
+   ]
+  },
+  {
+   "id": "github-pat-short",
+   "rule": "github_pat",
+   "kind": "negative",
+   "parts": [
+    "gi",
+    "thub_pat_short_123"
+   ],
+   "expect": []
+  },
+  {
+   "id": "github-pat-placeholder",
+   "rule": "github_pat",
+   "kind": "placeholder",
+   "parts": [
+    "github_p",
+    "at_XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX"
+   ],
+   "expect": []
+  },
+  {
+   "id": "github-pat-inside-word",
+   "rule": "github_pat",
+   "kind": "negative",
+   "parts": [
+    "mygi",
+    "thub_pat_Synth3ticTestValue0nlySynth3ticTestValue0nly"
+   ],
+   "expect": []
+  },
+  {
+   "id": "pypi-token",
+   "rule": "pypi_token",
+   "kind": "positive",
+   "parts": [
+    "pyp",
+    "i-AgE",
+    "Synth3ticTestValue0nly",
+    "Synth3ticTestValue0nly",
+    "Synth3ticTestValue0nly"
+   ],
+   "expect": [
+    "pypi_token"
+   ]
+  },
+  {
+   "id": "pypi-token-config",
+   "rule": "pypi_token",
+   "kind": "positive",
+   "parts": [
+    "password = pyp",
+    "i-AgE",
+    "Synth3ticTestValue0nly",
+    "Synth3ticTestValue0nly",
+    "Synth3ticTestValue0nly"
+   ],
+   "expect": [
+    "pypi_token",
+    "credential_assignment"
+   ],
+   "note": "a token after a label is reported by both rules"
+  },
+  {
+   "id": "pypi-token-pypirc",
+   "rule": "pypi_token",
+   "kind": "positive",
+   "parts": [
+    "[pypi]\nusername = __token__\npyp",
+    "i-AgEIcHlwaS5vcmc",
+    "Synth3ticTestValue0nly",
+    "Synth3ticTestValue0nly",
+    "Synth3ticTestValue0nly"
+   ],
+   "expect": [
+    "pypi_token"
+   ]
+  },
+  {
+   "id": "pypi-publish",
+   "rule": "pypi_token",
+   "kind": "negative",
+   "text": "pypi-publish-workflow",
+   "expect": []
+  },
+  {
+   "id": "pypi-short",
+   "rule": "pypi_token",
+   "kind": "negative",
+   "parts": [
+    "py",
+    "pi-AgEshort123"
+   ],
+   "expect": []
+  },
+  {
+   "id": "pypi-inside-word",
+   "rule": "pypi_token",
+   "kind": "negative",
+   "parts": [
+    "mypy",
+    "pi-AgESynth3ticTestValue0nlySynth3ticTestValue0nlySynth3ticTestValue0nly"
+   ],
+   "expect": []
+  },
+  {
+   "id": "aws-akia",
+   "rule": "aws_access_key_id",
+   "kind": "positive",
+   "parts": [
+    "AK",
+    "IA",
+    "SYNTH3TIC",
+    "TEST0NL"
+   ],
+   "expect": [
+    "aws_access_key_id"
+   ]
+  },
+  {
+   "id": "aws-asia",
+   "rule": "aws_access_key_id",
+   "kind": "positive",
+   "parts": [
+    "AS",
+    "IA",
+    "SYNTH3TIC",
+    "TEST0NL"
+   ],
+   "expect": [
+    "aws_access_key_id"
+   ]
+  },
+  {
+   "id": "aws-akia-config",
+   "rule": "aws_access_key_id",
+   "kind": "positive",
+   "parts": [
+    "aws_access_key_id = AK",
+    "IASYNTH3T",
+    "ICTEST0NL"
+   ],
+   "expect": [
+    "aws_access_key_id"
+   ]
+  },
+  {
+   "id": "aws-placeholder",
+   "rule": "aws_access_key_id",
+   "kind": "placeholder",
+   "parts": [
+    "AK",
+    "IAXXXXXXXXXXXXXXXX"
+   ],
+   "expect": []
+  },
+  {
+   "id": "aws-15",
+   "rule": "aws_access_key_id",
+   "kind": "negative",
+   "parts": [
+    "AK",
+    "IASYNTH3TICTEST0N"
+   ],
+   "expect": []
+  },
+  {
+   "id": "aws-17",
+   "rule": "aws_access_key_id",
+   "kind": "negative",
+   "parts": [
+    "AK",
+    "IASYNTH3TICTEST0NLY"
+   ],
+   "expect": []
+  },
+  {
+   "id": "aws-inside-word",
+   "rule": "aws_access_key_id",
+   "kind": "negative",
+   "parts": [
+    "XAK",
+    "IASYNTH3TICTEST0NL"
+   ],
+   "expect": []
+  },
+  {
+   "id": "aws-secret-ini",
+   "rule": "aws_secret_access_key",
+   "kind": "positive",
+   "parts": [
+    "aws_secret_access_key = ",
+    "Synth3tic/TestValue+",
+    "0nlyFakeFakeFake0123"
+   ],
+   "expect": [
+    "aws_secret_access_key",
+    "credential_assignment"
+   ]
+  },
+  {
+   "id": "aws-secret-sts-json",
+   "rule": "aws_secret_access_key",
+   "kind": "positive",
+   "parts": [
+    "{\"SecretAccessKey\": \"",
+    "Synth3tic/TestValue+",
+    "0nlyFakeFakeFake0123\"}"
+   ],
+   "expect": [
+    "aws_secret_access_key",
+    "credential_assignment"
+   ],
+   "note": "camelCase label: AccessKey of SecretAccessKey is also a credential_assignment label"
+  },
+  {
+   "id": "aws-secret-env",
+   "rule": "aws_secret_access_key",
+   "kind": "positive",
+   "parts": [
+    "AWS_SECRET_ACCESS_KEY=",
+    "Synth3tic/TestValue+",
+    "0nlyFakeFakeFake0123"
+   ],
+   "expect": [
+    "aws_secret_access_key",
+    "credential_assignment"
+   ]
+  },
+  {
+   "id": "aws-secret-39",
+   "rule": "aws_secret_access_key",
+   "kind": "negative",
+   "text": "aws_secret_access_key = Synth3tic/TestValue+0nlyFakeFakeFake012",
+   "expect": [
+    "credential_assignment"
+   ],
+   "note": "39 characters: not an AWS secret, still a credential assignment"
+  },
+  {
+   "id": "aws-secret-placeholder",
+   "rule": "aws_secret_access_key",
+   "kind": "placeholder",
+   "text": "aws_secret_access_key = xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "expect": []
+  },
+  {
+   "id": "aws-secret-no-label",
+   "rule": "aws_secret_access_key",
+   "kind": "blind_spot",
+   "text": "Synth3tic/TestValue+0nlyFakeFakeFake0123",
+   "expect": []
+  },
+  {
+   "id": "aws-secret-sha1-no-label",
+   "rule": "aws_secret_access_key",
+   "kind": "negative",
+   "text": "sha1 6d9d82c3f1e2a4b5c6d7e8f9a0b1c2d3e4f5a6b7",
+   "expect": []
+  },
+  {
+   "id": "google-key",
+   "rule": "google_api_key",
+   "kind": "positive",
+   "parts": [
+    "AI",
+    "za",
+    "Synth3ticTestValue0nly",
+    "AbCdEfGhIjKlM"
+   ],
+   "expect": [
+    "google_api_key"
+   ]
+  },
+  {
+   "id": "google-key-url",
+   "rule": "google_api_key",
+   "kind": "positive",
+   "parts": [
+    "https://maps.example.invalid/api?key=AI",
+    "za",
+    "Synth3ticTestValue0nly",
+    "0123456789abc"
+   ],
+   "expect": [
+    "google_api_key"
+   ]
+  },
+  {
+   "id": "google-key-json",
+   "rule": "google_api_key",
+   "kind": "positive",
+   "parts": [
+    "{\"apiKey\": \"AI",
+    "za",
+    "Synth3ticTestValue0nly",
+    "Zz-Yy_Xx0Ww1Q\"}"
+   ],
+   "expect": [
+    "google_api_key",
+    "credential_assignment"
+   ]
+  },
+  {
+   "id": "google-34",
+   "rule": "google_api_key",
+   "kind": "negative",
+   "parts": [
+    "AI",
+    "zaSynth3ticTestValue0nlyAbCdEfGhIjKl"
+   ],
+   "expect": []
+  },
+  {
+   "id": "google-36",
+   "rule": "google_api_key",
+   "kind": "negative",
+   "parts": [
+    "AI",
+    "zaSynth3ticTestValue0nlyAbCdEfGhIjKlMn"
+   ],
+   "expect": []
+  },
+  {
+   "id": "google-placeholder",
+   "rule": "google_api_key",
+   "kind": "placeholder",
+   "parts": [
+    "AI",
+    "zaXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX"
+   ],
+   "expect": []
+  },
+  {
+   "id": "bearer-header",
+   "rule": "bearer_token",
+   "kind": "positive",
+   "parts": [
+    "Authorization: Bear",
+    "er ",
+    "abc123def456",
+    "ghi789jkl"
+   ],
+   "expect": [
+    "bearer_token"
+   ]
+  },
+  {
+   "id": "bearer-curl",
+   "rule": "bearer_token",
+   "kind": "positive",
+   "parts": [
+    "curl -H \"Authorization: bear",
+    "er ",
+    "Synth3ticT",
+    "estValue0nly\" https://x.invalid"
+   ],
+   "expect": [
+    "bearer_token"
+   ]
+  },
+  {
+   "id": "bearer-jwt-like",
+   "rule": "bearer_token",
+   "kind": "positive",
+   "parts": [
+    "Bear",
+    "er eyJhbGciOiJIUzI1NiJ9",
+    ".eyJzdWIiOiIxIn0",
+    ".abc123"
+   ],
+   "expect": [
+    "bearer_token"
+   ]
+  },
+  {
+   "id": "bearer-prose",
+   "rule": "bearer_token",
+   "kind": "negative",
+   "text": "Bearer token-based-authentication",
+   "expect": []
+  },
+  {
+   "id": "bearer-template",
+   "rule": "bearer_token",
+   "kind": "placeholder",
+   "text": "Authorization: Bearer <token>",
+   "expect": []
+  },
+  {
+   "id": "bearer-env-ref",
+   "rule": "bearer_token",
+   "kind": "negative",
+   "text": "Authorization: Bearer ${TOKEN}",
+   "expect": []
+  },
+  {
+   "id": "bearer-short",
+   "rule": "bearer_token",
+   "kind": "negative",
+   "text": "Bearer abc123",
+   "expect": []
+  },
+  {
+   "id": "url-https",
+   "rule": "url_credentials",
+   "kind": "positive",
+   "parts": [
+    "https://synthetic:",
+    "Synth3tic",
+    "@example.invalid/path"
+   ],
+   "expect": [
+    "url_credentials"
+   ]
+  },
+  {
+   "id": "url-postgres-word-password",
+   "rule": "url_credentials",
+   "kind": "positive",
+   "parts": [
+    "postgres://user:",
+    "password",
+    "@localhost:5432/db"
+   ],
+   "expect": [
+    "url_credentials"
+   ],
+   "note": "no URL template exemption (S1): user:password@ is refused"
+  },
+  {
+   "id": "url-redis-empty-user",
+   "rule": "url_credentials",
+   "kind": "positive",
+   "parts": [
+    "redis://:",
+    "p4ssw0rd",
+    "@cache.invalid:6379"
+   ],
+   "expect": [
+    "url_credentials"
+   ]
+  },
+  {
+   "id": "url-mongodb-srv",
+   "rule": "url_credentials",
+   "kind": "positive",
+   "parts": [
+    "mongodb+srv://u:",
+    "S3cr3t",
+    "@cluster0.example.invalid/db"
+   ],
+   "expect": [
+    "url_credentials"
+   ]
+  },
+  {
+   "id": "url-loopback-mcp",
+   "rule": "url_credentials",
+   "kind": "negative",
+   "text": "http://127.0.0.1:8765/mcp/",
+   "expect": []
+  },
+  {
+   "id": "url-ssh-user-only",
+   "rule": "url_credentials",
+   "kind": "negative",
+   "text": "ssh://git@github.com/org/repo.git",
+   "expect": []
+  },
+  {
+   "id": "url-query-email",
+   "rule": "url_credentials",
+   "kind": "negative",
+   "text": "https://example.com/?email=a@b.com",
+   "expect": []
+  },
+  {
+   "id": "url-scp-like",
+   "rule": "url_credentials",
+   "kind": "negative",
+   "text": "git@github.com:org/repo.git and host:8443/x@y",
+   "expect": []
+  },
+  {
+   "id": "url-template",
+   "rule": "url_credentials",
+   "kind": "placeholder",
+   "text": "https://user:<password>@host.invalid",
+   "expect": []
+  },
+  {
+   "id": "url-x-placeholder",
+   "rule": "url_credentials",
+   "kind": "placeholder",
+   "text": "https://user:xxxx@host.invalid",
+   "expect": []
+  },
+  {
+   "id": "generic-en-quoted",
+   "rule": "credential_assignment",
+   "kind": "positive",
+   "parts": [
+    "password=\"",
+    "SyntheticOnly",
+    "123!\""
+   ],
+   "expect": [
+    "credential_assignment"
+   ]
+  },
+  {
+   "id": "generic-fr",
+   "rule": "credential_assignment",
+   "kind": "positive",
+   "parts": [
+    "Mot de passe: ",
+    "SyntheticOnly",
+    "123!"
+   ],
+   "expect": [
+    "credential_assignment"
+   ]
+  },
+  {
+   "id": "generic-env-name",
+   "rule": "credential_assignment",
+   "kind": "positive",
+   "parts": [
+    "DB_PASSWORD=",
+    "Synth3tic!"
+   ],
+   "expect": [
+    "credential_assignment"
+   ]
+  },
+  {
+   "id": "generic-http-header",
+   "rule": "credential_assignment",
+   "kind": "positive",
+   "parts": [
+    "X-Api-Key: ",
+    "Synth3ticKey1"
+   ],
+   "expect": [
+    "credential_assignment"
+   ]
+  },
+  {
+   "id": "generic-escaped-json",
+   "rule": "credential_assignment",
+   "kind": "positive",
+   "parts": [
+    "{\\\"password\\\": \\\"",
+    "Hunter",
+    "2024!\\\"}"
+   ],
+   "expect": [
+    "credential_assignment"
+   ]
+  },
+  {
+   "id": "generic-cle-api",
+   "rule": "credential_assignment",
+   "kind": "positive",
+   "parts": [
+    "clé API = ",
+    "abc123",
+    "def"
+   ],
+   "expect": [
+    "credential_assignment"
+   ]
+  },
+  {
+   "id": "generic-jeton-acces",
+   "rule": "credential_assignment",
+   "kind": "positive",
+   "parts": [
+    "jeton d'accès: ",
+    "Abcdefg1"
+   ],
+   "expect": [
+    "credential_assignment"
+   ]
+  },
+  {
+   "id": "generic-dots-not-placeholder",
+   "rule": "credential_assignment",
+   "kind": "positive",
+   "parts": [
+    "password=\"",
+    "R3al-S3cret!",
+    "...\""
+   ],
+   "expect": [
+    "credential_assignment"
+   ],
+   "note": "S1: only [A-Za-z0-9_-]{0,12} then ... or … is a placeholder"
+  },
+  {
+   "id": "generic-quoted-env-ref",
+   "rule": "credential_assignment",
+   "kind": "positive",
+   "parts": [
+    "password=\"${DB_",
+    "PASSWORD_1}\""
+   ],
+   "expect": [
+    "credential_assignment"
+   ],
+   "note": "S1: no ${VAR} exemption"
+  },
+  {
+   "id": "generic-percent-ref",
+   "rule": "credential_assignment",
+   "kind": "positive",
+   "parts": [
+    "password=%DB_",
+    "PASSWORD%"
+   ],
+   "expect": [
+    "credential_assignment"
+   ],
+   "note": "S1: no %VAR% exemption"
+  },
+  {
+   "id": "generic-labelled-hex",
+   "rule": "credential_assignment",
+   "kind": "positive",
+   "parts": [
+    "token: ",
+    "1a1a1a1a1a1a1a1a1a1a",
+    "1a1a1a1a1a1a1a1a1a1a"
+   ],
+   "expect": [
+    "credential_assignment"
+   ],
+   "note": "known false-positive class: a hex value labelled token:"
+  },
+  {
+   "id": "generic-max-tokens",
+   "rule": "credential_assignment",
+   "kind": "negative",
+   "text": "max_tokens=3000",
+   "expect": []
+  },
+  {
+   "id": "generic-token-file-env",
+   "rule": "credential_assignment",
+   "kind": "negative",
+   "text": "MEMORY_V4_TOKEN_FILE=/Users/x/.memory-os-v4/http.token",
+   "expect": []
+  },
+  {
+   "id": "generic-token-file-env-windows",
+   "rule": "credential_assignment",
+   "kind": "negative",
+   "text": "MEMORY_V4_TOKEN_FILE=C:\\Users\\x\\.memory-os-v4\\http.token",
+   "expect": []
+  },
+  {
+   "id": "generic-token-file-yaml",
+   "rule": "credential_assignment",
+   "kind": "negative",
+   "text": "token_file: ~/.memory-os-v4/token",
+   "expect": []
+  },
+  {
+   "id": "generic-password-hash",
+   "rule": "credential_assignment",
+   "kind": "negative",
+   "text": "password_hash: $2b$12$abcdefghijklmnopqrstuv",
+   "expect": []
+  },
+  {
+   "id": "generic-secrets-inherit",
+   "rule": "credential_assignment",
+   "kind": "negative",
+   "text": "secrets: inherit",
+   "expect": []
+  },
+  {
+   "id": "generic-getpass",
+   "rule": "credential_assignment",
+   "kind": "negative",
+   "text": "password = getpass.getpass()",
+   "expect": []
+  },
+  {
+   "id": "generic-call",
+   "rule": "credential_assignment",
+   "kind": "negative",
+   "text": "token = make_token(user)",
+   "expect": []
+  },
+  {
+   "id": "generic-comparison",
+   "rule": "credential_assignment",
+   "kind": "negative",
+   "text": "if token == expected_token1:",
+   "expect": []
+  },
+  {
+   "id": "generic-none",
+   "rule": "credential_assignment",
+   "kind": "negative",
+   "text": "secret = None",
+   "expect": []
+  },
+  {
+   "id": "generic-letters-only",
+   "rule": "credential_assignment",
+   "kind": "negative",
+   "text": "password: correcthorsebatterystaple",
+   "expect": []
+  },
+  {
+   "id": "generic-path-value",
+   "rule": "credential_assignment",
+   "kind": "negative",
+   "text": "password: /run/secrets/db1",
+   "expect": []
+  },
+  {
+   "id": "generic-template",
+   "rule": "credential_assignment",
+   "kind": "placeholder",
+   "text": "password=\"<DB_PASSWORD>\"",
+   "expect": []
+  },
+  {
+   "id": "generic-sk-dots",
+   "rule": "credential_assignment",
+   "kind": "placeholder",
+   "text": "api_key=\"sk-proj-a1b2...\"",
+   "expect": []
+  },
+  {
+   "id": "neg-sha1-bare",
+   "rule": null,
+   "kind": "negative",
+   "text": "6d9d82c3f1e2a4b5c6d7e8f9a0b1c2d3e4f5a6b7",
+   "expect": []
+  },
+  {
+   "id": "neg-sha1-commit",
+   "rule": null,
+   "kind": "negative",
+   "text": "commit 6d9d82c3f1e2a4b5c6d7e8f9a0b1c2d3e4f5a6b7 (HEAD -> feature/4.4.0)",
+   "expect": []
+  },
+  {
+   "id": "neg-sha1-label",
+   "rule": null,
+   "kind": "negative",
+   "text": "sha1: 6d9d82c3f1e2a4b5c6d7e8f9a0b1c2d3e4f5a6b7",
+   "expect": []
+  },
+  {
+   "id": "neg-sha1-fr",
+   "rule": null,
+   "kind": "negative",
+   "text": "Empreinte SHA bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "expect": []
+  },
+  {
+   "id": "neg-sha256-bare",
+   "rule": null,
+   "kind": "negative",
+   "text": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+   "expect": []
+  },
+  {
+   "id": "neg-sha256-eq",
+   "rule": null,
+   "kind": "negative",
+   "text": "sha256=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+   "expect": []
+  },
+  {
+   "id": "neg-sha256-label",
+   "rule": null,
+   "kind": "negative",
+   "text": "SHA-256 = ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+   "expect": []
+  },
+  {
+   "id": "neg-revision",
+   "rule": null,
+   "kind": "negative",
+   "text": "revision: dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+   "expect": []
+  },
+  {
+   "id": "neg-expected-revisions",
+   "rule": null,
+   "kind": "negative",
+   "text": "{\"expected_revisions\": {\"fact-1\": \"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee\"}, \"preview_digest\": \"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\"}",
+   "expect": []
+  },
+  {
+   "id": "neg-audit-id",
+   "rule": null,
+   "kind": "negative",
+   "text": "audit_id: a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+   "expect": []
+  },
+  {
+   "id": "neg-uuid-bare",
+   "rule": null,
+   "kind": "negative",
+   "text": "286dfcb0-1111-2222-3333-abcdefabcdef",
+   "expect": []
+  },
+  {
+   "id": "neg-uuid-request-id",
+   "rule": null,
+   "kind": "negative",
+   "text": "request_id: 286dfcb0-1111-2222-3333-abcdefabcdef",
+   "expect": []
+  },
+  {
+   "id": "neg-uuid-task-id",
+   "rule": null,
+   "kind": "negative",
+   "text": "task_id=6f1c2a9e-0b7d-4c3e-9a51-7d2f0e8b4c11",
+   "expect": []
+  },
+  {
+   "id": "neg-etag",
+   "rule": null,
+   "kind": "negative",
+   "text": "expected_etag: w1:store-286dfcb0:abababababababababababababababababababababababababababababababab",
+   "expect": []
+  },
+  {
+   "id": "neg-env-name",
+   "rule": null,
+   "kind": "negative",
+   "text": "MEMORY_V4_TOKEN_FILE",
+   "expect": []
+  },
+  {
+   "id": "neg-budget-tokens",
+   "rule": null,
+   "kind": "negative",
+   "text": "budget_tokens: 1500",
+   "expect": []
+  },
+  {
+   "id": "neg-tokenizer",
+   "rule": null,
+   "kind": "negative",
+   "text": "tokenizer: cl100k_base",
+   "expect": []
+  },
+  {
+   "id": "neg-token-budget-prose",
+   "rule": null,
+   "kind": "negative",
+   "text": "Token budget is 1500.",
+   "expect": []
+  },
+  {
+   "id": "neg-task-versions",
+   "rule": null,
+   "kind": "negative",
+   "text": "task-versions.jsonl",
+   "expect": []
+  },
+  {
+   "id": "neg-code-getpass",
+   "rule": null,
+   "kind": "negative",
+   "text": "getpass.getpass()",
+   "expect": []
+  },
+  {
+   "id": "neg-code-environ",
+   "rule": null,
+   "kind": "negative",
+   "text": "os.environ['TOKEN']",
+   "expect": []
+  },
+  {
+   "id": "neg-code-field",
+   "rule": null,
+   "kind": "negative",
+   "text": "Field(...)",
+   "expect": []
+  },
+  {
+   "id": "neg-code-token-fn",
+   "rule": null,
+   "kind": "negative",
+   "text": "make_token123(user)",
+   "expect": []
+  },
+  {
+   "id": "neg-policy-fr",
+   "rule": null,
+   "kind": "negative",
+   "text": "Ne jamais enregistrer un mot de passe.",
+   "expect": []
+  },
+  {
+   "id": "neg-policy-en",
+   "rule": null,
+   "kind": "negative",
+   "text": "Never store an API key or password.",
+   "expect": []
+  },
+  {
+   "id": "neg-ip-port",
+   "rule": null,
+   "kind": "negative",
+   "text": "Server IP 192.0.2.11 port 8765.",
+   "expect": []
+  },
+  {
+   "id": "placeholder-template",
+   "rule": null,
+   "kind": "placeholder",
+   "text": "<TOKEN>",
+   "expect": []
+  },
+  {
+   "id": "placeholder-sk-dots",
+   "rule": null,
+   "kind": "placeholder",
+   "text": "sk-...",
+   "expect": []
+  },
+  {
+   "id": "placeholder-sk-ellipsis",
+   "rule": null,
+   "kind": "placeholder",
+   "text": "sk-…",
+   "expect": []
+  },
+  {
+   "id": "placeholder-x4",
+   "rule": null,
+   "kind": "placeholder",
+   "text": "xxxx",
+   "expect": []
+  },
+  {
+   "id": "placeholder-stars",
+   "rule": null,
+   "kind": "placeholder",
+   "text": "********",
+   "expect": []
+  },
+  {
+   "id": "placeholder-dollar-brace",
+   "rule": null,
+   "kind": "placeholder",
+   "text": "${TOKEN}",
+   "expect": []
+  },
+  {
+   "id": "placeholder-dollar",
+   "rule": null,
+   "kind": "placeholder",
+   "text": "$TOKEN",
+   "expect": []
+  },
+  {
+   "id": "placeholder-percent",
+   "rule": null,
+   "kind": "placeholder",
+   "text": "%TOKEN%",
+   "expect": []
+  },
+  {
+   "id": "placeholder-mustache",
+   "rule": null,
+   "kind": "placeholder",
+   "text": "{{ token }}",
+   "expect": []
+  },
+  {
+   "id": "placeholder-assign-template",
+   "rule": null,
+   "kind": "placeholder",
+   "text": "api_key=<API_TOKEN>",
+   "expect": []
+  },
+  {
+   "id": "quasi-github",
+   "rule": null,
+   "kind": "quasi_placeholder",
+   "parts": [
+    "gh",
+    "p_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx1"
+   ],
+   "expect": [
+    "github_token"
+   ]
+  },
+  {
+   "id": "quasi-aws",
+   "rule": null,
+   "kind": "quasi_placeholder",
+   "parts": [
+    "AK",
+    "IAXXXXXXXXXXXXXXX7"
+   ],
+   "expect": [
+    "aws_access_key_id"
+   ]
+  },
+  {
+   "id": "quasi-url",
+   "rule": null,
+   "kind": "quasi_placeholder",
+   "parts": [
+    "https://user:",
+    "xxxx1",
+    "@host.invalid"
+   ],
+   "expect": [
+    "url_credentials"
+   ]
+  },
+  {
+   "id": "quasi-template",
+   "rule": null,
+   "kind": "quasi_placeholder",
+   "parts": [
+    "password=\"<TOK",
+    "EN>1\""
+   ],
+   "expect": [
+    "credential_assignment"
+   ]
+  },
+  {
+   "id": "blind-is",
+   "rule": null,
+   "kind": "blind_spot",
+   "text": "the password is Hunter2024",
+   "expect": []
+  },
+  {
+   "id": "blind-flag",
+   "rule": null,
+   "kind": "blind_spot",
+   "text": "--password Hunter2024",
+   "expect": []
+  },
+  {
+   "id": "blind-passphrase",
+   "rule": null,
+   "kind": "blind_spot",
+   "text": "passphrase: correct horse battery staple",
+   "expect": []
+  },
+  {
+   "id": "blind-split",
+   "rule": null,
+   "kind": "blind_spot",
+   "text": "password= Hunt / er2024",
+   "expect": []
+  },
+  {
+   "id": "generic-camel-json-access-token",
+   "rule": "credential_assignment",
+   "kind": "positive",
+   "parts": [
+    "{\"accessToken\": \"",
+    "Synth3tic",
+    "Value0nly\"}"
+   ],
+   "expect": [
+    "credential_assignment"
+   ]
+  },
+  {
+   "id": "generic-camel-client-secret",
+   "rule": "credential_assignment",
+   "kind": "positive",
+   "parts": [
+    "clientSecret=",
+    "Synth3tic!",
+    "Value"
+   ],
+   "expect": [
+    "credential_assignment"
+   ]
+  },
+  {
+   "id": "generic-pascal-acronym-password",
+   "rule": "credential_assignment",
+   "kind": "positive",
+   "parts": [
+    "DBPassword: ",
+    "Synth3tic!"
+   ],
+   "expect": [
+    "credential_assignment"
+   ]
+  },
+  {
+   "id": "generic-camel-session-token",
+   "rule": "credential_assignment",
+   "kind": "positive",
+   "parts": [
+    "\"SessionToken\": \"",
+    "Synth3tic",
+    "Value0nly\""
+   ],
+   "expect": [
+    "credential_assignment"
+   ]
+  },
+  {
+   "id": "generic-camel-password-hash",
+   "rule": "credential_assignment",
+   "kind": "negative",
+   "text": "passwordHash: Synth3tic!",
+   "expect": []
+  },
+  {
+   "id": "generic-camel-max-tokens",
+   "rule": "credential_assignment",
+   "kind": "negative",
+   "text": "maxTokens: 4096",
+   "expect": []
+  },
+  {
+   "id": "generic-camel-tokenizer",
+   "rule": "credential_assignment",
+   "kind": "negative",
+   "text": "tokenizerName: cl100k_base",
+   "expect": []
+  },
+  {
+   "id": "generic-dotted-jwt",
+   "rule": "credential_assignment",
+   "kind": "positive",
+   "parts": [
+    "token=",
+    "eyJhbGciOiJIUzI1NiJ9",
+    ".eyJzdWIiOiIxIn0",
+    ".Synth3ticSignature"
+   ],
+   "expect": [
+    "credential_assignment"
+   ]
+  },
+  {
+   "id": "generic-dotted-oauth",
+   "rule": "credential_assignment",
+   "kind": "positive",
+   "parts": [
+    "access_token=",
+    "ya29",
+    ".Synth3ticValue0nly"
+   ],
+   "expect": [
+    "credential_assignment"
+   ]
+  },
+  {
+   "id": "generic-dotted-env-password",
+   "rule": "credential_assignment",
+   "kind": "positive",
+   "parts": [
+    "DB_PASSWORD=",
+    "Tr0ub4dor",
+    ".3xyz"
+   ],
+   "expect": [
+    "credential_assignment"
+   ]
+  },
+  {
+   "id": "generic-sentence-final-dot",
+   "rule": "credential_assignment",
+   "kind": "positive",
+   "parts": [
+    "The password: ",
+    "Synth3tic2024",
+    "."
+   ],
+   "expect": [
+    "credential_assignment"
+   ]
+  },
+  {
+   "id": "generic-dotted-settings-reference",
+   "rule": "credential_assignment",
+   "kind": "negative",
+   "text": "password = settings.DB_PASSWORD",
+   "expect": []
+  },
+  {
+   "id": "generic-dotted-environ-call",
+   "rule": "credential_assignment",
+   "kind": "negative",
+   "text": "api_key = os.environ.get(\"API_KEY2\")",
+   "expect": []
+  },
+  {
+   "id": "generic-dotted-header-index",
+   "rule": "credential_assignment",
+   "kind": "negative",
+   "text": "token = request.headers[\"X-Token-2\"]",
+   "expect": []
+  },
+  {
+   "id": "generic-self-attribute",
+   "rule": "credential_assignment",
+   "kind": "negative",
+   "text": "token = self.token",
+   "expect": []
+  },
+  {
+   "id": "generic-fr-nbsp-colon",
+   "rule": "credential_assignment",
+   "kind": "positive",
+   "parts": [
+    "Mot de passe : ",
+    "Synth3tic!"
+   ],
+   "expect": [
+    "credential_assignment"
+   ]
+  },
+  {
+   "id": "generic-fr-narrow-nbsp-colon",
+   "rule": "credential_assignment",
+   "kind": "positive",
+   "parts": [
+    "Clé API : ",
+    "abc123",
+    "def"
+   ],
+   "expect": [
+    "credential_assignment"
+   ]
+  },
+  {
+   "id": "generic-fullwidth-colon",
+   "rule": "credential_assignment",
+   "kind": "positive",
+   "parts": [
+    "password：",
+    "Synth3tic!"
+   ],
+   "expect": [
+    "credential_assignment"
+   ]
+  },
+  {
+   "id": "generic-fullwidth-equals",
+   "rule": "credential_assignment",
+   "kind": "positive",
+   "parts": [
+    "password＝",
+    "Synth3tic!"
+   ],
+   "expect": [
+    "credential_assignment"
+   ]
+  },
+  {
+   "id": "bearer-nbsp",
+   "rule": "bearer_token",
+   "kind": "positive",
+   "parts": [
+    "Authorization: Bear",
+    "er ",
+    "Synth3ticValue",
+    "0nly1234"
+   ],
+   "expect": [
+    "bearer_token"
+   ]
+  },
+  {
+   "id": "pem-yaml-indented-short-lines",
+   "rule": "pem_private_key",
+   "kind": "positive",
+   "parts": [
+    "tls.key: |\n  -----BEGIN PRIV",
+    "ATE KEY-----\n  MIIEvQIBADANBgkqhkiG\n  ",
+    "9w0BAQEFAASCBKcwggSj\n  AQEFAASCBKcwggSj\n  -----END PRIVATE KEY-----\n"
+   ],
+   "expect": [
+    "pem_private_key"
+   ]
+  },
+  {
+   "id": "blind-label-glued-lowercase",
+   "rule": null,
+   "kind": "blind_spot",
+   "text": "userpassword=Hunter2024!",
+   "expect": []
+  },
+  {
+   "id": "blind-nine-spaces",
+   "rule": null,
+   "kind": "blind_spot",
+   "text": "password:         Hunter2024!",
+   "expect": []
+  },
+  {
+   "id": "blind-unquoted-non-ascii",
+   "rule": null,
+   "kind": "blind_spot",
+   "text": "password=Pässwört2024",
+   "expect": []
+  }
+ ]
+}

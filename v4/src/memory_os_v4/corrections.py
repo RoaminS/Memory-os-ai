@@ -9,6 +9,7 @@ import math
 import time
 import uuid
 
+from .code_anchors import normalize as normalize_anchors, restorable as restorable_anchors
 from .extract import normalize_client_facts, _coerce_time
 from .fact_updates import duplicate_compatible, equivalent_assertions, replacement_sweep, validate_replacements
 
@@ -102,8 +103,23 @@ def prepare(engine, facts, project, parent_ids=None, event_time=None, source='cl
         for key in ('keywords', 'facets'):
             if raw.get(key) is not None:
                 p[key] = deepcopy(raw[key])
+        # 4.4.0 (K2): the call's anchors, canonical, override the restored ones; none (or []) leaves the key out, so
+        # that a preview without anchors keeps its 4.3.1 prepared facts and digest. The restored version's anchors are
+        # read by the rule of code_anchors.render, unmasked and whole: one that does not validate refuses the
+        # compensation with a stable code (never a raw error, never a value that the apply would refuse).
+        own = normalize_anchors(raw.get('code_anchors'))
+        if own:
+            p['code_anchors'] = own
+        elif restored and restored.get('code_anchors') is not None:
+            try:
+                anchors = restorable_anchors(restored['code_anchors'])
+            except ValueError:
+                raise CorrectionError('source_not_restorable',
+                                      'the code anchors of the restored version are not valid') from None
+            if anchors:
+                p['code_anchors'] = anchors
         prepared.append({k: v for k, v in p.items() if v is not None})
-        spec = dict(normalize_client_facts([p])[0], **{k: p[k] for k in ('keywords', 'facets') if k in p},
+        spec = dict(normalize_client_facts([p])[0], **{k: p[k] for k in ('keywords', 'facets', 'code_anchors') if k in p},
                     item_id=p['item_id'], project=project, parent_ids=parent_ids, source=source)
         item = engine._build_items([spec], kind=p['kind'])[0]
         try:

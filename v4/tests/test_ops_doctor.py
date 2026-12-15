@@ -210,3 +210,13 @@ def test_zed_noncustom_entry_is_not_a_working_relay(tmp_path, source):
     _write(tmp_path, "zed", json.dumps({"context_servers": {"memory-os-ai": {**RELAY, "source": source}}}))
     client = next(c for c in clients.CLIENTS if c.key == "zed")
     assert clients.read_entry(client, tmp_path)[0] == "unreadable"
+
+
+def test_doctor_server_hint_names_both_logs_of_the_service(settings):
+    """4.4.0 (I9, review of Lot 2): the POSIX hint names ``logs/server.err`` (the startup failures, the service's
+    standard error) and ``logs/server.log`` (what the running server logged), not an ambiguous "server.log"."""
+    [server] = [check for check in doctor._server(settings) if check.area == "server"]
+    assert server.status == "FAIL"
+    expected = ("memory-os-admin serve" if doctor._winfs.WINDOWS
+                else "check its logs: logs/server.err (startup), then logs/server.log")
+    assert expected in server.hint, server.hint

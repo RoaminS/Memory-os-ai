@@ -100,7 +100,8 @@ def _server(settings: OpsSettings) -> list[Check]:
                 "FAIL",
                 f"/health with token → {with_token}",
                 "start it in the foreground (memory-os-admin serve)" if _winfs.WINDOWS
-                else "start the service (launchctl bootstrap …) and check server.log",
+                else "start the service (launchctl bootstrap …) and check its logs: logs/server.err (startup), "
+                "then logs/server.log (4.4.0: what the running server logged)",
             )
         )
         return checks
@@ -394,7 +395,7 @@ def _clients(home: Path) -> list[Check]:
             config_path = client.config_path(home)
         except ClientPathError as exc:
             detail = (
-                f"{client.name}: not supported on this OS in 4.3.1 (no path guessed)"
+                f"{client.name}: not supported on this OS in 4.4.0 (no path guessed)"
                 if exc.code == "client_unsupported_on_os"
                 else f"{client.name}: {exc}"
             )

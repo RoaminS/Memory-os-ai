@@ -5,6 +5,7 @@ READ_OPERATIONS = {"memory_status", "memory_request_status", "memory_session_bri
                    "memory_get_context", "memory_timeline", "memory_block_get", "memory_list_documents",
                    "memory_search_occurrences"}
 READ_OPERATIONS.update({'memory_task_get', 'memory_task_list', 'memory_task_preview'})
+READ_OPERATIONS.update({'memory_open_dashboard', 'memory_list_items'})  # 4.4.0, Lot 3: MCP App reads
 
 
 class MaintenanceDenied(PermissionError):

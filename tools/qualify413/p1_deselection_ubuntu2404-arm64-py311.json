@@ -86,6 +86,15 @@
     "constat_413": "6 échec(s)/erreur(s) sur 7 cas sans l'ignorance"
    },
    {
+    "fichier": "test_code_anchors_jsonl_440.py",
+    "categorie": "L2",
+    "motif": "L2 (4.4.0) : moteur de profil sémantique avec l'encodeur hash : fixture served (l. 32) MemoryV4(config=Config(..., embed_model=\"hash\", store_backend=\"jsonl\")) et test S4 (l. 127-128, 141) MemoryV4(config=Config(store_backend=\"sqlite_s1\", embed_model=\"hash\")) : faiss requis (memory.py:77 _require_semantic_closure, refus voulu sans repli) ; les 4 tests du fichier en dépendent",
+    "couverture": "4.4.0 : harnais ciblé macOS dev440 (runtime de développement dev431 avec faiss, profil sémantique) : 12 cas verts sur les 4 fichiers 4.4.0 de ce régime (journal cj0-ad-semantic-cover-v1) ; CI 49096979877 : porte TZ (faiss installé) verte sur ce fichier dans les 5 fuseaux ; côté lexical : test_code_anchors_440 (ancres, Store JSONL sans moteur)",
+    "origine": "4.4.0 (runs CI 49096979877 et 49096979876, 95148e8)",
+    "preuve": "memory_os_v4.config.ProfileError: The semantic retrieval profile needs packages that are not installed (faiss). Install memory-os-ai[semantic], or select the lexical profile explicitly (Config.lexical() or MEMORY_V4_RETRIEVAL_PROFILE=lexica",
+    "constat_440": "4 échec(s)/erreur(s) sur 4 cas sans l'ignorance (P1 ubuntu2404-arm64 run 49096979877 et P1 windows-x86_64 run 49096979876, ProfileError faiss)"
+   },
+   {
     "fichier": "test_core_embed.py",
     "categorie": "L1",
     "motif": "L1 : import ML dans une fonction (sentence_transformers)",
@@ -374,6 +383,24 @@
     "constat_413": "20 échec(s)/erreur(s) sur 21 cas sans l'ignorance"
    },
    {
+    "fichier": "test_secret_guard_jsonl_440.py",
+    "categorie": "L2",
+    "motif": "L2 (4.4.0) : moteur de profil sémantique avec l'encodeur hash : fixture engine (l. 21) MemoryV4(config=Config(..., embed_model=\"hash\", store_backend=\"jsonl\")) : faiss requis (memory.py:77 _require_semantic_closure) ; l'unique test du fichier (2 cas paramétrés) en dépend",
+    "couverture": "4.4.0 : harnais ciblé macOS dev440 (runtime de développement dev431 avec faiss, profil sémantique) : 12 cas verts sur les 4 fichiers 4.4.0 de ce régime (journal cj0-ad-semantic-cover-v1) ; CI 49096979877 : porte TZ (faiss installé) verte sur ce fichier dans les 5 fuseaux ; côté lexical : test_secret_guard_dispatch_440 (même garde d'écriture)",
+    "origine": "4.4.0 (runs CI 49096979877 et 49096979876, 95148e8)",
+    "preuve": "memory_os_v4.config.ProfileError: The semantic retrieval profile needs packages that are not installed (faiss). Install memory-os-ai[semantic], or select the lexical profile explicitly (Config.lexical() or MEMORY_V4_RETRIEVAL_PROFILE=lexica",
+    "constat_440": "2 échec(s)/erreur(s) sur 2 cas sans l'ignorance (P1 ubuntu2404-arm64 run 49096979877 et P1 windows-x86_64 run 49096979876, ProfileError faiss)"
+   },
+   {
+    "fichier": "test_secret_guard_selfcheck_440.py",
+    "categorie": "L2",
+    "motif": "L2 (4.4.0) : moteur de profil sémantique avec l'encodeur hash : server._selfcheck (server.py:1531) MemoryV4(config=Config(..., embed_model=\"hash\")) pour les 2 tests de selfcheck, fixture engine (l. 74) MemoryV4(config=Config(..., embed_model=\"hash\", store_backend=\"jsonl\")) pour le 3e : faiss requis (memory.py:77) ; les 3 tests du fichier (4 cas) en dépendent",
+    "couverture": "4.4.0 : harnais ciblé macOS dev440 (runtime de développement dev431 avec faiss, profil sémantique) : 12 cas verts sur les 4 fichiers 4.4.0 de ce régime (journal cj0-ad-semantic-cover-v1) ; CI 49096979877 : porte TZ (faiss installé) verte sur ce fichier dans les 5 fuseaux ; côté lexical, Windows compris : test_secret_guard_ingest_440 (même garde)",
+    "origine": "4.4.0 (runs CI 49096979877 et 49096979876, 95148e8)",
+    "preuve": "memory_os_v4.config.ProfileError: The semantic retrieval profile needs packages that are not installed (faiss). Install memory-os-ai[semantic], or select the lexical profile explicitly (Config.lexical() or MEMORY_V4_RETRIEVAL_PROFILE=lexica",
+    "constat_440": "4 échec(s)/erreur(s) sur 4 cas sans l'ignorance (P1 ubuntu2404-arm64 run 49096979877 et P1 windows-x86_64 run 49096979876, ProfileError faiss)"
+   },
+   {
     "fichier": "test_semantic_invariants_410.py",
     "categorie": "L2",
     "motif": "L2 : moteur ou serveur de profil sémantique (MemoryV4(...), memory_os_v4.embed) : faiss requis",
@@ -460,6 +487,15 @@
     "couverture": "4.1.3 : suite complète macOS (runtime de développement avec faiss/torch, profil sémantique, harnais/run_tests.sh) : PASS (journal p1port-semantic-cover-ignored) ; 4.1.1 : suite sémantique de P1 (cellule 1)",
     "origine": "v7",
     "constat_413": "3 échec(s)/erreur(s) sur 15 cas sans l'ignorance"
+   },
+   {
+    "fichier": "test_store_identity_jsonl_440.py",
+    "categorie": "L2",
+    "motif": "L2 (4.4.0) : moteur de profil sémantique avec l'encodeur hash : semantic_hash (l. 23-24) Config(..., embed_model=\"hash\", store_backend=\"jsonl\") passé à MemoryV4 par les 2 tests : faiss requis (memory.py:77) ; les 2 tests du fichier en dépendent",
+    "couverture": "4.4.0 : harnais ciblé macOS dev440 (runtime de développement dev431 avec faiss, profil sémantique) : 12 cas verts sur les 4 fichiers 4.4.0 de ce régime (journal cj0-ad-semantic-cover-v1) ; CI 49096979877 : porte TZ (faiss installé) verte sur ce fichier dans les 5 fuseaux ; côté lexical : test_store_identity_440 (identité du magasin SQLite lexical)",
+    "origine": "4.4.0 (runs CI 49096979877 et 49096979876, 95148e8)",
+    "preuve": "memory_os_v4.config.ProfileError: The semantic retrieval profile needs packages that are not installed (faiss). Install memory-os-ai[semantic], or select the lexical profile explicitly (Config.lexical() or MEMORY_V4_RETRIEVAL_PROFILE=lexica",
+    "constat_440": "2 échec(s)/erreur(s) sur 2 cas sans l'ignorance (P1 ubuntu2404-arm64 run 49096979877 et P1 windows-x86_64 run 49096979876, ProfileError faiss)"
    },
    {
     "fichier": "test_work_cold.py",
@@ -2968,7 +3004,7 @@
   }
  ],
  "comptes": {
-  "ignore": 59,
+  "ignore": 63,
   "deselect_commun": 160,
   "deselect_cellule": 92,
   "cas_commun": 240,
@@ -2981,6 +3017,7 @@
   "g_port": 25,
   "h_port": 25,
   "h_port_vscode": 10,
-  "i_port": 31
+  "i_port": 31,
+  "ignore_440": 4
  }
 }

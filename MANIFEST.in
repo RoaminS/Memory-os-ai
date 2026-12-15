@@ -15,6 +15,8 @@ include setup.py memory_os_build.py
 include tools/build-requirements.txt
 include v4/src/memory_os_constraints.py
 recursive-include v4/src/memory_os_v4/resources *.json *.txt *.tiktoken
+# 4.4.0 (Lot 3, A9): the two pinned HTML files of the MCP App (their sha256 are constants of mcp_app.py).
+recursive-include v4/src/memory_os_v4/resources/ui *.html
 exclude .mcp.json .vscode/mcp.json
 include v4/pyproject.toml
 recursive-include docs *.md

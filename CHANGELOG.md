@@ -1,5 +1,95 @@
 # Changelog
 
+## 4.4.0 — garde d'écriture des secrets, tableau de bord local (MCP App), clients à fragment, ancres de code, export Markdown, pont SSH
+
+- Entrée figée au gel de la version, avant la qualification de l'artefact exact 4.4.0 : elle décrit un périmètre et
+  n'annonce aucun résultat. Aucun gain mesuré ; P-A et P-B non lancés (dérogation D17, motif dans
+  `docs/releases/v4.4.0.md`).
+- Garde d'écriture `secret_guard` (D10) : refus déterministe, avant toute écriture, d'un contenu ressemblant à un
+  identifiant secret. Catalogue versionné `secret-guard-v1` (12 règles : clés privées PEM ; jetons Anthropic, OpenAI,
+  GitHub, PyPI, AWS, Google ; `Bearer` ; URL avec mot de passe ; affectations du type `password=…`), liste fermée de
+  gabarits, motifs en temps linéaire, aucun interrupteur. Il s'applique aux arguments des outils d'écriture qui
+  stockent du texte de l'appelant (tous sauf `memory_forget`, `memory_consolidate` et `memory_compact`), aux fichiers
+  lus par `memory_ingest` (deux passes : ce qui est stocké est exactement ce qui a été balayé) et au journal v3 lu par
+  `memory_migrate_v3`. Refus `secret_detected` : chemin du champ (ou fichier et ligne) et règle, jamais la valeur ;
+  rien n'est écrit, aucun reçu. Le relais le rend comme un refus définitif (`not_sent`, aucune mutation envoyée). Ligne
+  `secret_guard` du `--selfcheck` ; capacité additive `write_guards`. Les données déjà stockées ne sont pas réécrites ;
+  un appel antérieur à 4.4.0 contenant un secret, rejoué avec le même `request_id`, est refusé (son reçu reste lisible).
+- Journal du serveur (I9, D16) : `<ops_dir>/logs/server.log` privé, écrit et tourné par taille dans le processus
+  (10 Mio × 5 archives par défaut ; `MEMORY_V4_LOG_FILE`, `MEMORY_V4_LOG_MAX_BYTES`, `MEMORY_V4_LOG_BACKUPS`), attaché
+  après la liaison du port, un seul écrivain. Messages des autres bibliothèques retenus partout, stdio compris ;
+  horodatage UTC. Unités launchd et systemd inchangées ; l'ancien `server.err` n'est jamais tourné par le produit.
+- Diagnostics (#234) : les diagnostics bruts recensés par #234 sur le chemin d'installation Windows au premier plan
+  passent par la liste fermée (classe listée ou `other`, numéro d'erreur Windows), jamais un message étranger, un
+  texte localisé ni un chemin ; un refus des nôtres (code d'une liste fermée) garde son propre message ASCII court ;
+  les fichiers bruts de l'auxiliaire sont réduits à des faits, puis retirés. Limite déclarée : un refus de `serve`
+  peut citer un fichier (par exemple un fichier de jeton non sûr, avec le texte propre de l'erreur).
+- Tableau de bord local (MCP App, SEP-1865) : ressource `ui://memory-os/dashboard.html` (`text/html;profile=mcp-app`),
+  page HTML autonome livrée dans le paquet et servie seulement si elle est exactement ses octets épinglés par SHA-256
+  (ligne `dashboard_resource` du `--selfcheck`), CSP stricte, aucun accès réseau. Vues Faits (filtre Décisions, date
+  « As of »), Tâches (changements de statut par comparaison-échange) et Chronologie. Nouveaux outils
+  `memory_open_dashboard` (visible du modèle et de l'app) et `memory_list_items` (réservé à l'app, textes ressemblant à
+  des secrets masqués). Les métadonnées UI ne vont qu'à un client qui annonce `io.modelcontextprotocol/ui` (D24) ; le
+  serveur HTTP partagé liste tout et délègue le filtrage au relais et à `memory-os-admin ui`. `memory_forget` accepte
+  `expected_revision` (suppression douce par comparaison-échange). Page construite hors du build Python, sans
+  dépendance ni réseau (D6) ; le workflow de construction `ui/ci/ui-build.yml` est fourni, non activé.
+- `memory-os-admin ui` : le même tableau de bord dans un navigateur, sur `127.0.0.1` seulement. Lien à usage unique
+  (120 s), cookie de session `HttpOnly`/`SameSite=Strict` et clé par onglet, contrôle exact de `Host` et `Origin` ; le
+  jeton du service reste dans le processus (D7). Sous Windows, le lien passe sur la ligne de commande du navigateur
+  ouvert automatiquement (`--no-open` pour l'éviter).
+- Relais : ressources du tableau de bord relayées en lecture, jamais journalisées ni rejouées comme une mutation.
+  Délais configurables (six variables `MEMORY_V4_RELAY_*`, jamais écrites dans la configuration d'un client), chaque
+  requête bornée, reconnexion bornée avec attentes progressives. Identité du serveur (`serverInfo` et
+  `store_instance_id`) vérifiée à chaque connexion et avant chaque requête : un autre magasin verrouille le relais
+  (`identity_changed`). **Changement incompatible** : le relais refuse de démarrer devant un amont qui ne peut pas
+  attester son magasin (serveur antérieur à 4.0.5 ou autre service sur le port). Non-rejeu des mutations incertaines
+  inchangé ; nouveaux codes `host_rejected`, `connect_timeout`, `call_timeout`, `identity_unverified`.
+- Clients à fragment (D15, D21-D23) : `memory-os-admin snippet hermes|goose|opencode|cline|stdio` imprime le fragment
+  à coller (Hermes Agent et Goose en YAML sans dépendance, OpenCode au schéma V2, Cline en CLI, fragment `stdio`
+  universel), sans rien lire ni écrire, jamais le jeton ; section `1b` de `setup`. Ni vérifiés par `doctor`, ni
+  retirés par `uninstall` (qui les nomme). Roo Code non couvert. Antigravity sous Windows : refus maintenu, fragment.
+- `memory-os-admin snippet agents-md` : bloc de règles `agents-md v1` prêt à coller dans `AGENTS.md`, sur la sortie
+  standard seulement ; aucun fichier écrit, aucun hook installé. Le `AGENTS.md` du dépôt, la section « Use it » du
+  README et les règles du bundle Antigravity portent ce bloc à l'octet.
+- `code_anchors` : jusqu'à 8 ancres `{path, symbol, line, commit}` par fait (`memory_add_facts`,
+  `memory_chat_save`), chemin relatif POSIX, balayées par la garde. Rendues par `memory_search` (seulement si non
+  vides), le tableau de bord et `export-md`. Schéma SQLite 8 inchangé (D11) ; jamais indexées ni classées, hors du
+  brief (D17). Retour vers 4.3.1 déconseillé sur JSONL (ancres perdues à la première réécriture).
+  Idée et nom crédités à dosaygo.
+- `memory-os-admin export-md` : export unidirectionnel `SQLite → MEMORY.md` d'un projet ou de tous. Aperçu par
+  défaut ; `--apply` crée le fichier de façon exclusive (0600) ; `--replace` seulement sur un export précédent. Ordre
+  déterministe, magasin ouvert en lecture seule, textes ressemblant à des secrets masqués, Markdown échappé. SQLite
+  reste la seule source de vérité. Refusé sous Windows en 4.4.0.
+- Pont SSH `memory-os-admin bridge prepare|verify` (D13, D14 ; macOS et Linux) : `prepare` imprime la commande `ssh`
+  exacte (un `-L` ou un `-R` entre adresses de bouclage, même port aux deux bouts, `--port 8766` si 8765 est pris ;
+  `-R` sur 8765 refusé sous macOS) ; `verify` contrôle le fichier de jeton, le port transféré, l'écouteur (Linux),
+  `/health`, puis l'identité du serveur, avec épinglage `--expect-store-instance-id`. Aucun processus lancé, aucun
+  port public ; le jeton lu n'est jamais imprimé (limite déclarée : `v4/docs/SSH_BRIDGE_v1.md`, section 2).
+  Contrôle `Host` du serveur inchangé ; refusé sous Windows.
+- Intégration Antigravity (D20) : bundle `integrations/antigravity-plugin/` (Git seulement : ni dans le wheel, ni dans
+  le sdist, ni actif de Release), règles portant le bloc `agents-md v1`, version et épingle contrôlées par un test ;
+  soumission à la marketplace Antigravity après la publication, sur décision séparée, avec la référence
+  `tree/v4.4.0/integrations/antigravity-plugin` (figée par le tag).
+- Windows : étude d'un démarrage géré (`v4/docs/WINDOWS_SERVICE_STUDY_v1.md` : tâche à l'ouverture de session
+  recommandée pour 4.5.0, en option) ; aucun changement de comportement, `serve` reste au premier plan (D11 de 4.3.0).
+- Métadonnées : classifieur `Operating System :: Microsoft :: Windows` déclaré ; il couvre la seule cellule
+  `windows-x86_64-py311`.
+- CI : `retention-days: 7` sur les 17 étapes `actions/upload-artifact`, épingles SHA inchangées. Workflows basculés
+  sur `feature/4.4.0` et `qualify/4.4.0` ; P8-B-W sur le wheel 4.3.1 publié.
+- Documentation : README (bloc « Use it » issu de `snippet agents-md`, tableau de bord, ancres, export, clients à
+  fragment, pont SSH, limites 4.4.0, modèle de sécurité), `SECURITY.md` (périmètre 4.4.0), `docs/DISTRIBUTION.md`
+  (rétention, base P8-B-W, plugin), `docs/CLIENTS.md`, `v4/docs/SECRET_GUARD_v1.md`, `MCP_APP_v1.md`,
+  `EXPORT_MD_v1.md`, `SSH_BRIDGE_v1.md`, `OPERATIONS.md`.
+- Dépôt : textes clients v3 périmés retirés (`bridges/chatgpt`, `bridges/claude-code`, `bridges/claude-desktop`,
+  `bridges/codex`, `bridges/vscode` et `.github/copilot-instructions.md`) ; le gabarit v4 `bridges/shared-v4` est
+  gardé ; les 10 fichiers retirés de `bridges/` ne sont plus dans le sdist.
+- Inchangés : schéma SQLite (v8), modèle d'intégrité, classement, composition du brief, poids et embeddings Granite,
+  fermeture lexicale (36 paquets), sept verrous, `mcp` 1.30.0 (D19).
+- Version 4.4.0 : deux `pyproject.toml`, `memory_os_v4.__version__`, `server.json`, `install.sh`
+  (`RELEASE_TAG="v4.4.0"`), `install.ps1` (`$ReleaseTag = 'v4.4.0'`), README, liens Cursor / VS Code, messages de
+  refus qui nomment la version, versions du relais de `installed_relay_case`, épingles du bundle Antigravity.
+- Limites déclarées : `docs/releases/v4.4.0.md` et README (« Limits and evaluations »).
+
 ## 4.3.1 — dépendances de transport HTTP/MCP et de chiffrement relevées, chargeur sémantique par chemin absolu vérifié
 
 - Entrée figée au gel de la version, avant la qualification de l'artefact exact 4.3.1 : elle décrit un périmètre et

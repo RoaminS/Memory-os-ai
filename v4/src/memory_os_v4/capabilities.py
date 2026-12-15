@@ -5,7 +5,7 @@ from __future__ import annotations
 from functools import lru_cache
 import os
 
-from . import __version__
+from . import __version__, mcp_app, secret_guard
 
 
 @lru_cache(maxsize=1)
@@ -112,6 +112,10 @@ def deployed(engine, build: dict) -> dict:
         "client_relays": "unknown_to_server",
         "work_state": cfg.store_backend == 'sqlite_s1' and cfg.work_state,
         "block_cas": cfg.store_backend == 'sqlite_s1' and cfg.work_state,
+        # 4.4.0 (D10, arbitrage S6): additive. A 4.3.x server has no such key: its writes are not guarded.
+        "write_guards": {"secret_guard": secret_guard.CATALOG_ID},
+        # 4.4.0 (Lot 3, A24): additive, constants only (no file read). A 4.3.x server has no such key: no MCP App.
+        "mcp_app": mcp_app.deployed(),
     }
 
 

@@ -24,6 +24,8 @@ entity extraction, date parsing are implemented in-house.
 | `consolidate.py` | project-scoped active dedup (facts/beliefs require conservative assertion equality), explicit replacement/identity sweep, decay/reinforce, summary proposals (clusters) |
 | `memory.py` | façade `MemoryV4`: `add_episode()`, `add_facts()`, `add_document()`, `search()`, `get_context()`, `session_brief()`, `consolidate()`, `status()`, `migrate_v3()` |
 | `server.py` | MCP stdio server: v3 tool names kept (`memory_session_brief`, `memory_chat_save`, `memory_search`, `memory_get_context`, `memory_status`, `memory_compact`→consolidate, `memory_ingest`, `memory_list_documents`) + new (`memory_add_facts`, `memory_block_get`, `memory_block_set`, `memory_consolidate`, `memory_timeline`, `memory_forget`) |
+| `code_anchors.py` | 4.4.0 (chantier 5, D11): `CodeAnchorIn` (the input model of an anchor, fail-closed), `normalize` (the stored form, strict) and `render` (THE reading for display and export: known keys, validated again, then `secret_guard.mask`; tolerant, counts what it hides); pure, no I/O |
+| `mcp_app.py` | 4.4.0 (MCP App, SEP-1865): the one contract of the local dashboard, pure (no I/O at import): `ui://memory-os/dashboard.html` (`text/html;profile=mcp-app`), the packaged HTML served only as its pinned sha256 bytes (`UI_FILES`), the gate by client capability (`client_supports_ui`, `present_tools`, `present_resources`), the bootstrap, `APP_TOOLS`; imported by the server, the relay and `memory-os-admin ui` (see `MCP_APP_v1.md`) |
 | `instructions.py` | MCP server instructions: recall at start, **extract atomic ADD-only facts at save**, temporal phrasing, agent facts first-class |
 | `migrate.py` | read v3 `_conversation_log.jsonl` → episodes (+summary items) |
 
@@ -38,7 +40,7 @@ valid_from: float|None       valid_until: float|None     invalidated_by: str|Non
 entities: list[str]          tags: list[str]             importance: float (0-1, default 0.5)
 keywords: list[str]          facets: list[dict]          confidence: float (0-1)
 access_count: int            last_accessed: float|None   hash: str (sha1 of normalised text)
-deleted: bool
+deleted: bool                code_anchors: list[dict]  (4.4.0; omitted from the record when empty)
 ```
 `keywords` (2026-09-14) and `facets` (2026-09-19) are both backward-compatible production ports of
 bench-validated mechanisms: absent in an old `items.jsonl` record, `MemoryItem.from_dict` leaves
@@ -47,6 +49,23 @@ them at their default (`[]`). `facets` entries are `facets.normalize_facet`'s ou
 (closed vocabulary) or `"other"`. Unlike `keywords`, `facets` are NEVER appended to `index_text` --
 they only feed the separate `facets.FacetIndex` (see "Facet channel" below), so dense/BM25 recall
 is completely unaffected by this field.
+`code_anchors` (4.4.0, chantier 5, D11; `code_anchors.py`): optional pointers
+from a fact to the code it is about, `[{path, symbol?, line?, commit?}]` (path relative to the repository root in
+POSIX notation, 1-based line, commit 7-64 lowercase hex; at most 8, no duplicate), given by `FactIn.code_anchors`
+(`memory_add_facts`, `memory_chat_save`) and refused as a block when invalid (an invisible, default-ignorable
+character in a path or a symbol included). Schema 8 unchanged: the field is part of
+the item's record (SQLite `record_json`, JSONL line) and omitted when empty, so an item without anchors keeps the
+exact record, revision and request fingerprint of 4.3.1. Never indexed nor ranked (not in `index_text`, BM25,
+entities, facets, deduplication or scores; D17), never in the brief, `memory_get_context` or the timeline; immutable
+(a correction is a new fact) and kept by every rewrite. A statement already stored is deduplicated as before: the
+anchors of the new call are not recorded (no notice); to anchor a stored fact, add a fact with `replaces=[id]`. A
+compensation restores the anchors of the restored version (`code_anchors.restorable`; invalid ones refuse it with
+`source_not_restorable`). Shown by `memory_search` (optional key of a hit) and
+`memory_list_items`, through `code_anchors.render` (validated again, then masked). Limit: 4.3.1 refuses the field;
+reopened by 4.3.1, a SQLite store keeps the anchors of the existing items through every rewrite without showing them,
+but a statement that 4.3.1 creates has none (the restoration of an anchored fact by a compensation included); on
+JSONL the revision of an anchored item differs between the two versions and 4.3.1 loses the anchors at the first
+rewrite of the item (even the access flush after a search). Idea and name credited to dosaygo.
 Log semantics: every mutation appends a full record; `load()` keeps the last record per id.
 
 ## Retrieval scoring (default config)
@@ -148,24 +167,44 @@ Adapters: `V3EquivRetriever` (128-char chunks, MiniLM, FlatL2, chunk→turn dedu
 ## MCP server v4 (`server.py`) — tool surface
 Compat (same names as v3, same required params, richer output): `memory_session_brief`, `memory_chat_save`, `memory_search`, `memory_get_context`, `memory_status`, `memory_ingest`, `memory_list_documents`, `memory_search_occurrences`, `memory_compact` (alias of consolidate).
 New: `memory_add_facts`, `memory_timeline`, `memory_block_get`, `memory_block_set`, `memory_consolidate`, `memory_forget`, `memory_migrate_v3`.
+4.4.0 (MCP App, app only, listed to a client that announces `io.modelcontextprotocol/ui` only): `memory_open_dashboard`, `memory_list_items`; see `MCP_APP_v1.md`.
 
 | tool | input (pydantic) | output |
 |---|---|---|
 | memory_session_brief | focus_query?, max_tokens=3000, project? | `session_brief()` dict (blocks first) |
 | memory_chat_save | messages[{role,content,keywords?,facets?}], summary?, project_label="default", facts?[FactIn], event_time? (ISO) | {episodes: n, summary_id?, facts: {added, deduped, superseded}} |
 | memory_add_facts | facts[FactIn], project?, parent_ids? | same facts dict |
-| memory_search | query, top_k=10, at_time? (ISO), kinds?, project?, rerank?, queries?, hypotheses?, facets?[{subject,predicate}] | hits[{id, kind, text, score, event_time, valid_from, valid_until, entities, project, signals}] |
+| memory_search | query, top_k=10, at_time? (ISO), kinds?, project?, rerank?, queries?, hypotheses?, facets?[{subject,predicate}] | hits[{id, kind, text, score, event_time, valid_from, valid_until, entities, project, signals, revision? (facts), code_anchors? (4.4.0, only when non-empty)}] |
 | memory_get_context | query, max_tokens=1500, at_time?, project?, queries?, hypotheses?, facets?[{subject,predicate}] | {context: str, n_items} |
 | memory_timeline | query (entity or topic), project?, limit=30 | facts sorted by event_time with validity + invalidated_by |
 | memory_block_get | name? | {blocks: {name: text}} or one |
 | memory_block_set | name, text, mode="replace"\|"append" | {name, chars, truncated: bool} |
 | memory_consolidate | dry_run=false | counts + summary_proposals |
-| memory_forget | item_id? or query?, reason | {forgotten: [ids]} (soft delete only) |
+| memory_forget | item_id? or query?, reason, expected_revision? (4.4.0 compare-and-set: with item_id and request_id, no query) | {forgotten: [ids]} (soft delete only); stale expected_revision: {ok: false, code: revision_conflict, outcome: not_started, forgotten: [], current_revision}, item unchanged and no change event; final receipt written (a retry replays the conflict) |
+| memory_open_dashboard (app) | project?, view? (facts\|tasks\|timeline) | bootstrap {ok, schema: memory_os.dashboard/1, dashboard, project, view, store{backend, work_state}, actions, text} (no engine; `text` = readable fallback) |
+| memory_list_items (app) | project?, at_time?, kinds?, tags?, ids? (≤ 100), limit=50, cursor? | {ok, items[{id, kind, text (masked), project, tags, …, revision, code_anchors?}], has_more, next_cursor, provenance: declarative_not_authenticated} newest first; pure read |
 | memory_ingest | path (file or folder), project?, extensions? | {documents, chunks} (txt/md/json/py…; pdf via pymupdf if importable) |
 | memory_migrate_v3 | log_path? (default ~/.memory-os-ai/_conversation_log.jsonl) | counts |
-`FactIn = {text: str, kind?: "fact"|"summary"|"procedure"|"belief", entities?: [str], event_time?: ISO, valid_from?: ISO, valid_until?: ISO, importance?: 0-1, tags?: [str], confidence?: 0-1, keywords?: [str], facets?: [{subject, predicate, object?}]}`
+`FactIn = {text: str, kind?: "fact"|"summary"|"procedure"|"belief", entities?: [str], event_time?: ISO, valid_from?: ISO, valid_until?: ISO, importance?: 0-1, tags?: [str], confidence?: 0-1, keywords?: [str], facets?: [{subject, predicate, object?}], code_anchors?: [{path, symbol?, line?, commit?}] (4.4.0, at most 8)}`
 `facets`/query-`facets` (facets.py, OFF by default via `config.facet_channel`): `predicate` should be one of `facets.PREDICATES` (else normalized to `"other"`, stored but never indexed); query-side facets carry no `object`. See "Facet channel" above.
-Transport: stdio (default) via `mcp.server.Server`; entry `python -m memory_os_v4.server`. Env: MEMORY_V4_DIR, MEMORY_V4_EMBED_MODEL, MEMORY_V4_PROJECT (default project label), MEMORY_V4_RERANK_MODEL, MEMORY_V4_LLM_URL/MODEL. Path traversal blocked for ingest/migrate (must resolve under $HOME or MEMORY_WORKSPACE).
+Transport: stdio (default) via `mcp.server.Server`; entry `python -m memory_os_v4.server`. 4.4.0: capability `resources` (one resource, `ui://memory-os/dashboard.html`) and the extension `io.modelcontextprotocol/ui` declared in `initialize`; a stdio client without that capability sees the 4.3.1 catalog and no resource; the stateless HTTP transport lists everything and delegates the gate to the relay and `memory-os-admin ui` (`MCP_APP_v1.md`). Env: MEMORY_V4_DIR, MEMORY_V4_EMBED_MODEL, MEMORY_V4_PROJECT (default project label), MEMORY_V4_RERANK_MODEL, MEMORY_V4_LLM_URL/MODEL. Path traversal blocked for ingest/migrate (must resolve under $HOME or MEMORY_WORKSPACE).
+
+## Relay and SSH bridge (`ops/`, 4.4.0)
+- `ops/relay.py`: one owner task per relay process holds the upstream session; `start_upstream` is the one wiring of the
+  stdio relay, `memory-os-admin ui` and `bridge verify`. Reconnection is a bounded sequence (attempts, capped jittered
+  pauses), every upstream request is bounded twice (its hand-over to the HTTP transport, then its answer:
+  `call_timeout`; one tool call chains several upstream requests, see `OPERATIONS.md`; a hand-over held on a
+  connection ends it once the request in progress is answered, even absorbed), a coded answer is refused unread
+  (`auth.http_client`), the start is fail-closed. Identity: `UpstreamIdentity(server_name, server_version,
+  store_instance_id)` in one in-memory `UpstreamState`, attested by `memory_request_status {}` (contract `l3-v2`) at
+  every connection and before every request, except a journaled mutation (its preflight attests the store) and the
+  catalog prefetch (`tools/list` reads no store); `serverInfo` is compared at every connection. Residual windows (probe
+  to request, preflight to mutation): `SSH_BRIDGE_v1.md`. Timing: the six `MEMORY_V4_RELAY_*` variables of
+  `settings.RelayTiming`.
+- `ops/ssh_bridge.py`: client side only; prints `ssh -N -o ExitOnForwardFailure=yes -o ServerAliveInterval=15 -o
+  ServerAliveCountMax=3 -L|-R 127.0.0.1:<PORT>:127.0.0.1:<PORT> <DEST>` (the same `<PORT>` on both ends, D13) and
+  verifies through the forwarded port: token file, `/health`, identity; no process, no write, no journal; macOS and
+  Linux (D14). Details: `SSH_BRIDGE_v1.md`.
 
 ## MCP instructions (`instructions.py`) — client-side extraction protocol
 1. Start of session: call `memory_session_brief` before answering (blocks + recent + key facts + procedures + pending).

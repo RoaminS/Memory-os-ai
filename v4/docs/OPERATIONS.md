@@ -17,6 +17,10 @@ Install the ops extra: `pip install 'memory-os-ai[ops]'` (adds `cryptography` fo
 | `MEMORY_V4_BACKUP_DIR` | `~/memory-os-backups` | Encrypted archives (`*.mosb`) |
 | `MEMORY_V4_BACKUP_KEY` | `~/.config/memory-os/backup.key` | 32-byte AES-256-GCM key, mode 0600 — created by `memory-os-admin backup-key create` (or by `quickstart --apply` on a new SQLite install); **keep a copy off the machine** |
 | `MEMORY_V4_OPS_DIR` | `~/.local/state/memory-os` | Logs, reports, hook state |
+| `MEMORY_V4_LOG_LEVEL` | `WARNING` | Server log level (a `logging` level name); other libraries log at `WARNING` and above only, their message withheld (4.4.0) |
+| `MEMORY_V4_LOG_FILE` | `$OPS/logs/server.log` (HTTP server with `MEMORY_V4_OPS_DIR` set) | 4.4.0: the shared HTTP server's own log, rotated by size; `-` keeps it on standard error; an explicit value must be absolute. Without `MEMORY_V4_OPS_DIR` (a manual `--transport http`), standard error (code `no_ops_dir`). stdio servers always log to standard error |
+| `MEMORY_V4_LOG_MAX_BYTES` | `10485760` (10 MiB) | 4.4.0: size that triggers a rotation, 65536 to 1073741824 |
+| `MEMORY_V4_LOG_BACKUPS` | `5` | 4.4.0: archives kept (`server.log.1` … `.N`), 1 to 20 |
 | `MEMORY_V4_SERVICE_LABEL` | unset | launchd label; required for consistent (server-stopped) backups |
 | `MEMORY_V4_SUPERSEDE_COS` | `0.80` | Set to `1.01` to confine automatic fact supersession (INC-001) |
 | `MEMORY_V4_DEDUP_COS` | `0.92` | Set to `1.01` to confine similarity deduplication on 4.0.0 servers (INC-002) |
@@ -35,8 +39,11 @@ and the build identity, the launchd job, the strict structure of the store, the 
 known AI client configuration (Claude Code, Claude Desktop, Codex, VS Code / GitHub Copilot, Cursor, Antigravity,
 Gemini CLI, Grok CLI, Windsurf): `relay` is OK; `direct-http` will get 401 from a secured server; `legacy-v3` is a
 separate old memory. `--json` gives machine-readable output.
+Clients configured by hand from a fragment (below: Hermes Agent, Goose, OpenCode, Cline, any stdio client) are neither
+checked by `doctor` nor removed by `uninstall` (which names them as `fragment-clients`, to remove by hand).
 
-`setup` prints the client configuration. All clients go through `memory-os-relay` (stdio), which reads the token
+`setup` prints the client configuration. All clients go through the relay (stdio,
+`<python> -m memory_os_v4.ops.relay`; the `memory-os-relay` console script runs the same code), which reads the token
 file itself, so no secret is ever written into a client configuration:
 - **Claude Code** `~/.mcp.json` and **Claude Desktop** `claude_desktop_config.json` →
   `{"mcpServers": {"memory-os-ai": {"command": "<python>", "args": ["-m", "memory_os_v4.ops.relay"]}}}`.
@@ -45,13 +52,166 @@ file itself, so no secret is ever written into a client configuration:
   (each points to the same relay).
 - **Codex** → `codex mcp add memory-os-ai -- <python> -m memory_os_v4.ops.relay`; optionally
   `default_tools_approval_mode = "approve"` under `[mcp_servers.memory-os-ai]` to skip per-call approval.
-- **Claude Code hooks** (`~/.claude/settings.json`): `SessionStart` → `memory-os-admin hook session-start` injects the
-  project brief (framed as data, never instructions); `Stop` → `memory-os-admin hook stop-nudge` asks for a save
-  with atomic facts after `MEMORY_NUDGE_THRESHOLD` tool calls without one.
-- Shared agent rules: `AGENTS.md` / `CLAUDE.md` at the repository root.
+- **Hermes Agent, Goose, OpenCode, Cline, any stdio client** (4.4.0) → fragment only, pasted by hand:
+  `memory-os-admin snippet hermes|goose|opencode|cline|stdio` (also section `1b` of `setup`); nothing is read or
+  written and the token stays in its file. **Antigravity on Windows**: fragment printed by `setup` (no documented
+  Windows path). Where each client reads it: `docs/CLIENTS.md`.
+- **Claude Code hooks, optional** (printed by `setup`; merge them by hand into `~/.claude/settings.json`, no installer
+  writes them): `SessionStart` → `memory-os-admin hook session-start` injects the compact project brief (framed as
+  data, never instructions); `Stop` → `memory-os-admin hook stop-nudge` asks for a save with atomic facts after
+  `MEMORY_NUDGE_THRESHOLD` tool calls without one.
+- Shared agent rules (opt-in): `memory-os-admin snippet agents-md` prints a versioned block (`agents-md v1`) to paste
+  into a project's `AGENTS.md`, or `CLAUDE.md` / `GEMINI.md`; it writes no file, reads no setting and wires nothing.
+  POSIX: `memory-os-admin snippet agents-md >> AGENTS.md` (run it once; to update, replace the whole block between its
+  markers). Windows PowerShell 5.1: `>`/`>>` write UTF-16; paste the block, or pipe it to
+  `Add-Content -Encoding ascii -Path AGENTS.md`. The repository's own `AGENTS.md` carries the same block.
 
 The relay never replays a tool call after a connection loss: the result is reported as *uncertain* (the server may
 already have applied it). Do not repeat a mutation until its status is resolved.
+
+### Relay reconnection, identity and timing (4.4.0)
+Every relay (`memory-os-relay`, `memory-os-admin ui`, the identity read of `memory-os-admin bridge verify`) uses one
+wiring and these six variables of its own process. They are not client settings: `setup`, `snippet` and `quickstart`
+never write them, and a client entry that carries one becomes a hand-edited entry for `quickstart` (never replaced on
+its own, `client_entry_conflict`).
+
+| Variable | Default | Bounds | Meaning |
+|---|---|---|---|
+| `MEMORY_V4_RELAY_CONNECT_TIMEOUT_S` | 3 | 0.5-120 | Seconds for the initialize of one connection attempt |
+| `MEMORY_V4_RELAY_CONTROL_TIMEOUT_S` | 4 | 0.5-120 | A control read (`memory_status`, a status with `request_id`, resources) and the identity probe of a connection (at start, or triggered by a control read) |
+| `MEMORY_V4_RELAY_CALL_TIMEOUT_S` | 300 | 1-3600 | Every upstream request, twice: its hand-over to the HTTP transport, then its answer (`call_timeout`) |
+| `MEMORY_V4_RELAY_RECONNECT_ATTEMPTS` | 4 | 1-10 | Attempts of one reconnection sequence (`1`: the single attempt of 4.3.1) |
+| `MEMORY_V4_RELAY_BACKOFF_BASE_S` | 0.25 | 0.05-10 | Cap of the first pause, doubled at each attempt |
+| `MEMORY_V4_RELAY_BACKOFF_MAX_S` | 2 | 0.05-60 | Largest cap (a base above it refuses both names) |
+
+- **Validation.** Plain decimal digits only (seconds: at most 4 digits and 3 decimals; attempts: at most 2 digits; no
+  sign, exponent, unit or space). Every invalid variable is refused at once, by NAME only, before anything is
+  contacted: `memory-os relay: refused: relay_settings_invalid: <NAMES>; nothing was contacted` (exit 2);
+  `memory-os-admin ui` and `bridge` answer the JSON code `relay_settings_invalid` (exit 2).
+- **Bounded reconnection.** The first connection, and the next request after a failure, run up to
+  `MEMORY_V4_RELAY_RECONNECT_ATTEMPTS` attempts with a pause before each new one (between half the cap and the cap:
+  0.875 to 1.75 s in all with the defaults). No background loop. A definitive code (`token_missing`, `token_invalid`,
+  `authentication_rejected`, `host_rejected`, `identity_changed`) stops at once. When the sequence fails, the request
+  and the requests already queued are answered "nothing was sent".
+- **Every upstream request is bounded** twice by `MEMORY_V4_RELAY_CALL_TIMEOUT_S`: each request the relay sends to the
+  server (a probe, a call, the catalog read by which the MCP SDK validates a result, a preflight, a mutation, the read
+  of a receipt) is bounded at its hand-over to the HTTP transport (a server that slips a `ping` into an answer, then
+  holds the client's answer to it, holds the transport: every later hand-over waits), then at its answer: at most 600 s
+  per upstream request with the defaults (2 x 300 s), then 5 s to leave the connection. One tool call chains several of
+  them; with the defaults, on a connection already established, once the requests queued before it are served: a call
+  that is neither a journaled mutation nor a control read, its probe (bounded as a whole: 300 s), the call, then that
+  catalog read when the tool is missing from the session's catalog: at most 1500 s (5 x 300 s); a journaled mutation,
+  its preflight then the mutation (or, for a `request_id` already journaled, the read of its receipt), each with that
+  catalog read: at most 2400 s (8 x 300 s); `memory_task_create`, `memory_task_update`, `memory_block_compare_and_set`
+  and `memory_forget` whose answer is not a success (an error, `ok` false, not a JSON object) add the read of their
+  receipt, with its catalog read: at most 3600 s (12 x 300 s). A request that triggers a reconnection first waits for
+  that sequence, then is served without a second probe. Triggered by a request other than a control read, the
+  sequence costs, for each attempt, its connection (3 s), its probe (300 s: a probe that fails before that bound leads
+  to the next attempt) and its exit (5 s), plus the pauses (1.75 s at most): at most 1233.75 s with the defaults (4 x
+  308 s + 1.75 s). A read lost once sent is replayed once: after leaving the connection (5 s at most) and such a
+  sequence, the replayed read itself adds at most 1200 s (4 x 300 s), so a read replayed once lasts at most 3938.75 s
+  (1500 + 5 + 1233.75 + 1200) when it was first sent on an established connection, and at most 4877.5 s
+  (5 + 1233.75 + 1200 + 5 + 1233.75 + 1200) when it first waited for its own reconnection sequence (after the exit of
+  the connection found lost, 5 s at most, then served without a second probe, 1200 s at most). These figures assume
+  an unchanged token file: a token rotation seen before a relayed call is sent makes it leave the connection and wait
+  for a new sequence first (5 + 1233.75 s more, at most once per relayed call: one sending of a tool call to the
+  relay's connection, a journaled mutation with its preflight, the mutation and the read of its receipt being one; a
+  second rotation for the same call: nothing sent; a read replayed once is two relayed calls, its first sending and
+  its replay, so it may pay two rotations). A control read is bounded as a whole by
+  `MEMORY_V4_RELAY_CONTROL_TIMEOUT_S`. Through an SSH tunnel the listener always accepts, so a dead or hostile remote
+  server can no longer hold a call forever.
+  `call_timeout`: the connection is treated as lost (the next request reconnects); a hand-over held on the connection
+  ends it once the request in progress is answered, even when that request absorbed the failure (the read of the
+  receipt of a refused compare-and-set mutation: the refusal is answered, the next request reconnects); a mutation is
+  never replayed: one whose preflight failed (not handed over, not answered, a coded
+  answer: `preflight_unavailable`; refused: the code of the refusal, see "Local status") was not sent ("No mutation sent
+  on this attempt"); once the mutation itself is being handed over to the transport, a lost transport, a bound reached
+  or a coded answer leaves it *uncertain*; a read is replayed once (a read lost twice is unavailable; reading again is
+  safe).
+- **Answers.** The relay asks for `Accept-Encoding: identity` and refuses, at its headers, an answer that declares
+  another content coding (the memory server never compresses; decoding is synchronous and uncapped: a few hundred bytes
+  can become gigabytes): its body is never read, the request fails as a lost transport, `upstream_unavailable` (at a
+  connection: that attempt of the sequence, so a server that compresses never starts a relay, about 2 s with the
+  defaults; in a session: a read replayed once; a mutation as above: a coded preflight, not sent; a coded answer to
+  the mutation itself, *uncertain*). Not bounded: the volume of an answer in plain
+  text (the MCP SDK reads an answer whole, without a size cap): a hostile server can send as much as its throughput
+  allows within the bounds above, in memory and processing time (Point B).
+- **Identity** = `serverInfo` (name, version) + `store_instance_id`. At each connection, a `serverInfo` other than the
+  first one locks at once; then `memory_request_status {}` (contract `l3-v2`, a read without receipt) attests the
+  store within `MEMORY_V4_RELAY_CONTROL_TIMEOUT_S` (within `MEMORY_V4_RELAY_CALL_TIMEOUT_S` when a request other than
+  a control read triggered the reconnection: a busy server holds it as an established connection would; that bound
+  spent, the request is answered "nothing was sent" without a new attempt). The same probe runs before every request, on the same session, except
+  a journaled mutation, whose preflight attests the store and is compared to the verified one (the first mutation of a
+  session included), and the session's catalog (`tools/list` reads no store). A failed probe: `identity_unverified`,
+  nothing sent. Another store: `identity_changed`, every request refused until the client restarts. The server
+  version is compared at each **connection** of the relay only: a server restarted in another version on the same
+  store while the relay stays connected is served until the relay's next reconnection, then `identity_changed`. Check
+  the store (a restore, a rollback, an upgrade of the server), then **restart the client** (its app or session). Cost:
+  one more round trip per request, and the probe makes the server open its store (resource reads included, which
+  never write there). Residual windows, not seen: a reconnection between the probe and its request (a
+  read is then served by the new upstream); and between a journaled mutation's preflight and the mutation itself
+  (two requests, a journal scan and two fsyncs apart): a mutation that reaches another store in that window is
+  applied there and journaled `completed` under the verified identity; the next request locks the relay
+  (`identity_changed`). Never switch the target of a tunnel under running clients.
+- **Fail-closed start.** A relay that cannot verify its server within the sequence does not start: `memory-os relay:
+  cannot reach <URL>: <code>` on standard error, exit 1 (`host_rejected` adds the hint: the same port number on both
+  ends of a tunnel). With the defaults its sequence gives up after about 30 s at most (4 x (3 + 4) s plus the pauses,
+  29.75 s; 4.3.1: one attempt of 3 s), not counting the closing of each failed attempt's connection (5 s at most
+  each, against a server that holds it), and the relay exits within 39.75 s at most however slowly the server answers
+  or holds its answers (the wait for a first verified connection, that bound plus a margin of 5 s, then 5 s for its
+  owner task to leave the connection; the processing of what it sends comes on top, see "Answers"); a client with a
+  shorter startup timeout reports its own error first. A server without `l3-v2` (older than 4.0.5) is refused
+  (`identity_unverified`): reads included, unlike 4.3.1; so is such a server that also holds the closing of its
+  sessions, unless it drips its answers so slowly that the attempts and their closings outlast that wait (then
+  `connect_timeout`, exit 1 within the same 39.75 s). Another service on the port is refused too, with the code of its
+  answer: `upstream_unavailable` (an HTTP error, a coded answer), `connect_timeout` (an `initialize` never answered),
+  `authentication_rejected` (a 401 that is not the memory server's).
+- **Bounded stop.** When its client closes standard input, the relay closes its journal, then gives its owner task 5 s
+  to leave the connection: past that bound the closing of the MCP session (its `DELETE`) is cut, so a server that never
+  answers it cannot hold the relay. The bound cuts the network only, never a journal write.
+- **Leaving a connection.** The same 5 s bound (`OWNER_CLOSE_S`) applies each time the relay leaves a connection
+  (a refused probe, a lost connection, a token rotation, a failed attempt): a server that never answers the closing
+  `DELETE` delays the next request by 5 s at most before its bounded sequence, never holds it; each attempt of that
+  sequence that fails against such a server adds its own closing, 5 s at most. The request then goes on as without
+  the hold (served after the reconnection, or answered "nothing was sent" if the sequence fails), except a status or
+  resource read (`memory_status`, the status of a journaled request, the resources: bounded by
+  `MEMORY_V4_RELAY_CONTROL_TIMEOUT_S`, 4 s by default, below these 5 s), which may end `control_timeout` meanwhile
+  (a read: reading again is safe). The answers are unchanged: a mutation whose answer was lost stays *uncertain*
+  (journaled `sending`, never replayed). Only the closing is bounded: a connection kept idle, or a request that takes
+  longer than 5 s, is never cut by it.
+- **Cold or busy server.** A semantic server started without `--warm`, or a server busy with another client's long
+  operation (its engine lock held), may answer the probe of a relay that starts after
+  `MEMORY_V4_RELAY_CONTROL_TIMEOUT_S` (`identity_unverified`, then a new attempt; past the sequence, the relay does not
+  start): start shared servers with `--warm`, or raise that variable.
+- **Codes added in 4.4.0**: `identity_unverified`, `host_rejected` (HTTP 421: the server's Host check, never relaxed;
+  see section 5), `connect_timeout` (no verified connection within the wait of the start: the port accepts and the
+  initialize is not answered, a frozen tunnel or server; or a server that drips its answers and holds the closing of
+  its sessions, see the fail-closed start above), `call_timeout`. A refused connection stays `upstream_unavailable`.
+- **Local status.** `memory_request_status` without ID, through the relay, adds `connection.upstream`: `state`
+  (`ready`, `unavailable`, `identity_changed`), the verified `identity`, `observed_identity`, `last_sequence`
+  (attempts, code, pauses), `verifications`, `timing`; `control_deadline_s` is the bound in effect. A mutation refused
+  by its preflight says "No mutation sent on this attempt" (`attempt_outcome` `not_sent`: `preflight_unavailable`, a
+  preflight not handed over, not answered or answered with a coded answer included, `upstream_not_ready`, `legacy_unattested`, `preflight_invalid`,
+  `maintenance_window`, `invalid_arguments`, `backend_unsupported`, `capability_disabled`, `authentication_rejected`,
+  `token_*`, `identity_changed`); one refused after its preflight, before it was sent, says "mutation not sent on this
+  attempt" (journal integrity, request conflict, an unresolved earlier attempt of the same `request_id`, journal not
+  durable); a failure once the mutation itself was handed over to the transport, or sent, is "outcome uncertain".
+
+### Text to paste (4.4.0): `memory-os-admin snippet TARGET`
+The command prints one text on standard output and does nothing else: no file is written, no hook is installed, the
+token is never read (a fragment names only the path of its file) and no connection is opened.
+- `agents-md`: the rules block above. It reads no setting at all: it works without a service, even with an invalid
+  `MEMORY_V4_URL`.
+- `hermes`, `goose`, `opencode`, `cline`, `stdio`: the MCP entry of a client configured by hand, **for this machine**
+  (the absolute path of the running Python, then `MEMORY_V4_CLIENT_ID` = the target, `MEMORY_V4_URL`,
+  `MEMORY_V4_TOKEN_FILE` and `MEMORY_V4_OPS_DIR` of the current settings): run it where the client runs. The fragment
+  alone goes to standard output; where to paste it, why it is not automatic and the merge notes go to standard error
+  as `# ` lines, so `memory-os-admin snippet goose > goose-entry.yaml` keeps the fragment only.
+- Exit 0 when printed. Exit 2 when refused, with one line on standard error and nothing on standard output:
+  `refused: settings_invalid: ...` (an invalid `MEMORY_V4_URL`), `refused: fragment_<reason>: ...` (a relative path,
+  an ephemeral interpreter such as `uvx`, a control or invisible character, a value the secret guard flags: the
+  message names the field or the rule, never the value), or an unknown target (usage error). The message of
+  `settings_invalid` is fixed: it never quotes the URL.
 
 ### The backup key (4.2.0)
 ```bash
@@ -89,6 +249,7 @@ memory-os-admin backup-key create   # creates the 0600 key if missing; prints it
 | Encrypted backup | `memory-os-admin backup` | 04:00 (`<label>.backup`) | `$OPS/logs/backup.jsonl`; newest archive of 7 distinct days + 4 distinct weeks |
 | Health report | `memory-os-admin health` | 08:30 (`<label>.health`) | `$OPS/reports/YYYY-MM-DD.md`, macOS notification on anomaly |
 | Restore drill | `memory-os-admin restore-drill` | monthly and after every upgrade | `$OPS/logs/restore_drill.jsonl` |
+| Markdown export (4.4.0) | `memory-os-admin export-md --project P --output PATH`, then `--apply` | on demand, never scheduled | JSON report on stdout (`sha256`, counts) |
 
 Until the transactional SQLite store (ADR-001 S4) ships an online backup, a **qualified** backup needs positive
 evidence that no writer runs. A free `writer.lock` is NOT proof of the absence of a legacy writer (4.0.0 ignores
@@ -103,12 +264,123 @@ The health report flags: `/health` or `/ready` not OK (404 on a 4.0.0 server is 
 truncated log, **new** fact supersessions while confined, no verified qualified backup (present, unchanged) in
 26 h, free disk under 5 GiB.
 
+### Server log (4.4.0, I9)
+The shared HTTP server writes its own log, `$OPS/logs/server.log` (`0600`, directory of this user that nobody else may
+write), and rotates it itself by size into `server.log.1` … `server.log.5` (10 MiB each by default: about 60 MiB, up
+to about 80 MiB while a rotation is deferred — the archives, a staged `server.log.0` and a live file of twice the size —,
+a single record larger than the size being written alone; `MEMORY_V4_LOG_*` above). A rotation renames the live file first (`server.log.0`, then `.1`): a `server.log.0` left by a crash is
+finished by the next rotation. It is attached once the port is bound: a server that cannot start leaves its error on
+its standard error (`server.err`) and creates no file. One writer only (`server.log.lock`): a second server on the
+same file keeps its log on standard error. Standard error keeps one JSON line per start (`{"log": "file", ...}` or
+`{"log": "stderr", "code": ...}`), the rare notices of the log itself, uncaught exceptions and warnings. On Windows a
+program that holds `server.log` open without sharing deletion delays the rotation (notice `rotation_deferred`), and no
+archive moves until the live file can; beyond twice the size, records are dropped and their count is written once the
+rotation succeeds, or when the server stops (else `{"log": "records_dropped", ...}` on standard error). The service
+definitions are unchanged: the old `server.err` (or `server.log` in the store of a `setup` install) was never rotated
+and is never touched by the product; when it is large, stop the service, move it away, start the service again. In a
+container, `MEMORY_V4_LOG_FILE=-` keeps the log in `docker logs` (`serve` passes the `MEMORY_V4_LOG_*` variables to
+the server); the image of the repository's `Dockerfile` sets it, and `-e MEMORY_V4_LOG_FILE=<absolute path>` at
+`docker run` writes the rotated file there instead.
+
+### Local dashboard (4.4.0): `memory-os-admin ui`
+`memory-os-admin ui [--no-open] [--project P]` shows the local dashboard (the MCP App `ui://memory-os/dashboard.html`:
+facts, tasks, timeline) in a browser of this machine. It needs the shared service running, of the **same version**
+(the launchd/systemd service, or `memory-os-admin serve` in another terminal; on Windows, `serve`): the command never
+starts or stops a service. It uses the relay's settings (`MEMORY_V4_URL`, `MEMORY_V4_TOKEN_FILE`, `MEMORY_V4_OPS_DIR`);
+there is no other option and no variable of its own. It reaches the service through the relay's own wiring (the
+relay timing variables, the bounded reconnection and the identity probe of "Relay reconnection, identity and timing"
+above; the first connection is awaited at most the bound of one sequence plus 5 s, 34.75 s with the defaults; a
+refusal then gives the relay's owner task 5 s to leave its connection: with the defaults, however slowly the service
+answers or holds its answers, a refusal of the connection or of its identity is printed within 39.75 s at most, a later refusal (after
+the catalog read, 5 s at most more) within 44.75 s). Nothing is bound or printed
+before these checks pass: not in a container; the packaged pages are their pinned bytes; the service answers as
+`memory-os-v4` of this exact version and offers every dashboard tool. Then it listens on `127.0.0.1` (an
+ephemeral port; no host or port option exists, `MEMORY_V4_HOST` is ignored) and prints, on standard output only:
+```
+memory-os-admin ui: service memory-os-v4 <VERSION> at http://127.0.0.1:<SERVICE-PORT>/mcp/ (dashboard verified, sha256 <12 HEX>)
+Open this one-time link in ONE browser within 120 s; it is spent at first use, never share it:
+http://127.0.0.1:<PORT>/s/<ONE-TIME-NONCE>
+<whether a browser is opened>
+Ctrl+C stops the dashboard.
+```
+- **Security model (D7).** The bearer token stays in this process (read by the relay's code, as `memory-os-relay`
+  does): never sent to the browser, never printed, logged nor put on a command line. The link is random (256 bits),
+  valid 120 s after it is printed and spent once; opening it (a GET) spends nothing, the page spends it by a POST once
+  the tab is visible, which sets a session cookie (`HttpOnly`, `SameSite=Strict`, `Path=/`, named after the port) and
+  gives the tab a key kept in its `sessionStorage`; every later request needs both (cookies are shared by all the
+  ports of 127.0.0.1, the key is not: a value another port sets under the same name is ignored, never a lockout).
+  Host must be exactly `127.0.0.1:<PORT>` and Origin exactly
+  `http://127.0.0.1:<PORT>` (required on every POST): DNS rebinding and other local pages are refused. GET serves only
+  the two static pinned pages; every state change is an authenticated POST (`/s/<nonce>`, `/rpc`, `/bye`). Answers
+  are `Cache-Control: no-store`, with a strict Content-Security-Policy (scripts and styles by hash, `frame-ancestors`;
+  the dashboard framed `sandbox allow-scripts`, `connect-src 'none'`), no CORS header, no access log.
+- **One browser, one session.** One session per process: another use of the link is refused (HTTP 410) and reported
+  once on standard output (`refused another use of the one-time link...`): if it was not you, stop now (Ctrl+C). A
+  second tab shows "No dashboard session in this tab". Never redirect standard output to a file (the link would stay
+  there; it is spent or expired within 120 s anyway).
+- **Limits (not configurable).** Link 120 s; session idle 30 min; session age 8 h. The process then stops by itself.
+- **Browser.** The command never puts the link on a command line of its own. macOS: the default browser, the link
+  given on `osascript`'s standard input. Windows: the default handler (`os.startfile`); Windows then starts the browser
+  with the link on the browser's command line, readable by the same user, by administrators and by process-creation
+  audit logs (the link is spent at first use, within 120 s, and a reuse is refused and reported); use `--no-open` and
+  paste the link to avoid it. Elsewhere (Linux...) and whenever `BROWSER` is set, nothing is opened: the link would be
+  on a command line, readable by other local users; paste it. `--no-open`: never.
+- **What the page may do (D8, D24).** Exactly `mcp_app.APP_TOOLS` (reads; task status transitions by compare-and-set,
+  patch keys within `mcp_app.APP_PATCH_KEYS`; the soft-delete of ONE fact by compare-and-set, `expected_revision`
+  required, never by query); the `request_id` of a change is the page's, never generated here. No free text edit, no
+  task creation, no other tool (refused before the service, `-32602`). `secret_guard` applies in the service as for
+  any client. The dashboard resource itself is served from the local pinned bytes.
+- **Journal and uncertainty.** Changes go through the relay's durable path (`l3-v2` preflight, no replay) and are
+  journaled in `$OPS/relay/admin-ui-<uuid>.jsonl` (or `MEMORY_V4_RELAY_JOURNAL_DIR`), attributed to the client
+  `memory-os-admin-ui`. A change whose answer was lost is reported "outcome unknown" and never retried: read its status
+  (`memory_request_status` with its `request_id` from a relayed client, or `memory-os-admin doctor`). A compare-and-set
+  conflict (`revision_conflict`, task ETag) is a final answer, not an uncertainty.
+- **Refusals before service.** One JSON object on standard output, `{"ok": false, "code": "...", "error": "..."}`, exit
+  1: `ui_in_container`, `ui_contract_inconsistent`, `ui_resource_invalid` (reinstall), `token_missing`,
+  `token_invalid`, `authentication_rejected`, `upstream_unavailable`, `control_timeout`, `identity_changed`,
+  `upstream_not_memory_os`, `upstream_version_mismatch` (restart the service after an upgrade), `upstream_without_ui`,
+  `bind_failed`, `bind_not_loopback`, `invalid_settings`, `interrupted`, `ui_failed`; from the relay's wiring:
+  `connect_timeout`, `host_rejected`, `identity_unverified`. Exit 2: `relay_settings_invalid` (a relay timing
+  variable, named; as the relay and `bridge`).
+- **End.** `stopped (<reason>).` on standard output: `closed_by_browser` (the page closed the session), `idle`,
+  `max_age`, `signal` (Ctrl+C, `SIGTERM`; Ctrl+Break on Windows): exit 0; `link_expired` (never used): exit 1; a usage
+  error: exit 2. After that line the process exits within 5 s (the relay's owner task leaves its connection, its
+  closing `DELETE` cut past that bound).
+- **Manual checks.** Always with a throwaway `MEMORY_V4_URL` (an ephemeral port, never the production one),
+  `MEMORY_V4_TOKEN_FILE`, `MEMORY_V4_OPS_DIR` and `HOME`: widths 380, 460 and 1280 px; themes auto, light and dark;
+  keyboard only (`/`, `1` `2` `3`, arrows, Home/End, Enter, Esc); a compare-and-set conflict provoked by a concurrent
+  update (banner, nothing overwritten, Reload); a browser console free of Content-Security-Policy or Trusted Types
+  violations. The same list is in `ui/README.md` of the source repository (not shipped in the wheel nor the sdist).
+
+### Markdown export (4.4.0): `memory-os-admin export-md`
+`memory-os-admin export-md (--project P | --all-projects) --output PATH [--at ISO] [--apply [--replace]]` exports, one
+way, the memory of a project (its own blocks, the active decisions and facts, the tasks that are not done) to a
+Markdown file such as a repository's `MEMORY.md`; SQLite stays the only source of truth and the file is never read
+back. Preview by default: a JSON report on standard output (counts, `bytes`, `sha256`), nothing written. `--apply`
+creates the file exclusively (mode 0600); `--apply --replace` replaces only a previous export (line 1 is
+`<!-- memory-os-ai:export-md:v1 -->`), never a hand-written file (against another account; a process of the same
+account is outside this guarantee, see `EXPORT_MD_v1.md`, Limits). The store is read read-only, like `doctor` does,
+whether the service runs or not: no token, no network. The command reads `MEMORY_V4_DIR` (the store),
+`MEMORY_V4_OPS_DIR` and `MEMORY_V4_BACKUP_DIR` (never a target, nor `~/.claude`) and `MEMORY_V4_PROJECT_REGISTRY`.
+Every field is masked by the secret guard and escaped; `--at` defaults to now (compare two exports with a fixed
+`--at`). Exit 0 (preview or written), 1 (a refusal: `{"ok": false, "code": ...}`), 2 (usage: neither or both of
+`--project` and `--all-projects`, no `--output`, `--replace` without `--apply`, `--project '*'`; or the report
+`settings_invalid`: export-md never uses `MEMORY_V4_URL`, but it is checked as for every command but `snippet`). A
+failure AFTER the file is published (`written_not_synced`: the directory could not be synced; `published_unverified`:
+the directory changed meanwhile, or NFS or overlayfs kept the replaced file linked) still exits 1, but its report holds `"published": true`: the file IS in place, check
+it. A directory of `--output` (or a parent) that another account could change is refused (`target_parent_unsafe`). A
+replacement is not previewed: on a previous export the preview answers `target_exists`; run `--apply --replace` and
+compare the `sha256` of the report. Windows: refused in 4.4.0 (`readonly_open_unqualified_platform`). Format, codes
+and limits: `EXPORT_MD_v1.md`.
+
 ## 4. Runbooks
 Base commands: `U=gui/$(id -u)`; stop `launchctl bootout $U/<label>`; start `launchctl bootstrap $U <plist>`.
 **After editing a plist, `launchctl kickstart -k` does NOT reload it: use bootout + bootstrap, then check the
 process environment** (`ps eww -p <pid> | tr ' ' '\n' | grep MEMORY_V4_`).
 
-- **RB-01 Server does not start / clients disconnected** — `launchctl print $U/<label>`, `tail server.log`.
+- **RB-01 Server does not start / clients disconnected** — `launchctl print $U/<label>`, `tail` the server's
+  standard error (`$OPS/logs/server.err`, or `server.log` in the store for a `setup` install: startup failures,
+  port in use), then `$OPS/logs/server.log` (4.4.0: what the running server logged).
   Usual causes: port in use; token file missing or not 0600 (a SEC-1 server refuses to start); broken Python env;
   memory pressure. Fix, bootout + bootstrap, `memory-os-admin health`; restart the client app if the relay gave up.
 - **RB-02 Inconsistent index** — compare `total`, `bm25_docs`, `vector_count` in `memory_status`. Stop, back up,
@@ -127,7 +399,9 @@ process environment** (`ps eww -p <pid> | tr ' ' '\n' | grep MEMORY_V4_`).
   lock, trace), never by rewriting the log.
 - **RB-06 Version rollback** — consistent backup first; point the service back to the previous release; for a
   storage-format change follow ADR-001's rollback (never reopen newer data with older software without
-  reconciliation).
+  reconciliation). Then restart every client: a 4.4.0 relay that reconnects to a server whose version changed during
+  its session refuses it (`identity_changed`), and one that stayed connected compares the version only at its next
+  reconnection.
 - **RB-07 Secret stored in memory** — `memory_forget` immediately; physical purge with the purge tool when available;
   **rotate the secret at its source** (the only certain protection); check the next backup does not reintroduce it.
 - **RB-08 Truncated log / interrupted migration** — a truncated line means an **uncertain result**, not
@@ -135,9 +409,72 @@ process environment** (`ps eww -p <pid> | tr ' ' '\n' | grep MEMORY_V4_`).
   compare with the clients' witness logs / request receipts, then run an authorised recovery. Never delete or
   move the line automatically, never assume it was not acknowledged. Migrations never modify their source —
   restart from it; drill RB-04 before resuming heavy writes.
+- **RB-09 Bridge clients disconnected (4.4.0)** — on the machine of the clients, with the relay's `MEMORY_V4_URL` and
+  `MEMORY_V4_TOKEN_FILE`: `memory-os-admin bridge verify --expect-store-instance-id <ID>`. `tunnel_down`: ssh ended
+  (`-L`: about 45 s after the link was lost): start the command printed by `bridge prepare` again; `tunnel_timeout`:
+  the port accepts and nothing answers in time: a frozen tunnel or server, or (`-R`) a stale sshd session of the other
+  machine that still holds the port: stop ssh, wait for sshd to drop the session (`ClientAliveInterval`) or end it
+  there, then start ssh again; `tunnel_no_upstream`: the tunnel is up, start the server at its other end;
+  `host_rejected`: the two ends use different port numbers; `authentication_rejected` or `token_*`: copy the token
+  file again (out of band, 0600); `store_identity_mismatch`, or `identity_changed` in a client: another store answers
+  behind the port: stop the clients and check before going on. Then restart the client apps whose relay gave up (a
+  relay does not start without a verified server). Never repeat an uncertain mutation: `memory_request_status` first.
+  Codes and limits: `SSH_BRIDGE_v1.md`.
 
 Incidents: severity S1 (loss, corruption, leak, abusive invalidation) → confine immediately, freeze writes,
 post-mortem within 48 h; S2 (prolonged outage, stale backup) → same day; S3/S4 → backlog.
+
+## 5. SSH bridge to a server on another machine (4.4.0, macOS and Linux)
+One store and one server, on ONE machine; the clients of the other machine reach that server through an `ssh` tunnel
+that the operator starts. `memory-os-admin bridge` prepares and verifies it: it starts, stops and writes nothing, and
+never prints the token it reads (`prepare` never reads it; a listener that already holds the token may send it back in
+a form `verify` does not recognize, see below). Windows: refused (`bridge_unsupported_platform`, D14).
+```bash
+export MEMORY_V4_URL=http://127.0.0.1:8766/mcp/                                  # FIRST: the port of the tunnel
+memory-os-admin bridge prepare --ssh user@vps --server-on remote --port 8766    # server on user@vps: ssh -L
+memory-os-admin bridge prepare --ssh user@vps --server-on local --port 8766     # server on this machine: ssh -R
+memory-os-admin bridge verify --expect-store-instance-id <ID>                   # on the machine of the clients
+```
+- **The same port number on both ends (D13).** The server accepts only the Host of its own port, and this check is
+  never relaxed: the tunnel is `127.0.0.1:P:127.0.0.1:P`. When P is taken where the tunnel listens (8765: the local
+  service), use another number on BOTH ends: `--port 8766`, the server listening on `127.0.0.1:8766`, the clients on
+  `MEMORY_V4_URL=http://127.0.0.1:8766/mcp/`. Different numbers: HTTP 421, `host_rejected`.
+- **`prepare`** prints the exact command (`ssh -N -o ExitOnForwardFailure=yes -o ServerAliveInterval=15 -o
+  ServerAliveCountMax=3`, one `-L` or `-R` between loopback addresses, no remote command), the steps and the
+  `client_env`. Set `MEMORY_V4_URL` before it: otherwise the default port 8765 is used and, when a service listens
+  there, `prepare` sends it one unauthenticated `GET /health` to name the holder. On macOS, `-R` on 8765 is refused
+  (`reverse_default_port_refused`): it would hand this machine's own service to the other one.
+- **`verify`** runs on the machine of the clients and stops at the first failure: the token file (before any
+  connection; read once: that one token is sent by every authenticated request of `verify`, the reconnections of its
+  identity read included, and a rotation of the file during `verify` is not seen: the next `verify` reads the new
+  token), the port, the listener (Linux, before the token is sent; not inspected on macOS), `/health` without
+  then with the token, the identity (`serverInfo` + `store_instance_id`, read through the relay's wiring without any
+  journal), compared to `--expect-store-instance-id` (run `verify` on the store's machine first to read it). One JSON
+  report; exit 0, 1 (the tunnel or the server) or 2 (usage, platform, settings, arguments). `verify` ends within
+  64.25 s with the default relay timing (`prepare`: 12.5 s) however slowly the listener answers or holds its answers:
+  each wait and its bound are listed in `SSH_BRIDGE_v1.md`, section 9. A coded answer (any `Content-Encoding` but
+  `identity`) is never read nor decoded: `health_unrecognized` for `/health`, `upstream_unavailable` for the identity
+  read. Not bounded: the volume of a plain-text answer to the identity read (the MCP SDK reads an answer whole): a
+  listener that floods it is limited only by its throughput within these bounds, in memory and processing time
+  (Point B). A received value that carries the token back in a recognized form is refused, never printed. It is
+  recognized by 24 consecutive characters of the token in order, case ignored, whatever lies between them (a whole
+  copy, a truncated, prefixed or upper-cased one, one cut into pieces or interleaved with any other characters). Not
+  recognized (declared limit, Point B, `SSH_BRIDGE_v1.md`, section 2): a copy reordered or encoded otherwise; a copy
+  spread over several received values (each value is checked alone: the token then reads across the printed values);
+  a copy deprived of one character in every 24 consecutive ones (for a token of 43 characters, all of it but one or
+  two characters).
+- **The token** is copied out of band into a 0600 file (a file of its own when the client machine runs its own
+  server). On the client machine, configure the clients with `memory-os-admin snippet <client>` or `setup`; never
+  `quickstart` there (a second server and a second store).
+- **Through the tunnel**, the relay bounds the hand-over and the answer of every upstream request (one tool call
+  chains several) and verifies the store before each tool call ("Relay reconnection, identity and timing", section
+  2). With `-L`, ssh ends about 45 s after the link is
+  lost and the port is free again: new requests fail fast ("nothing was sent"). With `-R`, the port of the clients is
+  held by the sshd of the other machine until it drops the session (`ClientAliveInterval 15` and
+  `ClientAliveCountMax 3` there, required: `SSH_BRIDGE_v1.md`, section 3); until then every request waits its bound (a
+  control read `control_timeout`, any other request `identity_unverified` after `MEMORY_V4_RELAY_CALL_TIMEOUT_S`, a
+  journaled mutation `preflight_unavailable`) and `verify` there answers `tunnel_timeout`. Runbook RB-09.
+- Threat model, every code, limits and the manual run: `SSH_BRIDGE_v1.md`.
 
 
 ## Candidate 4.0.2 : diagnostic et limites de SQLite
@@ -180,6 +517,9 @@ relais : les mutations vers un serveur legacy sans `l3-v2` sont refusées, les
 lectures restent possibles. Ne pas substituer le relais candidat à la production
 4.0.3 avant qualification sur copie et GO. Une rotation de jeton ne rejoue jamais
 une mutation ; les contrôles de permissions 0600 restent obligatoires.
+**4.4.0 (amendement P5)** : un relais 4.4.0 ne démarre plus devant un serveur sans
+`l3-v2`, lectures comprises (`identity_unverified`, sortie 1) ; voir « Relay
+reconnection, identity and timing » (section 2) et `CONTRACTS_L3_L4_v2.md`, § 4.
 
 Après une réponse incertaine : **ne pas répéter la mutation**, même si une recherche
 ne trouve rien. Appeler `memory_request_status` sans ID via le relais pour obtenir

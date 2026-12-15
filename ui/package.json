@@ -1,0 +1,17 @@
+{
+  "name": "memory-os-ai-dashboard",
+  "version": "0.0.0",
+  "private": true,
+  "description": "MCP App pages of memory-os-ai: dependency-free sources and deterministic build (D6). Never published.",
+  "license": "LGPL-3.0-or-later",
+  "engines": {
+    "node": "26.13.1"
+  },
+  "scripts": {
+    "build": "node build.mjs",
+    "check": "node build.mjs --check",
+    "test": "node --test \"tests/*.test.mjs\""
+  },
+  "dependencies": {},
+  "devDependencies": {}
+}

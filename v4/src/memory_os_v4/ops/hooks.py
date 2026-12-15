@@ -85,27 +85,63 @@ def session_start(payload: dict, settings: OpsSettings | None = None) -> dict | 
     }
 
 
+def _refused(result) -> bool:
+    """True if a tool result (the ``content`` of a ``tool_result`` block: a text or a list of blocks) is a refusal
+    of the memory server: a JSON object with ``"ok": false`` (``secret_detected`` included)."""
+    if isinstance(result, str):
+        texts = [result]
+    elif isinstance(result, list):
+        texts = [block.get("text") for block in result if isinstance(block, dict) and block.get("type") == "text"]
+    else:
+        return False
+    for text in texts:
+        try:
+            data = json.loads(text) if isinstance(text, str) else None
+        except ValueError:
+            continue
+        if isinstance(data, dict) and data.get("ok") is False:
+            return True
+    return False
+
+
 def count_tool_calls(transcript: Path) -> tuple[int, int]:
-    """(total tool calls, tool calls since the last memory save) in a Claude Code transcript (JSONL)."""
-    total = since = 0
+    """(total tool calls, tool calls since the last memory save) in a Claude Code transcript (JSONL).
+
+    4.4.0 (D10, arbitrage S9): a save whose result is a refusal (``"ok": false``, e.g. ``secret_detected``: nothing
+    was stored) is not a save; it counts as an ordinary tool call. A save whose result is not in the transcript (yet)
+    still counts, as before."""
+    calls: list[tuple[object, bool]] = []      # (tool_use id, is a memory save), in order
+    saves: set = set()                         # ids of the save calls, whose results are read
+    refused: set = set()
     with transcript.open(encoding="utf-8") as fh:
         for line in fh:
             try:
                 entry = json.loads(line)
             except ValueError:
                 continue
-            if entry.get("type") != "assistant" or entry.get("isSidechain"):
+            if not isinstance(entry, dict) or entry.get("isSidechain"):
                 continue
-            content = (entry.get("message") or {}).get("content")
+            message = entry.get("message")
+            content = message.get("content") if isinstance(message, dict) else None
             if not isinstance(content, list):
                 continue
             for block in content:
-                if not isinstance(block, dict) or block.get("type") != "tool_use":
+                if not isinstance(block, dict):
                     continue
-                total += 1
-                name = block.get("name", "")
-                since = 0 if ("memory-os" in name and name.endswith(SAVE_TOOLS)) else since + 1
-    return total, since
+                if entry.get("type") == "assistant" and block.get("type") == "tool_use":
+                    name = block.get("name", "")
+                    save = isinstance(name, str) and "memory-os" in name and name.endswith(SAVE_TOOLS)
+                    calls.append((block.get("id"), save))
+                    if save and isinstance(block.get("id"), str):
+                        saves.add(block["id"])
+                elif (entry.get("type") == "user" and block.get("type") == "tool_result"
+                      and isinstance(block.get("tool_use_id"), str) and block["tool_use_id"] in saves
+                      and _refused(block.get("content"))):
+                    refused.add(block["tool_use_id"])
+    since = 0
+    for tool_id, save in calls:
+        since = 0 if save and not (isinstance(tool_id, str) and tool_id in refused) else since + 1
+    return len(calls), since
 
 
 def stop_nudge(

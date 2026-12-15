@@ -225,6 +225,23 @@ def _raw(port: int, request: bytes) -> bytes:
     return data
 
 
+def _answer_before_body(port: int, head: bytes) -> bytes:
+    """The answer to a request whose head announces a body (``Content-Length``) that is NEVER sent, read to EOF.
+
+    CI-J0 (windows-p1, 4.4.0): with the whole body sent, the server answers from the head and closes with the body
+    unread, so its system resets the connection (RST). macOS and Linux still hand the client the answer received
+    before the reset; Windows discards it (recv fails with WSAECONNRESET) whenever the reset arrives before the client
+    reads, so the answer read was empty (b"") at random. Here nothing is left unread on the server: its close is
+    graceful on every system. A server that waited for the body before answering (that read or parsed it) never
+    answers: the read times out and the test fails."""
+    with socket.create_connection(("127.0.0.1", port), timeout=10) as sock:
+        sock.sendall(head)
+        data = b""
+        while chunk := sock.recv(65536):
+            data += chunk
+    return data
+
+
 def test_real_loopback_server_refuses_poisoned_requests(tmp_path, token_file, monkeypatch):
     import uvicorn
 
@@ -280,11 +297,15 @@ def test_real_loopback_server_refuses_poisoned_requests(tmp_path, token_file, mo
             status = int(answer.split(b" ", 2)[1]) if answer.startswith(b"HTTP/1.1 ") else 0
             assert status in (400, 401), (request[:60], answer[:80])
             assert TOKEN not in answer
+        # The 1 MiB urlencoded form is refused from the head alone: the answer comes before any byte of the body.
         form = b"a=1&" * (256 * 1024)
-        answer = _raw(port, b"POST /mcp/ HTTP/1.1\r\nHost: 127.0.0.1:" + str(port).encode() + b"\r\n" + bearer +
-                      b"Content-Type: application/x-www-form-urlencoded\r\nAccept: application/json, text/event-stream\r\n"
-                      b"Content-Length: " + str(len(form)).encode() + b"\r\nConnection: close\r\n\r\n" + form)
+        answer = _answer_before_body(port, b"POST /mcp/ HTTP/1.1\r\nHost: 127.0.0.1:" + str(port).encode() + b"\r\n" +
+                                     bearer + b"Content-Type: application/x-www-form-urlencoded\r\n"
+                                     b"Accept: application/json, text/event-stream\r\n"
+                                     b"Content-Length: " + str(len(form)).encode() + b"\r\nConnection: close\r\n\r\n")
+        assert answer.startswith(b"HTTP/1.1 "), answer[:80]
         assert int(answer.split(b" ", 2)[1]) in (400, 406, 415), answer[:80]
+        assert b'"ok": true' not in answer and b'"ok":true' not in answer
     finally:
         box["server"].should_exit = True
         thread.join(20)
