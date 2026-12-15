@@ -12,6 +12,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from .code_anchors import MAX_ANCHORS, CodeAnchorIn, check_list
 from .identity_policy import validate_new_identity
 
 _PROJECT_DESC = (
@@ -40,6 +41,11 @@ _FACETS_DESC = (
     "bench/data/enrich/PREDICATES.md); anything else normalizes to 'other'. Indexed for exact "
     "(subject, predicate) lookup; only fused into ranking when the server's facet channel is "
     "enabled, otherwise stored but unused."
+)
+# 4.4.0 (chantier 5, K1): the anchors of a statement; see code_anchors.py (no credit in what the model reads, K7).
+_CODE_ANCHORS_DESC = (
+    "Optional, max 8: code this statement points to (path relative to the repository root, POSIX, no ..; "
+    "optional symbol, line, commit hex). Shown, never used for ranking."
 )
 _QUERY_FACETS_DESC = (
     "0-8 (subject, predicate) pairs this question is about -- no object, this is a query pattern "
@@ -136,6 +142,13 @@ class FactIn(BaseModel):
     facets: list[FacetIn] | None = Field(None, max_length=8, description=_FACETS_DESC)
     identity: FactIdentityIn | None = Field(None, description="Explicit subject/property identity for facts. Names or retrieval facets alone do not authorize replacement.")
     replaces: list[str] | None = Field(None, description="Ids of facts explicitly replaced in the same project; new validity must start later.")
+    code_anchors: list[CodeAnchorIn] | None = Field(None, max_length=MAX_ANCHORS, description=_CODE_ANCHORS_DESC)
+
+    @field_validator("code_anchors")
+    @classmethod
+    def anchors_list(cls, value):
+        # 4.4.0 (K1): [] is absent; a repeated anchor refuses the call (fail-closed, fixed message).
+        return check_list(value)
 
 
 class MessageIn(BaseModel):
@@ -345,6 +358,18 @@ class ForgetIn(MutationIn):
     )
     confirm: bool = Field(False, description="Must be true when forgetting by query (safety guard).")
     reason: str = Field(..., min_length=1, description="Why this item is being forgotten (required; not stored with the item; only its length is logged).")
+    expected_revision: str | None = Field(
+        None, pattern=r"^[0-9a-f]{64}$",
+        description="Compare-and-set: the item's revision as last read; requires item_id and request_id, no query. "
+        "A different current revision forgets nothing (revision_conflict). Omit for the unconditional soft-delete.")
+
+    @model_validator(mode="after")
+    def compare_and_set(self):
+        # 4.4.0 (Lot 3, A5, D8): the controlled soft-delete targets one known item, once.
+        if self.expected_revision is not None and (self.item_id is None or self.query is not None
+                                                   or self.request_id is None):
+            raise ValueError("expected_revision requires item_id and request_id, and no query")
+        return self
 
 
 class IngestIn(MutationIn):
@@ -389,6 +414,33 @@ class SearchOccurrencesIn(BaseModel):
     keyword: str = Field(..., min_length=1, description="Keyword or short phrase to count exact occurrences of.")
     project: str | None = Field(None, description=_PROJECT_DESC)
     limit: int = Field(20, ge=1, le=200, description="Maximum number of matching snippets to return.")
+
+
+class OpenDashboardIn(BaseModel):
+    """4.4.0 (Lot 3, A6): the bootstrap of the local dashboard (MCP App); every argument optional."""
+    model_config = ConfigDict(extra="forbid")
+
+    project: str | None = Field(None, max_length=512, description=_PROJECT_DESC)
+    view: Literal["facts", "tasks", "timeline"] | None = Field(None, description="Initial view; defaults to facts.")
+
+
+class ListItemsIn(BaseModel):
+    """4.4.0 (Lot 3, A15, A29, A31): the dashboard's listing of stored statements, without a query."""
+    model_config = ConfigDict(extra="forbid")
+
+    project: str | None = Field(None, max_length=512, description=_PROJECT_DESC)
+    at_time: str | None = Field(
+        None, description="Only items valid at this time; omitted: every item not deleted, superseded ones included "
+        "(they carry valid_until and invalidated_by)." + _ISO_DESC_SUFFIX)
+    kinds: list[Literal["fact", "summary", "procedure", "belief"]] | None = Field(
+        None, min_length=1, max_length=4, description="Item kinds to list; defaults to all four.")
+    tags: list[Annotated[str, Field(min_length=1, max_length=80)]] | None = Field(
+        None, min_length=1, max_length=8,
+        description="Keep the items holding at least one of these tags (case-insensitive), e.g. ['decision'].")
+    ids: list[Annotated[str, Field(min_length=1, max_length=512)]] | None = Field(
+        None, min_length=1, max_length=100, description="Read back exactly these item ids (at most 100).")
+    limit: int = Field(50, ge=1, le=100, description="Page size; newest event_time first.")
+    cursor: str | None = Field(None, max_length=512, description="next_cursor of the previous page.")
 
 
 class RequestStatusIn(BaseModel):

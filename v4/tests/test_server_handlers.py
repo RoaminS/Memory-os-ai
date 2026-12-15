@@ -583,6 +583,47 @@ def test_selfcheck_exits_zero(capsys):
     assert "RESULT: PASS" in captured.out
     for name in server.TOOL_MODELS:
         assert name in captured.out
+    # 4.4.0 (Lot 3, A18): the packaged dashboard is checked too.
+    assert any(line.split() == ["dashboard_resource", "ok"] for line in captured.out.splitlines())
+
+
+def test_selfcheck_fails_when_the_packaged_dashboard_is_altered_or_missing(capsys, tmp_path, monkeypatch):
+    """4.4.0 (Lot 3, A18): a package whose dashboard is not the pinned bytes is a broken package (FAIL)."""
+    from memory_os_v4 import mcp_app
+    from pathlib import Path
+
+    genuine = Path(mcp_app.__file__).parent / "resources" / "ui" / "dashboard.html"
+    (tmp_path / "altered.html").write_bytes(genuine.read_bytes().replace(b"</body>", b"<p>x</p></body>"))
+    try:
+        for source in (tmp_path / "altered.html", tmp_path / "missing.html"):
+            mcp_app.ui_bytes.cache_clear()
+            monkeypatch.setattr(mcp_app, "_ui_source", lambda name, source=source: source)
+            rc = server._selfcheck()
+            out = capsys.readouterr().out
+            assert rc == 1 and "RESULT: FAIL" in out
+            rows = [line.split() for line in out.splitlines() if line.startswith("  ")]
+            assert [row[0] for row in rows if row[1] == "error:"] == ["dashboard_resource"]   # the only failure
+    finally:
+        monkeypatch.undo()
+        mcp_app.ui_bytes.cache_clear()
+
+
+def test_list_items_on_a_cold_semantic_server_defers_retrieval(tmp_path, monkeypatch):
+    """4.4.0 (Lot 3): the app's listing opens a cold server's store without loading the encoder (as the changes
+    feed): ``get_engine(model_free=True)``."""
+    from memory_os_v4 import memory
+    monkeypatch.setattr(server, "_engine", None)
+    monkeypatch.setattr(memory, "_make_embedder", lambda *_: (_ for _ in ()).throw(AssertionError("no model")))
+    monkeypatch.setenv("MEMORY_V4_DIR", str(tmp_path / "cold"))
+    monkeypatch.setenv("MEMORY_V4_STORE_BACKEND", "sqlite_s1")
+    monkeypatch.delenv("MEMORY_V4_WORK_STATE", raising=False)
+    monkeypatch.setenv("MEMORY_V4_EMBED_MODEL", "BAAI/bge-small-en-v1.5")
+    try:
+        result = server.dispatch("memory_list_items", {"project": "P"})
+        assert result["ok"] is True and result["items"] == []
+        assert server._engine is not None and server._engine._retrieval_ready is False
+    finally:
+        server.set_engine(None)
 
 
 def test_iso_parsing_date_only_and_full_datetime():

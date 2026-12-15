@@ -129,3 +129,12 @@ class BlockStore:
         else:
             result.update({name: block.text for (target, name), block in self._blocks.items() if target == project})
         return result
+
+    def project_names(self, project) -> set[str]:
+        """4.4.0 (export-md, Lot 4): the names of the blocks whose target is ``project`` itself (any of the labels of a
+        ``ProjectScope``), never a global block nor a default name without a block. For each of these names,
+        :meth:`all` gives the project's own value (same target rule, alias rule and conflict included)."""
+        labels = getattr(project, "labels", (project,))
+        if project is None or project == "*":
+            raise ValueError("project_names takes one concrete project")
+        return {name for (target, name) in self._blocks if target is not None and target in labels}

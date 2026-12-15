@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="auto">
+<head>
+<meta charset="utf-8">
+<!--@@CSP@@-->
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="referrer" content="no-referrer">
+<title>Memory OS</title>
+<!--@@STYLE@@-->
+</head>
+<body>
+<div class="app" id="mo-app">
+<h1 class="sr-only">Memory OS dashboard</h1>
+<header class="bar" id="mo-bar">
+<div class="brand"><svg class="logo" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true" focusable="false"><g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M7 13L13 7"/><circle cx="5" cy="5" r="2.3"/><circle cx="15" cy="5" r="2.3"/><circle cx="5" cy="15" r="2.3"/><circle cx="15" cy="15" r="2.3"/></g><circle cx="5" cy="15" r="0.75" fill="currentColor"/><circle cx="15" cy="5" r="0.75" fill="currentColor"/></svg><span class="brand-name">Memory OS</span></div>
+<span class="state" id="mo-state" data-tone="idle" title="Local memory store"><span class="dot" aria-hidden="true"></span><span id="mo-state-text">Connecting&hellip;</span></span>
+<div class="tools">
+<label class="sr-only" for="mo-project">Project</label>
+<input class="field project" id="mo-project" type="text" list="mo-projects" placeholder="Project" title="Project (* for every project)" autocomplete="off" spellcheck="false" maxlength="512">
+<datalist id="mo-projects"></datalist>
+<div class="search" id="mo-search-box"><label class="sr-only" for="mo-search">Search facts</label><input class="field" id="mo-search" type="search" placeholder="Search facts" aria-keyshortcuts="/" autocomplete="off" spellcheck="false" maxlength="512"><kbd aria-hidden="true">/</kbd></div>
+</div>
+<div class="seg" role="tablist" aria-label="Views" id="mo-tabs">
+<button type="button" role="tab" id="mo-tab-facts" data-view="facts" aria-controls="mo-panel" aria-selected="true" aria-keyshortcuts="1">Facts</button>
+<button type="button" role="tab" id="mo-tab-tasks" data-view="tasks" aria-controls="mo-panel" aria-selected="false" tabindex="-1" aria-keyshortcuts="2">Tasks</button>
+<button type="button" role="tab" id="mo-tab-timeline" data-view="timeline" aria-controls="mo-panel" aria-selected="false" tabindex="-1" aria-keyshortcuts="3">Timeline</button>
+</div>
+<button type="button" class="icon-btn theme" id="mo-theme" aria-label="Theme: auto" title="Theme: auto"></button>
+</header>
+<div class="main" id="mo-main">
+<main class="panel" id="mo-panel" role="tabpanel" aria-labelledby="mo-tab-facts">
+<div class="toolbar" id="mo-toolbar"></div>
+<div class="scroll" id="mo-scroll" aria-live="off"><div class="box"><h2>Connecting&hellip;</h2><p>Waiting for the host.</p></div></div>
+</main>
+<aside class="drawer" id="mo-drawer" aria-label="Inspector" hidden></aside>
+</div>
+<p class="sr-only" id="mo-live" role="status" aria-live="polite"></p>
+</div>
+<noscript><p class="noscript">The Memory OS dashboard needs JavaScript. Use memory_search, memory_task_list or memory_timeline for a text view.</p></noscript>
+<!--@@SCRIPT@@-->
+</body>
+</html>

@@ -43,8 +43,9 @@ Matching: a registered form is found whole and by every window of ``GRAM`` conse
 diff, a ``...`` of the assertion rewriting or a tail is found too); each run of covered characters becomes
 ``[secret]``.
 
-What the plugin does for every NATIVE test (a module named ``test_*windows_430.py`` in any directory: P1 natives
-``test_guarantees_*``, W4 ``test_service``, W5 ``test_clients``, W6 ``test_bootstrap``, the W7-FIX modules):
+What the plugin does for every NATIVE test (a module named ``test_*windows_430.py`` or, 4.4.0, ``test_*windows_440.py``
+in any directory: P1 natives ``test_guarantees_*``, W4 ``test_service``, W5 ``test_clients``, W6 ``test_bootstrap``,
+the W7-FIX modules, the 4.4.0 native modules):
 
 - each report of each phase (setup, call, teardown), right after it is made, before the plugins that read it
   after the outermost ``pytest_runtest_makereport`` wrapper (the terminal, JUnit, the report log; a hook wrapper
@@ -97,7 +98,7 @@ GRAM = 16                  # a window of this many consecutive characters of a r
 SHORTEST = 12              # a planted text shorter than this is refused (ordinary text would match it)
 PLACEHOLDER = "[secret]"
 HEADER = "SECRET GUARD (W7-P1b r5)"
-NATIVE = re.compile(r"test_[A-Za-z0-9_]*windows_430\.py")
+NATIVE = re.compile(r"test_[A-Za-z0-9_]*windows_4[34]0\.py")     # 4.4.0 (Lot 2, T1): the _440 natives too
 SECRET_FILES = ("http.token", "backup.key")
 
 PLANTED: set = set()       # every registered textual form (never printed)

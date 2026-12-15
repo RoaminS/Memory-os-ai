@@ -9,6 +9,7 @@ messages: [{role, content}]}``.
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import logging
 import os
@@ -58,12 +59,28 @@ def _deterministic_id(prefix: str, *parts: str) -> str:
     return f"{prefix}-{digest}"
 
 
-def read_v3_log(log_path: str, existing_items: dict) -> tuple[list[dict], list[dict], int]:
+SCAN_STALE = ("secret_scan_stale: the v3 log changed, or was not read, between the secret scan and the migration; "
+              "nothing was migrated. Run the migration again.")
+
+
+def log_digest(data: bytes) -> str:
+    """The sha256 of the bytes of a v3 log, as the server's secret scan records it (4.4.0, arbitrage S5)."""
+    return hashlib.sha256(data).hexdigest()
+
+
+def read_v3_log(log_path: str, existing_items: dict, *, expected_sha256: str | None = None
+                ) -> tuple[list[dict], list[dict], int]:
     """Parse a v3 JSONL log into (episode_specs, summary_specs, n_skipped).
 
     ``existing_items`` is the current store's id -> item map, used to skip
     records already migrated (idempotence). ``log_path`` must resolve under
     $HOME or $MEMORY_WORKSPACE (A6); raises ``ValueError`` otherwise.
+
+    ``expected_sha256`` (4.4.0, D10, arbitrage S5: the server, after its secret scan of the log): the sha256 of the
+    bytes that scan read, or ``""`` if it read none (the log was absent or unreadable then). The log is then read
+    ONCE, as bytes, and parsed only if they are exactly the scanned bytes; otherwise ``ValueError``
+    (``secret_scan_stale``) before anything is parsed, so nothing unscanned is ever migrated. A log absent now gives
+    zero counts, as before. ``None`` (every other caller): the read of 4.3.1, unchanged.
     """
     path = resolve_under_home(log_path)
     episode_specs: list[dict] = []
@@ -74,7 +91,15 @@ def read_v3_log(log_path: str, existing_items: dict) -> tuple[list[dict], list[d
         logger.warning("v3 log not found (path withheld from the log)")   # 4.2.0 (D7)
         return episode_specs, summary_specs, skipped
 
-    with path.open(encoding="utf-8") as fh:
+    if expected_sha256 is None:
+        source = path.open(encoding="utf-8")
+    else:
+        data = path.read_bytes()
+        if log_digest(data) != expected_sha256:
+            raise ValueError(SCAN_STALE)
+        # The same decoding as ``path.open(encoding="utf-8")``: strict UTF-8, universal newlines.
+        source = io.TextIOWrapper(io.BytesIO(data), encoding="utf-8")
+    with source as fh:
         for line in fh:
             line = line.strip()
             if not line:

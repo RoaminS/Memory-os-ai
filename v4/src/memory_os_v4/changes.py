@@ -17,6 +17,7 @@ READS = {'status', 'flush', 'memory_status', 'memory_request_status', 'memory_se
          'memory_search', 'memory_get_context', 'memory_timeline', 'memory_block_get',
          'memory_list_documents', 'memory_search_occurrences', 'memory_task_get',
          'memory_task_list', 'memory_task_preview'}
+READS.update({'memory_open_dashboard', 'memory_list_items'})  # 4.4.0, Lot 3: MCP App reads
 
 
 def initialize(store, *, reset=False):
@@ -109,6 +110,18 @@ def _encode(value, key):
     return base64.urlsafe_b64encode(raw + mac).decode().rstrip('=')
 
 
+def _shown(event):
+    """4.4.0 (Lot 3, A15, contract l. 198): the write rule of :func:`record`, applied again when reading. An event
+    written by 4.3.x kept a ``reason`` that only the b4 heuristic had screened; what the 4.4.0 guard would refuse is
+    shown ``[redacted]`` (stored data are never rewritten; idempotent)."""
+    reason = event.get('reason') if isinstance(event, dict) else None
+    if isinstance(reason, str) and reason:
+        from .compensation import secret_like
+        if secret_like(reason):
+            event['reason'] = '[redacted]'
+    return event
+
+
 def listing(engine, project, cursor=None, limit=30):
     if engine.config.store_backend != 'sqlite_s1':
         raise CorrectionError('backend_unsupported')
@@ -154,7 +167,7 @@ def listing(engine, project, cursor=None, limit=30):
         rows = engine.store._connection.execute(
             f'SELECT record_json FROM change_events WHERE project IN ({placeholders}) AND sequence>? ORDER BY sequence LIMIT ?',
             (*('project:'+label for label in labels),after,limit+1)).fetchall()
-        events = [json.loads(row[0]) for row in rows[:limit]]
+        events = [_shown(json.loads(row[0])) for row in rows[:limit]]
         next_seq = events[-1]['sequence'] if events else after
         return {'ok':True,'events':events,'next_cursor':_encode({**binding,'sequence':next_seq},journal['key']),
                 'has_more':len(rows)>limit,'coverage_start':journal['coverage_start'], 'coverage':'prospective',

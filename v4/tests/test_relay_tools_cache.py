@@ -67,7 +67,7 @@ def test_sdk_can_validate_local_status_without_upstream_after_disconnect(tmp_pat
     init = types.InitializeResult(protocolVersion="2025-03-26", capabilities=types.ServerCapabilities(),
                                   serverInfo=types.Implementation(name="memory-os-v4", version="synthetic"))
 
-    async def fake_owner(settings, requests, ready):
+    async def fake_owner(settings, requests, ready, **_):  # 4.4.0 Lot 5: start_upstream passes state=
         ready(init)
         class Upstream:
             async def list_tools(self):

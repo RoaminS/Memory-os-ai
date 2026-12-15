@@ -323,6 +323,22 @@ def test_crashing_new_service_fails_fast_with_masked_tail_and_attested_stop(
     assert c.settings.token_file.exists()  # Evidence retained, no unsafe cleanup.
 
 
+def test_fragment_only_clients_are_named_in_client_unknown(install_context):
+    """4.4.0 (C5): a client configured by hand (``ops/client_fragments.py``) stays ``client_unknown`` and nothing is
+    written; the message names the fragment targets only (never the raw input) and the command that prints them."""
+    c = install_context
+    before = tree(c.home)
+    p = installation(c, clients=('hermes', 'stdio', 'no-such-client'))
+    assert not p['ok'] and 'client_unknown' in p['blocker_codes']
+    assert p['unknown_clients'] == ['hermes', 'no-such-client', 'stdio']
+    [message] = [text for code, text in zip(p['blocker_codes'], p['blockers']) if code == 'client_unknown']
+    assert message == ('unknown clients; hermes, stdio: configured by hand only, nothing written (print the fragment '
+                       'with memory-os-admin snippet <client>)')
+    assert 'no-such-client' not in message
+    assert tree(c.home) == before
+    assert not any(a[1] in ('bootstrap', 'bootout') for a in c.calls)
+
+
 @pytest.mark.parametrize('case', ['unknown', 'json-invalid', 'foreign-port', 'foreign-job',
                                   'foreign-plist', 'store-nonempty', 'token-mode', 'bad-build'])
 def test_preflight_refuses_before_any_write(install_context, monkeypatch, case):
@@ -778,3 +794,19 @@ def test_sqlite_plist_really_enables_private_task_api(install_context, monkeypat
         assert listed['tasks'][0]['title'] == 'Private install proof'
     assert (c.settings.store_dir / 'store.sqlite3').is_file()
     assert not (c.settings.store_dir / 'items.jsonl').exists()
+
+
+def test_a_linked_server_log_is_refused_like_server_err_before_any_write(install_context, tmp_path):
+    """4.4.0 (I9, review of Lot 2): the HTTP server's own log, ``logs/server.log``, is checked by the preflight like
+    ``logs/server.err`` (a link on it is refused before any write; its target is never written)."""
+    c = install_context
+    outside = tmp_path / 'outside.log'
+    outside.write_text('foreign')
+    log = c.settings.ops_dir / 'logs/server.log'
+    log.parent.mkdir(parents=True)
+    log.symlink_to(outside)
+    before = tree(c.home)
+    with pytest.raises(qs.QuickstartError, match='Symlink'):
+        installation(c)
+    assert tree(c.home) == before and outside.read_text() == 'foreign'
+    assert not any(a[1] in ('bootstrap', 'bootout') for a in c.calls)

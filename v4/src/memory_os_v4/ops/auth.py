@@ -105,21 +105,56 @@ def create_token(path: Path) -> bool:
     return True
 
 
-def auth_headers(settings: OpsSettings | None = None) -> dict[str, str]:
+def auth_headers(settings: OpsSettings | None = None, *, pinned_token: str | None = None) -> dict[str, str]:
+    """The auth header, the token read from ``settings.token_file`` at each call. ``pinned_token`` (4.4.0, Lot 5:
+    ``bridge verify`` only): a token its caller already read ONCE, used as is; the file is then not read at all."""
+    if pinned_token is not None:
+        if not pinned_token:      # cr6-verif: a pinned token is never empty (no header, nothing sent)
+            raise SecretFileError("token_missing: nothing sent")
+        return {"Authorization": f"Bearer {pinned_token}"}
     settings = settings or OpsSettings.from_env()
     token = read_token(settings.token_file)
     return {"Authorization": f"Bearer {token}"} if token else {}
 
 
-def http_client(settings: OpsSettings | None = None):
-    """``httpx.AsyncClient`` with the auth header, ignoring proxy environment, never following redirects."""
+# 4.4.0 (Lot 5, r1-borne-get-2): the memory server never compresses an answer, but httpx decodes whatever content coding
+# the PEER declares (gzip, deflate, stacked as "deflate, deflate"), whatever the request accepted, synchronously and
+# without any cap: a few hundred bytes become gigabytes before any deadline can act. A client of the server asks for
+# ``identity`` and refuses any other coding at the headers, before a byte of the body is read (``content_coded``).
+IDENTITY_CODING = "identity"
+
+
+def content_coded(headers) -> bool:
+    """True when ``headers`` (``httpx.Headers``) declare a content coding other than ``identity``: any token of any
+    ``Content-Encoding`` field (comma-separated, case and spaces ignored). The one rule of the clients of the server
+    (``http_client``, ``ssh_bridge``)."""
+    return any(token.strip().lower() not in ("", IDENTITY_CODING)
+               for value in headers.get_list("content-encoding") for token in value.split(","))
+
+
+async def refuse_coded_answer(response) -> None:
+    """The response hook of :func:`http_client`: httpx runs it on the status line and headers, before any read of the
+    body, streamed or not. A coded answer raises ``httpx.DecodingError`` (a fixed text, never a received value): its
+    body is never read nor decoded; the request fails as a lost transport (``upstream_unavailable``)."""
+    import httpx
+
+    if content_coded(response.headers):
+        raise httpx.DecodingError("coded answer refused (a Content-Encoding other than identity); its body was not "
+                                  "read", request=response.request)
+
+
+def http_client(settings: OpsSettings | None = None, *, pinned_token: str | None = None):
+    """``httpx.AsyncClient`` with the auth header and ``Accept-Encoding: identity``, ignoring proxy environment, never
+    following redirects; an answer that declares another content coding is refused at its headers
+    (:func:`refuse_coded_answer`). ``pinned_token``: see :func:`auth_headers` (no read of the token file)."""
     import httpx
 
     return httpx.AsyncClient(
-        headers=auth_headers(settings),
+        headers={**auth_headers(settings, pinned_token=pinned_token), "Accept-Encoding": IDENTITY_CODING},
         timeout=httpx.Timeout(30.0, read=300.0),
         trust_env=False,
         follow_redirects=False,
+        event_hooks={"response": [refuse_coded_answer]},
     )
 
 

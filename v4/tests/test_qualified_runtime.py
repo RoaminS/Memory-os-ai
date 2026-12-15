@@ -318,12 +318,12 @@ def test_doctor_checks_deployed_versions_not_client_versions(monkeypatch):
 def test_server_warm_honors_explicit_retrieval_request(monkeypatch, warm):
     from types import SimpleNamespace
     from memory_os_v4 import server
-    import uvicorn
     calls = []
     engine = SimpleNamespace(ensure_retrieval=lambda: calls.append('retrieval'))
     monkeypatch.setattr(server, 'get_engine', lambda: calls.append('engine') or engine)
     monkeypatch.setattr(server, '_build_http_app', lambda *a: 'synthetic-app')
-    monkeypatch.setattr(uvicorn, 'run', lambda *a, **kw: calls.append('serve'))
+    # 4.4.0 (I9, R2): uvicorn runs through server._serve_http (its bind hook), no longer uvicorn.run
+    monkeypatch.setattr(server, '_serve_http', lambda *a, **kw: calls.append('serve'))
     server._run_http('127.0.0.1', 43219, warm=warm)
     assert calls == (['engine', 'retrieval', 'serve'] if warm else ['serve'])
 
@@ -331,7 +331,6 @@ def test_server_warm_honors_explicit_retrieval_request(monkeypatch, warm):
 def test_warm_real_private_sqlite_hydrates_once_before_serving(tmp_path, monkeypatch):
     from memory_os_v4 import Config, MemoryV4, server, memory
     from memory_os_v4.embed import HashEmbedder
-    import uvicorn
     calls = []
     cfg = Config(data_dir=str(tmp_path / 'sql'), store_backend='sqlite_s1', work_state=True,
                  embed_model='never-load-neural-fixture')
@@ -346,7 +345,7 @@ def test_warm_real_private_sqlite_hydrates_once_before_serving(tmp_path, monkeyp
         monkeypatch.setattr(memory, '_make_embedder', synthetic_factory)
         monkeypatch.setattr(server, 'get_engine', lambda: engine)
         monkeypatch.setattr(server, '_build_http_app', lambda *a: 'synthetic-app')
-        monkeypatch.setattr(uvicorn, 'run', serve)
+        monkeypatch.setattr(server, '_serve_http', serve)  # 4.4.0 (I9, R2): uvicorn's bind hook
         server._run_http('127.0.0.1', 43219, warm=True)
         server._run_http('127.0.0.1', 43219, warm=True)
         assert calls == ['synthetic-model', 'serve', 'serve']

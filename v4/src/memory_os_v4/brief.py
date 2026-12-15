@@ -178,7 +178,7 @@ def expand_detailed(engine, project, ids):
         )
         return {
             "mode": "detailed",
-            "items": [it.to_dict() for it in items],
+            "items": [it.to_dict(with_anchors=False) for it in items],     # 4.4.0 (D17): no code_anchors
             "tasks": tasks,
             "references": [{"id": 'task:' + t['task_id'], "kind": 'task'} for t in tasks],
             "blocks": blocks,

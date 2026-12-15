@@ -50,6 +50,10 @@ def test_the_dockerfile_contract():
     assert "127.0.0.1:8765:8765" in DOCKERFILE                                    # documented loopback publication
     assert "uv python install" in DOCKERFILE and "(3,51,3)" in DOCKERFILE        # standalone CPython, SQLite read back
     assert (ROOT / ".dockerignore").read_text().splitlines()[-2:] == ["*", "!dist/*.whl"]
+    # 4.4.0 (I9): the server log goes to standard error, so `docker logs` holds the bind line that container_smoke.py
+    # reads (http://127.0.0.1:8765/mcp/); without it the HTTP server writes /data/ops/logs/server.log (CI 49096979877).
+    runtime_env = re.search(r"(?m)^USER 10001:10001\nENV ((?:[^\n]*\\\n)*[^\n]*)$", DOCKERFILE)
+    assert runtime_env and re.search(r"(?m)^\s*MEMORY_V4_LOG_FILE=-\s*(\\)?$", runtime_env.group(1))
 
 
 def test_linux_cell_helpers(tmp_path):
@@ -103,10 +107,45 @@ def test_p1_lists_are_motivated_and_name_what_exists_in_the_tree(cell):
         assert f"def {rest.split('::')[-1].split('[')[0]}(" in source, entry["noeud"]
     for entry in listed["sauts_prevus"]:
         assert entry["raison"] in (ROOT / "v4/tests" / entry["fichier"]).read_text(), entry
-    # ported 4.1.1 entries and new 4.1.3 ones are told apart; dropped v7 entries say why
+    # ported 4.1.1 entries and new 4.1.3 / 4.4.0 ones are told apart; dropped v7 entries say why
     assert {e["origine"] for e in common["ignore"] + common["deselect"] + own["deselect"]} <= {
-        "v7", "v7 (S1 reclassé b)", "4.1.3", "4.1.3 (run CI n° 2)"}
+        "v7", "v7 (S1 reclassé b)", "4.1.3", "4.1.3 (run CI n° 2)", ORIGIN_440}
     assert all(d["pourquoi"] for d in listed["retirees"])
+    assert listed["comptes"]["ignore"] == len(common["ignore"])
+
+
+ORIGIN_440 = "4.4.0 (runs CI 49096979877 et 49096979876, 95148e8)"
+IGNORED_440 = {"test_code_anchors_jsonl_440.py", "test_secret_guard_jsonl_440.py", "test_secret_guard_selfcheck_440.py",
+               "test_store_identity_jsonl_440.py"}
+
+
+def _builds_the_semantic_hash_engine(source: str) -> bool:
+    """The module builds an engine of the SEMANTIC profile with the hash encoder (FAISS required, memory.py
+    ``_require_semantic_closure``): ``embed_model="hash"`` passed to a call, or the server's own selfcheck (which does
+    the same, server.py ``_selfcheck``); and never the lexical profile."""
+    import ast
+    tree = ast.parse(source)
+    hashed = any(isinstance(node, ast.keyword) and node.arg == "embed_model" and isinstance(node.value, ast.Constant)
+                 and node.value.value == "hash" for node in ast.walk(tree))
+    selfcheck = any(isinstance(node, ast.Attribute) and node.attr == "_selfcheck" for node in ast.walk(tree))
+    lexical = any((isinstance(node, ast.Attribute) and node.attr in ("lexical", "PROFILE_LEXICAL"))
+                  or (isinstance(node, ast.keyword) and node.arg == "retrieval_profile") for node in ast.walk(tree))
+    return (hashed or selfcheck) and not lexical
+
+
+def test_the_4_4_0_ignored_modules_are_semantic_faiss_modules_only():
+    """CI-J0 4.4.0 (runs 49096979877 arm64, 49096979876 Windows): exactly the four modules whose every case failed
+    with ``ProfileError ... (faiss)`` are ignored with the 4.4.0 origin, in the three lists (same lexical section), and
+    each one builds the semantic hash engine and never the lexical profile: no lexical module is hidden this way."""
+    windows = p1_list("windows-x86_64-py311")
+    for cell in ("ubuntu2404-arm64-py311", "ubuntu2404-x86_64-py311"):
+        ignored = {e["fichier"] for e in p1_list(cell)["lexicale"]["ignore"] if e["origine"] == ORIGIN_440}
+        assert ignored == IGNORED_440, cell
+    assert {e["fichier"] for e in windows["lexicale"]["ignore"] if e["origine"] == ORIGIN_440} == IGNORED_440
+    assert windows["comptes"]["ignore"] == len(windows["lexicale"]["ignore"]) + len(
+        windows["par_cellule"]["windows-x86_64-py311"].get("ignore", []))
+    for name in sorted(IGNORED_440):
+        assert _builds_the_semantic_hash_engine((ROOT / "v4/tests" / name).read_text(encoding="utf-8")), name
 
 
 def test_p1_lists_of_the_two_cells_differ_only_by_the_cell():
@@ -263,7 +302,7 @@ def test_the_tz_matrix_jobs():
     aggregate = WORKFLOW.split("\n  tz-aggregate:\n", 1)[1].split("\n  container-arm64:\n", 1)[0]
     assert "needs: tz-matrix" in aggregate and "tools/qualify413/tz_aggregate.py" in aggregate
     assert "pattern: tz-report-*" in aggregate and (ROOT / "tools/qualify413/tz_aggregate.py").is_file()
-    assert "\n  container-x86_64:\n" in WORKFLOW and 'branches: ["feature/4.3.1"]' in WORKFLOW   # 4.3.1 (Lot 0.4; 4.3.0 Lot 0.1)
+    assert "\n  container-x86_64:\n" in WORKFLOW and 'branches: ["feature/4.4.0"]' in WORKFLOW   # 4.4.0 (Lot 6; 4.3.1 Lot 0.4, 4.3.0 Lot 0.1)
 
 
 def test_tz_selection_readmits_only_the_time_policy_nodes():
