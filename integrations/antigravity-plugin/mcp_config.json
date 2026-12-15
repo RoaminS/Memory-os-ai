@@ -3,6 +3,8 @@
     "memory-os-v4": {
       "command": "uvx",
       "args": [
+        "--python",
+        "3.11",
         "--from",
         "memory-os-ai[ops,brief]==4.4.0",
         "memory-os-ai",

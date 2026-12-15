@@ -1,19 +1,90 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="Memory OS AI Logo">
-  <defs>
-    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#18181B"/>
-      <stop offset="100%" stop-color="#09090B"/>
-    </linearGradient>
-  </defs>
-  <rect x="16" y="16" width="480" height="480" rx="108" fill="url(#bg)" stroke="#27272A" stroke-width="4"/>
-  <!-- Crisp diagonal relay bridge -->
-  <line x1="196" y1="316" x2="316" y2="196" stroke="#FFFFFF" stroke-width="28" stroke-linecap="round"/>
-  <!-- Four geometric assistant nodes -->
-  <circle cx="156" cy="156" r="46" fill="none" stroke="#FFFFFF" stroke-width="28"/>
-  <circle cx="356" cy="156" r="46" fill="none" stroke="#FFFFFF" stroke-width="28"/>
-  <circle cx="156" cy="356" r="46" fill="none" stroke="#FFFFFF" stroke-width="28"/>
-  <circle cx="356" cy="356" r="46" fill="none" stroke="#FFFFFF" stroke-width="28"/>
-  <!-- Synchronized state dots in the active handoff pair -->
-  <circle cx="156" cy="356" r="14" fill="#FFFFFF"/>
-  <circle cx="356" cy="156" r="14" fill="#FFFFFF"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="Memory OS AI">
+<rect x="51" y="51" width="410" height="410" rx="89.69" fill="#000000"/>
+<g transform="translate(256 256) scale(2.00900)">
+<polygon fill="#050506" points="-67.8823,-41.5692 0,-75.5103 67.8823,-41.5692 67.8823,41.5692 0,75.5103 -67.8823,41.5692"/>
+<g transform="matrix(0.7071 0.3536 0 0.866 -67.8823 -41.5692)"><rect width="32" height="32" fill="#050506"/>
+<rect x="2" y="2" width="28" height="28" rx="4" fill="#5A5A62"/>
+</g>
+<g transform="matrix(0.7071 -0.3536 0.7071 0.3536 -67.8823 -41.5692)"><rect width="32" height="32" fill="#050506"/>
+<rect x="2" y="2" width="28" height="28" rx="4" fill="#F2F2F4"/>
+</g>
+<g transform="matrix(0.7071 0.3536 0 0.866 -45.2548 -30.2555)"><rect width="32" height="32" fill="#050506"/>
+<rect x="2" y="2" width="28" height="28" rx="4" fill="#5A5A62"/>
+</g>
+<g transform="matrix(0.7071 -0.3536 0.7071 0.3536 -45.2548 -30.2555)"><rect width="32" height="32" fill="#050506"/>
+<rect x="2" y="2" width="28" height="28" rx="4" fill="#F2F2F4"/>
+</g>
+<g transform="matrix(0.7071 -0.3536 0 0.866 0 -7.6281)"><rect width="32" height="32" fill="#050506"/>
+<rect x="2" y="2" width="28" height="28" rx="4" fill="#9A9AA3"/>
+</g>
+<g transform="matrix(0.7071 0.3536 0 0.866 -22.6274 -18.9418)"><rect width="32" height="32" fill="#050506"/>
+<rect x="2" y="2" width="28" height="28" rx="4" fill="#5A5A62"/>
+</g>
+<g transform="matrix(0.7071 -0.3536 0.7071 0.3536 -22.6274 -18.9418)"><rect width="32" height="32" fill="#050506"/>
+<rect x="2" y="2" width="28" height="28" rx="4" fill="#F2F2F4"/>
+</g>
+<g transform="matrix(0.7071 0.3536 0 0.866 -67.8823 -13.8564)"><rect width="32" height="32" fill="#050506"/>
+<rect x="2" y="2" width="28" height="28" rx="4" fill="#5A5A62"/>
+</g>
+<g transform="matrix(0.7071 0.3536 0 0.866 -45.2548 -2.5427)"><rect width="32" height="32" fill="#050506"/>
+<g>
+<rect x="2" y="2" width="28" height="28" rx="4" fill="#FF4D4D"/></g>
+</g>
+<g transform="matrix(0.7071 -0.3536 0 0.866 0 20.0847)"><rect width="32" height="32" fill="#050506"/>
+<rect x="2" y="2" width="28" height="28" rx="4" fill="#9A9AA3"/>
+</g>
+<g transform="matrix(0.7071 0.3536 0 0.866 -22.6274 8.771)"><rect width="32" height="32" fill="#050506"/>
+<rect x="2" y="2" width="28" height="28" rx="4" fill="#5A5A62"/>
+</g>
+<g transform="matrix(0.7071 0.3536 0 0.866 -67.8823 13.8564)"><rect width="32" height="32" fill="#050506"/>
+<rect x="2" y="2" width="28" height="28" rx="4" fill="#5A5A62"/>
+</g>
+<g transform="matrix(0.7071 0.3536 0 0.866 -45.2548 25.1701)"><rect width="32" height="32" fill="#050506"/>
+<rect x="2" y="2" width="28" height="28" rx="4" fill="#5A5A62"/>
+</g>
+<g transform="matrix(0.7071 -0.3536 0 0.866 0 47.7975)"><rect width="32" height="32" fill="#050506"/>
+<rect x="2" y="2" width="28" height="28" rx="4" fill="#9A9AA3"/>
+</g>
+<g transform="matrix(0.7071 0.3536 0 0.866 -22.6274 36.4838)"><rect width="32" height="32" fill="#050506"/>
+<rect x="2" y="2" width="28" height="28" rx="4" fill="#5A5A62"/>
+</g>
+<g transform="matrix(0.7071 -0.3536 0.7071 0.3536 -45.2548 -52.8829)"><rect width="32" height="32" fill="#050506"/>
+<rect x="2" y="2" width="28" height="28" rx="4" fill="#F2F2F4"/>
+</g>
+<g transform="matrix(0.7071 -0.3536 0.7071 0.3536 -22.6274 -41.5692)"><rect width="32" height="32" fill="#050506"/>
+<g>
+<rect x="2" y="2" width="28" height="28" rx="4" fill="#FF4D4D"/></g>
+</g>
+<g transform="matrix(0.7071 -0.3536 0 0.866 22.6274 -18.9418)"><rect width="32" height="32" fill="#050506"/>
+<rect x="2" y="2" width="28" height="28" rx="4" fill="#9A9AA3"/>
+</g>
+<g transform="matrix(0.7071 -0.3536 0.7071 0.3536 0 -30.2555)"><rect width="32" height="32" fill="#050506"/>
+<rect x="2" y="2" width="28" height="28" rx="4" fill="#F2F2F4"/>
+</g>
+<g transform="matrix(0.7071 -0.3536 0 0.866 22.6274 8.771)"><rect width="32" height="32" fill="#050506"/>
+<g>
+<rect x="2" y="2" width="28" height="28" rx="4" fill="#FF4D4D"/></g>
+</g>
+<g transform="matrix(0.7071 -0.3536 0 0.866 22.6274 36.4838)"><rect width="32" height="32" fill="#050506"/>
+<rect x="2" y="2" width="28" height="28" rx="4" fill="#9A9AA3"/>
+</g>
+<g transform="matrix(0.7071 -0.3536 0.7071 0.3536 -22.6274 -64.1966)"><rect width="32" height="32" fill="#050506"/>
+<rect x="2" y="2" width="28" height="28" rx="4" fill="#F2F2F4"/>
+</g>
+<g transform="matrix(0.7071 -0.3536 0.7071 0.3536 0 -52.8829)"><rect width="32" height="32" fill="#050506"/>
+<rect x="2" y="2" width="28" height="28" rx="4" fill="#F2F2F4"/>
+</g>
+<g transform="matrix(0.7071 -0.3536 0 0.866 45.2548 -30.2555)"><rect width="32" height="32" fill="#050506"/>
+<rect x="2" y="2" width="28" height="28" rx="4" fill="#9A9AA3"/>
+</g>
+<g transform="matrix(0.7071 -0.3536 0.7071 0.3536 22.6274 -41.5692)"><rect width="32" height="32" fill="#050506"/>
+<rect x="2" y="2" width="28" height="28" rx="4" fill="#F2F2F4"/>
+</g>
+<g transform="matrix(0.7071 -0.3536 0 0.866 45.2548 -2.5427)"><rect width="32" height="32" fill="#050506"/>
+<rect x="2" y="2" width="28" height="28" rx="4" fill="#9A9AA3"/>
+</g>
+<g transform="matrix(0.7071 -0.3536 0 0.866 45.2548 25.1701)"><rect width="32" height="32" fill="#050506"/>
+<rect x="2" y="2" width="28" height="28" rx="4" fill="#9A9AA3"/>
+</g>
+</g>
 </svg>
