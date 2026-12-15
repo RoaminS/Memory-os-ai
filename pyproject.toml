@@ -72,11 +72,10 @@ dependencies = [
 ]
 
 # Source/Issues: the active repository RoaminS/Memory-os-ai (since 4.1.2).
-# Documentation points to the existing public package description; replace with
-# the versioned documentation site only after its publication is authorized.
+# Homepage/Documentation: the project site https://memory-os-ai.dev/ (online since 2026-12-12).
 [project.urls]
-Homepage = "https://pypi.org/project/memory-os-ai/"
-Documentation = "https://pypi.org/project/memory-os-ai/#description"
+Homepage = "https://memory-os-ai.dev/"
+Documentation = "https://memory-os-ai.dev/docs/"
 Source = "https://github.com/RoaminS/Memory-os-ai"
 Issues = "https://github.com/RoaminS/Memory-os-ai/issues"
 

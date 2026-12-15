@@ -6,6 +6,8 @@
 
 [![Memory OS AI MCP server](https://glama.ai/mcp/servers/RoaminS/Memory-os-ai/badges/score.svg)](https://glama.ai/mcp/servers/RoaminS/Memory-os-ai)
 
+[Website](https://memory-os-ai.dev/) · [Documentation](https://memory-os-ai.dev/docs/) · [Assistants](https://memory-os-ai.dev/integrations/)
+
 **One local memory, shared by your AI assistants.**
 Connected assistants — Claude Code, Codex, Cursor, VS Code Copilot, Gemini CLI, Grok, Zed… — can read and update
 the same project state on your machine: dated decisions, open tasks and verifiable history.
