@@ -345,23 +345,48 @@ ADVERSARIAL = {
 }
 
 
-def _best(text, runs=3):
-    best = None
-    for _ in range(runs):
-        started = time.perf_counter()
-        DEFAULT.scan_text(text)
-        elapsed = time.perf_counter() - started
-        best = elapsed if best is None else min(best, elapsed)
-    return best
+def _seconds(text):
+    started = time.perf_counter()
+    DEFAULT.scan_text(text)
+    return time.perf_counter() - started
+
+
+def _growth(measure, small, large, runs=3, rounds=8, limit=3.0):
+    """The ratio of the best times of ``large`` and ``small``, measured alternately. A busy machine only ever adds
+    time, so the best times get closer to the real ones with more runs: a ratio over ``limit`` is measured again (at
+    most ``rounds`` times, the best times kept) before it counts. A quadratic scan keeps its ratio of 4."""
+    best_small = best_large = float("inf")
+    for _ in range(rounds):
+        for _ in range(runs):
+            best_small, best_large = min(best_small, measure(small)), min(best_large, measure(large))
+        if best_large / max(best_small, 1e-6) < limit:
+            break
+    return best_large / max(best_small, 1e-6)
 
 
 @pytest.mark.parametrize("name", sorted(ADVERSARIAL))
 def test_adversarial_inputs_scan_in_linear_time(name):
     # An N versus 2N ratio, not an absolute bound (critique 1.h: runners differ): linear doubles, quadratic quadruples.
     build = ADVERSARIAL[name]
-    _best(build(1 << 14), runs=1)
-    small, large = _best(build(1 << 17)), _best(build(1 << 18))
-    assert large / max(small, 1e-6) < 3.0, (name, small, large)
+    _seconds(build(1 << 14))
+    assert _growth(_seconds, build(1 << 17), build(1 << 18)) < 3.0, name
+
+
+def test_the_growth_measure_survives_a_busy_machine_and_still_refuses_a_quadratic_scan():
+    # 4.4.1: deterministic, no clock. Every large measure of the first rounds is slowed down, then one is not.
+    def machine(power, slow):
+        calls = {1: 0, 2: 0}
+
+        def measure(size):
+            calls[size] += 1
+            return size ** power * (5.0 if size == 2 and calls[size] <= slow else 1.0)
+        return measure
+
+    assert _growth(machine(1, 0), 1, 2) == 2.0
+    assert _growth(machine(1, 10), 1, 2) == 2.0                       # 3 rounds lost to the noise, then the real ratio
+    assert _growth(machine(1, 10), 1, 2, rounds=1) == 10.0            # what a single round measured
+    assert _growth(machine(2, 0), 1, 2) == 4.0
+    assert _growth(machine(2, 10), 1, 2) == 4.0                       # never excused by the new rounds
 
 
 # -------------------------------------------------------------------------------------------------- D10
