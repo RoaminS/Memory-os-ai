@@ -60,6 +60,7 @@ import mcp.types as types
 from .. import __version__, _winfs, http_security, mcp_app
 from .diagnostics import exception_label
 from .durable_relay import MUTATIONS, READS, PreflightRefusal, _relay_error
+from .quickstart import _json_nesting_exceeds
 # ``OWNER_CLOSE_S``: the relay's own bound for its owner task to leave a connection (one constant, never redefined).
 from .relay import (OWNER_CLOSE_S, SessionToolCatalog, configure_from_env, error_code, mutation_client_arguments,
                     owner, start_upstream)
@@ -77,6 +78,7 @@ OPEN_TIMEOUT_S = 10                  # the browser opener
 MAX_BODY = 1024 * 1024               # a POST body
 MAX_ARGS = 256 * 1024                # the JSON of the arguments of one tool call
 MAX_DEPTH = 64                       # the nesting of those arguments
+MAX_BODY_DEPTH = 256                 # the nesting of a whole body, checked before json.loads (4.4.1, D2a)
 BACKLOG = 16
 JOURNAL_LABEL = "admin-ui"           # <ops_dir>/relay/admin-ui-<uuid>.jsonl, read by memory_request_status and doctor
 CLIENT_INFO = types.Implementation(name="memory-os-admin-ui", version=__version__)
@@ -458,7 +460,10 @@ class Gateway:
 
 # ---------------------------------------------------------------------------------------- the ASGI application
 def _strict_json(raw: bytes):
-    """JSON without duplicate keys, NaN or infinities (ValueError otherwise)."""
+    """JSON without duplicate keys, NaN or infinities, nested at most :data:`MAX_BODY_DEPTH` deep (ValueError
+    otherwise). 4.4.1 (D2a): the bound is explicit, never a RecursionError: CPython 3.12 and 3.13 parse 5 000 levels
+    that 3.11 refuses, so the same body had two error codes. The brackets are counted first: the walk outside the
+    strings runs only when there are enough of them to go beyond the bound."""
     def pairs(items):
         keys = [key for key, _ in items]
         if len(set(keys)) != len(keys):
@@ -469,7 +474,10 @@ def _strict_json(raw: bytes):
         raise ValueError("non-finite number")
 
     try:
-        return json.loads(raw.decode("utf-8"), object_pairs_hook=pairs, parse_constant=constant)
+        text = raw.decode("utf-8")
+        if text.count("[") + text.count("{") > MAX_BODY_DEPTH and _json_nesting_exceeds(text, MAX_BODY_DEPTH):
+            raise ValueError("JSON nested too deeply")
+        return json.loads(text, object_pairs_hook=pairs, parse_constant=constant)
     except (UnicodeDecodeError, RecursionError):
         raise ValueError("invalid JSON") from None
 
