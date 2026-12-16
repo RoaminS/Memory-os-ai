@@ -32,7 +32,7 @@
         ],
         "websiteURL": "https://memory-os-ai.dev/",
         "supportURL": "https://github.com/RoaminS/Memory-os-ai/issues",
-        "privacyPolicyURL": "https://memory-os-ai.dev/legal/",
+        "privacyPolicyURL": "https://memory-os-ai.dev/privacy/",
         "defaultPrompt": [
           "Brief me on what we decided and what tasks are currently open in this project.",
           "Save our architecture decision with today's date and create a tracked task for the next milestone.",

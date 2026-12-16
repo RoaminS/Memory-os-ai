@@ -59,7 +59,7 @@ The dashboard (facts, tasks, timeline) appears only in a host that supports MCP 
 - Status: alpha, `memory-os-ai 4.4.1` on [PyPI](https://pypi.org/project/memory-os-ai/)
 - Source and issues: [github.com/RoaminS/Memory-os-ai](https://github.com/RoaminS/Memory-os-ai)
 - Support: support@memory-os-ai.dev
-- Privacy: [memory-os-ai.dev/legal](https://memory-os-ai.dev/legal/)
+- Privacy: [memory-os-ai.dev/privacy](https://memory-os-ai.dev/privacy/)
 - License: LGPL-3.0-or-later AND MIT
 
 Memory OS AI is an independent open-source project. It is not made or endorsed by Anthropic.
