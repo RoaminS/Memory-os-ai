@@ -245,29 +245,6 @@ def _quoted(value) -> str:
     return shlex.quote(str(value))
 
 
-def _own_cache(env: dict, owned: Path, manager, label: str, definition: Path | None) -> str:
-    """The commands that give an installation its own model cache. Nothing is removed and nothing is reinstalled: at most
-    ONE value of the service definition changes, once the new cache is ready; the store, its backend, the token, the
-    clients and every other setting stay as they are."""
-    from . import provision
-    first = (f"`{provision.PROVISION_COMMAND} --cache-dir {_quoted(owned)}` (add --download-approved if no verified "
-             "local copy exists) and go on only if it answers \"ready\": true")
-    name = provision.MODEL_CACHE_ENV if provision.MODEL_CACHE_ENV in env else "HF_HUB_CACHE"
-    declared = env.get(name) or name == provision.MODEL_CACHE_ENV        # an empty MEMORY_V4_MODEL_CACHE is refused
-    if manager is None or definition is None:
-        return f"1) {first}; 2) start the server again without {name}, or with {name}={_quoted(owned)}"
-    if manager.kind != "launchd":
-        change = f"set {name} to {_quoted(owned)} in {_quoted(definition)}; 3) " if declared else ""
-        return f"1) {first}; 2) {change}restart the service {label}"
-    target = f"gui/{os.getuid()}"
-    if not declared:
-        return f"1) {first}; 2) `launchctl kickstart -k {_quoted(target + '/' + label)}`"
-    return (f"1) {first}; 2) `plutil -replace EnvironmentVariables.{name} -string {_quoted(owned)} "
-            f"{_quoted(definition)}`; 3) `launchctl bootout {_quoted(target + '/' + label)}`; "
-            f"4) once the service has stopped, `launchctl bootstrap {target} {_quoted(definition)}` (again after a few "
-            "seconds if it answers an error)")
-
-
 def _model_cache(settings: OpsSettings, home: Path, profile: str, source: str) -> Check | None:
     """Where the semantic service loads its model from, and whether the next start will find it. Read-only.
 
@@ -296,32 +273,47 @@ def _model_cache(settings: OpsSettings, home: Path, profile: str, source: str) -
     if (env.get("MEMORY_V4_RETRIEVAL_PROFILE", "semantic") != "semantic"
             or env.get("MEMORY_V4_EMBED_MODEL", Config.embed_model) != record["model_id"]):
         return None
-    owned = provision.private_cache(home)
-    own = _own_cache(env, owned, manager, label, definition)
+    restart = ("restart the service" if manager is None or manager.kind != "launchd" or definition is None else
+               f"restart the service: `launchctl kickstart -k {_quoted(f'gui/{os.getuid()}/{label}')}`")
+    reload = restart                  # launchd reads a CHANGED definition only when it is loaded again
+    if manager is not None and manager.kind == "launchd" and definition is not None:
+        reload = (f"`launchctl bootout {_quoted(f'gui/{os.getuid()}/{label}')}` and, once the service has stopped, "
+                  f"`launchctl bootstrap gui/{os.getuid()} {_quoted(definition)}`")
     try:
         cache, setting = provision.model_cache_setting(environ=env)
+        declared = provision.declared_hub(env) if setting == "private" else None
     except provision.ProvisionError as exc:
-        return Check("model-cache", "FAIL", f"{exc} ({where})", own)
-    if setting == "private":
-        cache = provision.legacy_cache(record, environ=env) or cache
+        return Check("model-cache", "FAIL", f"{exc} ({where})",
+                     f"correct that value in {_quoted(definition) if definition else where}, then {reload}")
     state = provision.cache_state(cache, record)
-    shared = provision.is_shared(cache, env)
-    kind = "shared with other projects" if shared else "owned" if provision.same_path(cache, owned) else "configured"
+    kind = "owned" if setting == "private" else "configured"
     detail = f"{record['model_id']} at {record['revision'][:12]}: {state}; cache {cache} ({kind}, {where})"
-    if state == "ready":
-        if shared:
-            return Check("model-cache", "WARN", detail + ": another project or a cache cleaner may empty or change it, "
-                         "and the service would then not start", own)
-        return Check("model-cache", "PASS", detail)
-    if shared:
-        hint = own
-    elif state == "missing":
-        hint = f"`{provision.PROVISION_COMMAND} --cache-dir {_quoted(cache)} --download-approved`, then restart the service"
+    # ``cache`` passed the checks of --cache-dir: what is printed is always accepted, and never a cache of others.
+    command = f"`{provision.PROVISION_COMMAND} --cache-dir {_quoted(cache)}`"
+    if (provision.lock_age(cache) or 0) > provision.ABANDONED_S:
+        command = f"remove the abandoned lock {_quoted(cache / provision.LOCK_NAME)} and run {command}"
     else:
+        command = f"run {command}"
+    download = " (add --download-approved if no verified local copy exists)"
+    if state == "ready" and provision.is_shared(cache, env):
+        return Check("model-cache", "WARN", detail + "; it is a cache shared with other projects, which may be emptied or "
+                     "changed at any time", f"remove the link {_quoted(cache)}, {command}, then {restart}"
+                     if setting == "private" else
+                     f"name a folder of its own in {provision.MODEL_CACHE_ENV}, or remove that variable, then {reload}")
+    if state == "ready":
+        return Check("model-cache", "PASS", detail)
+    others = [path for path in provision.shared_caches(env) if provision.cache_state(path, record) == "ready"]
+    if setting == "private" and not provision.in_place(cache, record) and others:
+        shared = "shared with other projects" if provision.is_shared(others[0], env) else "a Hugging Face cache"
+        return Check("model-cache", "WARN", detail + f"; loaded from {others[0]}, {shared}, which may be emptied or "
+                     "changed at any time", f"{command}; the next start of the service also copies it")
+    still = (setting == "private" and declared is not None and any(provision.same_path(declared, path) for path in others))
+    end = "; the service still loads " + str(declared) if still else ": the service will not start again with it"
+    if state != "missing":
         model = provision.model_dir(cache, record["model_id"])
-        hint = (f"move {_quoted(model)} aside (nothing is repaired in place), then "
-                f"`{provision.PROVISION_COMMAND} --cache-dir {_quoted(cache)} --download-approved` and restart the service")
-    return Check("model-cache", "FAIL", detail + ": the service will not start again with it", hint)
+        return Check("model-cache", "WARN" if still else "FAIL", detail + end,
+                     f"move {_quoted(model)} aside (nothing is repaired in place), {command}{download}, then {restart}")
+    return Check("model-cache", "WARN" if still else "FAIL", detail + end, f"{command}{download}, then {restart}")
 
 
 def _store(settings: OpsSettings) -> Check:

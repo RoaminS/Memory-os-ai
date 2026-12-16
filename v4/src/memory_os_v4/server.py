@@ -1403,11 +1403,28 @@ def _build_http_app(host: str, port: int):
     return LocalHTTPGuard(app, settings=settings, token=token)
 
 
+def _own_the_model() -> None:
+    """Semantic profile with the catalogue model: a verified local copy goes into the cache of Memory OS AI before the
+    model is loaded (no network, the shared cache is only read). Never a reason not to start: the loader decides."""
+    from .ops import provision
+    try:
+        config = Config.from_env()
+        if config.retrieval_profile != "semantic" or config.embed_model != provision.catalog()["model_id"]:
+            return
+        if provision.own_local_model() == "copied":
+            logger.warning("The model was copied into the cache of Memory OS AI (verified local copy, no download)")
+    except provision.ProvisionError as exc:
+        logger.warning("The model has no cache of its own yet: %s", exc)
+    except (OSError, ValueError) as exc:        # an invalid setting is reported by the start itself
+        logger.warning("The model has no cache of its own yet (%s)", type(exc).__name__)
+
+
 def _run_http(host: str, port: int, *, warm: bool = False) -> None:
     # A stop signal during startup (engine opening, warm-up) also ends through a normal exit that closes the engine.
     _exit_cleanly_on_stop_signals()
     # Validate credentials and transport before opening any data directory.
     app = _build_http_app(host, port)
+    _own_the_model()
     if warm:
         get_engine().ensure_retrieval()  # SQLite task-only startup is intentionally lazy unless --warm
 
@@ -1665,6 +1682,7 @@ def run() -> None:
         if args.transport == "http":
             _run_http(args.host, args.port, warm=args.warm)
         else:
+            _own_the_model()
             asyncio.run(_run_stdio())
     finally:
         if _winfs.WINDOWS:

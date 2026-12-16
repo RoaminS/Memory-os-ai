@@ -141,10 +141,12 @@ def plan(settings, *, profile=None, allow_unqualified=False, home=None, environ=
                            "`memory-os-admin token create` (serve never creates one)")
     try:
         resources = provision.plan(resources=("cl100k",)) if effective == "lexical" else provision.plan()
-        if not resources["ready"] and effective == "semantic":
-            legacy = provision.legacy_cache()      # no owned cache yet: what this installation loaded from until now
-            if legacy is not None:
-                resources = provision.plan(cache_dir=legacy, cache_source="legacy")
+        if (effective == "semantic" and not resources["ready"] and not resources["download_bytes"]
+                and resources["cache_source"] == "private"):
+            # A verified local model: the server copies it into its own cache when it starts (``own_local_model``).
+            source = resources["local_copy_from"]
+            resources = {**resources, "ready": True,
+                         "env": {**resources["env"], **({"HF_HUB_CACHE": source} if source else {})}}
     except provision.ProvisionError as exc:
         raise ServeRefused("resources_refused", str(exc)) from None
     if not resources["ready"]:

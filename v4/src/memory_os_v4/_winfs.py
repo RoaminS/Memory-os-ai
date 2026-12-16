@@ -79,6 +79,9 @@ if WINDOWS:
 else:
     O_NOFOLLOW = os.O_NOFOLLOW
     O_NONBLOCK = os.O_NONBLOCK
+# A directory opened only to go through it (``open_confined``): no read permission needed on it (``/home`` may be 0711).
+# ``O_PATH`` on Linux; ``O_SEARCH`` (``O_EXEC | O_DIRECTORY``) on macOS, which Python does not name.
+O_SEARCH = 0 if WINDOWS else getattr(os, "O_PATH", 0x4000_0000 if os.uname().sysname == "Darwin" else os.O_RDONLY)
 
 # Windows principals that play root's part: SYSTEM, Administrators, TrustedInstaller (owner of system directories).
 SYSTEM_OWNER_SIDS = frozenset({"S-1-5-18", "S-1-5-32-544",
@@ -1588,3 +1591,35 @@ def open_at(directory_fd, name, flags, mode=0o777):
     if WINDOWS:
         raise OSError(errno.ENOTSUP, "open relative to a directory descriptor exists only on POSIX")
     return os.open(name, flags, mode, dir_fd=directory_fd)
+
+
+def open_confined(path) -> int:
+    """Open the regular file ``path`` for reading, refusing a link at ANY level, whatever the race: POSIX opens each
+    folder by the descriptor of the one above it (``O_NOFOLLOW``), so a folder replaced by a link after it was verified
+    is never entered; Windows opens the file without following a reparse point and the final path of THAT handle must be
+    ``path``. ``path`` is a real path (``realpath``). Never blocks on a pipe. ``OSError`` otherwise."""
+    path = os.fspath(path)
+    if WINDOWS:
+        fd = open(path, os.O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
+        final = final_path(fd)
+        for prefix, plain in (("\\\\?\\UNC\\", "\\\\"), ("\\\\?\\", "")):
+            if final.startswith(prefix):
+                final = plain + final[len(prefix):]
+                break
+        if final != path:
+            os.close(fd)
+            raise OSError(errno.EXDEV, "the file is no longer where it was verified", path)
+        return fd
+    if not os.path.isabs(path) or os.path.normpath(path) != path:
+        raise OSError(errno.EINVAL, "a real, absolute path is required", path)
+    *folders, name = path.strip("/").split("/")
+    inner = O_SEARCH | os.O_DIRECTORY | O_NOFOLLOW | os.O_CLOEXEC
+    folder = os.open("/", O_SEARCH | os.O_DIRECTORY | os.O_CLOEXEC)
+    try:
+        for part in folders:
+            below = open_at(folder, part, inner)
+            os.close(folder)
+            folder = below
+        return open_at(folder, name, os.O_RDONLY | O_NOFOLLOW | O_NONBLOCK | os.O_CLOEXEC)
+    finally:
+        os.close(folder)

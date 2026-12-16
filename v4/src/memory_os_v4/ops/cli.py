@@ -484,7 +484,7 @@ def cmd_setup(args, s: OpsSettings) -> int:
     # with other projects (HF_HOME only says where the operator's OTHER models are).
     if os.environ.get("HF_HOME"):
         env["HF_HOME"] = os.environ["HF_HOME"]
-    env["HF_HUB_CACHE"] = str(model_cache)
+    env.update(provision._cache_env(model_cache))
     state = provision.cache_state(model_cache)
     print(f"# model cache (HF_HUB_CACHE): {model_cache} — "
           + ("ready" if state == "ready" else

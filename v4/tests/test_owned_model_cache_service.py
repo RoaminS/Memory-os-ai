@@ -15,7 +15,7 @@ import shutil
 import pytest
 
 from memory_os_v4.ops import doctor, provision, quickstart as qs, uninstall
-from owned_cache_fixture import (FOLDER, NEW_MAIN, REAL_APPLY, REAL_PLAN, Upstream, fill, inventory, shared_hub, use_home,
+from owned_cache_fixture import (FOLDER, NEW_MAIN, PINNED, REAL_APPLY, REAL_PLAN, Upstream, fill, inventory, shared_hub, use_home,
                                  use_synthetic_model)
 from setup_fixture_410 import data_inventory, install, plant_data, prepare, setup_context
 
@@ -43,11 +43,13 @@ def definition(c) -> dict:
 
 def install_as_441(c, **kwargs) -> dict:
     """What 4.1.0 to 4.4.1 wrote: the same definition, with the shared cache in HF_HUB_CACHE."""
-    c.monkeypatch.setenv("HF_HUB_CACHE", str(c.shared))
     result = install(c, profile="semantic", **kwargs)
-    c.monkeypatch.delenv("HF_HUB_CACHE")
-    assert result["ok"] and definition(c)["EnvironmentVariables"]["HF_HUB_CACHE"] == str(c.shared)
-    assert not c.owned.exists()
+    path = Path(c.system.service["path"])
+    document = plistlib.loads(path.read_bytes())
+    assert result["ok"] and document["EnvironmentVariables"]["HF_HUB_CACHE"] == str(c.owned)
+    document["EnvironmentVariables"]["HF_HUB_CACHE"] = str(c.shared)
+    path.write_bytes(plistlib.dumps(document, sort_keys=False))
+    shutil.rmtree(c.owned)
     return result
 
 
@@ -80,36 +82,62 @@ def test_an_hf_home_of_the_shell_does_not_divert_a_new_installation(c):
 
 
 # ------------------------------------------------------------------------------------------------ installations of 4.4.x
-def test_quickstart_recognises_an_installation_on_the_shared_cache_and_keeps_its_cache(c):
+def test_quickstart_recognises_an_installation_on_the_shared_cache_and_gives_it_its_own_copy(c):
     install_as_441(c)
-    before = Path(c.system.service["path"]).read_bytes()
+    before, shared = Path(c.system.service["path"]).read_bytes(), inventory(c.shared)
     plan = prepare(c, profile="semantic")
     assert plan["ok"] and plan["service"]["state"] == "owned"
-    assert plan["provision"]["cache_dir"] == str(c.shared) and plan["provision"]["ready"]
+    assert plan["provision"]["cache_dir"] == str(c.owned) and plan["provision"]["local_copy_from"] == str(c.shared)
     assert any(notice.startswith("model_cache_shared") for notice in plan["notices"])
     result = install(c, profile="semantic")
-    assert result["ok"] and Path(c.system.service["path"]).read_bytes() == before and not c.owned.exists()
+    assert result["ok"] and Path(c.system.service["path"]).read_bytes() == before      # the definition is not touched
+    assert inventory(c.shared) == shared and provision.cache_state(c.owned) == "ready" and check(c).status == "PASS"
 
 
 @pytest.mark.parametrize("installed, exported", [(True, False), (True, True), (False, True)])
-def test_quickstart_never_writes_the_model_into_a_shared_cache(c, installed, exported):
+@pytest.mark.parametrize("where", ["default", "custom"])
+def test_quickstart_never_writes_the_model_into_a_shared_cache(c, installed, exported, where):
+    if where == "custom":
+        c.shared.parent.rename(c.root / "ml")
+        c.shared = c.root / "ml/hub"
+        c.monkeypatch.setenv("HF_HUB_CACHE", str(c.shared))
     if installed:
         install_as_441(c)
-    shutil.rmtree(c.home / ".cache")
+    shutil.rmtree(c.shared)
     if exported:
         c.monkeypatch.setenv("HF_HUB_CACHE", str(c.shared))
+    upstream = Upstream(provision.catalog())
+    c.monkeypatch.setattr(provision, "opener", lambda: upstream)
     plan = prepare(c, profile="semantic")
-    assert not plan["ok"] and plan["blocker_codes"] == ["model_cache_missing"] and "doctor" in plan["blockers"][0]
-    with pytest.raises(qs.QuickstartError, match="model_cache_missing"):
-        qs.apply_install(plan, c.settings, home=c.home, run=c.system, download_approved=True)
-    assert not (c.home / ".cache").exists()
+    assert plan["ok"] and plan["provision"]["cache_dir"] == str(c.owned) and plan["provision"]["download_bytes"] > 0
+    with pytest.raises(qs.QuickstartError, match="(?i)download"):
+        qs.apply_install(plan, c.settings, home=c.home, run=c.system)
+    qs.apply_install(plan, c.settings, home=c.home, run=c.system, download_approved=True)    # (no relay to probe here)
+    assert not c.shared.exists() and provision.cache_state(c.owned) == "ready"
 
 
-def test_a_shared_cache_chosen_by_the_shell_is_followed_and_said(c):
+def test_a_shared_cache_named_by_the_shell_is_only_a_source(c):
     c.monkeypatch.setenv("HF_HUB_CACHE", str(c.shared))
-    plan = prepare(c, profile="semantic")
-    assert plan["ok"] and plan["provision"]["cache_source"] == "HF_HUB_CACHE"
-    assert any("unset HF_HUB_CACHE" in notice for notice in plan["notices"])
+    assert install(c, profile="semantic")["ok"]
+    assert definition(c)["EnvironmentVariables"]["HF_HUB_CACHE"] == str(c.owned)
+
+
+def test_a_chosen_cache_is_written_in_the_definition_with_the_variable_that_chose_it(c):
+    chosen = c.root / "chosen"
+    c.monkeypatch.setenv("MEMORY_V4_MODEL_CACHE", str(chosen))
+    assert install(c, profile="semantic")["ok"]
+    env = definition(c)["EnvironmentVariables"]
+    assert env["HF_HUB_CACHE"] == env["MEMORY_V4_MODEL_CACHE"] == str(chosen) and not c.owned.exists()
+    assert check(c).status == "PASS" and "(configured, the service definition)" in check(c).detail
+    assert prepare(c, profile="semantic")["service"]["state"] == "owned"
+    c.monkeypatch.setattr(qs, "_install_journals", lambda root: [])
+    assert service_of(c)["state"] == "owned"
+    shutil.rmtree(c.home / ".cache")
+    path = Path(c.system.service["path"])                                          # written by 4.4.1: one variable only
+    document = plistlib.loads(path.read_bytes())
+    del document["EnvironmentVariables"]["MEMORY_V4_MODEL_CACHE"]
+    path.write_bytes(plistlib.dumps(document))
+    assert service_of(c)["state"] == "owned" and prepare(c, profile="semantic")["service"]["state"] == "owned"
 
 
 @pytest.mark.parametrize("state", ["intact", "emptied", "other-revision", "altered"])
@@ -164,36 +192,33 @@ def test_a_definition_that_differs_by_anything_else_stays_foreign(c, change):
 
 @pytest.mark.parametrize("backend", ["sqlite", "jsonl"])
 @pytest.mark.parametrize("state", ["intact", "emptied"])
-def test_the_printed_migration_changes_one_value_and_keeps_the_installation(c, capsys, backend, state):
-    """The commands are EXECUTED as printed (plutil by its effect), on an installation that holds data."""
+@pytest.mark.parametrize("dots", [False, True])
+def test_the_printed_repair_is_accepted_and_keeps_the_installation(c, capsys, backend, state, dots):
+    """The commands are EXECUTED as printed, on an installation that holds data; launchctl is only compared. ``dots``
+    (Codex, round 2, point 5): the definition names its cache with ``..``, which ``--cache-dir`` refuses."""
     from memory_os_v4.ops import cli
+    if dots:
+        (c.shared.parent / "x").mkdir()
+        c.shared = Path(os.path.join(c.shared.parent, "x/../hub"))
     install_as_441(c, backend=backend)
     plant_data(c)
-    path = Path(c.system.service["path"])
     before, data = definition(c), data_inventory(c)
     if state == "emptied":
         shutil.rmtree(c.home / ".cache")
         upstream = Upstream(provision.catalog())
         c.monkeypatch.setattr(provision, "opener", lambda: upstream)
     found = check(c)
-    assert found.status == ("WARN" if state == "intact" else "FAIL") and "shared with other projects" in found.detail
+    assert found.status == ("WARN" if state == "intact" else "FAIL") and ".." not in found.hint
     assert "uninstall" not in found.hint and "quickstart" not in found.hint
     commands = [shlex.split(command) for command in re.findall(r"`([^`]+)`", found.hint)]
-    assert [command[0] for command in commands] == ["memory-os-admin", "plutil", "launchctl", "launchctl"]
+    assert commands[0][:2] == ["memory-os-admin", "provision"] and commands[0][-2:] == ["--cache-dir", str(c.owned)]
     extra = ["--download-approved"] if state == "emptied" else []
     assert cli.main(commands[0][1:] + extra) == 0 and '"ready": true' in capsys.readouterr().out
-    _, verb, key, kind, value, target = commands[1]
-    assert (verb, kind, target) == ("-replace", "-string", str(path)) and key == "EnvironmentVariables.HF_HUB_CACHE"
-    after = plistlib.loads(path.read_bytes())
-    after["EnvironmentVariables"]["HF_HUB_CACHE"] = value
-    path.write_bytes(plistlib.dumps(after))
-    label = f"gui/{os.getuid()}/{c.settings.service_label}"
-    assert commands[2] == ["launchctl", "bootout", label]
-    assert commands[3] == ["launchctl", "bootstrap", f"gui/{os.getuid()}", str(path)]
-    assert {k: v for k, v in after["EnvironmentVariables"].items() if k != "HF_HUB_CACHE"} == {
-        k: v for k, v in before["EnvironmentVariables"].items() if k != "HF_HUB_CACHE"}
-    assert value == str(c.owned) and after["ProgramArguments"] == before["ProgramArguments"]
-    assert data_inventory(c) == data and check(c).status == "PASS"
+    if state == "emptied":
+        assert commands[1:] == [["launchctl", "kickstart", "-k", f"gui/{os.getuid()}/{c.settings.service_label}"]]
+    assert definition(c) == before and data_inventory(c) == data and check(c).status == "PASS"
+    if dots:
+        c.monkeypatch.setenv("HF_HUB_CACHE", str(c.shared))
     assert service_of(c)["state"] == "owned"
     plan = prepare(c, profile="semantic", backend=backend)
     assert plan["service"]["state"] == "owned" and plan["provision"]["cache_dir"] == str(c.owned)
@@ -205,8 +230,9 @@ def test_every_printed_path_is_one_literal_argument(c, name):
     install(c, profile="semantic")
     path = Path(c.system.service["path"])
     document = plistlib.loads(path.read_bytes())
-    document["EnvironmentVariables"]["HF_HUB_CACHE"] = str(strange)
+    document["EnvironmentVariables"]["MEMORY_V4_MODEL_CACHE"] = str(strange)
     path.write_bytes(plistlib.dumps(document))
+    shutil.rmtree(c.owned)
     found = check(c)
     assert found.status == "FAIL" and shlex.quote(str(strange)) in found.hint
     assert str(strange) not in found.hint.replace(shlex.quote(str(strange)), "")
@@ -214,13 +240,26 @@ def test_every_printed_path_is_one_literal_argument(c, name):
     assert shlex.quote(str(strange / FOLDER)) in check(c).hint
 
 
-def test_another_damaged_cache_does_not_stop_quickstart_on_an_intact_installation(c):
+@pytest.mark.parametrize("wrong", ["other-revision", "unreadable"])
+def test_r2_6_the_state_of_the_owned_cache_does_not_hide_an_intact_installation(c, wrong):
     install_as_441(c)
-    fill(c.owned, ref=NEW_MAIN)                        # the default of today, not used by this installation
-    plan = prepare(c, profile="semantic")
-    assert plan["ok"] and plan["service"]["state"] == "owned" and plan["provision"]["cache_dir"] == str(c.shared)
-    conflict = prepare(c, profile="lexical")
-    assert "setup_profile_conflict" in conflict["blocker_codes"] and "service_foreign" not in conflict["blocker_codes"]
+    model = fill(c.owned, ref=NEW_MAIN if wrong == "other-revision" else PINNED)
+    blob = next((model / "snapshots").rglob("model.safetensors")).resolve()
+    if wrong == "unreadable":
+        blob.chmod(0)
+    try:
+        plan = prepare(c, profile="semantic")
+        assert plan["ok"] and plan["service"]["state"] == "owned"
+        assert plan["provision"]["cache_dir"] == str(c.shared) and plan["provision"]["ready"]
+        c.monkeypatch.setattr(qs, "_install_journals", lambda root: [])
+        assert service_of(c)["state"] == "owned"
+        found = check(c)                                                           # it starts, and the repair is said
+        assert found.status == "WARN" and "still loads" in found.detail and "aside" in found.hint
+        conflict = prepare(c, profile="lexical")
+        assert "setup_profile_conflict" in conflict["blocker_codes"]
+        assert "service_foreign" not in conflict["blocker_codes"]
+    finally:
+        blob.chmod(0o600)
 
 
 # ------------------------------------------------------------------------------------------------ doctor
@@ -233,8 +272,10 @@ def test_doctor_passes_on_the_owned_cache_and_says_how_to_repair_it(c):
     assert found.status == "FAIL" and "other-revision" in found.detail and "aside" in found.hint
     shutil.rmtree(c.owned)
     found = check(c)
-    assert found.status == "FAIL" and "missing" in found.detail
-    assert f"--cache-dir {c.owned} --download-approved" in found.hint
+    assert found.status == "WARN" and "missing" in found.detail and "loaded from" in found.detail
+    shutil.rmtree(c.home / ".cache")
+    found = check(c)
+    assert found.status == "FAIL" and f"--cache-dir {c.owned}`" in found.hint and "--download-approved" in found.hint
 
 
 @pytest.mark.parametrize("state", ["emptied", "other-revision"])
@@ -253,7 +294,16 @@ def test_doctor_sees_through_an_owned_cache_that_is_a_link_to_the_shared_one(c):
     shutil.rmtree(c.owned)
     c.owned.symlink_to(c.shared, target_is_directory=True)
     found = check(c)
-    assert found.status == "WARN" and "shared with other projects" in found.detail
+    assert found.status == "WARN" and "shared with other projects" in found.detail and "remove the link" in found.hint
+    with pytest.raises(provision.ProvisionError, match="link to another cache"):
+        provision.plan()
+    c.owned.unlink()
+    path = Path(c.system.service["path"])
+    document = plistlib.loads(path.read_bytes())
+    document["EnvironmentVariables"]["MEMORY_V4_MODEL_CACHE"] = str(c.shared)      # chosen, but still shared
+    path.write_bytes(plistlib.dumps(document))
+    found = check(c)
+    assert found.status == "WARN" and "name a folder of its own" in found.hint
 
 
 def test_doctor_says_nothing_of_a_model_cache_where_there_is_none(c):
@@ -270,7 +320,17 @@ def test_doctor_tells_a_definition_written_by_setup_to_provision_and_restart(c):
         del document["EnvironmentVariables"][name]
     path.write_bytes(plistlib.dumps(document))
     found = check(c)
-    assert found.status == "WARN" and "plutil" not in found.hint and "launchctl kickstart -k" in found.hint
+    assert found.status == "WARN" and "plutil" not in found.hint and "the next start" in found.hint
+
+
+def test_doctor_names_an_abandoned_lock(c):
+    install_as_441(c)
+    c.owned.mkdir(parents=True)
+    held = c.owned / provision.LOCK_NAME
+    held.touch()
+    assert "lock" not in check(c).hint                                 # a copy may be running
+    os.utime(held, (1, 1))
+    assert f"remove the abandoned lock {held} and run `memory-os-admin provision" in check(c).hint
 
 
 def test_doctor_survives_a_strange_definition_and_an_unreadable_cache(c):
@@ -280,7 +340,8 @@ def test_doctor_survives_a_strange_definition_and_an_unreadable_cache(c):
     document["EnvironmentVariables"].update(MEMORY_V4_MODEL_CACHE="", MEMORY_V4_HASH_DIM=384, HF_HUB_CACHE=7)
     path.write_bytes(plistlib.dumps(document))
     found = check(c)
-    assert found.status == "FAIL" and "-replace EnvironmentVariables.MEMORY_V4_MODEL_CACHE" in found.hint
+    assert found.status == "FAIL" and "correct that value" in found.hint
+    assert "launchctl bootout" in found.hint and "launchctl bootstrap" in found.hint and "kickstart" not in found.hint
     c.monkeypatch.setattr(provision, "checked_ref", lambda *a: (_ for _ in ()).throw(PermissionError(13, "denied")))
     assert provision.cache_state(c.shared) == "damaged"
 
@@ -301,5 +362,5 @@ def test_setup_always_writes_the_absolute_owned_cache(c, monkeypatch, capsys, tm
     document = plistlib.loads((folder / "test.memory-os.plist").read_bytes())
     assert document["EnvironmentVariables"]["HF_HUB_CACHE"] == str(c.owned)
     assert "missing: before starting a semantic service run `memory-os-admin provision" in capsys.readouterr().out
-    monkeypatch.setenv("HF_HUB_CACHE", "relative")
+    monkeypatch.setenv("MEMORY_V4_MODEL_CACHE", "relative")
     assert cli.main(["setup"]) == 2 and "absolute" in capsys.readouterr().err

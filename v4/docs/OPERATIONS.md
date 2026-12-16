@@ -32,24 +32,30 @@ Semantic profile only. The catalogue model (Granite, pinned revision) lives in a
 system: `~/.local/share/memory-os/models/hf-cache`. It is never the Hugging Face cache of your other projects, which
 any of them, or a cleaner of `~/.cache`, may empty or move to another revision.
 
-| Priority | Setting | Notes |
+| Priority | Where the model goes | Notes |
 |---|---|---|
 | 1 | `memory-os-admin provision --cache-dir <folder>` | absolute, no `..`; on Windows on a local drive |
-| 2 | `MEMORY_V4_MODEL_CACHE` | same rules; refused when set but empty |
-| 3 | `HF_HUB_CACHE` | what every service definition declares; absolute. A shared cache named only this way is used when it holds the model, never written |
-| 4 | the owned cache | not moved by `HF_HOME`, `XDG_DATA_HOME` or `LOCALAPPDATA` |
+| 2 | `MEMORY_V4_MODEL_CACHE` | same rules; refused when set but empty; written into the service definition |
+| 3 | the owned cache | not moved by `HF_HUB_CACHE`, `HF_HOME`, `XDG_DATA_HOME` or `LOCALAPPDATA` |
 
-- `quickstart` and `setup` always write the absolute folder into the service (`HF_HUB_CACHE`).
-- **Local copy.** When the model is missing, `quickstart` and `provision` look for it in the Hugging Face caches
-  (`HF_HUB_CACHE`, `$HF_HOME/hub`, `~/.cache/huggingface/hub`), read-only. A copy is used only if its `refs/main` is the
-  pinned revision, no link leaves the model folder, and the size and SHA-256 of all files match. Files are copied, never
-  linked, and checked again while copied; no network, no `--download-approved`. Anything else is ignored and left as is.
-- **Older installations.** A service that declares `HF_HUB_CACHE` keeps using it. One that declares no cache (written by
-  `setup` up to 4.4.1) uses the owned cache once it is provisioned, and until then the shared one, with the same checks
-  and a warning. A damaged owned cache is refused, never replaced by another one.
-- **`doctor`, area `model-cache`:** PASS on an owned or configured cache; WARN on a shared one, with the commands that
-  give the installation its own: provision it, change that one value of the service definition, reload the service
-  (store, backend, token and clients are untouched); FAIL when the next start would not find the model.
+**`HF_HUB_CACHE` is only read**, wherever it points: nothing tells a dedicated folder from a shared one. It is a source
+of a verified copy, and what the services of 4.1 to 4.4.1 load from until they have their own copy.
+
+- `quickstart` and `setup` always write the absolute folder into the service (`HF_HUB_CACHE`, also read by older
+  releases).
+- **Local copy.** When the model is missing, it is looked for in the Hugging Face caches (`HF_HUB_CACHE`, `$HF_HOME/hub`,
+  `~/.cache/huggingface/hub`), read-only. A copy is used only if its `refs/main` is the pinned revision, no link leaves
+  the model folder, and the size and SHA-256 of all 10 files match. Files are copied, never linked, and checked again
+  while copied; no network, no `--download-approved`. Anything else is ignored and left as is.
+- **Older installations.** `quickstart`, `provision`, or simply the next start of the server makes that copy (about
+  220 MB); the service definition is not changed. If the copy is not possible (disk full, for example), the server starts
+  from the old cache as before, with the same checks and a warning.
+- **Which one is loaded:** a chosen cache (1, 2) is the only one ever used. Else the owned cache; while it is not in
+  place (no `refs/main`), the old one; and when it is damaged, the one that the service itself declares, if that one is
+  intact. Otherwise the start is refused.
+- **`doctor`, area `model-cache`:** PASS on a verified owned or chosen cache; WARN when the model is loaded from a cache
+  that other projects may empty, or when the chosen one is shared; FAIL when the next start would not find the model. The
+  printed commands never write into a shared cache.
 - Other models chosen by the operator (`MEMORY_V4_RERANK_MODEL`…) stay in the Hugging Face cache.
 - `uninstall` keeps the model: remove `~/.local/share/memory-os/models` by hand if you no longer want it (about 210 MB).
 

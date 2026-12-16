@@ -9,8 +9,8 @@ falling back to another location:
 
 (i)   the catalogue model (``resources/provision_v1.json``, Granite), under its EXACT catalogue spelling only: its
       pinned snapshot in the model cache that provision uses (``provision.model_cache_setting``: owned by Memory OS AI
-      by default; an installation without any cache setting that never had an owned cache keeps loading from the shared
-      Hugging Face cache, same checks, with a warning), ``refs/main`` equal to the pinned revision
+      by default; ``HF_HUB_CACHE`` and the Hugging Face default are read by the installations up to 4.4.1, same checks:
+      ``_catalogue_cache``), ``refs/main`` equal to the pinned revision
       (``provision.checked_ref``), every catalogue file with its size and sha256 (``provision.matches``), every link
       of the snapshot resolving INSIDE the model's own cache folder, no linked directory. Any other spelling of the
       catalogue id (case, Unicode normalisation) is refused, and so is any other id whose cache folder is the
@@ -141,19 +141,33 @@ def _hub_cache() -> Path:
 
 
 def _catalogue_cache(record: dict) -> Path:
-    """The cache of the catalogue model. A configured cache, or an owned one in place, is the only one ever used."""
+    """The cache to load the catalogue model from; the caller verifies it entirely. Read only.
+
+    A chosen cache (``MEMORY_V4_MODEL_CACHE``) is the only one ever used. Else the owned one; while it is not in place,
+    the Hugging Face cache of the installations up to 4.4.1; and when it is in place but damaged, the cache that the
+    service itself declares in ``HF_HUB_CACHE``, if that one is intact. With a warning: others may empty it."""
     from .ops import provision
 
     try:
         cache, source = provision.model_cache_setting()
+        if source != "private":
+            return cache
+        declared = provision.declared_hub()
+        if declared is not None and provision.same_path(declared, cache):
+            declared = None
+        if not provision.in_place(cache, record):
+            other = provision.legacy_cache(record) or declared
+        elif (declared is not None and provision.cache_state(cache, record) != "ready"
+                and provision.cache_state(declared, record) == "ready"):
+            other = declared
+        else:
+            other = None
     except provision.ProvisionError as exc:
         raise ModelPathRefused(str(exc)) from None
-    legacy = provision.legacy_cache(record) if source == "private" else None
-    if legacy is not None:
-        logger.warning("Model %s is loaded from the Hugging Face cache shared with other projects, which may empty or "
-                       "change it at any time; give it its own cache: %s", record["model_id"],
-                       provision.PROVISION_COMMAND)
-    return legacy or cache
+    if other is not None:
+        logger.warning("Model %s is loaded from a Hugging Face cache that other projects may empty or change at any "
+                       "time; give Memory OS AI its own copy: %s", record["model_id"], provision.PROVISION_COMMAND)
+    return other or cache
 
 
 def _verified_catalogue_snapshot(record: dict) -> Path:
@@ -170,7 +184,11 @@ def _verified_catalogue_snapshot(record: dict) -> Path:
                                "doctor shows the exact command)")
     snapshot = _contained_snapshot(model, revision, model_id)
     for item in record["files"]:
-        if not provision.matches(snapshot / item["path"], item):
+        try:
+            intact = provision.matches(snapshot / item["path"], item)
+        except OSError:                                   # unreadable: refused like any other unfit file
+            intact = False
+        if not intact:
             raise ModelPathRefused(f"Model {model_id}: {item['path']} missing or differs from the pinned manifest "
                                    "(size/sha256); preserve the cache and investigate")
     return snapshot

@@ -1784,7 +1784,7 @@ PROFILES = ('lexical', 'semantic')
 NEW_INSTALL_DEFAULT_PROFILE = None
 # Encoder settings a lexical service must not carry (Config.validate_retrieval_profile refuses them).
 ENCODER_ENV = ('MEMORY_V4_EMBED_MODEL', 'MEMORY_V4_EMBED_MAX_SEQ_LENGTH', 'MEMORY_V4_DEVICE',
-               'MEMORY_V4_EMBED_DTYPE', 'MEMORY_V4_EMBED_BATCH_SIZE', 'HF_HUB_CACHE')
+               'MEMORY_V4_EMBED_DTYPE', 'MEMORY_V4_EMBED_BATCH_SIZE', 'HF_HUB_CACHE', 'MEMORY_V4_MODEL_CACHE')
 PROFILE_INSTALL = {
     'lexical': ('memory-os-ai[ops,brief]', 'qualified_runtime_constraints_lexical_v1.txt'),
     'semantic': ('memory-os-ai[ops,brief,semantic]', 'qualified_runtime_constraints_v1.txt'),
@@ -1878,8 +1878,9 @@ def adopt_model_cache(settings, home, python, service, resource_env, *, backend=
     cache = next((known for known in provision.known_caches() if str(known) == declared), None)
     if cache is None:
         return service, None
-    ours = _service_plan(settings, home, python, {**resource_env, 'HF_HUB_CACHE': declared}, backend=backend,
-                         profile=profile, manager=manager)
+    env = {key: value for key, value in resource_env.items() if key != provision.MODEL_CACHE_ENV}
+    ours = _service_plan(settings, home, python, {**env, 'HF_HUB_CACHE': declared}, backend=backend, profile=profile,
+                         manager=manager)
     return (ours, cache) if ours['state'] == 'owned' else (service, None)
 
 
@@ -2035,8 +2036,10 @@ def prepare(settings, *, clients=DEFAULT_CLIENTS, home=None, python=None, backen
         return provision.plan(resources=('cl100k',)) if name == 'lexical' else provision.plan()
 
     def planned(name):
-        """``(resource plan, service, adopted cache)``. An installation keeps the model cache its definition declares: a
-        cache is never migrated implicitly, and the state of ANOTHER cache (the default of today) is not its problem."""
+        """``(resource plan, service, adopted cache)``. The definition is recognised whatever the state of any cache. The
+        model goes into the cache of Memory OS AI, also for an installation that declares another one (read, never
+        written; its definition is not changed). When that cache is damaged, an installation whose own cache is intact
+        goes on with it."""
         refusal = None
         try:
             wanted = resources_for(name)
@@ -2048,15 +2051,12 @@ def prepare(settings, *, clients=DEFAULT_CLIENTS, home=None, python=None, backen
         found = _service_plan(settings, home, python, env, backend=backend, profile=name, manager=manager)
         found, cache = adopt_model_cache(settings, home, python, found, env, backend=backend, profile=name,
                                          manager=manager)
-        if cache is not None:
-            return provision.plan(cache_dir=cache, cache_source='definition'), found, cache
         if refusal is not None:
-            raise refusal
-        return wanted, found, None
+            wanted = None if cache is None else provision.plan(cache_dir=cache, cache_source='definition')
+            if wanted is None or not wanted['ready']:
+                raise refusal
+        return wanted, found, cache
     resource_plan, service, adopted = planned(effective)
-    if effective == 'semantic' and provision.refuses_writes(resource_plan):
-        # What another project emptied, it may empty tomorrow.
-        block('model_cache_missing', 'model_cache_missing: ' + provision.SHARED_WRITE_REFUSED)
     if service['state'] == 'foreign-or-different' and installed and installed != effective:
         # The existing definition may be ours under ITS profile: a conversion request, not a foreign service.
         other_plan, other, _ = planned(installed)
@@ -2219,10 +2219,9 @@ def prepare(settings, *, clients=DEFAULT_CLIENTS, home=None, python=None, backen
         block('backup_key_unsafe', f"backup_key_unsafe: {settings.backup_key} is not a valid 0600 key file of this "
               f"user ({key_plan['state']}); it is never overwritten: fix or move it, then re-preview")
     notices = []
-    if 'HF_HUB_CACHE' in resource_plan['env'] and provision.is_shared(resource_plan['env']['HF_HUB_CACHE']):
-        notices.append('model_cache_shared: the model is loaded from the Hugging Face cache shared with other projects; '
-                       + ('memory-os-admin doctor prints the commands that give this installation its own'
-                          if adopted is not None else 'unset HF_HUB_CACHE to give this installation its own'))
+    if adopted is not None and not provision.same_path(adopted, provision.private_cache()):
+        notices.append('model_cache_shared: the service definition names a cache that other projects may empty; it is '
+                       'only read and the definition is kept, and the model is loaded from the cache of Memory OS AI')
     if backend == 'sqlite' and key_plan['state'] == 'absent' and key_plan['action'] == 'none':
         notices.append(f'backup_key_missing: {settings.backup_key} is absent on this existing installation; a '
                        'reconfiguration never creates it: restore your copy, or run memory-os-admin backup-key create')

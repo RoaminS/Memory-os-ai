@@ -1,5 +1,7 @@
 """The model cache owned by Memory OS AI: where the catalogue model goes, what is copied, what is loaded.
 
+One rule for WRITING: ``--cache-dir`` > ``MEMORY_V4_MODEL_CACHE`` > the owned cache. ``HF_HUB_CACHE`` is only read.
+
 Two incidents (2026-11-04, 2026-12-16): another project emptied ``~/.cache/huggingface/hub``, and the service no longer
 started. Here: the priority rule, the verified local copy, the isolation from the shared cache, and the installations
 that never had an owned cache. The services (quickstart, uninstall, doctor) are in ``test_owned_model_cache_service``.
@@ -16,7 +18,6 @@ from types import SimpleNamespace
 
 import pytest
 
-from memory_os_v4 import model_loading
 from memory_os_v4.model_loading import ModelPathRefused, resolve_model_path
 from memory_os_v4.ops import cli, provision
 from owned_cache_fixture import (FILES, FOLDER, GRANITE, NEW_MAIN, PINNED, Upstream, fill, inventory, shared_hub, use_home,
@@ -62,23 +63,25 @@ def test_the_default_is_the_owned_cache_outside_any_shared_cache(m):
 @pytest.mark.parametrize("variables, argument, expected", [
     ({}, None, "private"),
     ({"HF_HOME": "hf"}, None, "private"),                              # a shell setting of the other projects
-    ({"HF_HUB_CACHE": "hub"}, None, "HF_HUB_CACHE"),
+    ({"HF_HUB_CACHE": "hub"}, None, "private"),                        # only read: source of a copy, old services
     ({"HF_HUB_CACHE": ""}, None, "private"),                           # empty = absent, as before
-    ({"HF_HOME": "hf", "HF_HUB_CACHE": "hub"}, None, "HF_HUB_CACHE"),
+    ({"HF_HOME": "hf", "HF_HUB_CACHE": "hub"}, None, "private"),
     ({"HF_HUB_CACHE": "hub", "MEMORY_V4_MODEL_CACHE": "own"}, None, "MEMORY_V4_MODEL_CACHE"),
     ({"HF_HOME": "hf", "HF_HUB_CACHE": "hub", "MEMORY_V4_MODEL_CACHE": "own"}, "given", "argument"),
 ])
 def test_one_priority_rule_for_the_plan_and_the_loader(m, variables, argument, expected):
     for name, value in variables.items():
         m.monkeypatch.setenv(name, str(m.root / value) if value else "")
-    want = {"private": m.owned, "HF_HUB_CACHE": m.root / "hub", "MEMORY_V4_MODEL_CACHE": m.root / "own",
-            "argument": m.root / "given"}[expected]
+    want = {"private": m.owned, "MEMORY_V4_MODEL_CACHE": m.root / "own", "argument": m.root / "given"}[expected]
     given = m.root / argument if argument else None
     assert provision.model_cache_setting(given) == (want, expected)
     plan = provision.plan(cache_dir=given)
     assert (plan["cache_dir"], plan["cache_source"]) == (str(want), expected)
     if argument is None:
-        assert model_loading._catalogue_cache(m.record) == want
+        online(m)
+        install(m)
+        assert Path(resolve_model_path(GRANITE)).is_relative_to(want.resolve())
+        assert not (m.root / "hub").exists() and not (m.root / "hf").exists()
 
 
 def test_xdg_and_localappdata_never_move_the_owned_cache(m):
@@ -291,18 +294,318 @@ def test_a_file_already_in_the_owned_cache_must_not_belong_to_another_one(m, kin
     ours.parent.mkdir(parents=True)
     os.link(theirs.resolve(), ours) if kind == "hard" else ours.symlink_to(theirs.resolve())
     for arguments in ({}, {"cache_dir": m.owned, "local_reuse": True}):
-        with pytest.raises(provision.ProvisionError, match="link to another cache"):
+        with pytest.raises(provision.ProvisionError, match="link to another cache|link leaving"):
             provision.plan(**arguments)
 
 
-def test_an_inherited_shared_cache_is_never_written_but_a_named_one_is(m):
-    m.monkeypatch.setenv("HF_HUB_CACHE", str(m.shared))
+# ------------------------------------------------------------------------------------------------ Codex, round 2
+@pytest.mark.parametrize("where", ["default", "custom"])
+@pytest.mark.parametrize("state", ["absent", "partial"])
+def test_r2_1_hf_hub_cache_is_never_written_wherever_it_is(m, where, state):
+    """A hub on another disk is as shared as the default one, and nothing tells them apart."""
+    hub = m.shared if where == "default" else m.root / "volumes/ml/hub"
+    if state == "partial":
+        fill(hub, skip=("model.safetensors",))
+    before = inventory(m.root / "volumes"), inventory(m.home / ".cache")
+    m.monkeypatch.setenv("HF_HUB_CACHE", str(hub))
     online(m)
-    with pytest.raises(provision.ProvisionError, match="never written"):
-        provision.apply(provision.plan(), download_approved=True)
+    assert install(m)["cache_dir"] == str(m.owned)
+    assert (inventory(m.root / "volumes"), inventory(m.home / ".cache")) == before
+    assert resolve_model_path(GRANITE).startswith(str(m.owned.resolve()))
+
+
+def test_r2_1_the_cache_of_a_definition_is_never_written_but_a_named_one_is(m):
+    online(m)
+    with pytest.raises(provision.ProvisionError, match="only read"):
+        provision.apply(provision.plan(cache_dir=m.shared, cache_source="definition"), download_approved=True)
     assert not (m.home / ".cache").exists()
     assert provision.apply(provision.plan(cache_dir=m.shared), download_approved=True)["ready"]     # the operator's word
-    assert provision.apply(provision.plan())["modified"] is False      # complete: used as before, nothing to write
+
+
+@pytest.mark.parametrize("how", ["variable", "command"])
+@pytest.mark.parametrize("complete", [True, False])
+def test_r2_2_a_chosen_cache_holds_no_hard_link_to_a_shared_one_either(m, how, complete, capsys):
+    theirs = fill(m.shared) / "snapshots" / PINNED
+    chosen = m.root / "chosen"
+    if complete:
+        install(m, cache_dir=chosen) if online(m) else None
+    ours = chosen / FOLDER / "snapshots" / PINNED / "model.safetensors"
+    ours.parent.mkdir(parents=True, exist_ok=True)
+    ours.unlink(missing_ok=True)
+    os.link((theirs / "model.safetensors").resolve(), ours)
+    if how == "command":
+        assert cli.main(["provision", "--resources", "granite", "--cache-dir", str(chosen), "--apply"]) == 1
+        assert "link to another cache" in json.loads(capsys.readouterr().out)["error"]
+        return
+    m.monkeypatch.setenv("MEMORY_V4_MODEL_CACHE", str(chosen))
+    with pytest.raises(provision.ProvisionError, match="link to another cache"):
+        provision.plan()
+
+
+def test_r2_2_one_shared_cache_under_two_spellings_is_not_another_cache(m):
+    """An installation of 4.4.1 whose ``~/.cache`` is a link to a disk: its own files are not a theft."""
+    fill(m.root / "disk/hub")
+    (m.root / "alias").symlink_to(m.root / "disk", target_is_directory=True)
+    m.monkeypatch.setenv("HF_HOME", str(m.root / "disk"))
+    assert provision.plan(cache_dir=m.root / "alias/hub", cache_source="definition", local_reuse=True)["ready"]
+
+
+@pytest.mark.parametrize("linked", ["snapshot", "snapshots", "model"])
+def test_r2_3_a_cache_the_loader_refuses_is_never_announced_as_ready(m, linked):
+    online(m)
+    chosen = m.root / "chosen"
+    install(m, cache_dir=chosen)
+    folder = {"snapshot": chosen / FOLDER / "snapshots" / PINNED, "snapshots": chosen / FOLDER / "snapshots",
+              "model": chosen / FOLDER}[linked]
+    folder.rename(folder.with_name("content"))
+    folder.symlink_to(folder.with_name("content"), target_is_directory=True)
+    m.monkeypatch.setenv("MEMORY_V4_MODEL_CACHE", str(chosen))
+    with pytest.raises(ModelPathRefused, match="linked folder"):
+        resolve_model_path(GRANITE)
+    with pytest.raises(provision.ProvisionError, match="linked folder.*move the model folder aside"):
+        provision.plan()
+
+
+@pytest.mark.parametrize("level", ["blobs", "model", "hub", "huggingface"])
+def test_r2_4_a_parent_replaced_during_the_copy_is_never_entered(m, monkeypatch, level):
+    """The folder becomes a link to the SAME bytes after every check, just before the file is opened."""
+    fill(m.shared)
+    plan = provision.plan()
+    folder = {"blobs": m.shared / FOLDER / "blobs", "model": m.shared / FOLDER, "hub": m.shared,
+              "huggingface": m.shared.parent}[level]
+    real, swapped = provision._winfs.open_confined, []
+
+    def race(path):
+        if not swapped:
+            swapped.append(folder.rename(m.root / "moved"))
+            folder.symlink_to(m.root / "moved", target_is_directory=True)
+        return real(path)
+    monkeypatch.setattr(provision._winfs, "open_confined", race)
+    result = provision.apply(plan)
+    assert swapped and not result["ok"] and "changed since the preview" in result["error"]
+    assert not (m.owned / FOLDER).exists()
+
+
+def test_r2_4_a_parent_replaced_between_two_folders_is_never_entered(tmp_path, monkeypatch):
+    from memory_os_v4 import _winfs
+    root = Path(os.path.realpath(tmp_path))
+    (root / "a/b").mkdir(parents=True)
+    (root / "a/b/file").write_bytes(b"right")
+    (root / "evil/b").mkdir(parents=True)
+    (root / "evil/b/file").write_bytes(b"wrong")
+    path, real = str(root / "a/b/file"), _winfs.open_at
+
+    def read():
+        with os.fdopen(_winfs.open_confined(path), "rb") as source:
+            return source.read()
+    assert read() == b"right"
+    if _winfs.WINDOWS:                                                 # no ``dir_fd``: the final path of the handle
+        (root / "a").rename(root / "kept")
+        (root / "a").symlink_to(root / "evil", target_is_directory=True)
+        with pytest.raises(OSError):
+            read()
+        return
+
+    def race(directory, name, flags, mode=0o777):
+        if name == "b":                                                # "a" is already open: the link is too late
+            (root / "a").rename(root / "kept")
+            (root / "a").symlink_to(root / "evil", target_is_directory=True)
+        return real(directory, name, flags, mode)
+    monkeypatch.setattr(_winfs, "open_at", race)
+    assert read() == b"right"
+    monkeypatch.setattr(_winfs, "open_at", real)
+    before = len(os.listdir("/dev/fd"))
+    for refused in (path, "relative/file", str(root / "kept/../kept/b/file"), str(root / "kept/b/none")):
+        with pytest.raises(OSError):
+            _winfs.open_confined(refused)
+    assert len(os.listdir("/dev/fd")) == before                        # no descriptor left open
+
+
+@pytest.mark.posix_only("posix-modes")
+def test_r2_4_a_folder_that_can_only_be_traversed_does_not_stop_the_copy(m):
+    fill(m.shared)                                                     # e.g. a /home in 0711
+    m.home.chmod(0o311)
+    try:
+        result = provision.apply(provision.plan())
+    finally:
+        m.home.chmod(0o755)
+    assert result["ok"] and result["ready"]
+
+
+@pytest.mark.posix_only("posix-modes")
+def test_r2_6_an_unreadable_file_is_a_refusal_of_provision(m):
+    online(m)
+    install(m)
+    weights = m.owned / FOLDER / "snapshots" / PINNED / "model.safetensors"
+    weights.chmod(0)
+    try:
+        with pytest.raises(provision.ProvisionError, match="cannot be read.*PermissionError"):
+            provision.plan()
+        with pytest.raises(ModelPathRefused):
+            resolve_model_path(GRANITE)
+    finally:
+        weights.chmod(0o600)
+
+
+# ------------------------------------------------------------------------------------------------ the server's own copy
+def test_a_starting_server_gives_itself_a_verified_physical_copy_without_network(m):
+    fill(m.shared)
+    before = inventory(m.home / ".cache")
+    m.monkeypatch.setattr(provision, "guard", lambda *a: pytest.fail("the guards are for an operator's command"))
+    assert provision.own_local_model() == "copied"
+    assert inventory(m.home / ".cache") == before
+    snapshot = m.owned / FOLDER / "snapshots" / PINNED
+    for name, data in FILES.items():
+        assert (snapshot / name).read_bytes() == data and not (snapshot / name).is_symlink()
+        assert not os.path.samefile(snapshot / name, m.shared / FOLDER / "snapshots" / PINNED / name)
+    assert (m.owned / FOLDER / "refs/main").read_bytes() == PINNED.encode()
+    assert [path.name for path in m.owned.iterdir()] == [FOLDER]       # no staging folder, no lock
+    shutil.rmtree(m.home / ".cache")
+    assert provision.own_local_model() == "owned" and resolve_model_path(GRANITE)
+
+
+@pytest.mark.parametrize("case", ["absent", "partial", "altered", "other-revision", "no-ref", "linked-out",
+                                  "linked-snapshot", "linked-model"])
+def test_a_starting_server_copies_nothing_less_than_the_pinned_model(m, case):
+    if case != "absent":
+        damage(m, case)
+    assert provision.own_local_model() == "unavailable" and not m.owned.exists()
+
+
+def test_a_starting_server_leaves_a_chosen_cache_alone(m):
+    fill(m.shared)
+    m.monkeypatch.setenv("MEMORY_V4_MODEL_CACHE", str(m.root / "mine"))
+    assert provision.own_local_model() == "configured"
+    assert not m.owned.exists() and not (m.root / "mine").exists()
+
+
+def test_a_copy_that_fails_leaves_nothing_and_the_old_cache_still_serves(m, monkeypatch):
+    fill(m.shared)
+    monkeypatch.setattr(shutil, "disk_usage", lambda path: SimpleNamespace(free=1000))
+    with pytest.raises(provision.ProvisionError, match="free disk"):
+        provision.own_local_model()
+    monkeypatch.undo()
+    use_home(m.monkeypatch, m.home)
+    use_synthetic_model(m.monkeypatch, m.root)
+    real = provision._install
+    m.monkeypatch.setattr(provision, "_install", lambda *a: (_ for _ in ()).throw(OSError(28, "full")))
+    with pytest.raises(provision.ProvisionError, match="OSError"):
+        provision.own_local_model()
+    assert not [path for path in m.owned.rglob("*") if path.is_file()]
+    assert resolve_model_path(GRANITE).startswith(str(m.shared.resolve()))
+    m.monkeypatch.setattr(provision, "_install", real)
+    assert provision.own_local_model() == "copied"
+
+
+@pytest.mark.parametrize("finished", [True, False])
+def test_two_servers_starting_together_make_one_copy(m, monkeypatch, finished):
+    fill(m.shared)
+    (m.owned).mkdir(parents=True)
+    held = m.owned / provision.LOCK_NAME
+    held.touch()
+
+    def other_server(_seconds):
+        if finished:
+            held.unlink()
+            provision.apply(provision.plan(), startup=True)
+    monkeypatch.setattr(provision.time, "sleep", other_server)
+    if finished:
+        assert provision.own_local_model() == "owned"
+        return
+    with pytest.raises(provision.ProvisionError, match="lock exists"):
+        provision.own_local_model(wait_s=0.01)
+    assert held.exists() and resolve_model_path(GRANITE).startswith(str(m.shared.resolve()))
+
+
+def test_an_abandoned_lock_never_slows_a_start_and_is_never_removed(m, monkeypatch):
+    fill(m.shared)
+    m.owned.mkdir(parents=True)
+    held = m.owned / provision.LOCK_NAME
+    held.touch()
+    os.utime(held, (1, 1))                                             # a power cut during an earlier copy
+    monkeypatch.setattr(provision.time, "sleep", lambda s: pytest.fail("nobody will release this lock"))
+    with pytest.raises(provision.ProvisionError, match="lock exists"):
+        provision.own_local_model()
+    assert held.exists() and resolve_model_path(GRANITE).startswith(str(m.shared.resolve()))
+
+
+@pytest.mark.parametrize("stop", [SystemExit, KeyboardInterrupt])
+def test_a_server_stopped_during_its_copy_leaves_no_staging_folder(m, monkeypatch, stop):
+    fill(m.shared)
+    real = provision._staged_copy
+
+    def stopped(item, partial):
+        real(item, partial)
+        raise stop()
+    monkeypatch.setattr(provision, "_staged_copy", stopped)
+    with pytest.raises(stop):
+        provision.own_local_model()
+    assert not any(m.owned.iterdir())                                  # neither staging nor lock
+    monkeypatch.setattr(provision, "_staged_copy", real)
+    assert provision.own_local_model() == "copied"
+
+
+@pytest.mark.parametrize("lost", ["marker", "marker-and-weights"])
+def test_a_lost_marker_comes_back_only_with_the_verified_files(m, lost):
+    """Agreed with Romain (2026-12-16): the verified return to the old cache, then a physical copy."""
+    fill(m.shared)
+    install(m)
+    (m.owned / FOLDER / "refs/main").unlink()
+    if lost != "marker":
+        (m.owned / FOLDER / "snapshots" / PINNED / "model.safetensors").unlink()
+    assert resolve_model_path(GRANITE).startswith(str(m.shared.resolve()))
+    before = inventory(m.shared)
+    assert provision.own_local_model() == "copied" and inventory(m.shared) == before
+    assert resolve_model_path(GRANITE).startswith(str(m.owned.resolve()))
+    (m.owned / FOLDER / "refs/main").unlink()
+    (m.shared / FOLDER / "refs/main").write_bytes(NEW_MAIN.encode())
+    altered = m.owned / FOLDER / "snapshots" / PINNED / "model.safetensors"
+    altered.unlink()
+    altered.write_bytes(bytes(len(FILES["model.safetensors"])))
+    with pytest.raises(provision.ProvisionError, match="differs"):
+        provision.own_local_model()
+    with pytest.raises(ModelPathRefused):
+        resolve_model_path(GRANITE)
+
+
+@pytest.mark.parametrize("profile, model, expected", [
+    ("semantic", GRANITE, 1), ("lexical", GRANITE, 0), ("semantic", "hash", 0), ("semantic", "org/other", 0)])
+def test_only_a_semantic_server_of_the_catalogue_model_makes_a_copy(m, monkeypatch, caplog, profile, model, expected):
+    from memory_os_v4 import server
+    calls = []
+    monkeypatch.setattr(server.Config, "from_env", classmethod(
+        lambda cls: SimpleNamespace(retrieval_profile=profile, embed_model=model)))
+    monkeypatch.setattr(provision, "own_local_model", lambda: calls.append(1) or "copied")
+    server._own_the_model()
+    assert len(calls) == expected
+    for error in (provision.ProvisionError("no room"), OSError(28, "full"), ValueError("bad")):
+        monkeypatch.setattr(provision, "own_local_model", lambda error=error: (_ for _ in ()).throw(error))
+        server._own_the_model()                                        # never a reason not to start
+
+
+@pytest.mark.parametrize("transport", ["http", "stdio"])
+def test_the_copy_comes_before_the_model_is_loaded(monkeypatch, transport):
+    from memory_os_v4 import server
+    order = []
+    monkeypatch.setattr(server, "_own_the_model", lambda: order.append("copy"))
+    if transport == "http":
+        monkeypatch.setattr(server, "_exit_cleanly_on_stop_signals", lambda: None)
+        monkeypatch.setattr(server, "_build_http_app", lambda *a: order.append("credentials"))
+        monkeypatch.setattr(server, "get_engine",
+                            lambda: SimpleNamespace(ensure_retrieval=lambda: order.append("load")))
+        monkeypatch.setattr(server, "_serve_http", lambda *a: order.append("serve"))
+        server._run_http("127.0.0.1", 1, warm=True)
+        assert order == ["credentials", "copy", "load", "serve"]
+        return
+
+    async def stdio():
+        order.append("serve")
+    monkeypatch.setattr(server, "_run_stdio", stdio)
+    monkeypatch.setattr(server.logfile, "configure", lambda *a: None)
+    monkeypatch.setattr(server, "set_engine", lambda engine: None)
+    monkeypatch.setattr("sys.argv", ["server"])
+    server.run()
+    assert order == ["copy", "serve"]
 
 
 def test_a_caller_that_names_its_cache_has_nothing_else_read_behind_its_back(m, monkeypatch):
@@ -365,12 +668,27 @@ def test_a_damaged_owned_cache_is_refused_never_bypassed(m):
         resolve_model_path(GRANITE)
 
 
-@pytest.mark.parametrize("name", ["HF_HUB_CACHE", "MEMORY_V4_MODEL_CACHE"])
-def test_a_configured_cache_has_no_fallback(m, name):
+def test_a_chosen_cache_has_no_fallback(m):
     fill(m.shared)
     install(m)
-    m.monkeypatch.setenv(name, str(m.root / "empty"))
+    m.monkeypatch.setenv("MEMORY_V4_MODEL_CACHE", str(m.root / "empty"))
     with pytest.raises(ModelPathRefused, match="doctor"):
+        resolve_model_path(GRANITE)
+
+
+def test_the_owned_cache_comes_first_and_an_intact_declared_one_replaces_it_when_it_is_damaged(m, caplog):
+    """A service of 4.4.1 keeps HF_HUB_CACHE in its definition: what worked before the upgrade still works."""
+    fill(m.shared)
+    install(m)
+    m.monkeypatch.setenv("HF_HUB_CACHE", str(m.shared))
+    assert resolve_model_path(GRANITE).startswith(str(m.owned.resolve()))
+    (m.owned / FOLDER / "refs/main").write_bytes(NEW_MAIN.encode())
+    with caplog.at_level(logging.WARNING, logger="memory_os_v4"):
+        assert resolve_model_path(GRANITE).startswith(str(m.shared.resolve()))
+    assert provision.PROVISION_COMMAND in caplog.text
+    damage_weights = (m.shared / FOLDER / "snapshots" / PINNED / "model.safetensors").resolve()
+    damage_weights.write_bytes(bytes(len(FILES["model.safetensors"])))
+    with pytest.raises(ModelPathRefused, match="pinned revision"):     # both damaged: the owned one is named
         resolve_model_path(GRANITE)
 
 
@@ -382,6 +700,8 @@ def test_the_other_models_stay_where_hugging_face_puts_them(m):
     assert provision.hub_cache_setting() == m.root / "hf/hub"
     m.monkeypatch.setenv("HF_HUB_CACHE", str(m.root / "mine"))
     assert provision.hub_cache_setting() == m.root / "mine"
+    m.monkeypatch.setenv("MEMORY_V4_MODEL_CACHE", str(m.root / "mine"))    # the catalogue model alone is there
+    assert provision.hub_cache_setting() == m.root / "hf/hub"
 
 
 def test_cache_state_says_what_the_loader_will_meet(m):
@@ -426,7 +746,11 @@ def test_serve_uses_the_owned_cache_and_until_then_the_one_it_always_used(m, ser
     with pytest.raises(ServeRefused, match="resources_missing"):
         serving()
     fill(m.shared)
-    assert serving()["env"]["HF_HUB_CACHE"] == str(m.shared)           # 4.4.1 and before, without any variable
+    assert serving()["env"]["HF_HUB_CACHE"] == str(m.shared)           # the server copies from it when it starts
+    m.monkeypatch.setenv("MEMORY_V4_MODEL_CACHE", str(m.root / "mine"))
+    with pytest.raises(ServeRefused, match="resources_missing"):
+        serving()                                                      # a chosen cache is provisioned by a command
+    m.monkeypatch.delenv("MEMORY_V4_MODEL_CACHE")
     install(m)
     assert serving()["env"]["HF_HUB_CACHE"] == str(m.owned)
     (m.owned / FOLDER / "refs/main").write_bytes(NEW_MAIN.encode())
@@ -443,8 +767,9 @@ def test_every_entry_point_gives_the_same_answer_about_a_value(m):
     (m.root / "x").mkdir()
     fill(m.root / "hub")
     m.monkeypatch.setenv("HF_HUB_CACHE", str(hub))
+    assert resolve_model_path(GRANITE).startswith(str((m.root / "hub").resolve()))
     plan = provision.plan()
-    assert plan["ready"] and provision.apply(plan)["ready"] and resolve_model_path(GRANITE)
+    assert plan["copy_bytes"] and provision.apply(plan)["ready"] and resolve_model_path(GRANITE)
     assert provision.cache_state(provision.model_cache_setting()[0]) == "ready"
     for value in ("relative", "a\tb"):
         m.monkeypatch.setenv("HF_HUB_CACHE", value)
