@@ -351,16 +351,13 @@ def _seconds(text):
     return time.perf_counter() - started
 
 
-def _growth(measure, small, large, runs=3, rounds=8, limit=3.0):
+def _growth(measure, small, large, runs=24):
     """The ratio of the best times of ``large`` and ``small``, measured alternately. A busy machine only ever adds
-    time, so the best times get closer to the real ones with more runs: a ratio over ``limit`` is measured again (at
-    most ``rounds`` times, the best times kept) before it counts. A quadratic scan keeps its ratio of 4."""
+    time, so the best times get closer to the real ones with more runs. Always ``runs`` of each: a favourable ratio never
+    stops the measure early, since noise on ``small`` alone would excuse a quadratic scan (ratio 4; Codex r1)."""
     best_small = best_large = float("inf")
-    for _ in range(rounds):
-        for _ in range(runs):
-            best_small, best_large = min(best_small, measure(small)), min(best_large, measure(large))
-        if best_large / max(best_small, 1e-6) < limit:
-            break
+    for _ in range(runs):
+        best_small, best_large = min(best_small, measure(small)), min(best_large, measure(large))
     return best_large / max(best_small, 1e-6)
 
 
@@ -373,20 +370,23 @@ def test_adversarial_inputs_scan_in_linear_time(name):
 
 
 def test_the_growth_measure_survives_a_busy_machine_and_still_refuses_a_quadratic_scan():
-    # 4.4.1: deterministic, no clock. Every large measure of the first rounds is slowed down, then one is not.
-    def machine(power, slow):
-        calls = {1: 0, 2: 0}
+    # 4.4.1: deterministic, no clock. The first measures of each size are slowed down, then they are not.
+    def machine(power, slow_large, slow_small=0, factor=5.0):
+        calls, slow = {1: 0, 2: 0}, {1: slow_small, 2: slow_large}
 
         def measure(size):
             calls[size] += 1
-            return size ** power * (5.0 if size == 2 and calls[size] <= slow else 1.0)
+            return size ** power * (factor if calls[size] <= slow[size] else 1.0)
         return measure
 
     assert _growth(machine(1, 0), 1, 2) == 2.0
-    assert _growth(machine(1, 10), 1, 2) == 2.0                       # 3 rounds lost to the noise, then the real ratio
-    assert _growth(machine(1, 10), 1, 2, rounds=1) == 10.0            # what a single round measured
+    assert _growth(machine(1, 10), 1, 2) == 2.0                       # 10 runs lost to the noise, then the real ratio
+    assert _growth(machine(1, 10), 1, 2, runs=3) == 10.0              # what three runs measured
     assert _growth(machine(2, 0), 1, 2) == 4.0
-    assert _growth(machine(2, 10), 1, 2) == 4.0                       # never excused by the new rounds
+    assert _growth(machine(2, 10), 1, 2) == 4.0                       # never excused by more runs
+    # Codex r1: the noise ends on ``large`` first. Stopped there, a quadratic scan had a ratio of 2.
+    assert _growth(machine(2, 3, 6, factor=2.0), 1, 2, runs=6) == 2.0
+    assert _growth(machine(2, 3, 6, factor=2.0), 1, 2) == 4.0
 
 
 # -------------------------------------------------------------------------------------------------- D10

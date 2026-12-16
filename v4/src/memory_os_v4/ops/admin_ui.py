@@ -78,7 +78,7 @@ OPEN_TIMEOUT_S = 10                  # the browser opener
 MAX_BODY = 1024 * 1024               # a POST body
 MAX_ARGS = 256 * 1024                # the JSON of the arguments of one tool call
 MAX_DEPTH = 64                       # the nesting of those arguments
-MAX_BODY_DEPTH = 256                 # the nesting of a whole body, checked before json.loads (4.4.1, D2a)
+MAX_BODY_DEPTH = 800                 # the nesting of a whole body, checked before json.loads (4.4.1, D2a)
 BACKLOG = 16
 JOURNAL_LABEL = "admin-ui"           # <ops_dir>/relay/admin-ui-<uuid>.jsonl, read by memory_request_status and doctor
 CLIENT_INFO = types.Implementation(name="memory-os-admin-ui", version=__version__)
@@ -462,8 +462,9 @@ class Gateway:
 def _strict_json(raw: bytes):
     """JSON without duplicate keys, NaN or infinities, nested at most :data:`MAX_BODY_DEPTH` deep (ValueError
     otherwise). 4.4.1 (D2a): the bound is explicit, never a RecursionError: CPython 3.12 and 3.13 parse 5 000 levels
-    that 3.11 refuses, so the same body had two error codes. The brackets are counted first: the walk outside the
-    strings runs only when there are enough of them to go beyond the bound."""
+    that 3.11 refuses, so the same body had two error codes. The bound is just under what 3.11 parses here (about 940
+    levels, less its call stack), so that arguments too deep keep their own code up to it. The brackets are counted
+    first: the walk outside the strings runs only when there are enough of them to go beyond the bound."""
     def pairs(items):
         keys = [key for key, _ in items]
         if len(set(keys)) != len(keys):

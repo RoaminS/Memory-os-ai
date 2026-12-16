@@ -469,6 +469,26 @@ def test_the_nesting_bound_of_a_body_is_explicit_and_the_same_on_every_python():
     assert admin_ui._strict_json(b"[" + b",".join([b"[]"] * 5000) + b"]") == [[]] * 5000         # nor do siblings
 
 
+async def test_arguments_too_deep_keep_their_code_up_to_the_bound_of_a_body(ui):
+    # 4.4.1 (D2a, Codex r1): over HTTP, on every Python: accepted, then arguments_invalid with the id of the request,
+    # then json_invalid beyond the bound of a body (the arguments are two levels under it).
+    session, limit = await open_session(ui), admin_ui.MAX_BODY_DEPTH - 2
+
+    async def send(depth):
+        arguments = b'{"a":' * (depth - 1) + b"{}" + b"}" * (depth - 1)
+        return await post(ui, "/rpc", b'{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"memory_search",'
+                          b'"arguments":' + arguments + b"}}", headers=credentials(session))
+
+    assert "result" in (await send(admin_ui.MAX_DEPTH)).json() and len(ui.gateway.calls) == 1
+    for depth in (admin_ui.MAX_DEPTH + 1, 254, 255, 256, 257, limit - 1, limit):
+        refused(await send(depth), "arguments_invalid", ident=1)
+    for depth in (limit + 1, 5000, 100_000):
+        answer = (await send(depth)).json()
+        assert answer["id"] is None and answer["error"]["code"] == types.PARSE_ERROR, depth
+        assert answer["error"]["data"] == {"code": "json_invalid"}, depth
+    assert len(ui.gateway.calls) == 1
+
+
 @pytest.mark.parametrize("method", ["tools/list", "resources/list", "resources/templates/list", "prompts/get",
                                     "sampling/createMessage", "ui/open-link", "ui/message", "ping", "initialize",
                                     "notifications/initialized", "completion/complete", "logging/setLevel"])
