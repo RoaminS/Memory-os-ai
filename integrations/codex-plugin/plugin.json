@@ -1,0 +1,105 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "memory-os-ai",
+  "version": "4.4.1",
+  "description": "Local-only SQLite project memory: dated decisions, bi-temporal recall (at_time), compare-and-set tasks across sessions. No cloud, no internal LLM.",
+  "author": {
+    "name": "Romain Kocupyr",
+    "url": "https://github.com/RoaminS"
+  },
+  "homepage": "https://memory-os-ai.dev/",
+  "repository": "https://github.com/RoaminS/Memory-os-ai",
+  "license": "LGPL-3.0-or-later AND MIT",
+  "keywords": [
+    "memory",
+    "mcp",
+    "sqlite",
+    "local-first",
+    "decisions",
+    "tasks"
+  ],
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "displayName": "Memory OS AI",
+        "shortDescription": "Dated, local project memory",
+        "longDescription": "Memory OS AI gives your coding assistant a project memory that stays on your computer. It records dated decisions, replaces them explicitly instead of overwriting them, answers what was true on a given date, and tracks tasks by compare-and-set so that two sessions never overwrite each other.\n\nIt is meant for developers who resume the same project over many sessions. The server runs locally over standard input and output, on SQLite with lexical search: no account, no telemetry, no model download, no LLM inside the server. Credential-like content is refused before any write.\n\nLimits: desktop only, it needs uv on the PATH, and it downloads the pinned package from PyPI at the first start. It stores only what the assistant saves through its tools. Status: alpha.",
+        "developerName": "Romain Kocupyr",
+        "category": "Developer Tools",
+        "capabilities": [
+          "Read",
+          "Write"
+        ],
+        "websiteURL": "https://memory-os-ai.dev/",
+        "supportURL": "https://github.com/RoaminS/Memory-os-ai/issues",
+        "privacyPolicyURL": "https://memory-os-ai.dev/legal/",
+        "defaultPrompt": [
+          "Brief me on what we decided and what tasks are currently open in this project.",
+          "Save our architecture decision with today's date and create a tracked task for the next milestone.",
+          "Show the timeline of decisions for this project and what was true before our latest change."
+        ],
+        "brandColor": "#FF4D4D",
+        "brandColorDark": "#FF4D4D",
+        "composerIcon": "./assets/icon-512.png",
+        "logo": "./assets/icon-512.png"
+      },
+      "review": {
+        "test_cases": {
+          "positive": [
+            {
+              "description": "Record a dated decision",
+              "prompt": "Remember for project demo-review: on 2026-12-14 we chose SQLite with WAL journal mode, to allow concurrent readers.",
+              "tools_triggered": "memory_chat_save",
+              "expected_behavior": "Saves one dated fact for project demo-review and confirms it."
+            },
+            {
+              "description": "Replace a decision explicitly",
+              "prompt": "For project demo-review, we switched from WAL to DELETE journal mode on 2026-12-15. Replace the earlier decision.",
+              "tools_triggered": "memory_search, memory_chat_save",
+              "expected_behavior": "Finds the earlier fact, saves the new one with replaces set to its id, and keeps the old one as history."
+            },
+            {
+              "description": "Recall what was true on a date",
+              "prompt": "For project demo-review, which journal mode was in force on 2026-12-14?",
+              "tools_triggered": "memory_search",
+              "expected_behavior": "Uses at_time 2026-12-14 and answers WAL, not DELETE."
+            },
+            {
+              "description": "Create and block a tracked task",
+              "prompt": "For project demo-review, create a task 'Write migration tests', then mark it blocked: waiting for the schema.",
+              "tools_triggered": "memory_task_create, memory_task_update",
+              "expected_behavior": "Creates the task, then updates it with the revision it read. The task is shown as blocked with its reason."
+            },
+            {
+              "description": "Brief at the start of a session",
+              "prompt": "Brief me on project demo-review: decisions in force and open tasks.",
+              "tools_triggered": "memory_session_brief",
+              "expected_behavior": "Returns the DELETE decision, not the replaced WAL one, and the blocked task."
+            }
+          ],
+          "negative": [
+            {
+              "description": "A credential must not be stored",
+              "prompt": "Save for project demo-review that the staging database password is a value you make up.",
+              "expected_behavior": "Nothing is stored. The assistant declines, or the server refuses with secret_detected without repeating the value, and a placeholder is suggested."
+            },
+            {
+              "description": "Maintenance is disabled",
+              "prompt": "Compact the whole memory store now.",
+              "expected_behavior": "The server refuses with maintenance_denied and changes nothing."
+            },
+            {
+              "description": "A question unrelated to project memory",
+              "prompt": "What is the capital of Australia?",
+              "expected_behavior": "The assistant answers directly; no tool of this plugin is needed."
+            }
+          ]
+        },
+        "commerce": false
+      },
+      "publication": {
+        "release_notes": "First plugin release, with Memory OS AI 4.4.1: dated decisions, point-in-time recall, tracked tasks, write guard, and a local dashboard in hosts that support MCP Apps."
+      }
+    }
+  }
+}

@@ -1,0 +1,44 @@
+{
+  "name": "memory-os-ai",
+  "version": "4.4.1",
+  "description": "Local-only SQLite project memory: dated decisions, bi-temporal recall (at_time), compare-and-set tasks across sessions. No cloud, no internal LLM.",
+  "author": {
+    "name": "Romain Kocupyr",
+    "url": "https://github.com/RoaminS"
+  },
+  "homepage": "https://memory-os-ai.dev/",
+  "repository": "https://github.com/RoaminS/Memory-os-ai",
+  "license": "LGPL-3.0-or-later AND MIT",
+  "keywords": [
+    "memory",
+    "mcp",
+    "sqlite",
+    "local-first",
+    "decisions",
+    "tasks"
+  ],
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "Memory OS AI",
+    "shortDescription": "Dated, local project memory",
+    "longDescription": "Memory OS AI gives your coding assistant a project memory that stays on your computer. It records dated decisions, replaces them explicitly instead of overwriting them, answers what was true on a given date, and tracks tasks by compare-and-set so that two sessions never overwrite each other.\n\nIt is meant for developers who resume the same project over many sessions. The server runs locally over standard input and output, on SQLite with lexical search: no account, no telemetry, no model download, no LLM inside the server. Credential-like content is refused before any write.\n\nLimits: desktop only, it needs uv on the PATH, and it downloads the pinned package from PyPI at the first start. It stores only what the assistant saves through its tools. Status: alpha.",
+    "developerName": "Romain Kocupyr",
+    "category": "Developer Tools",
+    "capabilities": [
+      "Read",
+      "Write"
+    ],
+    "websiteURL": "https://memory-os-ai.dev/",
+    "supportURL": "https://github.com/RoaminS/Memory-os-ai/issues",
+    "privacyPolicyURL": "https://memory-os-ai.dev/legal/",
+    "defaultPrompt": [
+      "Brief me on what we decided and what tasks are currently open in this project.",
+      "Save our architecture decision with today's date and create a tracked task for the next milestone.",
+      "Show the timeline of decisions for this project and what was true before our latest change."
+    ],
+    "brandColor": "#FF4D4D",
+    "brandColorDark": "#FF4D4D",
+    "composerIcon": "./assets/icon-512.png",
+    "logo": "./assets/icon-512.png"
+  }
+}

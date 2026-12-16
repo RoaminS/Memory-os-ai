@@ -1,0 +1,22 @@
+{
+  "name": "memory-os-ai",
+  "owner": {
+    "name": "Romain Kocupyr",
+    "email": "support@memory-os-ai.dev"
+  },
+  "description": "Memory OS AI: one local project memory for your AI assistants.",
+  "plugins": [
+    {
+      "name": "memory-os-ai",
+      "displayName": "Memory OS AI",
+      "source": "./integrations/claude-plugin",
+      "description": "Local-only SQLite project memory: dated decisions, bi-temporal recall (at_time), compare-and-set tasks across sessions. No cloud, no internal LLM.",
+      "category": "productivity",
+      "tags": [
+        "memory",
+        "mcp",
+        "local-first"
+      ]
+    }
+  ]
+}
