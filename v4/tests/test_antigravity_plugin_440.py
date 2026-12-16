@@ -2,7 +2,8 @@
 
 - Filiation: the bundle is the six files of the plugin validated in 4.3.1 (``SOURCE_SHA256``; their ``shasum -a 256``
   list hashes to ``SOURCE_SUMS_SHA256``, the fingerprint recorded before the copy). ``VERBATIM`` files are the source
-  bytes; ``REWRITTEN`` texts are pinned by ``BUNDLE_SHA256``. Both pins are taken with the package version written as
+  bytes (none since 4.4.1: manifest, launch command and logo follow the marketplace review of 4.4.0); ``REWRITTEN``
+  files are pinned by ``BUNDLE_SHA256``. Both pins are taken with the package version written as
   ``SOURCE_VERSION``, so the freeze of a release changes only the four version lines (G2) and nothing else passes.
 - G2 (critique B1): ``plugin.json`` version, the ``==X`` pin of ``mcp_config.json``, and the pin and status of the
   README are ``memory_os_v4.__version__``; no other text of the bundle names a version.
@@ -48,22 +49,28 @@ SOURCE_SHA256 = {
 }
 SOURCE_SUMS_SHA256 = "f6880136c29001d8c9e475c63f95028a3f6aec403c58be2ebe541d2c2ff8cbb0"
 FILES = tuple(sorted(SOURCE_SHA256))
-VERBATIM = ("assets/logo.svg", "mcp_config.json", "plugin.json")           # the source bytes (version lines aside)
-REWRITTEN = ("README.md", "rules/AGENTS.md", "skills/memory-os-workflow/SKILL.md")
-TEXTS = REWRITTEN
+VERBATIM = ()                                                              # the source bytes (version lines aside)
+REWRITTEN = FILES
+TEXTS = ("README.md", "rules/AGENTS.md", "skills/memory-os-workflow/SKILL.md")
 # Each file, with the package version written as SOURCE_VERSION. A change of a text is reviewed, then pinned here.
 BUNDLE_SHA256 = {
     **{name: SOURCE_SHA256[name] for name in VERBATIM},
-    "README.md": "eceb551ee06a14b6f6558d7853243074f97c841cf1a2a525f3acf7367735d1ba",
+    "README.md": "060f3b69ba6d4e9669efa579245c16658228ad343652c44202228e25f1bc2642",
+    "assets/logo.svg": "5d75d6930999bf3cc5b4129b6531d9a4ac021afe2715d7623136ce782e701d07",
+    "mcp_config.json": "68748070b566b0259d540c44668a2b6ff7431e75c189e4da7cb31e33bca774ac",
+    "plugin.json": "93d1b648233228041433c37d817e3d2749d653a9a51ee62ac1038c779854dfc0",
     "rules/AGENTS.md": "69c2a584950316e67426b27b9c7eef5ab54dce466f76d87fe82dd1f1cab61cce",
     "skills/memory-os-workflow/SKILL.md": "7daf5bf8eb1b7373c3411bc053889d7109da4fd9fa54ba3e69b69d9e7c412c1d",
 }
 # G2: the only places that name a version, and how many times.
 VERSION_LINES = {"plugin.json": 1, "mcp_config.json": 1, "README.md": 2}
 TRIPLE = re.compile(r"(?<![\d.])\d+\.\d+\.\d+(?!\d|\.\d)")       # 4.3.1, v4.3.1, 4.3.1.dev0; not an address
-# The loader schema of plugin.json (agy 1.5.20): "Do not add any other top-level field".
+# The fields this bundle may use, of the published schema (antigravity.google/schemas/v1/plugin.json, read on
+# 2026-12-15: no additional property).
 LOADER_FIELDS = {"name", "displayName", "version", "description", "logo", "suggestedPrompts", "author", "homepage",
-                 "repository", "disabled"}
+                 "repository", "license", "keywords", "disabled"}
+DESCRIPTION_MAX = 160
+PYTHON = "3.11"                                  # the minor version common to every platform cell
 ENV = {
     "MEMORY_V4_DIR": "${PLUGIN_DATA}/store",
     "MEMORY_V4_RETRIEVAL_PROFILE": "lexical",
@@ -179,7 +186,14 @@ def test_plugin_json_is_the_loader_schema_at_the_package_version():
     assert len(prompts) == 3 and all(isinstance(p, str) and p.strip() for p in prompts)
     readme = text("README.md")
     assert all(f'*"{prompt}"*' in readme for prompt in prompts)            # the README offers exactly these
-    assert manifest["homepage"].startswith("https://") and manifest["repository"]["url"].startswith("https://")
+    assert manifest["homepage"].startswith("https://")
+    # 4.4.1: the schema wants a URL string (agy 1.5.20 also accepted the npm object of 4.4.0).
+    assert manifest["repository"] == "https://github.com/RoaminS/Memory-os-ai"
+    assert 0 < len(manifest["description"]) <= DESCRIPTION_MAX
+    project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+    assert manifest["license"] == project["license"]
+    keywords = manifest["keywords"]
+    assert keywords and len(set(keywords)) == len(keywords) and all(re.fullmatch(r"[a-z0-9-]+", k) for k in keywords)
     # The UI entrypoints live on the server (Lot 3): the tool that carries them is the one the texts name.
     entrypoints = mcp_app.TOOL_META[mcp_app.OPEN_DASHBOARD][mcp_app.ANTIGRAVITY_UI]["entrypoints"]
     assert {entry["type"] for entry in entrypoints} == {"aux_pane", "global"}
@@ -194,7 +208,12 @@ def test_mcp_config_starts_this_version_of_the_server_in_stdio_with_a_private_st
     entry = config["mcpServers"]["memory-os-v4"]
     assert set(entry) == {"command", "args", "env"} and entry["command"] == "uvx"
     pin = f"memory-os-ai[ops,brief]=={V}"
-    assert entry["args"] == ["--from", pin, "memory-os-ai", "--transport", "stdio"]
+    # 4.4.1: without --python, uvx takes the newest Python it finds (3.14 on the maintainer's Mac: no cell has it).
+    assert entry["args"] == ["--python", PYTHON, "--from", pin, "memory-os-ai", "--transport", "stdio"]
+    cells = re.findall(r"^\| (?:macOS|Ubuntu|Windows)[^|]*Python ([^|]+?) \|",
+                       (ROOT / "README.md").read_text(encoding="utf-8"), flags=re.M)
+    assert len(cells) == 5 and sum(PYTHON in cell for cell in cells) == 4
+    assert f"- Python {PYTHON}: the plugin asks `uvx` for this version" in text("README.md")
     assert entry["env"] == ENV                                     # no MEMORY_V4_URL, no token: a private store
     package = json.loads((ROOT / "server.json").read_text(encoding="utf-8"))["packages"][0]
     assert pin in [argument.get("value") for argument in package["runtimeArguments"]]
@@ -217,7 +236,7 @@ def test_only_the_four_version_lines_name_a_version(name):
     if name == "mcp_config.json":
         assert f'\n        "memory-os-ai[ops,brief]=={V}",\n' in content
     if name == "README.md":
-        assert f"(`uvx --from memory-os-ai[ops,brief]=={V} memory-os-ai --transport stdio`)" in content
+        assert f"(`uvx --python {PYTHON} --from memory-os-ai[ops,brief]=={V} memory-os-ai --transport stdio`)" in content
         assert f"- **Status:** Alpha (`memory-os-ai {V}` on PyPI; GitHub Immutable Releases).\n" in content
 
 

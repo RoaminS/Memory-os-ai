@@ -1,5 +1,22 @@
 # Changelog
 
+## 4.4.1 — code d'erreur JSON du tableau de bord identique sous chaque Python, plugin Antigravity sous Python 3.11, icône Cube 3D
+
+- Entrée figée au gel de la version, avant la qualification de l'artefact exact 4.4.1 : elle décrit un périmètre et
+  n'annonce aucun résultat. Aucun gain mesuré ; P-A et P-B non lancés (dérogation D17 reconduite, motif dans
+  `docs/releases/v4.4.1.md`).
+- `memory-os-admin ui` (D2a) : l'imbrication d'un corps JSON est bornée à 800 niveaux, comptés avant `json.loads`. Un
+  corps trop imbriqué reçoit `json_invalid` sous Python 3.11, 3.12 et 3.13 ; en 4.4.0, 5 000 niveaux donnaient un autre
+  code de refus sous 3.12 et 3.13.
+- Plugin Antigravity (dépôt Git seulement) : `uvx --python 3.11`, champs de `plugin.json` conformes au schéma publié
+  (`repository` en URL, `license`, `keywords`, description courte), logo Cube 3D.
+- Registre MCP : les deux icônes de `server.json` montrent le Cube 3D (adresses inchangées).
+- Métadonnées et README : liens vers le site du projet, <https://memory-os-ai.dev/>.
+- Tests : contrôle de temps linéaire de `secret_guard` stable sur une machine chargée ; épingle trufflehog qui suit
+  Dependabot, toujours par SHA de commit complet.
+- CI : workflows sur `feature/4.4.1` et `qualify/4.4.1`, P8-B-W sur le wheel 4.4.0 publié, artefacts gardés 7 jours.
+- Inchangés : schéma SQLite (v8), intégrité, classement, brief, Granite, `secret-guard-v1`, dépendances et verrous.
+
 ## 4.4.0 — garde d'écriture des secrets, tableau de bord local (MCP App), clients à fragment, ancres de code, export Markdown, pont SSH
 
 - Entrée figée au gel de la version, avant la qualification de l'artefact exact 4.4.0 : elle décrit un périmètre et

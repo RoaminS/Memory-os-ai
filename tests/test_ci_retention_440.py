@@ -2,6 +2,8 @@
 7 days, by ``retention-days: 7`` written EXACTLY ONCE in the ``with:`` of that step (its place in ``with:`` is free:
 ``ui/ci/ui-build.yml`` of Lot 3 writes it before ``if-no-files-found``), and nowhere else; the actions of the workflows
 stay pinned as at 6383fe1 (the 4.3.1 pins): same actions, same commit SHA, same comment, same order, file by file.
+4.4.1: trufflehog (``ci.yml`` only, no part in the qualification of an artifact) follows its Dependabot pull requests:
+its pin must be a full commit SHA with its dated comment, whatever the SHA (``TRUFFLEHOG``).
 
 Why 7 days: GitHub keeps an artifact 90 days by default and every byte counts against the storage quota; the evidence
 of a release is downloaded and sealed locally the day of its runs (P9). B-6 of ``tools/qualify413/windows_cell.py``
@@ -26,8 +28,8 @@ PINS = {
     "P": "actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0",
     "U": "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2",
     "D": "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2",
-    "T": "trufflesecurity/trufflehog@9a53ef55949e119aa8a644c91fb22374fb26cffc # main as of 2026-12-14",
 }
+TRUFFLEHOG = re.compile(r"trufflesecurity/trufflehog@[0-9a-f]{40} # main as of \d{4}-\d{2}-\d{2}")       # key T
 STEPS_6383FE1 = {
     "ci.yml": "CP CT",
     "linux-cells.yml": "CPU CPU CDPU CDPU CDPU CDPU CDU CDU",
@@ -103,6 +105,12 @@ def retention_problems(text: str) -> list:
     return problems
 
 
+def pinned(uses: list, keys: str) -> bool:
+    """The actions are those of ``keys``, in order: the exact pin of ``PINS``, or the form ``TRUFFLEHOG`` for T."""
+    return len(uses) == len(keys) and all(
+        TRUFFLEHOG.fullmatch(use) is not None if key == "T" else use == PINS[key] for use, key in zip(uses, keys))
+
+
 def _workflow(name: str) -> str:
     return (WORKFLOWS / name).read_text(encoding="utf-8")
 
@@ -120,7 +128,20 @@ def test_every_upload_step_keeps_its_artifact_exactly_7_days():
 
 def test_the_actions_are_pinned_as_at_6383fe1():
     for name, groups in STEPS_6383FE1.items():
-        assert uses_of(_workflow(name)) == [PINS[key] for key in groups.replace(" ", "")], name
+        assert pinned(uses_of(_workflow(name)), groups.replace(" ", "")), name
+
+
+def test_trufflehog_may_move_to_another_commit_but_never_to_a_tag_or_a_branch():
+    text, keys = _workflow("ci.yml"), STEPS_6383FE1["ci.yml"].replace(" ", "")
+    pins = [use for use in uses_of(text) if use.startswith("trufflesecurity/")]
+    assert len(pins) == 1 and text.count(pins[0]) == 1 and pinned(uses_of(text), keys)
+    at = "trufflesecurity/trufflehog@"
+    assert pinned(uses_of(text.replace(pins[0], at + "0" * 40 + " # main as of 2027-01-04")), keys)
+    for refused in (at + "main", at + "v3.90.0", at + "0" * 39 + " # main as of 2027-01-04", at + "0" * 40,
+                    at + "0" * 40 + " # main", "another/trufflehog@" + "0" * 40 + " # main as of 2027-01-04"):
+        assert not pinned(uses_of(text.replace(pins[0], refused)), keys), refused
+    other = text.replace(PINS["C"], PINS["C"].replace(PINS["C"].split("@")[1][:40], "0" * 40), 1)
+    assert other != text and not pinned(uses_of(other), keys)         # the other pins stay exact
 
 
 @pytest.mark.parametrize("change, expected", [

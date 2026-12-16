@@ -11,17 +11,17 @@
 ## Prerequisites
 
 - [`uv`](https://docs.astral.sh/uv/) installed and available on `PATH` (provides `uvx`).
-- Python 3.11 or later (`uvx` can provide one when none is found).
+- Python 3.11: the plugin asks `uvx` for this version, the one qualified on every supported platform; `uvx` downloads it when it is not installed.
 
 ## What This Plugin Bundles
 
 | Component | Path | Purpose |
 |---|---|---|
 | Manifest | `plugin.json` | Metadata, logo, and starter prompts |
-| MCP Server | `mcp_config.json` | Local `stdio` server (`uvx --from memory-os-ai[ops,brief]==4.4.0 memory-os-ai --transport stdio`): lexical profile, SQLite with work state, project `*`, store in `${PLUGIN_DATA}/store` |
+| MCP Server | `mcp_config.json` | Local `stdio` server (`uvx --python 3.11 --from memory-os-ai[ops,brief]==4.4.1 memory-os-ai --transport stdio`): lexical profile, SQLite with work state, project `*`, store in `${PLUGIN_DATA}/store` |
 | Always-on Rules | `rules/AGENTS.md` | The shared-memory block printed by `memory-os-admin snippet agents-md`, and what differs in this plugin |
 | Workflow Skill | `skills/memory-os-workflow/SKILL.md` | Runbook for `at_time` queries, `replaces` supersession, CAS tasks, the local dashboard, and sharing one store with other assistants |
-| Logo | `assets/logo.svg` | 512×512 square vector icon |
+| Logo | `assets/logo.svg` | 512×512 square vector icon (the Memory OS AI cube) |
 
 ## Try It in 30 Seconds
 
@@ -52,7 +52,7 @@ To share **one local memory store** across Antigravity, Claude Code, Codex, Curs
 
 ## Status & Links
 
-- **Status:** Alpha (`memory-os-ai 4.4.0` on PyPI; GitHub Immutable Releases).
+- **Status:** Alpha (`memory-os-ai 4.4.1` on PyPI; GitHub Immutable Releases).
 - **Source & Issues:** [github.com/RoaminS/Memory-os-ai](https://github.com/RoaminS/Memory-os-ai)
 - **PyPI:** [pypi.org/project/memory-os-ai](https://pypi.org/project/memory-os-ai/)
 - **License:** LGPL-3.0-or-later AND MIT

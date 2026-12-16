@@ -16,10 +16,11 @@ name: Linux cells and container
 # 4.3.1 (Lot 0.4): the push trigger follows the working branch feature/4.3.1 (feature/4.3.0 in 4.3.0); no other change.
 # 4.4.0 (Lot 6): the push trigger follows the working branch feature/4.4.0 (feature/4.3.1 in 4.3.1); every upload
 # step keeps its artifact 7 days (retention-days: 7, the last key of its with:): download and seal the same day.
+# 4.4.1: the push trigger follows the working branch feature/4.4.1; no other change.
 
 on:
   push:
-    branches: ["feature/4.4.0"]   # 4.4.0 (Lot 6; 4.3.1 Lot 0.4: feature/4.3.1): the working branch of this cycle
+    branches: ["feature/4.4.1"]   # 4.4.1 (4.4.0 Lot 6: feature/4.4.0): the working branch of this cycle
   workflow_dispatch:
     inputs:
       qualify_x86_64:

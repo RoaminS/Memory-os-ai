@@ -1,8 +1,8 @@
 {
   "name": "memory-os-ai",
   "displayName": "Memory OS AI",
-  "version": "4.4.0",
-  "description": "Local-only SQLite MCP memory server for dated decisions, bi-temporal recall (at_time), and compare-and-set tasks across coding sessions. Zero cloud, zero internal LLM.",
+  "version": "4.4.1",
+  "description": "Local-only SQLite project memory: dated decisions, bi-temporal recall (at_time), compare-and-set tasks across sessions. No cloud, no internal LLM.",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [
     "Brief me on what we decided and what tasks are currently open in this project.",
@@ -14,8 +14,14 @@
     "url": "https://github.com/RoaminS"
   },
   "homepage": "https://pypi.org/project/memory-os-ai/",
-  "repository": {
-    "type": "git",
-    "url": "https://github.com/RoaminS/Memory-os-ai"
-  }
+  "repository": "https://github.com/RoaminS/Memory-os-ai",
+  "license": "LGPL-3.0-or-later AND MIT",
+  "keywords": [
+    "memory",
+    "mcp",
+    "sqlite",
+    "local-first",
+    "decisions",
+    "tasks"
+  ]
 }
