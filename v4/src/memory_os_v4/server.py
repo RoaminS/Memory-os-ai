@@ -1419,6 +1419,23 @@ def _own_the_model() -> None:
         logger.warning("The model has no cache of its own yet (%s)", type(exc).__name__)
 
 
+def _own_the_model_stdio() -> None:
+    """The same, with the stop signals handled as in HTTP: stopped during the copy, the process leaves neither the lock
+    nor the staging folder. Only for the copy: the stdio transport then has the handlers it always had."""
+    import signal
+    import threading
+    if threading.current_thread() is not threading.main_thread():
+        return _own_the_model()
+    names = (signal.SIGTERM, signal.SIGINT, *((signal.SIGBREAK,) if _winfs.WINDOWS else ()))
+    before = {signum: signal.getsignal(signum) for signum in names}
+    try:
+        _exit_cleanly_on_stop_signals()
+        _own_the_model()
+    finally:
+        for signum, handler in before.items():
+            signal.signal(signum, signal.SIG_DFL if handler is None else handler)
+
+
 def _run_http(host: str, port: int, *, warm: bool = False) -> None:
     # A stop signal during startup (engine opening, warm-up) also ends through a normal exit that closes the engine.
     _exit_cleanly_on_stop_signals()
@@ -1682,7 +1699,7 @@ def run() -> None:
         if args.transport == "http":
             _run_http(args.host, args.port, warm=args.warm)
         else:
-            _own_the_model()
+            _own_the_model_stdio()
             asyncio.run(_run_stdio())
     finally:
         if _winfs.WINDOWS:

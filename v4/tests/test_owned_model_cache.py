@@ -545,6 +545,98 @@ def test_a_server_stopped_during_its_copy_leaves_no_staging_folder(m, monkeypatc
     assert provision.own_local_model() == "copied"
 
 
+@pytest.mark.parametrize("other_server", ["finished", "failed"])
+def test_r3_1_a_lock_released_at_any_moment_never_stops_a_start(m, monkeypatch, other_server):
+    """Codex, round 3, point 1: the lock disappears right after its age was read, or just before."""
+    fill(m.shared)
+    m.owned.mkdir(parents=True)
+    held, reads, real = m.owned / provision.LOCK_NAME, [], provision.lock_age
+    held.touch()
+
+    def release():
+        held.unlink()
+        if other_server == "finished":
+            assert provision.apply(provision.plan(), startup=True)["ok"]
+
+    def age(cache):
+        reads.append(1)
+        if len(reads) == 1:
+            found = real(cache)
+            release()                                                  # after the only reading of this attempt
+            return found
+        return real(cache)
+    monkeypatch.setattr(provision, "lock_age", age)
+    assert provision.own_local_model() == ("owned" if other_server == "finished" else "copied")
+    assert len(reads) == 1 and resolve_model_path(GRANITE).startswith(str(m.owned.resolve()))
+    shutil.rmtree(m.owned)
+    m.owned.mkdir(parents=True)
+    held.touch()
+    monkeypatch.setattr(provision, "lock_age", lambda cache: (release(), real(cache))[1])       # just before it
+    if other_server == "finished":
+        assert provision.own_local_model() == "owned"
+    else:
+        with pytest.raises(provision.ProvisionError):                  # a refusal, that the server turns into a warning
+            provision.own_local_model()
+
+
+@pytest.mark.parametrize("name", ["SIGTERM", "SIGINT"])
+def test_r3_2_a_stdio_server_stopped_by_a_signal_during_its_copy_leaves_nothing(m, monkeypatch, name):
+    """Codex, round 3, point 2: a REAL signal, through ``server.run``; without a handler this very process would die."""
+    import signal
+    from memory_os_v4 import server
+    fill(m.shared)
+    monkeypatch.setattr(server.Config, "from_env", classmethod(
+        lambda cls: SimpleNamespace(retrieval_profile="semantic", embed_model=GRANITE)))
+    monkeypatch.setattr(server.logfile, "configure", lambda *a: None)
+    monkeypatch.setattr(server, "set_engine", lambda engine: None)
+    monkeypatch.setattr(server, "_run_stdio", lambda: pytest.fail("the server was asked to stop"))
+    monkeypatch.setattr("sys.argv", ["server"])
+    seen, real = [], provision._staged_copy
+    before = signal.getsignal(signal.SIGTERM), signal.getsignal(signal.SIGINT)
+
+    def stopped(item, partial):
+        real(item, partial)
+        seen.append(sorted(path.name[:20] for path in m.owned.iterdir()))
+        signal.raise_signal(getattr(signal, name))
+    monkeypatch.setattr(provision, "_staged_copy", stopped)
+    with pytest.raises(SystemExit) as stop:
+        server.run()
+    assert stop.value.code == 0 and len(seen) == 1 and len(seen[0]) == 2       # the lock and the staging folder were there
+    assert not any(m.owned.iterdir())
+    assert (signal.getsignal(signal.SIGTERM), signal.getsignal(signal.SIGINT)) == before
+    monkeypatch.setattr(provision, "_staged_copy", real)
+    server._own_the_model_stdio()
+    assert provision.cache_state(m.owned) == "ready"
+    assert (signal.getsignal(signal.SIGTERM), signal.getsignal(signal.SIGINT)) == before       # stdio: as it always was
+
+
+def test_r3_3_a_chosen_cache_is_always_declared_even_when_it_is_the_default_folder(m):
+    """Codex, round 3, point 3: without the variable, the service would fall back to another cache."""
+    fill(m.shared)
+    assert "MEMORY_V4_MODEL_CACHE" not in provision.plan()["env"]
+    m.monkeypatch.setenv("MEMORY_V4_MODEL_CACHE", str(m.owned))
+    env = install(m)["env"]
+    assert env["MEMORY_V4_MODEL_CACHE"] == env["HF_HUB_CACHE"] == str(m.owned)
+    assert provision.service_env()["MEMORY_V4_MODEL_CACHE"] == str(m.owned)
+    (m.owned / FOLDER / "refs/main").unlink()
+    with pytest.raises(ModelPathRefused, match="refs/main missing"):   # chosen: no fallback, although intact
+        resolve_model_path(GRANITE)
+
+
+@pytest.mark.parametrize("marker", [True, False])
+def test_r3_5_an_incomplete_and_altered_cache_is_damaged_not_missing(m, marker):
+    fill(m.shared)
+    install(m)
+    snapshot = m.owned / FOLDER / "snapshots" / PINNED
+    (snapshot / "config.json").unlink()
+    if not marker:
+        (m.owned / FOLDER / "refs/main").unlink()
+    assert provision.cache_state(m.owned) == "missing"                 # ``provision`` completes it
+    (snapshot / "model.safetensors").unlink()
+    (snapshot / "model.safetensors").write_bytes(bytes(len(FILES["model.safetensors"])))
+    assert provision.cache_state(m.owned) == "damaged"                 # ``provision`` refuses it
+
+
 @pytest.mark.parametrize("lost", ["marker", "marker-and-weights"])
 def test_a_lost_marker_comes_back_only_with_the_verified_files(m, lost):
     """Agreed with Romain (2026-12-16): the verified return to the old cache, then a physical copy."""

@@ -1872,13 +1872,16 @@ def adopt_model_cache(settings, home, python, service, resource_env, *, backend=
     if manager is None or profile == 'lexical' or service['state'] != 'foreign-or-different':
         return service, None
     try:
-        declared = manager.read_environment(Path(service['path'])).get('HF_HUB_CACHE')
+        definition = manager.read_environment(Path(service['path']))
+        declared, chosen = definition.get('HF_HUB_CACHE'), definition.get(provision.MODEL_CACHE_ENV)
     except (OSError, ValueError, AttributeError):
         return service, None
     cache = next((known for known in provision.known_caches() if str(known) == declared), None)
     if cache is None:
         return service, None
     env = {key: value for key, value in resource_env.items() if key != provision.MODEL_CACHE_ENV}
+    if chosen == declared:
+        env[provision.MODEL_CACHE_ENV] = chosen
     ours = _service_plan(settings, home, python, {**env, 'HF_HUB_CACHE': declared}, backend=backend, profile=profile,
                          manager=manager)
     return (ours, cache) if ours['state'] == 'owned' else (service, None)
@@ -2057,6 +2060,15 @@ def prepare(settings, *, clients=DEFAULT_CLIENTS, home=None, python=None, backen
                 raise refusal
         return wanted, found, cache
     resource_plan, service, adopted = planned(effective)
+    wish = os.environ.get(provision.MODEL_CACHE_ENV)
+    if effective == 'semantic' and adopted is not None and wish is not None:
+        kept = service['env'].get(provision.MODEL_CACHE_ENV)
+        if kept is None or not wish or not provision.same_path(kept, Path(wish).expanduser()):
+            # The definition is kept as it is: the service would never use the folder filled for it.
+            block('model_cache_conflict', f'model_cache_conflict: {provision.MODEL_CACHE_ENV} is set here, but the '
+                  'installed service does not declare that folder and would not use it: unset the variable to keep the '
+                  f'service as it is, or write the folder in both HF_HUB_CACHE and {provision.MODEL_CACHE_ENV} of '
+                  f"{service['path']}, then load that definition again")
     if service['state'] == 'foreign-or-different' and installed and installed != effective:
         # The existing definition may be ours under ITS profile: a conversion request, not a foreign service.
         other_plan, other, _ = planned(installed)

@@ -224,8 +224,8 @@ def legacy_cache(record: dict | None = None, *, environ=None) -> Path | None:
 
 
 def cache_state(cache: Path, record: dict | None = None) -> str:
-    """``ready``, ``missing`` (nothing, or an incomplete model), ``other-revision`` or ``damaged``: what the loader will
-    meet in ``cache``, with its own checks. Read only."""
+    """What the loader will meet in ``cache``, with its own checks: ``ready``; ``missing``, nothing or an incomplete model
+    whose files are right (``provision`` completes it); ``other-revision`` or ``damaged``, to be moved aside. Read only."""
     from ..model_loading import ModelPathRefused, _contained_snapshot
     record = record or catalog()
     model = model_dir(cache, record["model_id"])
@@ -233,14 +233,15 @@ def cache_state(cache: Path, record: dict | None = None) -> str:
     snapshot = model / "snapshots" / record["revision"]
     try:
         try:
-            if not checked_ref(ref, record["revision"]):
-                return "missing"
+            pinned = checked_ref(ref, record["revision"])
         except ProvisionError:
             return "damaged" if _winfs.is_link(ref) or not ref.is_file() else "other-revision"
-        if any(not os.path.lexists(snapshot / item["path"]) for item in record["files"]):
-            return "missing"
-        _contained_snapshot(model, record["revision"], record["model_id"])
-        return "ready" if all(matches(snapshot / item["path"], item) for item in record["files"]) else "damaged"
+        if os.path.lexists(snapshot):
+            _contained_snapshot(model, record["revision"], record["model_id"])
+        present = [item for item in record["files"] if os.path.lexists(snapshot / item["path"])]
+        if not all(matches(snapshot / item["path"], item) for item in present):
+            return "damaged"                                # also when others are missing: provision replaces nothing
+        return "ready" if pinned and len(present) == len(record["files"]) else "missing"
     except (OSError, RuntimeError, ModelPathRefused):
         return "damaged"
 
@@ -339,7 +340,7 @@ def plan(*, resources=("granite", "cl100k"), cache_dir=None, table_path=None, lo
             "local_reuse": reuse, "local_copy_from": str(copy["cache"]) if copy else None, "copy_bytes": copied,
             "table_path": None if embedded else str(table),
             "files": files, "download_bytes": missing, "peak_additional_bytes_upper_bound": 2 * (missing + copied) + 1_000_000,
-            "env": {**(_cache_env(cache) if "granite" in chosen and cache_source != "definition" else {}),
+            "env": {**(_cache_env(cache, cache_source) if "granite" in chosen and cache_source != "definition" else {}),
                     **({"MEMORY_V4_CL100K_PATH": str(table)} if "cl100k" in chosen and not embedded else {}),
                     "HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1"}}
 
@@ -383,20 +384,21 @@ def _same_file_as(target: Path, name: str, record: dict, others) -> bool:
     return False
 
 
-def _cache_env(cache: Path) -> dict:
+def _cache_env(cache: Path, source: str) -> dict:
     """What a service declares: ``HF_HUB_CACHE`` (also read by the releases up to 4.4.1), and for a cache CHOSEN by the
-    operator the variable that says so."""
-    return {"HF_HUB_CACHE": str(cache), **({} if same_path(cache, private_cache()) else {MODEL_CACHE_ENV: str(cache)})}
+    operator, be it the default folder, the variable that says so: a chosen cache has no fallback."""
+    return {"HF_HUB_CACHE": str(cache),
+            **({MODEL_CACHE_ENV: str(cache)} if source in ("argument", MODEL_CACHE_ENV) else {})}
 
 
 def service_env() -> dict:
     """The resource variables of a semantic service, WITHOUT looking at the model files, and whatever this shell says:
     whether a definition is ours depends neither on the state of a cache nor on an invalid setting."""
     try:
-        cache = model_cache_setting()[0]
+        cache, source = model_cache_setting()
     except ProvisionError:
-        cache = private_cache()
-    return {**_cache_env(cache), **plan(resources=("cl100k",))["env"]}
+        cache, source = private_cache(), "private"
+    return {**_cache_env(cache, source), **plan(resources=("cl100k",))["env"]}
 
 
 def guard(path: Path) -> None:
@@ -617,9 +619,10 @@ def own_local_model(*, wait_s: float = 15.0) -> str:
             refusal = result.get("error") or "copy refused"
         except ProvisionError as exc:
             refusal = str(exc)
-        if in_place(cache, record):                                     # another server has just finished it
+        age = lock_age(cache)            # read ONCE, and before the marker: the other server may finish at any time
+        if in_place(cache, record):
             break
-        if lock_age(cache) is None or lock_age(cache) > ABANDONED_S or time.monotonic() > deadline:
+        if age is None or age > ABANDONED_S or time.monotonic() > deadline:
             raise ProvisionError(refusal)
         time.sleep(0.2)
     return "owned"

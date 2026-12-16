@@ -425,7 +425,7 @@ def cmd_setup(args, s: OpsSettings) -> int:
 
     from . import provision
     try:
-        model_cache, _ = provision.model_cache_setting()
+        model_cache, cache_source = provision.model_cache_setting()
     except provision.ProvisionError as exc:
         print(f"refused: {exc}; token unchanged, nothing written", file=sys.stderr)
         return 2
@@ -484,7 +484,7 @@ def cmd_setup(args, s: OpsSettings) -> int:
     # with other projects (HF_HOME only says where the operator's OTHER models are).
     if os.environ.get("HF_HOME"):
         env["HF_HOME"] = os.environ["HF_HOME"]
-    env.update(provision._cache_env(model_cache))
+    env.update(provision._cache_env(model_cache, cache_source))
     state = provision.cache_state(model_cache)
     print(f"# model cache (HF_HUB_CACHE): {model_cache} — "
           + ("ready" if state == "ready" else

@@ -43,6 +43,8 @@ of a verified copy, and what the services of 4.1 to 4.4.1 load from until they h
 
 - `quickstart` and `setup` always write the absolute folder into the service (`HF_HUB_CACHE`, also read by older
   releases).
+- An installed service keeps its definition. If `MEMORY_V4_MODEL_CACHE` names a folder that this definition does not
+  declare, `quickstart` refuses (`model_cache_conflict`) instead of filling a folder that the service would not use.
 - **Local copy.** When the model is missing, it is looked for in the Hugging Face caches (`HF_HUB_CACHE`, `$HF_HOME/hub`,
   `~/.cache/huggingface/hub`), read-only. A copy is used only if its `refs/main` is the pinned revision, no link leaves
   the model folder, and the size and SHA-256 of all 10 files match. Files are copied, never linked, and checked again

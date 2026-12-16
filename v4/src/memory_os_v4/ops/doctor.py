@@ -288,32 +288,36 @@ def _model_cache(settings: OpsSettings, home: Path, profile: str, source: str) -
     state = provision.cache_state(cache, record)
     kind = "owned" if setting == "private" else "configured"
     detail = f"{record['model_id']} at {record['revision'][:12]}: {state}; cache {cache} ({kind}, {where})"
-    # ``cache`` passed the checks of --cache-dir: what is printed is always accepted, and never a cache of others.
-    command = f"`{provision.PROVISION_COMMAND} --cache-dir {_quoted(cache)}`"
-    if (provision.lock_age(cache) or 0) > provision.ABANDONED_S:
-        command = f"remove the abandoned lock {_quoted(cache / provision.LOCK_NAME)} and run {command}"
-    else:
-        command = f"run {command}"
-    download = " (add --download-approved if no verified local copy exists)"
-    if state == "ready" and provision.is_shared(cache, env):
-        return Check("model-cache", "WARN", detail + "; it is a cache shared with other projects, which may be emptied or "
-                     "changed at any time", f"remove the link {_quoted(cache)}, {command}, then {restart}"
-                     if setting == "private" else
-                     f"name a folder of its own in {provision.MODEL_CACHE_ENV}, or remove that variable, then {reload}")
-    if state == "ready":
+    shared = provision.is_shared(cache, env)
+    if state == "ready" and not shared:
         return Check("model-cache", "PASS", detail)
     others = [path for path in provision.shared_caches(env) if provision.cache_state(path, record) == "ready"]
+    # The repair, as it must be typed. ``cache`` passed the checks of --cache-dir: the command accepts it. The source of
+    # the copy is named when only the service definition knows it: the terminal does not have its environment.
+    command = f"{provision.PROVISION_COMMAND} --cache-dir {_quoted(cache)}"
+    if others and not provision.same_path(others[0], Path.home() / ".cache/huggingface/hub"):
+        command = (f"$env:HF_HUB_CACHE = {_quoted(others[0])}; {command}" if _winfs.WINDOWS else
+                   f"HF_HUB_CACHE={_quoted(others[0])} {command}")
+    repair = f"run `{command}`" + ("" if others else " (add --download-approved: no verified local copy exists)")
+    abandoned = (provision.lock_age(cache) or 0) > provision.ABANDONED_S
+    if abandoned:
+        repair = f"remove the abandoned lock {_quoted(cache / provision.LOCK_NAME)} and {repair}"
+    if state in ("damaged", "other-revision"):
+        model = provision.model_dir(cache, record["model_id"])
+        repair = f"move {_quoted(model)} aside (nothing is repaired in place), {repair}"
+    if state == "ready":
+        return Check("model-cache", "WARN", detail + "; it is a cache shared with other projects, which may be emptied or "
+                     "changed at any time", f"remove the link {_quoted(cache)}, {repair}, then {restart}"
+                     if setting == "private" else
+                     f"name a folder of its own in {provision.MODEL_CACHE_ENV}, or remove that variable, then {reload}")
     if setting == "private" and not provision.in_place(cache, record) and others:
-        shared = "shared with other projects" if provision.is_shared(others[0], env) else "a Hugging Face cache"
-        return Check("model-cache", "WARN", detail + f"; loaded from {others[0]}, {shared}, which may be emptied or "
-                     "changed at any time", f"{command}; the next start of the service also copies it")
+        theirs = "shared with other projects" if provision.is_shared(others[0], env) else "a Hugging Face cache"
+        alone = "; the next start of the service also copies it" if state == "missing" and not abandoned else ""
+        return Check("model-cache", "WARN", detail + f"; loaded from {others[0]}, {theirs}, which may be emptied or "
+                     "changed at any time", repair + alone)
     still = (setting == "private" and declared is not None and any(provision.same_path(declared, path) for path in others))
     end = "; the service still loads " + str(declared) if still else ": the service will not start again with it"
-    if state != "missing":
-        model = provision.model_dir(cache, record["model_id"])
-        return Check("model-cache", "WARN" if still else "FAIL", detail + end,
-                     f"move {_quoted(model)} aside (nothing is repaired in place), {command}{download}, then {restart}")
-    return Check("model-cache", "WARN" if still else "FAIL", detail + end, f"{command}{download}, then {restart}")
+    return Check("model-cache", "WARN" if still else "FAIL", detail + end, f"{repair}, then {restart}")
 
 
 def _store(settings: OpsSettings) -> Check:

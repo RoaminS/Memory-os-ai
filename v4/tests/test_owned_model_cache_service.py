@@ -262,6 +262,105 @@ def test_r2_6_the_state_of_the_owned_cache_does_not_hide_an_intact_installation(
         blob.chmod(0o600)
 
 
+# ------------------------------------------------------------------------------------------------ Codex, round 3
+def typed(c, monkeypatch, hint, *extra) -> int:
+    """Type the printed ``provision`` command in a terminal that knows nothing of the service."""
+    from memory_os_v4.ops import cli
+    words = shlex.split(re.findall(r"`([^`]+)`", hint)[0])
+    with monkeypatch.context() as terminal:
+        for name in ("HF_HUB_CACHE", "HF_HOME", "MEMORY_V4_MODEL_CACHE"):
+            terminal.delenv(name, raising=False)
+        while "=" in words[0]:
+            terminal.setenv(*words.pop(0).split("=", 1))
+        assert words[0] == "memory-os-admin"
+        return cli.main(words[1:] + list(extra))
+
+
+@pytest.mark.parametrize("wish", ["other", "default", "empty"])
+def test_r3_3_a_choice_that_the_installed_service_would_ignore_is_refused(c, wish):
+    """The definition of 4.4.x is kept: filling the chosen folder and answering ok would be a lie."""
+    install_as_441(c)
+    path = Path(c.system.service["path"])
+    before, chosen = path.read_bytes(), c.root / "chosen" if wish == "other" else c.owned
+    c.monkeypatch.setenv("MEMORY_V4_MODEL_CACHE", "" if wish == "empty" else str(chosen))
+    plan = prepare(c, profile="semantic")
+    assert not plan["ok"] and "model_cache_conflict" in plan["blocker_codes"] and plan["service"]["state"] == "owned"
+    with pytest.raises(qs.QuickstartError, match="model_cache_conflict"):
+        qs.apply_install(plan, c.settings, home=c.home, run=c.system, download_approved=True)
+    assert path.read_bytes() == before and not chosen.exists()
+    assert service_of(c)["state"] == "owned"                                       # still ours to uninstall
+    if wish == "empty":
+        return
+    document = plistlib.loads(before)                                              # the first way out that is printed
+    document["EnvironmentVariables"].update(HF_HUB_CACHE=str(chosen), MEMORY_V4_MODEL_CACHE=str(chosen))
+    path.write_bytes(plistlib.dumps(document))
+    assert prepare(c, profile="semantic")["ok"]
+    path.write_bytes(before)                                                       # and the second one
+    c.monkeypatch.delenv("MEMORY_V4_MODEL_CACHE")
+    assert prepare(c, profile="semantic")["ok"]
+
+
+def test_r3_3_the_default_folder_chosen_explicitly_stays_declared_and_recognised(c):
+    c.monkeypatch.setenv("MEMORY_V4_MODEL_CACHE", str(c.owned))
+    assert install(c, profile="semantic")["ok"]
+    assert definition(c)["EnvironmentVariables"]["MEMORY_V4_MODEL_CACHE"] == str(c.owned)
+    assert prepare(c, profile="semantic")["ok"]
+    c.monkeypatch.delenv("MEMORY_V4_MODEL_CACHE")                                  # another terminal
+    plan = prepare(c, profile="semantic")
+    assert plan["ok"] and plan["service"]["state"] == "owned"
+    c.monkeypatch.setattr(qs, "_install_journals", lambda root: [])
+    assert service_of(c)["state"] == "owned"
+
+
+@pytest.mark.parametrize("through", ["HF_HUB_CACHE", "HF_HOME"])
+@pytest.mark.parametrize("name", ["old", "old disk's"])
+def test_r3_4_the_repair_names_the_source_that_only_the_service_knows(c, monkeypatch, capsys, through, name):
+    old = c.root / name / "hub"
+    old.parent.mkdir()
+    c.shared.rename(old)
+    c.shared = old
+    c.monkeypatch.setenv("HF_HUB_CACHE", str(old))
+    install(c, profile="semantic")
+    c.monkeypatch.delenv("HF_HUB_CACHE")
+    shutil.rmtree(c.owned)
+    path = Path(c.system.service["path"])
+    document = plistlib.loads(path.read_bytes())
+    del document["EnvironmentVariables"]["HF_HUB_CACHE"]
+    document["EnvironmentVariables"][through] = str(old if through == "HF_HUB_CACHE" else old.parent)
+    path.write_bytes(plistlib.dumps(document))
+    before, found = inventory(old), check(c)
+    assert found.status == "WARN" and f"HF_HUB_CACHE={shlex.quote(str(old))} memory-os-admin" in found.hint
+    assert "--download-approved" not in found.hint
+    assert typed(c, monkeypatch, found.hint) == 0 and '"downloaded_bytes": 0' in capsys.readouterr().out
+    assert provision.cache_state(c.owned) == "ready" and inventory(old) == before and check(c).status == "PASS"
+
+
+@pytest.mark.parametrize("marker", [True, False])
+@pytest.mark.parametrize("source", [True, False])
+def test_r3_5_the_repair_of_an_incomplete_and_altered_cache_works_as_printed(c, monkeypatch, capsys, marker, source):
+    install(c, profile="semantic")
+    model = c.owned / FOLDER
+    snapshot = model / "snapshots" / PINNED
+    (snapshot / "config.json").unlink()
+    (snapshot / "model.safetensors").unlink()
+    (snapshot / "model.safetensors").write_bytes(b"altered")
+    if not marker:
+        (model / "refs/main").unlink()
+    if not source:
+        shutil.rmtree(c.home / ".cache")
+        upstream = Upstream(provision.catalog())
+        c.monkeypatch.setattr(provision, "opener", lambda: upstream)
+    found = check(c)
+    assert "damaged" in found.detail and found.hint.startswith(f"move {model} aside")
+    assert "the next start of the service also copies it" not in found.hint        # it would refuse the altered file
+    assert ("--download-approved" in found.hint) is not source
+    extra = [] if source else ["--download-approved"]
+    assert typed(c, monkeypatch, found.hint, *extra) == 1                          # the first step is not optional
+    model.rename(c.owned / "aside")
+    assert typed(c, monkeypatch, found.hint, *extra) == 0 and '"ready": true' in capsys.readouterr().out
+    assert check(c).status == "PASS"
+
+
 # ------------------------------------------------------------------------------------------------ doctor
 def test_doctor_passes_on_the_owned_cache_and_says_how_to_repair_it(c):
     install(c, profile="semantic")
