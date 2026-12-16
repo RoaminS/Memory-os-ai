@@ -36,7 +36,7 @@ any of them, or a cleaner of `~/.cache`, may empty or move to another revision.
 |---|---|---|
 | 1 | `memory-os-admin provision --cache-dir <folder>` | absolute, no `..`; on Windows on a local drive |
 | 2 | `MEMORY_V4_MODEL_CACHE` | same rules; refused when set but empty |
-| 3 | `HF_HUB_CACHE` | what every service definition declares; absolute |
+| 3 | `HF_HUB_CACHE` | what every service definition declares; absolute. A shared cache named only this way is used when it holds the model, never written |
 | 4 | the owned cache | not moved by `HF_HOME`, `XDG_DATA_HOME` or `LOCALAPPDATA` |
 
 - `quickstart` and `setup` always write the absolute folder into the service (`HF_HUB_CACHE`).
@@ -48,7 +48,8 @@ any of them, or a cleaner of `~/.cache`, may empty or move to another revision.
   `setup` up to 4.4.1) uses the owned cache once it is provisioned, and until then the shared one, with the same checks
   and a warning. A damaged owned cache is refused, never replaced by another one.
 - **`doctor`, area `model-cache`:** PASS on an owned or configured cache; WARN on a shared one, with the commands that
-  give the installation its own (store, token and keys are kept); FAIL when the next start would not find the model.
+  give the installation its own: provision it, change that one value of the service definition, reload the service
+  (store, backend, token and clients are untouched); FAIL when the next start would not find the model.
 - Other models chosen by the operator (`MEMORY_V4_RERANK_MODEL`…) stay in the Hugging Face cache.
 - `uninstall` keeps the model: remove `~/.local/share/memory-os/models` by hand if you no longer want it (about 210 MB).
 

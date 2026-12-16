@@ -425,9 +425,7 @@ def cmd_setup(args, s: OpsSettings) -> int:
 
     from . import provision
     try:
-        model_cache, source = provision.model_cache_setting()
-        if source == "HF_HUB_CACHE":
-            model_cache = provision.checked_cache_path(model_cache, source)
+        model_cache, _ = provision.model_cache_setting()
     except provision.ProvisionError as exc:
         print(f"refused: {exc}; token unchanged, nothing written", file=sys.stderr)
         return 2

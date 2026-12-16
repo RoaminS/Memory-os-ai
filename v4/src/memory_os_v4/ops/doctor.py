@@ -236,33 +236,34 @@ def _service(settings: OpsSettings, ready: bool = False) -> Check:
     )
 
 
-def _migration(env: dict, home: Path, owned: Path) -> str:
-    """The commands that give an installation its own model cache, for the definition ``env`` comes from. The store, the
-    token and the keys are kept by every one of them."""
+def _quoted(value) -> str:
+    """One argument of a printed command: literal in the shell of this system, whatever its characters."""
     import shlex
-
-    from . import provision
     if _winfs.WINDOWS:
-        from .clients import windows_quote as quote
-    else:
-        quote = shlex.quote
-    first = f"`{provision.PROVISION_COMMAND} --cache-dir {quote(str(owned))}` (add --download-approved if no verified " \
-            "local copy exists)"
-    if not env.get("HF_HUB_CACHE") and not env.get(provision.MODEL_CACHE_ENV):
-        return f"run {first}, then restart the service"
-    if "TRANSFORMERS_OFFLINE" not in env:      # written by ``setup``, not by ``quickstart``
-        return f"run {first}, then set HF_HUB_CACHE to {owned} in the service definition and restart the service"
-    defaults = {"MEMORY_V4_TOKEN_FILE": str(home / ".config/memory-os/http.token"),
-                "MEMORY_V4_OPS_DIR": str(home / ".local/state/memory-os"),
-                "MEMORY_V4_URL": "http://127.0.0.1:8765/mcp/", "MEMORY_V4_SERVICE_LABEL": "local.memory-os-v4"}
-    kept = {name: env[name] for name in ("MEMORY_V4_DIR", *defaults)
-            if isinstance(env.get(name), str) and env[name] != defaults.get(name)}
-    label = kept.get("MEMORY_V4_SERVICE_LABEL")
-    prefix = f"env MEMORY_V4_SERVICE_LABEL={quote(label)} " if label else ""
-    settings = "".join(f" {name}={quote(value)}" for name, value in kept.items())
-    return (f"1) {first}; 2) `{prefix}memory-os-admin uninstall --apply` (the store, the token and the keys are kept); "
-            f"3) `env HF_HUB_CACHE={quote(str(owned))}{settings} memory-os-admin quickstart --profile semantic --apply` "
-            "(with the --clients of the first install)")
+        from .clients import windows_quote
+        return windows_quote(str(value))
+    return shlex.quote(str(value))
+
+
+def _own_cache(env: dict, owned: Path, manager, label: str, definition: Path | None) -> str:
+    """The commands that give an installation its own model cache. Nothing is removed and nothing is reinstalled: at most
+    ONE value of the service definition changes, once the new cache is ready; the store, its backend, the token, the
+    clients and every other setting stay as they are."""
+    from . import provision
+    first = (f"`{provision.PROVISION_COMMAND} --cache-dir {_quoted(owned)}` (add --download-approved if no verified "
+             "local copy exists) and go on only if it answers \"ready\": true")
+    name = provision.MODEL_CACHE_ENV if provision.MODEL_CACHE_ENV in env else "HF_HUB_CACHE"
+    if manager is None or definition is None:
+        return f"1) {first}; 2) start the server again without {name}, or with {name}={_quoted(owned)}"
+    if manager.kind != "launchd":
+        change = f"set {name} to {_quoted(owned)} in {_quoted(definition)}; 3) " if env.get(name) else ""
+        return f"1) {first}; 2) {change}restart the service {label}"
+    target = f"gui/{os.getuid()}"
+    if not env.get(name):
+        return f"1) {first}; 2) `launchctl kickstart -k {_quoted(target + '/' + label)}`"
+    return (f"1) {first}; 2) `plutil -replace EnvironmentVariables.{name} -string {_quoted(owned)} "
+            f"{_quoted(definition)}`; 3) `launchctl bootout {_quoted(target + '/' + label)}`; "
+            f"4) `launchctl bootstrap {target} {_quoted(definition)}`")
 
 
 def _model_cache(settings: OpsSettings, home: Path, profile: str, source: str) -> Check | None:
@@ -273,9 +274,10 @@ def _model_cache(settings: OpsSettings, home: Path, profile: str, source: str) -
     from ..config import Config
     from . import provision, service as managers
     manager = managers.host_manager()
-    env, where = None, "this shell"
+    label = settings.service_label or "local.memory-os-v4"
+    env, where, definition = None, "this shell", None
     if manager is not None:
-        definition = manager.definition_path(settings.service_label or "local.memory-os-v4", home)
+        definition = manager.definition_path(label, home)
         try:
             if not _winfs.is_link(definition) and definition.is_file():
                 found = manager.read_environment(definition)
@@ -285,18 +287,17 @@ def _model_cache(settings: OpsSettings, home: Path, profile: str, source: str) -
     if env is None:
         if profile != "semantic" or source == "engine-default":
             return None
-        env = dict(os.environ)
+        env, definition = dict(os.environ), None
     record = provision.catalog()
     if (env.get("MEMORY_V4_RETRIEVAL_PROFILE", "semantic") != "semantic"
             or env.get("MEMORY_V4_EMBED_MODEL", Config.embed_model) != record["model_id"]):
         return None
     owned = provision.private_cache(home)
+    own = _own_cache(env, owned, manager, label, definition)
     try:
         cache, setting = provision.model_cache_setting(environ=env)
-        if not cache.is_absolute():
-            raise provision.ProvisionError(f"{setting} is relative")
     except provision.ProvisionError as exc:
-        return Check("model-cache", "FAIL", f"{exc} ({where})", _migration(env, home, owned))
+        return Check("model-cache", "FAIL", f"{exc} ({where})", own)
     if setting == "private":
         cache = provision.legacy_cache(record, environ=env) or cache
     state = provision.cache_state(cache, record)
@@ -306,16 +307,16 @@ def _model_cache(settings: OpsSettings, home: Path, profile: str, source: str) -
     if state == "ready":
         if shared:
             return Check("model-cache", "WARN", detail + ": another project or a cache cleaner may empty or change it, "
-                         "and the service would then not start", _migration(env, home, owned))
+                         "and the service would then not start", own)
         return Check("model-cache", "PASS", detail)
     if shared:
-        hint = _migration(env, home, owned)
+        hint = own
     elif state == "missing":
-        hint = f"`{provision.PROVISION_COMMAND} --cache-dir {cache} --download-approved`, then restart the service"
+        hint = f"`{provision.PROVISION_COMMAND} --cache-dir {_quoted(cache)} --download-approved`, then restart the service"
     else:
         model = provision.model_dir(cache, record["model_id"])
-        hint = (f"move {model} aside (nothing is repaired in place), then "
-                f"`{provision.PROVISION_COMMAND} --cache-dir {cache} --download-approved` and restart the service")
+        hint = (f"move {_quoted(model)} aside (nothing is repaired in place), then "
+                f"`{provision.PROVISION_COMMAND} --cache-dir {_quoted(cache)} --download-approved` and restart the service")
     return Check("model-cache", "FAIL", detail + ": the service will not start again with it", hint)
 
 

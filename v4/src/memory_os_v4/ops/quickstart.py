@@ -2033,25 +2033,33 @@ def prepare(settings, *, clients=DEFAULT_CLIENTS, home=None, python=None, backen
 
     def resources_for(name):
         return provision.plan(resources=('cl100k',)) if name == 'lexical' else provision.plan()
-    resource_plan = resources_for(effective)
-    service = _service_plan(settings, home, python, resource_plan['env'], backend=backend, profile=effective,
-                            manager=manager)
-    # An installation keeps the model cache its definition declares: a cache is never migrated implicitly.
-    service, adopted = adopt_model_cache(settings, home, python, service, resource_plan['env'], backend=backend,
-                                         profile=effective, manager=manager)
-    if adopted is not None:
-        resource_plan = provision.plan(cache_dir=adopted)
-        if not resource_plan['ready'] and provision.is_shared(adopted):
-            # Never written again: what another project emptied, it may empty tomorrow.
-            block('model_cache_missing', 'model_cache_missing: the model is gone from the shared Hugging Face cache this '
-                  'installation uses; memory-os-admin doctor prints the commands that give it its own')
+
+    def planned(name):
+        """``(resource plan, service, adopted cache)``. An installation keeps the model cache its definition declares: a
+        cache is never migrated implicitly, and the state of ANOTHER cache (the default of today) is not its problem."""
+        refusal = None
+        try:
+            wanted = resources_for(name)
+            env = wanted['env']
+        except provision.ProvisionError as exc:
+            if name == 'lexical':
+                raise
+            refusal, wanted, env = exc, None, provision.service_env(provision.model_cache_setting()[0])
+        found = _service_plan(settings, home, python, env, backend=backend, profile=name, manager=manager)
+        found, cache = adopt_model_cache(settings, home, python, found, env, backend=backend, profile=name,
+                                         manager=manager)
+        if cache is not None:
+            return provision.plan(cache_dir=cache, cache_source='definition'), found, cache
+        if refusal is not None:
+            raise refusal
+        return wanted, found, None
+    resource_plan, service, adopted = planned(effective)
+    if effective == 'semantic' and provision.refuses_writes(resource_plan):
+        # What another project emptied, it may empty tomorrow.
+        block('model_cache_missing', 'model_cache_missing: ' + provision.SHARED_WRITE_REFUSED)
     if service['state'] == 'foreign-or-different' and installed and installed != effective:
         # The existing definition may be ours under ITS profile: a conversion request, not a foreign service.
-        other_plan = resources_for(installed)
-        other = _service_plan(settings, home, python, other_plan['env'], backend=backend, profile=installed,
-                              manager=manager)
-        other, _ = adopt_model_cache(settings, home, python, other, other_plan['env'], backend=backend,
-                                     profile=installed, manager=manager)
+        other_plan, other, _ = planned(installed)
         if other['state'] == 'owned':
             block('setup_profile_conflict', f'setup_profile_conflict: this installation is {installed}; '
                   f'--profile {effective} is refused (a profile is read, never converted)')

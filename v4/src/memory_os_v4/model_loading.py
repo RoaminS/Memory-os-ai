@@ -148,8 +148,6 @@ def _catalogue_cache(record: dict) -> Path:
         cache, source = provision.model_cache_setting()
     except provision.ProvisionError as exc:
         raise ModelPathRefused(str(exc)) from None
-    if not cache.is_absolute():
-        raise ModelPathRefused(f"{source} must be absolute: no model is resolved against the current directory")
     legacy = provision.legacy_cache(record) if source == "private" else None
     if legacy is not None:
         logger.warning("Model %s is loaded from the Hugging Face cache shared with other projects, which may empty or "

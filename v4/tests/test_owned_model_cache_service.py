@@ -5,16 +5,19 @@ plans and the copies are the product's own.
 """
 from __future__ import annotations
 
+import os
 from pathlib import Path
 import plistlib
+import re
+import shlex
 import shutil
 
 import pytest
 
 from memory_os_v4.ops import doctor, provision, quickstart as qs, uninstall
-from owned_cache_fixture import (FOLDER, NEW_MAIN, REAL_APPLY, REAL_PLAN, fill, inventory, shared_hub, use_home,
+from owned_cache_fixture import (FOLDER, NEW_MAIN, REAL_APPLY, REAL_PLAN, Upstream, fill, inventory, shared_hub, use_home,
                                  use_synthetic_model)
-from setup_fixture_410 import install, prepare, setup_context
+from setup_fixture_410 import data_inventory, install, plant_data, prepare, setup_context
 
 pytestmark = pytest.mark.posix_only("launchd-sim")
 
@@ -88,9 +91,13 @@ def test_quickstart_recognises_an_installation_on_the_shared_cache_and_keeps_its
     assert result["ok"] and Path(c.system.service["path"]).read_bytes() == before and not c.owned.exists()
 
 
-def test_quickstart_never_writes_the_model_back_into_an_emptied_shared_cache(c):
-    install_as_441(c)
+@pytest.mark.parametrize("installed, exported", [(True, False), (True, True), (False, True)])
+def test_quickstart_never_writes_the_model_into_a_shared_cache(c, installed, exported):
+    if installed:
+        install_as_441(c)
     shutil.rmtree(c.home / ".cache")
+    if exported:
+        c.monkeypatch.setenv("HF_HUB_CACHE", str(c.shared))
     plan = prepare(c, profile="semantic")
     assert not plan["ok"] and plan["blocker_codes"] == ["model_cache_missing"] and "doctor" in plan["blockers"][0]
     with pytest.raises(qs.QuickstartError, match="model_cache_missing"):
@@ -146,19 +153,65 @@ def test_a_definition_that_differs_by_anything_else_stays_foreign(c, change):
     assert not plan["ok"] and plan["service"]["state"] == "foreign-or-different"
 
 
-def test_the_printed_migration_gives_the_installation_its_own_cache(c):
-    install_as_441(c)
+@pytest.mark.parametrize("backend", ["sqlite", "jsonl"])
+@pytest.mark.parametrize("state", ["intact", "emptied"])
+def test_the_printed_migration_changes_one_value_and_keeps_the_installation(c, capsys, backend, state):
+    """The commands are EXECUTED as printed (plutil by its effect), on an installation that holds data."""
+    from memory_os_v4.ops import cli
+    install_as_441(c, backend=backend)
+    plant_data(c)
+    path = Path(c.system.service["path"])
+    before, data = definition(c), data_inventory(c)
+    if state == "emptied":
+        shutil.rmtree(c.home / ".cache")
+        upstream = Upstream(provision.catalog())
+        c.monkeypatch.setattr(provision, "opener", lambda: upstream)
     found = check(c)
-    assert found.status == "WARN" and "shared with other projects" in found.detail
-    for part in ("provision --resources granite --apply --cache-dir", str(c.owned), "uninstall --apply",
-                 "quickstart --profile semantic --apply", f"MEMORY_V4_DIR={c.settings.store_dir}"):
-        assert part in found.hint, part
-    plan = uninstall.plan(c.settings, home=c.home, python=c.python, run=c.system)
-    assert plan["ok"], plan
-    assert uninstall.apply(plan, c.settings, home=c.home, run=c.system)["ok"]
-    assert install(c, profile="semantic")["ok"]
-    assert definition(c)["EnvironmentVariables"]["HF_HUB_CACHE"] == str(c.owned)
-    assert check(c).status == "PASS"
+    assert found.status == ("WARN" if state == "intact" else "FAIL") and "shared with other projects" in found.detail
+    assert "uninstall" not in found.hint and "quickstart" not in found.hint
+    commands = [shlex.split(command) for command in re.findall(r"`([^`]+)`", found.hint)]
+    assert [command[0] for command in commands] == ["memory-os-admin", "plutil", "launchctl", "launchctl"]
+    extra = ["--download-approved"] if state == "emptied" else []
+    assert cli.main(commands[0][1:] + extra) == 0 and '"ready": true' in capsys.readouterr().out
+    _, verb, key, kind, value, target = commands[1]
+    assert (verb, kind, target) == ("-replace", "-string", str(path)) and key == "EnvironmentVariables.HF_HUB_CACHE"
+    after = plistlib.loads(path.read_bytes())
+    after["EnvironmentVariables"]["HF_HUB_CACHE"] = value
+    path.write_bytes(plistlib.dumps(after))
+    label = f"gui/{os.getuid()}/{c.settings.service_label}"
+    assert commands[2] == ["launchctl", "bootout", label]
+    assert commands[3] == ["launchctl", "bootstrap", f"gui/{os.getuid()}", str(path)]
+    assert {k: v for k, v in after["EnvironmentVariables"].items() if k != "HF_HUB_CACHE"} == {
+        k: v for k, v in before["EnvironmentVariables"].items() if k != "HF_HUB_CACHE"}
+    assert value == str(c.owned) and after["ProgramArguments"] == before["ProgramArguments"]
+    assert data_inventory(c) == data and check(c).status == "PASS"
+    assert service_of(c)["state"] == "owned"
+    plan = prepare(c, profile="semantic", backend=backend)
+    assert plan["service"]["state"] == "owned" and plan["provision"]["cache_dir"] == str(c.owned)
+
+
+@pytest.mark.parametrize("name", ["with space", "$(touch pwned)", "quote'd", "`id`", "a;b"])
+def test_every_printed_path_is_one_literal_argument(c, name):
+    strange = c.root / name
+    install(c, profile="semantic")
+    path = Path(c.system.service["path"])
+    document = plistlib.loads(path.read_bytes())
+    document["EnvironmentVariables"]["HF_HUB_CACHE"] = str(strange)
+    path.write_bytes(plistlib.dumps(document))
+    found = check(c)
+    assert found.status == "FAIL" and shlex.quote(str(strange)) in found.hint
+    assert str(strange) not in found.hint.replace(shlex.quote(str(strange)), "")
+    fill(strange, ref=NEW_MAIN)
+    assert shlex.quote(str(strange / FOLDER)) in check(c).hint
+
+
+def test_another_damaged_cache_does_not_stop_quickstart_on_an_intact_installation(c):
+    install_as_441(c)
+    fill(c.owned, ref=NEW_MAIN)                        # the default of today, not used by this installation
+    plan = prepare(c, profile="semantic")
+    assert plan["ok"] and plan["service"]["state"] == "owned" and plan["provision"]["cache_dir"] == str(c.shared)
+    conflict = prepare(c, profile="lexical")
+    assert "setup_profile_conflict" in conflict["blocker_codes"] and "service_foreign" not in conflict["blocker_codes"]
 
 
 # ------------------------------------------------------------------------------------------------ doctor
@@ -208,7 +261,7 @@ def test_doctor_tells_a_definition_written_by_setup_to_provision_and_restart(c):
         del document["EnvironmentVariables"][name]
     path.write_bytes(plistlib.dumps(document))
     found = check(c)
-    assert found.status == "WARN" and found.hint.endswith("then restart the service") and "uninstall" not in found.hint
+    assert found.status == "WARN" and "plutil" not in found.hint and "launchctl kickstart -k" in found.hint
 
 
 def test_doctor_runs_the_check(c, monkeypatch):

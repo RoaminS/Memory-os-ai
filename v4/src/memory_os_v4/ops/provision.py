@@ -19,6 +19,7 @@ import os
 from pathlib import Path, PureWindowsPath
 import re
 import shutil
+import stat
 import subprocess
 import time
 import urllib.parse
@@ -101,9 +102,13 @@ def private_cache(home=None) -> Path:
     return Path(home or Path.home()) / PRIVATE_CACHE_SUBPATH
 
 
-def checked_cache_path(value, what: str, *, windows: bool | None = None) -> Path:
-    """An operator-given cache folder: absolute (``~`` expanded), without ``..`` nor control characters; on Windows on
-    a drive (no UNC, no device namespace, no second ``:``). The value is never repeated in a refusal."""
+def checked_cache_path(value, what: str, *, windows: bool | None = None, declared: bool = False) -> Path:
+    """A cache folder given by the operator: absolute (``~`` expanded), without ``..`` nor control characters; on
+    Windows on a drive (no UNC, no device namespace, no second ``:``). The value is never repeated in a refusal.
+
+    ``declared``: a value that a service or a shell of an earlier release may hold (``HF_HUB_CACHE``, a cache already in
+    use). It worked with ``..`` or a UNC path: only what never worked is refused. Every caller applies the same policy,
+    through ``model_cache_setting``."""
     text = os.fspath(value)
     if not text.strip():
         raise ProvisionError(f"{what} is set but empty: unset it or name an absolute folder")
@@ -114,6 +119,8 @@ def checked_cache_path(value, what: str, *, windows: bool | None = None) -> Path
     if not pure.is_absolute():
         raise ProvisionError(f"{what} must be an absolute path: a model cache is never resolved against the current "
                              "directory")
+    if declared:
+        return path
     if ".." in pure.parts:
         raise ProvisionError(f"{what} contains a parent traversal ('..')")
     if isinstance(pure, PureWindowsPath) and (
@@ -128,8 +135,8 @@ def model_cache_setting(cache_dir=None, *, environ=None) -> tuple[Path, str]:
     explicit argument > ``MEMORY_V4_MODEL_CACHE`` > ``HF_HUB_CACHE`` > ``private_cache``.
 
     ``HF_HUB_CACHE`` is what every service definition declares (since 4.1.0). ``HF_HOME`` alone never moves the model:
-    set in a shell for other projects, it must not bring the model back into a shared cache. A relative value is
-    returned as is for ``HF_HUB_CACHE`` (the loader and ``plan`` refuse it). ``environ``: another environment than this
+    set in a shell for other projects, it must not bring the model back into a shared cache. Every value is checked here
+    (``ProvisionError``), so that no caller accepts what another refuses. ``environ``: another environment than this
     process's (the one a service definition declares)."""
     environ = os.environ if environ is None else environ
     if cache_dir is not None:
@@ -137,7 +144,7 @@ def model_cache_setting(cache_dir=None, *, environ=None) -> tuple[Path, str]:
     if MODEL_CACHE_ENV in environ:
         return checked_cache_path(environ[MODEL_CACHE_ENV], MODEL_CACHE_ENV), MODEL_CACHE_ENV
     if environ.get("HF_HUB_CACHE"):
-        return Path(environ["HF_HUB_CACHE"]).expanduser(), "HF_HUB_CACHE"
+        return checked_cache_path(environ["HF_HUB_CACHE"], "HF_HUB_CACHE", declared=True), "HF_HUB_CACHE"
     return private_cache(), "private"
 
 
@@ -249,20 +256,23 @@ def model_dir(cache: Path, model_id: str) -> Path:
     return cache / ("models--" + model_id.replace("/", "--"))
 
 
-def plan(*, resources=("granite", "cl100k"), cache_dir=None, table_path=None, local_reuse=None) -> dict:
+def plan(*, resources=("granite", "cl100k"), cache_dir=None, table_path=None, local_reuse=None,
+         cache_source=None) -> dict:
     """Read-only plan used by quickstart. Environment returned contains paths, not secrets.
 
     ``local_reuse``: look for a verified copy of the missing model in the shared caches. By default only when the caller
-    names no cache: one that names it (qualification tools) has nothing else read behind its back."""
+    names no cache: one that names it (qualification tools) has nothing else read behind its back. ``cache_source``: where
+    an ALREADY CHOSEN ``cache_dir`` comes from (a plan made again, the definition of an installed service)."""
     min_free_bytes()  # Invalid operator policies are refused even in a read-only preview.
     chosen = tuple(resources)
     if not chosen or len(set(chosen)) != len(chosen) or set(chosen) - {"granite", "cl100k"}:
         raise ProvisionError("Select granite and/or cl100k, without duplicate resources")
     record = catalog()
     if "granite" in chosen:
-        cache, cache_source = model_cache_setting(cache_dir)
-        if cache_source == "HF_HUB_CACHE":
-            cache = checked_cache_path(cache, "HF_HUB_CACHE")
+        if cache_source is None or cache_dir is None:
+            cache, cache_source = model_cache_setting(cache_dir)
+        else:
+            cache = checked_cache_path(cache_dir, "The model cache", declared=True)
     else:  # no model: the folder only stages the tokenizer table, and no cache setting is read
         cache, cache_source = (Path(cache_dir).expanduser().absolute() if cache_dir else private_cache()), "unused"
     reuse = cache_dir is None if local_reuse is None else bool(local_reuse)
@@ -296,6 +306,11 @@ def plan(*, resources=("granite", "cl100k"), cache_dir=None, table_path=None, lo
             present = matches(target, item)
             if (target.exists() or _winfs.is_link(target)) and not present:
                 raise ProvisionError("Existing Granite file differs; preserve it and investigate: " + item["path"])
+            if present and _depends_on_another_cache(model, target, item["path"], record,
+                                                     shared_caches() if reuse and same_path(cache, private_cache())
+                                                     else ()):
+                raise ProvisionError("Existing Granite file is a link to another cache; move the model folder aside and "
+                                     "provision it again: " + item["path"])
             files.append({**item, "resource": "granite", "target": str(target),
                           "url": f'https://huggingface.co/{record["model_id"]}/resolve/{record["revision"]}/{item["path"]}',
                           "present": present})
@@ -324,6 +339,21 @@ def plan(*, resources=("granite", "cl100k"), cache_dir=None, table_path=None, lo
             "env": {**({"HF_HUB_CACHE": str(cache)} if "granite" in chosen else {}),
                     **({"MEMORY_V4_CL100K_PATH": str(table)} if "cl100k" in chosen and not embedded else {}),
                     "HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1"}}
+
+
+def _depends_on_another_cache(model: Path, target: Path, name: str, record: dict, others) -> bool:
+    """A link leading out of the model folder (the loader refuses it), or the very file of a shared cache."""
+    real = Path(os.path.realpath(target))
+    if not real.is_relative_to(os.path.realpath(model)):
+        return True
+    for cache in others:
+        theirs = model_dir(cache, record["model_id"]) / "snapshots" / record["revision"] / name
+        try:
+            if os.path.samefile(real, theirs):
+                return True
+        except OSError:
+            continue
+    return False
 
 
 def service_env(cache) -> dict:
@@ -479,39 +509,60 @@ def _table_argument(preview: dict):
     return preview["table_path"] if preview.get("table_source") == "explicit" else None
 
 
-def _same_source(preview: dict, again: dict) -> dict:
-    """A plan made again for the cache NAMED by ``preview`` reports where that name came from."""
-    return {**again, "cache_source": preview.get("cache_source")}
+SHARED_WRITE_REFUSED = ("The model is missing from a Hugging Face cache shared with other projects, which is never "
+                        "written: unset HF_HUB_CACHE to use the cache of Memory OS AI, or name a folder with "
+                        "MEMORY_V4_MODEL_CACHE or --cache-dir (memory-os-admin doctor helps for an installed service)")
+
+
+def refuses_writes(plan: dict) -> bool:
+    """The model would be written into a shared cache that nobody NAMED for it: ``HF_HUB_CACHE`` inherited from a shell,
+    or the cache of an installed service. ``--cache-dir`` and ``MEMORY_V4_MODEL_CACHE`` are an explicit choice."""
+    return ("granite" in plan["resources"] and not plan["ready"] and plan.get("cache_source") in
+            ("HF_HUB_CACHE", "definition", "legacy") and is_shared(plan["cache_dir"]))
 
 
 def _staged_copy(item: dict, partial: Path) -> str:
     """Copy the verified local file into the staging area, bytes only (no link of any kind to the shared cache), and
-    return the SHA-256 of what was READ NOW: the file may have changed since the preview."""
+    return the SHA-256 of what was READ NOW: the file may have changed since the preview. Opened without blocking and
+    judged on its descriptor: a pipe or a device put in its place never holds the provisioning lock."""
     digest = hashlib.sha256()
     count = 0
-    fd = _winfs.open(item["local_copy"], os.O_RDONLY | _winfs.O_NOFOLLOW)
-    with os.fdopen(fd, "rb") as source, partial.open("xb") as out:
-        while data := source.read(1_048_576):
-            count += len(data)
-            if count > item["bytes"]:
-                break
-            digest.update(data)
-            out.write(data)
-        out.flush()
-        os.fsync(out.fileno())
+    changed = ProvisionError("The local copy changed since the preview; nothing activated, create a new preview")
+    if os.path.realpath(item["local_copy"]) != item["local_copy"]:     # a folder of its path became a link
+        raise changed
+    try:
+        fd = _winfs.open(item["local_copy"], os.O_RDONLY | _winfs.O_NOFOLLOW | getattr(os, "O_NONBLOCK", 0))
+    except OSError:
+        raise changed from None
+    info = os.fstat(fd)
+    if not stat.S_ISREG(info.st_mode) or info.st_size != item["bytes"]:
+        os.close(fd)
+        raise changed
+    with os.fdopen(fd, "rb") as source:
+        with partial.open("xb") as out:
+            while data := source.read(1_048_576):
+                count += len(data)
+                if count > item["bytes"]:
+                    break
+                digest.update(data)
+                out.write(data)
+            out.flush()
+            os.fsync(out.fileno())
     if count != item["bytes"] or digest.hexdigest() != item["sha256"]:
-        raise ProvisionError("The local copy changed since the preview; nothing activated, create a new preview")
+        raise changed
     return digest.hexdigest()
 
 
 def apply(preview: dict, *, download_approved: bool = False) -> dict:
     """Revalidate, then provision sequentially. No service, token or client changes."""
-    expected = _same_source(preview, plan(resources=preview["resources"], cache_dir=preview["cache_dir"],
-                                          table_path=_table_argument(preview), local_reuse=preview.get("local_reuse")))
+    expected = plan(resources=preview["resources"], cache_dir=preview["cache_dir"], table_path=_table_argument(preview),
+                    local_reuse=preview.get("local_reuse"), cache_source=preview.get("cache_source"))
     if preview != expected:
         raise ProvisionError("Resources changed since preview; create a new preview")
     if expected["ready"]:
         return {**expected, "mode": "apply", "downloaded_bytes": 0, "modified": False}
+    if refuses_writes(expected):
+        raise ProvisionError(SHARED_WRITE_REFUSED)
     if expected["download_bytes"] and not download_approved:
         raise ProvisionError("Missing resources: explicit --download-approved consent required")
     cache = Path(expected["cache_dir"])
@@ -590,8 +641,8 @@ def apply(preview: dict, *, download_approved: bool = False) -> dict:
                         out.flush()
                         os.fsync(out.fileno())
                     _install(ready_ref, ref)
-            final = _same_source(expected, plan(resources=expected["resources"], cache_dir=cache,
-                                                table_path=_table_argument(expected), local_reuse=expected["local_reuse"]))
+            final = plan(resources=expected["resources"], cache_dir=cache, table_path=_table_argument(expected),
+                         local_reuse=expected["local_reuse"], cache_source=expected["cache_source"])
             if not final["ready"]:
                 raise ProvisionError("Provisioned resources failed final inventory")
             report = {**final, "ok": True, "mode": "apply", "modified": True, "staging_dir": str(stage),

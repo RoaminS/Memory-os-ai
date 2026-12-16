@@ -143,7 +143,7 @@ def plan(settings, *, profile=None, allow_unqualified=False, home=None, environ=
     if not resources["ready"] and effective == "semantic":
         legacy = provision.legacy_cache()      # no owned cache yet: what this installation loaded from until now
         if legacy is not None:
-            resources = provision.plan(cache_dir=legacy)
+            resources = provision.plan(cache_dir=legacy, cache_source="legacy")
     if not resources["ready"]:
         raise ServeRefused("resources_missing", "provision the resources of the profile first "
                            "(`memory-os-admin provision`); serve downloads nothing")

@@ -119,7 +119,7 @@ def test_a_relative_hf_hub_cache_is_refused_by_the_plan_and_by_the_loader(m):
     m.monkeypatch.setenv("HF_HUB_CACHE", "hub")
     with pytest.raises(provision.ProvisionError, match="absolute"):
         provision.plan()
-    with pytest.raises(ModelPathRefused, match="HF_HUB_CACHE must be absolute"):
+    with pytest.raises(ModelPathRefused, match="HF_HUB_CACHE must be an absolute path"):
         resolve_model_path(GRANITE)
 
 
@@ -256,6 +256,55 @@ def test_a_local_model_changed_between_the_preview_and_the_copy_activates_nothin
     assert provision.legacy_cache() is not None                        # nothing is announced as owned
 
 
+@pytest.mark.parametrize("swap", ["pipe", "directory", "linked-parent"])
+def test_a_local_model_replaced_by_something_else_never_blocks_the_copy(m, monkeypatch, swap):
+    if swap == "pipe" and not hasattr(os, "mkfifo"):
+        swap = "directory"                                             # no named pipe in a Windows folder
+    fill(m.shared)
+    plan = provision.plan()
+    real = provision._staged_copy
+
+    def swapped(item, partial):
+        path = Path(item["local_copy"])
+        if item["path"] == "model.safetensors":
+            if swap == "linked-parent":
+                path.parent.rename(m.root / "moved")
+                path.parent.symlink_to(m.root / "moved", target_is_directory=True)
+            else:
+                path.unlink()
+                os.mkfifo(path) if swap == "pipe" else path.mkdir()
+        return real(item, partial)
+    monkeypatch.setattr(provision, "_staged_copy", swapped)
+    result = provision.apply(plan)                                     # a blocking open would never return
+    assert not result["ok"] and "changed since the preview" in result["error"]
+    assert not (m.owned / FOLDER).exists() and not (m.owned / ".memory-os-provision.lock").exists()
+
+
+@pytest.mark.parametrize("kind", ["symbolic", "hard", "elsewhere"])
+def test_a_file_already_in_the_owned_cache_must_not_belong_to_another_one(m, kind):
+    """The right bytes, through a link to the shared cache or to any other place: never announced as ready."""
+    theirs = fill(m.shared) / "snapshots" / PINNED / "model.safetensors"
+    if kind == "elsewhere":
+        theirs = m.root / "weights"
+        theirs.write_bytes(FILES["model.safetensors"])
+    ours = m.owned / FOLDER / "snapshots" / PINNED / "model.safetensors"
+    ours.parent.mkdir(parents=True)
+    os.link(theirs.resolve(), ours) if kind == "hard" else ours.symlink_to(theirs.resolve())
+    for arguments in ({}, {"cache_dir": m.owned, "local_reuse": True}):
+        with pytest.raises(provision.ProvisionError, match="link to another cache"):
+            provision.plan(**arguments)
+
+
+def test_an_inherited_shared_cache_is_never_written_but_a_named_one_is(m):
+    m.monkeypatch.setenv("HF_HUB_CACHE", str(m.shared))
+    online(m)
+    with pytest.raises(provision.ProvisionError, match="never written"):
+        provision.apply(provision.plan(), download_approved=True)
+    assert not (m.home / ".cache").exists()
+    assert provision.apply(provision.plan(cache_dir=m.shared), download_approved=True)["ready"]     # the operator's word
+    assert provision.apply(provision.plan())["modified"] is False      # complete: used as before, nothing to write
+
+
 def test_a_caller_that_names_its_cache_has_nothing_else_read_behind_its_back(m, monkeypatch):
     fill(m.shared)
     monkeypatch.setattr(provision, "shared_copy", lambda *a: pytest.fail("the shared cache was looked at"))
@@ -348,6 +397,24 @@ def test_cache_state_says_what_the_loader_will_meet(m):
         else:
             with pytest.raises(ModelPathRefused):
                 resolve_model_path(GRANITE)
+
+
+def test_every_entry_point_gives_the_same_answer_about_a_value(m):
+    """A value that worked in HF_HUB_CACHE up to 4.4.1 (here with '..') still works everywhere; a relative one nowhere."""
+    hub = m.root / "x/../hub"
+    (m.root / "x").mkdir()
+    fill(m.root / "hub")
+    m.monkeypatch.setenv("HF_HUB_CACHE", str(hub))
+    plan = provision.plan()
+    assert plan["ready"] and provision.apply(plan)["ready"] and resolve_model_path(GRANITE)
+    assert provision.cache_state(provision.model_cache_setting()[0]) == "ready"
+    for value in ("relative", "a\tb"):
+        m.monkeypatch.setenv("HF_HUB_CACHE", value)
+        with pytest.raises(provision.ProvisionError):
+            provision.plan()
+        with pytest.raises(ModelPathRefused):
+            resolve_model_path(GRANITE)
+    assert provision.checked_cache_path(r"\\server\share\hub", "x", windows=True, declared=True)
 
 
 def test_the_frozen_encoder_file_is_untouched():
