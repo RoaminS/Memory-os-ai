@@ -253,17 +253,19 @@ def _own_cache(env: dict, owned: Path, manager, label: str, definition: Path | N
     first = (f"`{provision.PROVISION_COMMAND} --cache-dir {_quoted(owned)}` (add --download-approved if no verified "
              "local copy exists) and go on only if it answers \"ready\": true")
     name = provision.MODEL_CACHE_ENV if provision.MODEL_CACHE_ENV in env else "HF_HUB_CACHE"
+    declared = env.get(name) or name == provision.MODEL_CACHE_ENV        # an empty MEMORY_V4_MODEL_CACHE is refused
     if manager is None or definition is None:
         return f"1) {first}; 2) start the server again without {name}, or with {name}={_quoted(owned)}"
     if manager.kind != "launchd":
-        change = f"set {name} to {_quoted(owned)} in {_quoted(definition)}; 3) " if env.get(name) else ""
+        change = f"set {name} to {_quoted(owned)} in {_quoted(definition)}; 3) " if declared else ""
         return f"1) {first}; 2) {change}restart the service {label}"
     target = f"gui/{os.getuid()}"
-    if not env.get(name):
+    if not declared:
         return f"1) {first}; 2) `launchctl kickstart -k {_quoted(target + '/' + label)}`"
     return (f"1) {first}; 2) `plutil -replace EnvironmentVariables.{name} -string {_quoted(owned)} "
             f"{_quoted(definition)}`; 3) `launchctl bootout {_quoted(target + '/' + label)}`; "
-            f"4) `launchctl bootstrap {target} {_quoted(definition)}`")
+            f"4) once the service has stopped, `launchctl bootstrap {target} {_quoted(definition)}` (again after a few "
+            "seconds if it answers an error)")
 
 
 def _model_cache(settings: OpsSettings, home: Path, profile: str, source: str) -> Check | None:
@@ -281,7 +283,9 @@ def _model_cache(settings: OpsSettings, home: Path, profile: str, source: str) -
         try:
             if not _winfs.is_link(definition) and definition.is_file():
                 found = manager.read_environment(definition)
-                env, where = (found, "the service definition") if isinstance(found, dict) else (None, where)
+                if isinstance(found, dict):
+                    env = {name: value for name, value in found.items() if isinstance(value, str)}
+                    where = "the service definition"
         except (OSError, ValueError):
             return Check("model-cache", "WARN", "service definition unreadable: model cache unknown")
     if env is None:

@@ -218,15 +218,15 @@ def cache_state(cache: Path, record: dict | None = None) -> str:
     record = record or catalog()
     model = model_dir(cache, record["model_id"])
     ref = model / "refs/main"
-    try:
-        if not checked_ref(ref, record["revision"]):
-            return "missing"
-    except ProvisionError:
-        return "damaged" if _winfs.is_link(ref) or not ref.is_file() else "other-revision"
     snapshot = model / "snapshots" / record["revision"]
-    if any(not os.path.lexists(snapshot / item["path"]) for item in record["files"]):
-        return "missing"
     try:
+        try:
+            if not checked_ref(ref, record["revision"]):
+                return "missing"
+        except ProvisionError:
+            return "damaged" if _winfs.is_link(ref) or not ref.is_file() else "other-revision"
+        if any(not os.path.lexists(snapshot / item["path"]) for item in record["files"]):
+            return "missing"
         _contained_snapshot(model, record["revision"], record["model_id"])
         return "ready" if all(matches(snapshot / item["path"], item) for item in record["files"]) else "damaged"
     except (OSError, RuntimeError, ModelPathRefused):
@@ -356,9 +356,13 @@ def _depends_on_another_cache(model: Path, target: Path, name: str, record: dict
     return False
 
 
-def service_env(cache) -> dict:
-    """The resource variables of a semantic service using ``cache``, WITHOUT looking at the model files: whether a
-    definition is ours never depends on the state of a cache."""
+def service_env() -> dict:
+    """The resource variables of a semantic service, WITHOUT looking at the model files, and whatever this shell says:
+    whether a definition is ours depends neither on the state of a cache nor on an invalid setting."""
+    try:
+        cache = model_cache_setting()[0]
+    except ProvisionError:
+        cache = private_cache()
     return {"HF_HUB_CACHE": str(cache), **plan(resources=("cl100k",))["env"]}
 
 

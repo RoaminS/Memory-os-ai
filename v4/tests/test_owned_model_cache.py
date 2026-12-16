@@ -399,6 +399,44 @@ def test_cache_state_says_what_the_loader_will_meet(m):
                 resolve_model_path(GRANITE)
 
 
+@pytest.fixture
+def serving(m, monkeypatch):
+    """``serve --profile semantic`` on a retained cell with a qualified build: only the resources decide."""
+    from memory_os_v4 import readiness
+    from memory_os_v4.ops import cell, qualified_runtime, quickstart, serve
+    from memory_os_v4.ops.auth import create_token
+    from memory_os_v4.ops.settings import OpsSettings
+    for name in ("XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(cell, "acceptance", lambda detected, profile: {"ok": True, "code": None, "message": None})
+    monkeypatch.setattr(qualified_runtime, "inspect_current", lambda **kw: {"ok": True, "mismatches": {}})
+    monkeypatch.setattr(readiness, "build_identity", lambda: {"identity_source": "embedded_descriptor",
+                                                              "commit": "a" * 40, "source_dirty": False})
+    monkeypatch.setattr(quickstart, "_installed_profile", lambda *a: None)
+    settings = OpsSettings("http://127.0.0.1:43219/mcp/", m.home / "token", m.home / "store", m.home / "backups",
+                           m.home / "backup.key", m.home / "ops", "local.serve-test")
+    create_token(settings.token_file)
+    detected = {"cell_id": "macos-arm64-py311", "retained": True, "label": "macos-arm64-py311", "refusal": None,
+                "sqlite_ok": True, "sqlite_version": "3.53.4", "implementation": "cpython"}
+    return lambda: serve.plan(settings, profile="semantic", home=m.home, detected=detected)
+
+
+def test_serve_uses_the_owned_cache_and_until_then_the_one_it_always_used(m, serving):
+    from memory_os_v4.ops.serve import ServeRefused
+    with pytest.raises(ServeRefused, match="resources_missing"):
+        serving()
+    fill(m.shared)
+    assert serving()["env"]["HF_HUB_CACHE"] == str(m.shared)           # 4.4.1 and before, without any variable
+    install(m)
+    assert serving()["env"]["HF_HUB_CACHE"] == str(m.owned)
+    (m.owned / FOLDER / "refs/main").write_bytes(NEW_MAIN.encode())
+    with pytest.raises(ServeRefused, match="resources_refused.*pinned revision"):
+        serving()                                                      # damaged: refused, never bypassed
+    m.monkeypatch.setenv("HF_HUB_CACHE", "relative")
+    with pytest.raises(ServeRefused, match="resources_refused.*absolute"):
+        serving()
+
+
 def test_every_entry_point_gives_the_same_answer_about_a_value(m):
     """A value that worked in HF_HUB_CACHE up to 4.4.1 (here with '..') still works everywhere; a relative one nowhere."""
     hub = m.root / "x/../hub"

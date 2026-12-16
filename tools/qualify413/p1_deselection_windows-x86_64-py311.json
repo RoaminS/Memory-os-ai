@@ -6064,7 +6064,7 @@
     "tests/test_cell_411.py": 4,
     "tests/test_locks_and_clients_411.py": 1,
     "tests/test_ops.py": 8,
-    "tests/test_owned_model_cache_service.py": 33,
+    "tests/test_owned_model_cache_service.py": 36,
     "tests/test_service_411.py": 303,
     "tests/test_setup_lifecycle_410_setup.py": 119,
     "tests/test_setup_profile_410_setup.py": 6,
@@ -6177,7 +6177,7 @@
    "x": 19
   },
   "sauts_prevus": 21,
-  "marqueurs_posix_only": 1223,
+  "marqueurs_posix_only": 1226,
   "fonctions_marquees_w7p1b": 428,
   "marqueurs_posix_only_avant_w7p1b": 121,
   "ignore_440": 4

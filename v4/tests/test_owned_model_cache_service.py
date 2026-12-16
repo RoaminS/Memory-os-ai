@@ -135,6 +135,15 @@ def test_uninstall_recognises_an_installation_on_the_owned_cache(c):
     assert service_of(c)["state"] == "owned"
 
 
+@pytest.mark.parametrize("name, value", [("HF_HUB_CACHE", "relative"), ("MEMORY_V4_MODEL_CACHE", "")])
+def test_an_invalid_setting_of_the_shell_does_not_make_a_service_foreign(c, name, value):
+    install_as_441(c)
+    c.monkeypatch.setattr(qs, "_install_journals", lambda root: [])
+    c.monkeypatch.setenv(name, value)
+    assert service_of(c)["state"] == "owned"
+    assert prepare(c, profile="semantic")["service"]["state"] == "owned"
+
+
 @pytest.mark.parametrize("change", ["unknown-cache", "other-variable", "other-program"])
 def test_a_definition_that_differs_by_anything_else_stays_foreign(c, change):
     install_as_441(c)
@@ -262,6 +271,18 @@ def test_doctor_tells_a_definition_written_by_setup_to_provision_and_restart(c):
     path.write_bytes(plistlib.dumps(document))
     found = check(c)
     assert found.status == "WARN" and "plutil" not in found.hint and "launchctl kickstart -k" in found.hint
+
+
+def test_doctor_survives_a_strange_definition_and_an_unreadable_cache(c):
+    install_as_441(c)
+    path = Path(c.system.service["path"])
+    document = plistlib.loads(path.read_bytes())
+    document["EnvironmentVariables"].update(MEMORY_V4_MODEL_CACHE="", MEMORY_V4_HASH_DIM=384, HF_HUB_CACHE=7)
+    path.write_bytes(plistlib.dumps(document))
+    found = check(c)
+    assert found.status == "FAIL" and "-replace EnvironmentVariables.MEMORY_V4_MODEL_CACHE" in found.hint
+    c.monkeypatch.setattr(provision, "checked_ref", lambda *a: (_ for _ in ()).throw(PermissionError(13, "denied")))
+    assert provision.cache_state(c.shared) == "damaged"
 
 
 def test_doctor_runs_the_check(c, monkeypatch):

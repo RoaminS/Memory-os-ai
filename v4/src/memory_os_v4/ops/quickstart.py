@@ -2044,7 +2044,7 @@ def prepare(settings, *, clients=DEFAULT_CLIENTS, home=None, python=None, backen
         except provision.ProvisionError as exc:
             if name == 'lexical':
                 raise
-            refusal, wanted, env = exc, None, provision.service_env(provision.model_cache_setting()[0])
+            refusal, wanted, env = exc, None, provision.service_env()
         found = _service_plan(settings, home, python, env, backend=backend, profile=name, manager=manager)
         found, cache = adopt_model_cache(settings, home, python, found, env, backend=backend, profile=name,
                                          manager=manager)
