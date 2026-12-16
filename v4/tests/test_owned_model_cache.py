@@ -657,7 +657,9 @@ def test_the_shared_cache_goes_through_the_same_checks(m):
 
 def test_a_damaged_owned_cache_is_refused_never_bypassed(m):
     fill(m.shared)
+    assert provision.legacy_cache() == m.shared
     install(m)
+    assert provision.legacy_cache() is None
     target = m.owned / FOLDER / "snapshots" / PINNED / "model.safetensors"
     target.unlink()
     target.write_bytes(bytes(len(FILES["model.safetensors"])))
@@ -668,10 +670,13 @@ def test_a_damaged_owned_cache_is_refused_never_bypassed(m):
         resolve_model_path(GRANITE)
 
 
-def test_a_chosen_cache_has_no_fallback(m):
+@pytest.mark.parametrize("declared", [False, True])
+def test_a_chosen_cache_has_no_fallback(m, declared):
     fill(m.shared)
     install(m)
     m.monkeypatch.setenv("MEMORY_V4_MODEL_CACHE", str(m.root / "empty"))
+    if declared:                                                       # intact, and still not used
+        m.monkeypatch.setenv("HF_HUB_CACHE", str(m.shared))
     with pytest.raises(ModelPathRefused, match="doctor"):
         resolve_model_path(GRANITE)
 
