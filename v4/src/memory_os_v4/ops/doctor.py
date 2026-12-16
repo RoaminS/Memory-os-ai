@@ -236,6 +236,89 @@ def _service(settings: OpsSettings, ready: bool = False) -> Check:
     )
 
 
+def _migration(env: dict, home: Path, owned: Path) -> str:
+    """The commands that give an installation its own model cache, for the definition ``env`` comes from. The store, the
+    token and the keys are kept by every one of them."""
+    import shlex
+
+    from . import provision
+    if _winfs.WINDOWS:
+        from .clients import windows_quote as quote
+    else:
+        quote = shlex.quote
+    first = f"`{provision.PROVISION_COMMAND} --cache-dir {quote(str(owned))}` (add --download-approved if no verified " \
+            "local copy exists)"
+    if not env.get("HF_HUB_CACHE") and not env.get(provision.MODEL_CACHE_ENV):
+        return f"run {first}, then restart the service"
+    if "TRANSFORMERS_OFFLINE" not in env:      # written by ``setup``, not by ``quickstart``
+        return f"run {first}, then set HF_HUB_CACHE to {owned} in the service definition and restart the service"
+    defaults = {"MEMORY_V4_TOKEN_FILE": str(home / ".config/memory-os/http.token"),
+                "MEMORY_V4_OPS_DIR": str(home / ".local/state/memory-os"),
+                "MEMORY_V4_URL": "http://127.0.0.1:8765/mcp/", "MEMORY_V4_SERVICE_LABEL": "local.memory-os-v4"}
+    kept = {name: env[name] for name in ("MEMORY_V4_DIR", *defaults)
+            if isinstance(env.get(name), str) and env[name] != defaults.get(name)}
+    label = kept.get("MEMORY_V4_SERVICE_LABEL")
+    prefix = f"env MEMORY_V4_SERVICE_LABEL={quote(label)} " if label else ""
+    settings = "".join(f" {name}={quote(value)}" for name, value in kept.items())
+    return (f"1) {first}; 2) `{prefix}memory-os-admin uninstall --apply` (the store, the token and the keys are kept); "
+            f"3) `env HF_HUB_CACHE={quote(str(owned))}{settings} memory-os-admin quickstart --profile semantic --apply` "
+            "(with the --clients of the first install)")
+
+
+def _model_cache(settings: OpsSettings, home: Path, profile: str, source: str) -> Check | None:
+    """Where the semantic service loads its model from, and whether the next start will find it. Read-only.
+
+    The environment is the one of the installed service definition, else of this shell. None: nothing to check (lexical
+    profile, another model than the catalogue's, or no installation to speak of)."""
+    from ..config import Config
+    from . import provision, service as managers
+    manager = managers.host_manager()
+    env, where = None, "this shell"
+    if manager is not None:
+        definition = manager.definition_path(settings.service_label or "local.memory-os-v4", home)
+        try:
+            if not _winfs.is_link(definition) and definition.is_file():
+                found = manager.read_environment(definition)
+                env, where = (found, "the service definition") if isinstance(found, dict) else (None, where)
+        except (OSError, ValueError):
+            return Check("model-cache", "WARN", "service definition unreadable: model cache unknown")
+    if env is None:
+        if profile != "semantic" or source == "engine-default":
+            return None
+        env = dict(os.environ)
+    record = provision.catalog()
+    if (env.get("MEMORY_V4_RETRIEVAL_PROFILE", "semantic") != "semantic"
+            or env.get("MEMORY_V4_EMBED_MODEL", Config.embed_model) != record["model_id"]):
+        return None
+    owned = provision.private_cache(home)
+    try:
+        cache, setting = provision.model_cache_setting(environ=env)
+        if not cache.is_absolute():
+            raise provision.ProvisionError(f"{setting} is relative")
+    except provision.ProvisionError as exc:
+        return Check("model-cache", "FAIL", f"{exc} ({where})", _migration(env, home, owned))
+    if setting == "private":
+        cache = provision.legacy_cache(record, environ=env) or cache
+    state = provision.cache_state(cache, record)
+    shared = provision.is_shared(cache, env)
+    kind = "shared with other projects" if shared else "owned" if provision.same_path(cache, owned) else "configured"
+    detail = f"{record['model_id']} at {record['revision'][:12]}: {state}; cache {cache} ({kind}, {where})"
+    if state == "ready":
+        if shared:
+            return Check("model-cache", "WARN", detail + ": another project or a cache cleaner may empty or change it, "
+                         "and the service would then not start", _migration(env, home, owned))
+        return Check("model-cache", "PASS", detail)
+    if shared:
+        hint = _migration(env, home, owned)
+    elif state == "missing":
+        hint = f"`{provision.PROVISION_COMMAND} --cache-dir {cache} --download-approved`, then restart the service"
+    else:
+        model = provision.model_dir(cache, record["model_id"])
+        hint = (f"move {model} aside (nothing is repaired in place), then "
+                f"`{provision.PROVISION_COMMAND} --cache-dir {cache} --download-approved` and restart the service")
+    return Check("model-cache", "FAIL", detail + ": the service will not start again with it", hint)
+
+
 def _store(settings: OpsSettings) -> Check:
     from .storecheck import StoreCheckError, check_dir
 
@@ -478,6 +561,9 @@ def run(settings: OpsSettings | None = None, home: Path | None = None) -> list[C
     checks += _server(settings)
     ready = isinstance(deployed_info, dict) and deployed_info.get("ready") is True
     checks += [_service(settings, ready), _store(settings), _backup(settings), _storage(settings)]
+    model_cache = _model_cache(settings, home, profile, source)
+    if model_cache is not None:
+        checks.append(model_cache)
     if (settings.store_dir / "store.sqlite3").exists():
         checks.append(_backup_capacity(settings))
     from .request_journal import directory, scan, key, RESOLVED

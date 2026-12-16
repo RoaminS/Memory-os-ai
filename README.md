@@ -301,6 +301,13 @@ cannot prove it wrote is never overwritten silently: name the client with `--rep
 hand. New installs use SQLite with shared tasks; `--backend jsonl` (semantic profile only) keeps a plain-file store
 without tasks. Existing installations are never migrated implicitly: back up and qualify an upgrade on a copy first.
 
+The semantic profile keeps its model in a folder of its own, `~/.local/share/memory-os/models/hf-cache` (same place on
+every system), never in the Hugging Face cache that your other projects share: emptying or updating that one does not
+affect Memory OS AI. A model already there is copied after its revision, sizes and SHA-256 are checked, without any
+download. Choose another folder with `MEMORY_V4_MODEL_CACHE`; `HF_HOME` does not move it. An older installation keeps
+its cache: `memory-os-admin doctor` (`model-cache`) says when it is a shared one, and prints the commands that give it
+its own ([details](v4/docs/OPERATIONS.md#model-cache)).
+
 On Ubuntu 24.04 the service is the unit `<label>.service` under `~/.config/systemd/user/` (or under
 `$XDG_CONFIG_HOME/systemd/user/`), started with `systemctl --user daemon-reload` then `enable --now`. It needs a real
 login session of your user with a running systemd user manager: a session without that manager is refused.

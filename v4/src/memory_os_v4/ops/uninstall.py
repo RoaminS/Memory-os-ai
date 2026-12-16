@@ -361,8 +361,16 @@ def _service(settings, home: Path, python: str, *, run, observation: dict | None
         return facts
     profile = qs._installed_profile(settings, home)
     try:
-        resources = provision.plan(resources=("cl100k",)) if profile == "lexical" else provision.plan()
-        service = qs._service_plan(settings, home, python, resources["env"], profile=profile or "semantic")
+        if profile == "lexical":
+            resource_env = provision.plan(resources=("cl100k",))["env"]
+        else:
+            try:
+                resource_env = provision.plan()["env"]
+            except provision.ProvisionError:
+                # A damaged model cache says nothing about who wrote the definition.
+                resource_env = provision.service_env(provision.model_cache_setting()[0])
+        service = qs._service_plan(settings, home, python, resource_env, profile=profile or "semantic")
+        service, _ = qs.adopt_model_cache(settings, home, python, service, resource_env, profile=profile or "semantic")
         facts.update(state=service["state"], sha256=service["sha256"], argv=service["argv"], profile=profile,
                      env={key: service["env"][key] for key in ("MEMORY_V4_TOKEN_FILE", "MEMORY_V4_DIR")},
                      resources={key: service["env"][key] for key in ("HF_HUB_CACHE", "MEMORY_V4_CL100K_PATH")

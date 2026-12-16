@@ -1861,6 +1861,28 @@ def _service_plan(settings, home, python, resource_env, *, backend=None, profile
             "state": state, "sha256": _sha(path), **manager.plan_extras(label)}
 
 
+def adopt_model_cache(settings, home, python, service, resource_env, *, backend=None, profile='semantic',
+                      manager=_HOST):
+    """``(service, cache)``: a definition that differs from ours ONLY by its model cache is still ours when it declares
+    one of ``provision.known_caches()`` (a closed list: the owned cache, the configured ones, the Hugging Face defaults
+    that releases up to 4.4.1 wrote). Otherwise ``(service, None)``, unchanged. The model files are not looked at."""
+    from . import provision
+    if manager is _HOST:
+        manager = managers.host_manager()
+    if manager is None or profile == 'lexical' or service['state'] != 'foreign-or-different':
+        return service, None
+    try:
+        declared = manager.read_environment(Path(service['path'])).get('HF_HUB_CACHE')
+    except (OSError, ValueError, AttributeError):
+        return service, None
+    cache = next((known for known in provision.known_caches() if str(known) == declared), None)
+    if cache is None:
+        return service, None
+    ours = _service_plan(settings, home, python, {**resource_env, 'HF_HUB_CACHE': declared}, backend=backend,
+                         profile=profile, manager=manager)
+    return (ours, cache) if ours['state'] == 'owned' else (service, None)
+
+
 def _installed_profile(settings, home):
     """Profile recorded by an existing service definition (absent variable = semantic); None without one."""
     manager = managers.host_manager()
@@ -2014,11 +2036,22 @@ def prepare(settings, *, clients=DEFAULT_CLIENTS, home=None, python=None, backen
     resource_plan = resources_for(effective)
     service = _service_plan(settings, home, python, resource_plan['env'], backend=backend, profile=effective,
                             manager=manager)
+    # An installation keeps the model cache its definition declares: a cache is never migrated implicitly.
+    service, adopted = adopt_model_cache(settings, home, python, service, resource_plan['env'], backend=backend,
+                                         profile=effective, manager=manager)
+    if adopted is not None:
+        resource_plan = provision.plan(cache_dir=adopted)
+        if not resource_plan['ready'] and provision.is_shared(adopted):
+            # Never written again: what another project emptied, it may empty tomorrow.
+            block('model_cache_missing', 'model_cache_missing: the model is gone from the shared Hugging Face cache this '
+                  'installation uses; memory-os-admin doctor prints the commands that give it its own')
     if service['state'] == 'foreign-or-different' and installed and installed != effective:
         # The existing definition may be ours under ITS profile: a conversion request, not a foreign service.
         other_plan = resources_for(installed)
         other = _service_plan(settings, home, python, other_plan['env'], backend=backend, profile=installed,
                               manager=manager)
+        other, _ = adopt_model_cache(settings, home, python, other, other_plan['env'], backend=backend,
+                                     profile=installed, manager=manager)
         if other['state'] == 'owned':
             block('setup_profile_conflict', f'setup_profile_conflict: this installation is {installed}; '
                   f'--profile {effective} is refused (a profile is read, never converted)')
@@ -2178,6 +2211,10 @@ def prepare(settings, *, clients=DEFAULT_CLIENTS, home=None, python=None, backen
         block('backup_key_unsafe', f"backup_key_unsafe: {settings.backup_key} is not a valid 0600 key file of this "
               f"user ({key_plan['state']}); it is never overwritten: fix or move it, then re-preview")
     notices = []
+    if 'HF_HUB_CACHE' in resource_plan['env'] and provision.is_shared(resource_plan['env']['HF_HUB_CACHE']):
+        notices.append('model_cache_shared: the model is loaded from the Hugging Face cache shared with other projects; '
+                       + ('memory-os-admin doctor prints the commands that give this installation its own'
+                          if adopted is not None else 'unset HF_HUB_CACHE to give this installation its own'))
     if backend == 'sqlite' and key_plan['state'] == 'absent' and key_plan['action'] == 'none':
         notices.append(f'backup_key_missing: {settings.backup_key} is absent on this existing installation; a '
                        'reconfiguration never creates it: restore your copy, or run memory-os-admin backup-key create')

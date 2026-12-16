@@ -164,7 +164,7 @@ def cmd_provision(args, s: OpsSettings) -> int:
     from .provision import ProvisionError, apply, plan
     try:
         preview = plan(resources=tuple(args.resources.split(",")), cache_dir=args.cache_dir,
-                       table_path=args.table_path)
+                       table_path=args.table_path, local_reuse=True)
         result = apply(preview, download_approved=args.download_approved) if args.apply else preview
         _print_json(result)
         return 0 if result["ok"] else 1
@@ -423,6 +423,14 @@ def cmd_setup(args, s: OpsSettings) -> int:
                          'error': 'Inactive SQLite templates require explicit sqlite_s1 and qualified build commit; token unchanged'})
             return 2
 
+    from . import provision
+    try:
+        model_cache, source = provision.model_cache_setting()
+        if source == "HF_HUB_CACHE":
+            model_cache = provision.checked_cache_path(model_cache, source)
+    except provision.ProvisionError as exc:
+        print(f"refused: {exc}; token unchanged, nothing written", file=sys.stderr)
+        return 2
     try:  # one-command installation: the token is created when missing (never printed, never overwritten)
         created = create_token(s.token_file)
     except (ValueError, OSError) as exc:
@@ -474,10 +482,16 @@ def cmd_setup(args, s: OpsSettings) -> int:
     table = os.environ.get("MEMORY_V4_CL100K_PATH")
     if table:
         env["MEMORY_V4_CL100K_PATH"] = table
-    for name in ("HF_HOME", "HF_HUB_CACHE"):
-        value = os.environ.get(name)
-        if value:
-            env[name] = value
+    # The model cache is always written out, absolute: the service never depends on a default, nor on a cache shared
+    # with other projects (HF_HOME only says where the operator's OTHER models are).
+    if os.environ.get("HF_HOME"):
+        env["HF_HOME"] = os.environ["HF_HOME"]
+    env["HF_HUB_CACHE"] = str(model_cache)
+    state = provision.cache_state(model_cache)
+    print(f"# model cache (HF_HUB_CACHE): {model_cache} — "
+          + ("ready" if state == "ready" else
+             f"{state}: before starting a semantic service run `{provision.PROVISION_COMMAND}` (it copies a verified "
+             "local model; add --download-approved to allow the download)"))
     relay_env = {k: env[k] for k in ("MEMORY_V4_URL", "MEMORY_V4_TOKEN_FILE")}
     hook_env = "env " + " ".join(
         shlex.quote(f"{k}={env[k]}") for k in ("MEMORY_V4_URL", "MEMORY_V4_TOKEN_FILE", "MEMORY_V4_OPS_DIR")

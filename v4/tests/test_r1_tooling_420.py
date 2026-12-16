@@ -9,7 +9,7 @@ import importlib.util
 import io
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 import subprocess
 import sys
 
@@ -49,10 +49,28 @@ def opener_for(payloads: dict):
 @pytest.mark.parametrize("relative", [".memory-os-v4/store", "Memory-os-ai/v4/bench/data", "memory-os-ai/x",
                                       ".memory-os-runtime/venv-4.0.8/bin/python", ".config/memory-os/http.token",
                                       ".local/state/memory-os/x", "Library/LaunchAgents/x.plist",
-                                      ".cache/huggingface/hub/models--x", ".CACHE/HuggingFace/hub"])
+                                      ".cache/huggingface/hub/models--x", ".CACHE/HuggingFace/hub",
+                                      ".local/share/memory-os/models/hf-cache/models--x", ".local/share/memory-os/store",
+                                      ".LOCAL/Share/Memory-OS/Models/HF-Cache"])
 def test_every_production_root_is_refused_whatever_the_case(tmp_path, relative):
     with pytest.raises(ValueError, match="production path"):
         r1_guard.refuse_production(tmp_path / relative, what="x", home=tmp_path)
+
+
+def test_the_owned_model_cache_is_the_one_the_product_uses_and_is_protected(tmp_path):
+    from memory_os_v4.ops import provision
+    owned = provision.private_cache(tmp_path)
+    with pytest.raises(ValueError, match="production path"):
+        r1_guard.refuse_production(owned / "models--x", what="x", home=tmp_path)
+    with pytest.raises(ValueError, match="contains the production path"):
+        r1_guard.refuse_tree_containing_production(tmp_path / ".local/share", what="x", home=tmp_path)
+    assert r1_guard.refuse_production(tmp_path / ".local/share/other", what="x", home=tmp_path)
+
+
+def test_the_roots_are_compared_by_folder_names_on_windows_paths_too():
+    root = PureWindowsPath(r"C:\Users\me") / ".local/share/memory-os"
+    assert r1_guard._under(PureWindowsPath(r"c:\users\ME\.LOCAL\Share\memory-os\models\hf-cache"), root)
+    assert not r1_guard._under(PureWindowsPath(r"C:\Users\me\.local\share\memory-os-other"), root)
 
 
 def test_a_link_into_production_is_refused(tmp_path):

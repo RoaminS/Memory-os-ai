@@ -8,12 +8,14 @@ or refuses BEFORE any import of the ML stack (torch, transformers, sentence-tran
 falling back to another location:
 
 (i)   the catalogue model (``resources/provision_v1.json``, Granite), under its EXACT catalogue spelling only: its
-      pinned snapshot in the hub cache that provision uses, ``refs/main`` equal to the pinned revision
+      pinned snapshot in the model cache that provision uses (``provision.model_cache_setting``: owned by Memory OS AI
+      by default; an installation without any cache setting that never had an owned cache keeps loading from the shared
+      Hugging Face cache, same checks, with a warning), ``refs/main`` equal to the pinned revision
       (``provision.checked_ref``), every catalogue file with its size and sha256 (``provision.matches``), every link
       of the snapshot resolving INSIDE the model's own cache folder, no linked directory. Any other spelling of the
       catalogue id (case, Unicode normalisation) is refused, and so is any other id whose cache folder is the
       catalogue model's folder (same file, e.g. on a case-insensitive volume);
-(ii)  another ``org/name`` id: its snapshot in the same hub cache, through ``refs/main`` (a 40-hex revision), links
+(ii)  another ``org/name`` id: its snapshot in the Hugging Face cache (``provision.hub_cache_setting``), through ``refs/main`` (a 40-hex revision), links
       contained as in (i), no hash (the catalogue has none). Its ``modules.json`` may only name LEAF module classes
       of an explicit allow-list (``LEAF_MODULES``: never ``SentenceTransformer``, ``CrossEncoder``, ``Router`` or
       any other loader of nested models), each with a relative ``path`` inside the snapshot, and a ``Dense``
@@ -105,8 +107,9 @@ def _contained_snapshot(model: Path, revision: str, model_id: str) -> Path:
     snapshot = model / "snapshots" / revision
     for part in (model, model / "snapshots", snapshot):
         if _winfs.is_link(part) or not part.is_dir():
-            raise ModelPathRefused(f"Model {model_id}: snapshot {revision} missing from the Hugging Face cache, or "
-                                   "a linked folder; provision it (offline: nothing is downloaded)")
+            raise ModelPathRefused(f"Model {model_id}: snapshot {revision} missing from the model cache, or a "
+                                   "linked folder; provision it (memory-os-admin doctor shows the exact command; "
+                                   "offline: nothing is downloaded)")
     root = model.resolve(strict=True)
     real = root / "snapshots" / revision
     for folder, dirs, files in os.walk(real, followlinks=False):
@@ -137,17 +140,36 @@ def _hub_cache() -> Path:
     return setting
 
 
+def _catalogue_cache(record: dict) -> Path:
+    """The cache of the catalogue model. A configured cache, or an owned one in place, is the only one ever used."""
+    from .ops import provision
+
+    try:
+        cache, source = provision.model_cache_setting()
+    except provision.ProvisionError as exc:
+        raise ModelPathRefused(str(exc)) from None
+    if not cache.is_absolute():
+        raise ModelPathRefused(f"{source} must be absolute: no model is resolved against the current directory")
+    legacy = provision.legacy_cache(record) if source == "private" else None
+    if legacy is not None:
+        logger.warning("Model %s is loaded from the Hugging Face cache shared with other projects, which may empty or "
+                       "change it at any time; give it its own cache: %s", record["model_id"],
+                       provision.PROVISION_COMMAND)
+    return legacy or cache
+
+
 def _verified_catalogue_snapshot(record: dict) -> Path:
     from .ops import provision
 
     model_id, revision = record["model_id"], record["revision"]
-    model = provision.model_dir(_hub_cache(), model_id)
+    model = provision.model_dir(_catalogue_cache(record), model_id)
     try:
         pinned = provision.checked_ref(model / "refs/main", revision)
     except provision.ProvisionError as exc:
         raise ModelPathRefused(f"Model {model_id}: {exc}") from None
     if not pinned:
-        raise ModelPathRefused(f"Model {model_id}: refs/main missing from the Hugging Face cache; provision it")
+        raise ModelPathRefused(f"Model {model_id}: refs/main missing from the model cache; provision it (memory-os-admin "
+                               "doctor shows the exact command)")
     snapshot = _contained_snapshot(model, revision, model_id)
     for item in record["files"]:
         if not provision.matches(snapshot / item["path"], item):

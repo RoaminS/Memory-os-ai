@@ -2,6 +2,12 @@
 
 No Hugging Face/model import, inference, user credential or client config access.
 Missing resources need BOTH apply and download approval. Failed staging is kept.
+
+The model cache is OWNED by Memory OS AI by default (``private_cache``), never the Hugging Face cache shared with the
+other projects of the machine: another project, or a cleaner of ``~/.cache``, may empty that one or move its
+``refs/main`` at any time (two incidents on 2026-11-04 and 2026-12-16). ``model_cache_setting`` is the one priority
+rule. The shared cache is only ever READ: verified copy of the model (``shared_copy``), and loading by an installation
+that never had an owned cache (``legacy_cache``).
 """
 from __future__ import annotations
 
@@ -10,7 +16,7 @@ import errno
 import hashlib
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 import re
 import shutil
 import subprocess
@@ -63,29 +69,179 @@ def matches(path: Path, record: dict) -> bool:
     return path.is_file() and path.stat().st_size == record["bytes"] and sha256(path) == record["sha256"]
 
 
+_FRESH = " (memory-os-admin doctor shows how)"
+
+
 def checked_ref(path: Path, revision: str) -> bool:
     """HF reads refs verbatim. Never normalize or repair another cache's ref."""
     if not path.exists() and not _winfs.is_link(path):
         return False
     if _winfs.is_link(path) or not path.is_file():
-        raise ProvisionError("Existing Granite refs/main is not a regular ref; preserve it and use a fresh owned cache")
+        raise ProvisionError("Existing Granite refs/main is not a regular ref; preserve it and use a fresh owned cache"
+                             + _FRESH)
     try:
         exact = path.read_bytes() == revision.encode('ascii')
     except OSError as exc:
         raise ProvisionError("Existing Granite refs/main unreadable; preserve it and investigate") from exc
     if not exact:
         raise ProvisionError("Existing Granite refs/main bytes differ from the pinned revision; "
-                             "no silent profile change or repair; use a fresh owned cache")
+                             "no silent profile change or repair; use a fresh owned cache" + _FRESH)
     return True
 
 
-def hub_cache_setting(cache_dir=None) -> Path:
-    """The Hugging Face hub cache as configured (user-expanded, NOT made absolute).
+MODEL_CACHE_ENV = "MEMORY_V4_MODEL_CACHE"
+# Below the HOME on every system, like ``.local/share/memory-os/store``. Neither XDG_DATA_HOME nor LOCALAPPDATA moves
+# it: launchd and systemd do not inherit the shell, so the install and the service would disagree.
+PRIVATE_CACHE_SUBPATH = ".local/share/memory-os/models/hf-cache"
+PROVISION_COMMAND = "memory-os-admin provision --resources granite --apply"
 
-    One rule for provision and for the semantic model loader (``model_loading``), which refuses a relative value.
-    """
-    return Path(cache_dir or os.environ.get("HF_HUB_CACHE") or
-                Path(os.environ.get("HF_HOME", Path.home() / ".cache/huggingface")) / "hub").expanduser()
+
+def private_cache(home=None) -> Path:
+    """The model cache owned by Memory OS AI (catalogue model only), in the Hugging Face layout."""
+    return Path(home or Path.home()) / PRIVATE_CACHE_SUBPATH
+
+
+def checked_cache_path(value, what: str, *, windows: bool | None = None) -> Path:
+    """An operator-given cache folder: absolute (``~`` expanded), without ``..`` nor control characters; on Windows on
+    a drive (no UNC, no device namespace, no second ``:``). The value is never repeated in a refusal."""
+    text = os.fspath(value)
+    if not text.strip():
+        raise ProvisionError(f"{what} is set but empty: unset it or name an absolute folder")
+    if any(ord(c) < 32 or ord(c) == 127 for c in text):
+        raise ProvisionError(f"{what} contains control characters")
+    path = Path(text).expanduser()
+    pure = PureWindowsPath(os.fspath(path)) if (_winfs.WINDOWS if windows is None else windows) else path
+    if not pure.is_absolute():
+        raise ProvisionError(f"{what} must be an absolute path: a model cache is never resolved against the current "
+                             "directory")
+    if ".." in pure.parts:
+        raise ProvisionError(f"{what} contains a parent traversal ('..')")
+    if isinstance(pure, PureWindowsPath) and (
+            not re.fullmatch(r"[A-Za-z]:", pure.drive) or any(":" in part for part in pure.parts[1:])):
+        raise ProvisionError(f"{what} must be a folder of a local drive (no UNC or device path)")
+    return path
+
+
+def model_cache_setting(cache_dir=None, *, environ=None) -> tuple[Path, str]:
+    """``(cache, source)`` of the catalogue model, one rule for provision, quickstart, serve, doctor and the loader:
+
+    explicit argument > ``MEMORY_V4_MODEL_CACHE`` > ``HF_HUB_CACHE`` > ``private_cache``.
+
+    ``HF_HUB_CACHE`` is what every service definition declares (since 4.1.0). ``HF_HOME`` alone never moves the model:
+    set in a shell for other projects, it must not bring the model back into a shared cache. A relative value is
+    returned as is for ``HF_HUB_CACHE`` (the loader and ``plan`` refuse it). ``environ``: another environment than this
+    process's (the one a service definition declares)."""
+    environ = os.environ if environ is None else environ
+    if cache_dir is not None:
+        return checked_cache_path(cache_dir, "The model cache (--cache-dir)"), "argument"
+    if MODEL_CACHE_ENV in environ:
+        return checked_cache_path(environ[MODEL_CACHE_ENV], MODEL_CACHE_ENV), MODEL_CACHE_ENV
+    if environ.get("HF_HUB_CACHE"):
+        return Path(environ["HF_HUB_CACHE"]).expanduser(), "HF_HUB_CACHE"
+    return private_cache(), "private"
+
+
+def _hf_home_hub(environ=None) -> Path:
+    environ = os.environ if environ is None else environ
+    return Path(environ.get("HF_HOME") or Path.home() / ".cache/huggingface").expanduser() / "hub"
+
+
+def hub_cache_setting() -> Path:
+    """The Hugging Face cache of every OTHER model (an ``org/name`` chosen by the operator), as configured, NOT made
+    absolute: the loader refuses a relative value. The owned cache holds the catalogue model alone, so a service
+    declaring it in ``HF_HUB_CACHE`` still finds the others where Hugging Face puts them."""
+    declared = os.environ.get("HF_HUB_CACHE")
+    if declared and not same_path(Path(declared).expanduser(), private_cache()):
+        return Path(declared).expanduser()
+    return _hf_home_hub()
+
+
+def same_path(a, b) -> bool:
+    """Same folder as written (case-folded on Windows); nothing is opened or resolved."""
+    return os.path.normcase(os.path.abspath(a)) == os.path.normcase(os.path.abspath(b))
+
+
+def shared_caches(environ=None) -> list[Path]:
+    """Where a release before the owned cache may have put the model: ``HF_HUB_CACHE``, ``$HF_HOME/hub``, the
+    Hugging Face default. Absolute folders only, without duplicates, never the owned cache."""
+    environ = os.environ if environ is None else environ
+    found = []
+    for path in (Path(environ.get("HF_HUB_CACHE") or _hf_home_hub(environ)).expanduser(), _hf_home_hub(environ),
+                 Path.home() / ".cache/huggingface/hub"):
+        if path.is_absolute() and not any(same_path(path, other) for other in (private_cache(), *found)):
+            found.append(path)
+    return found
+
+
+def known_caches() -> list[Path]:
+    """The closed list of the caches one of our service definitions may declare (quickstart and uninstall)."""
+    declared = [Path(os.environ[MODEL_CACHE_ENV]).expanduser()] if os.environ.get(MODEL_CACHE_ENV) else []
+    return [private_cache(), *declared, *shared_caches()]
+
+
+def is_shared(cache, environ=None) -> bool:
+    """A Hugging Face cache that the other projects of the machine use too, as written or through links."""
+    return any(same_path(cache, path) or same_path(os.path.realpath(cache), os.path.realpath(path))
+               for path in (_hf_home_hub(environ), Path.home() / ".cache/huggingface/hub"))
+
+
+def _pinned_ref(cache: Path, record: dict) -> bool:
+    try:
+        return checked_ref(model_dir(cache, record["model_id"]) / "refs/main", record["revision"])
+    except (OSError, ProvisionError):
+        return False
+
+
+def legacy_cache(record: dict | None = None, *, environ=None) -> Path | None:
+    """The shared cache an installation WITHOUT any cache setting still loads from, until it owns one.
+
+    None as soon as a cache is configured, or the owned cache is in place (its ``refs/main``, always written last): a
+    damaged owned cache is refused, never bypassed. Only the pinned ref is read here: the caller verifies the files."""
+    record = record or catalog()
+    cache, source = model_cache_setting(environ=environ)
+    if source != "private" or os.path.lexists(model_dir(cache, record["model_id"]) / "refs/main"):
+        return None
+    return next((path for path in shared_caches(environ) if _pinned_ref(path, record)), None)
+
+
+def cache_state(cache: Path, record: dict | None = None) -> str:
+    """``ready``, ``missing`` (nothing, or an incomplete model), ``other-revision`` or ``damaged``: what the loader will
+    meet in ``cache``, with its own checks. Read only."""
+    from ..model_loading import ModelPathRefused, _contained_snapshot
+    record = record or catalog()
+    model = model_dir(cache, record["model_id"])
+    ref = model / "refs/main"
+    try:
+        if not checked_ref(ref, record["revision"]):
+            return "missing"
+    except ProvisionError:
+        return "damaged" if _winfs.is_link(ref) or not ref.is_file() else "other-revision"
+    snapshot = model / "snapshots" / record["revision"]
+    if any(not os.path.lexists(snapshot / item["path"]) for item in record["files"]):
+        return "missing"
+    try:
+        _contained_snapshot(model, record["revision"], record["model_id"])
+        return "ready" if all(matches(snapshot / item["path"], item) for item in record["files"]) else "damaged"
+    except (OSError, RuntimeError, ModelPathRefused):
+        return "damaged"
+
+
+def shared_copy(target: Path, record: dict) -> dict | None:
+    """``{"cache", "files": {path: real file}}``: a COMPLETE copy of the catalogue model in a shared cache, at the
+    pinned revision, every link inside the model folder, the size and SHA-256 of every file verified. Read only.
+    Anything less (absent, partial, altered, linked out, another revision) is ignored: None."""
+    from ..model_loading import ModelPathRefused, _contained_snapshot
+    for cache in shared_caches():
+        if same_path(cache, target) or not _pinned_ref(cache, record):
+            continue
+        try:
+            snapshot = _contained_snapshot(model_dir(cache, record["model_id"]), record["revision"], record["model_id"])
+            if all(matches(snapshot / item["path"], item) for item in record["files"]):
+                return {"cache": cache, "files": {item["path"]: (snapshot / item["path"]).resolve(strict=True)
+                                                  for item in record["files"]}}
+        except (OSError, RuntimeError, ModelPathRefused):
+            continue
+    return None
 
 
 def model_dir(cache: Path, model_id: str) -> Path:
@@ -93,14 +249,23 @@ def model_dir(cache: Path, model_id: str) -> Path:
     return cache / ("models--" + model_id.replace("/", "--"))
 
 
-def plan(*, resources=("granite", "cl100k"), cache_dir=None, table_path=None) -> dict:
-    """Read-only plan used by quickstart. Environment returned contains paths, not secrets."""
+def plan(*, resources=("granite", "cl100k"), cache_dir=None, table_path=None, local_reuse=None) -> dict:
+    """Read-only plan used by quickstart. Environment returned contains paths, not secrets.
+
+    ``local_reuse``: look for a verified copy of the missing model in the shared caches. By default only when the caller
+    names no cache: one that names it (qualification tools) has nothing else read behind its back."""
     min_free_bytes()  # Invalid operator policies are refused even in a read-only preview.
     chosen = tuple(resources)
     if not chosen or len(set(chosen)) != len(chosen) or set(chosen) - {"granite", "cl100k"}:
         raise ProvisionError("Select granite and/or cl100k, without duplicate resources")
     record = catalog()
-    cache = hub_cache_setting(cache_dir).absolute()
+    if "granite" in chosen:
+        cache, cache_source = model_cache_setting(cache_dir)
+        if cache_source == "HF_HUB_CACHE":
+            cache = checked_cache_path(cache, "HF_HUB_CACHE")
+    else:  # no model: the folder only stages the tokenizer table, and no cache setting is read
+        cache, cache_source = (Path(cache_dir).expanduser().absolute() if cache_dir else private_cache()), "unused"
+    reuse = cache_dir is None if local_reuse is None else bool(local_reuse)
     # 4.1.3 (D3): the attested table ships in the package. Without an explicit table (argument or
     # MEMORY_V4_CL100K_PATH), the embedded copy is used as is: nothing to download, no env key to write. A damaged
     # installation without it falls back to the explicit, consented download of 4.1.2.
@@ -134,6 +299,10 @@ def plan(*, resources=("granite", "cl100k"), cache_dir=None, table_path=None) ->
             files.append({**item, "resource": "granite", "target": str(target),
                           "url": f'https://huggingface.co/{record["model_id"]}/resolve/{record["revision"]}/{item["path"]}',
                           "present": present})
+    copy = shared_copy(cache, record) if reuse and any(not item["present"] for item in files) else None
+    for item in files:
+        if copy and not item["present"]:
+            item["local_copy"] = str(copy["files"][item["path"]])
     if "cl100k" in chosen:
         item = record["cl100k"]
         present = matches(table, item)
@@ -141,18 +310,26 @@ def plan(*, resources=("granite", "cl100k"), cache_dir=None, table_path=None) ->
             raise ProvisionError("Existing cl100k table differs; never overwritten")
         files.append({**item, "path": "cl100k_base.tiktoken", "resource": "cl100k",
                       "target": str(table), "present": present, "table_source": table_source})
-    missing = sum(item["bytes"] for item in files if not item["present"])
+    copied = sum(item["bytes"] for item in files if item.get("local_copy"))
+    missing = sum(item["bytes"] for item in files if not item["present"] and not item.get("local_copy"))
     if sum(item["bytes"] for item in files) > CAP:
         raise ProvisionError("Resource manifest exceeds 300 MB cap")
-    ready = not missing and ("granite" not in chosen or ref_present)
+    ready = not missing and not copied and ("granite" not in chosen or ref_present)
     return {"schema_version": 1, "ok": True, "mode": "preview", "ready": ready, "table_source": table_source,
             "resources": list(chosen), "revision": record["revision"], "model_id": record["model_id"],
-            "catalog_sha256": sha256(CATALOG), "cache_dir": str(cache),
+            "catalog_sha256": sha256(CATALOG), "cache_dir": str(cache), "cache_source": cache_source,
+            "local_reuse": reuse, "local_copy_from": str(copy["cache"]) if copy else None, "copy_bytes": copied,
             "table_path": None if embedded else str(table),
-            "files": files, "download_bytes": missing, "peak_additional_bytes_upper_bound": 2 * missing + 1_000_000,
+            "files": files, "download_bytes": missing, "peak_additional_bytes_upper_bound": 2 * (missing + copied) + 1_000_000,
             "env": {**({"HF_HUB_CACHE": str(cache)} if "granite" in chosen else {}),
                     **({"MEMORY_V4_CL100K_PATH": str(table)} if "cl100k" in chosen and not embedded else {}),
                     "HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1"}}
+
+
+def service_env(cache) -> dict:
+    """The resource variables of a semantic service using ``cache``, WITHOUT looking at the model files: whether a
+    definition is ours never depends on the state of a cache."""
+    return {"HF_HUB_CACHE": str(cache), **plan(resources=("cl100k",))["env"]}
 
 
 def guard(path: Path) -> None:
@@ -302,9 +479,35 @@ def _table_argument(preview: dict):
     return preview["table_path"] if preview.get("table_source") == "explicit" else None
 
 
+def _same_source(preview: dict, again: dict) -> dict:
+    """A plan made again for the cache NAMED by ``preview`` reports where that name came from."""
+    return {**again, "cache_source": preview.get("cache_source")}
+
+
+def _staged_copy(item: dict, partial: Path) -> str:
+    """Copy the verified local file into the staging area, bytes only (no link of any kind to the shared cache), and
+    return the SHA-256 of what was READ NOW: the file may have changed since the preview."""
+    digest = hashlib.sha256()
+    count = 0
+    fd = _winfs.open(item["local_copy"], os.O_RDONLY | _winfs.O_NOFOLLOW)
+    with os.fdopen(fd, "rb") as source, partial.open("xb") as out:
+        while data := source.read(1_048_576):
+            count += len(data)
+            if count > item["bytes"]:
+                break
+            digest.update(data)
+            out.write(data)
+        out.flush()
+        os.fsync(out.fileno())
+    if count != item["bytes"] or digest.hexdigest() != item["sha256"]:
+        raise ProvisionError("The local copy changed since the preview; nothing activated, create a new preview")
+    return digest.hexdigest()
+
+
 def apply(preview: dict, *, download_approved: bool = False) -> dict:
     """Revalidate, then provision sequentially. No service, token or client changes."""
-    expected = plan(resources=preview["resources"], cache_dir=preview["cache_dir"], table_path=_table_argument(preview))
+    expected = _same_source(preview, plan(resources=preview["resources"], cache_dir=preview["cache_dir"],
+                                          table_path=_table_argument(preview), local_reuse=preview.get("local_reuse")))
     if preview != expected:
         raise ProvisionError("Resources changed since preview; create a new preview")
     if expected["ready"]:
@@ -317,17 +520,18 @@ def apply(preview: dict, *, download_approved: bool = False) -> dict:
     for item in expected["files"]:
         guard(Path(item["target"]).parent)
     started = time.monotonic()
-    received = 0
+    received = copied = 0
     stage = cache / (".memory-os-provision-" + uuid.uuid4().hex)
     report = {"ok": False, "mode": "apply",
-              "staging_dir": str(stage), "downloaded_bytes": 0}
+              "staging_dir": str(stage), "downloaded_bytes": 0, "copied_bytes": 0}
     try:
         _safe_parent(cache / "placeholder")
         with lock(cache):
             stage.mkdir(mode=0o700)
-            source = opener()
+            source = opener() if expected["download_bytes"] else None     # a local copy opens no network at all
             record = catalog()
-            if any(x["resource"] == "granite" and not x["present"] for x in expected["files"]):
+            if any(x["resource"] == "granite" and not x["present"] and not x.get("local_copy")
+                   for x in expected["files"]):
                 upstream_check(source, record)
             staged = []
             for index, item in enumerate(expected["files"]):
@@ -335,6 +539,11 @@ def apply(preview: dict, *, download_approved: bool = False) -> dict:
                     continue
                 guard(cache)
                 partial = stage / f"{index:02d}.part"
+                if item.get("local_copy"):
+                    _staged_copy(item, partial)
+                    copied += item["bytes"]
+                    staged.append((partial, item))
+                    continue
                 h = hashlib.sha256()
                 count = 0
                 with source.open(item["url"], timeout=30) as response, partial.open("xb") as out:
@@ -381,15 +590,17 @@ def apply(preview: dict, *, download_approved: bool = False) -> dict:
                         out.flush()
                         os.fsync(out.fileno())
                     _install(ready_ref, ref)
-            final = plan(resources=expected["resources"], cache_dir=cache, table_path=_table_argument(expected))
+            final = _same_source(expected, plan(resources=expected["resources"], cache_dir=cache,
+                                                table_path=_table_argument(expected), local_reuse=expected["local_reuse"]))
             if not final["ready"]:
                 raise ProvisionError("Provisioned resources failed final inventory")
-            report = {**final, "ok": True, "mode": "apply", "modified": True, "staging_dir": str(stage)}
+            report = {**final, "ok": True, "mode": "apply", "modified": True, "staging_dir": str(stage),
+                      "local_copy_from": expected["local_copy_from"]}
     except (OSError, ValueError, KeyError, TypeError, AttributeError, ProvisionError) as exc:
         # No signed CDN URLs, credentials, or model content in the error report.
         report["code"] = "provision_failed"
         report["error"] = str(exc) if isinstance(exc, ProvisionError) else type(exc).__name__
-    report.update(downloaded_bytes=received, elapsed_ms=round(1000 * (time.monotonic() - started), 3))
+    report.update(downloaded_bytes=received, copied_bytes=copied, elapsed_ms=round(1000 * (time.monotonic() - started), 3))
     if stage.exists():
         (stage / "PROVENANCE.json").write_text(json.dumps(report, indent=2, sort_keys=True) + "\n")
     return report

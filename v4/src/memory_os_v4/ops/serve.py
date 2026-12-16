@@ -140,6 +140,10 @@ def plan(settings, *, profile=None, allow_unqualified=False, home=None, environ=
         raise ServeRefused("token_missing", f"no token file at {settings.token_file}; create it first with "
                            "`memory-os-admin token create` (serve never creates one)")
     resources = provision.plan(resources=("cl100k",)) if effective == "lexical" else provision.plan()
+    if not resources["ready"] and effective == "semantic":
+        legacy = provision.legacy_cache()      # no owned cache yet: what this installation loaded from until now
+        if legacy is not None:
+            resources = provision.plan(cache_dir=legacy)
     if not resources["ready"]:
         raise ServeRefused("resources_missing", "provision the resources of the profile first "
                            "(`memory-os-admin provision`); serve downloads nothing")

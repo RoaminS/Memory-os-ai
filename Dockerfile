@@ -8,7 +8,8 @@
 #   docker run --rm -p 127.0.0.1:8765:8765 -v memory-os-data:/data \
 #     -v /path/to/http.token:/run/memory-os/http.token:ro memory-os-ai:local --container-listen-all
 #
-# * Lexical profile only, no ML stack, no model download; the cl100k_base table ships in the wheel.
+# * Lexical profile only, no ML stack, no model download; the cl100k_base table ships in the wheel. No model cache
+#   either: MEMORY_V4_MODEL_CACHE and HF_HUB_CACHE have no effect in this image.
 # * CPython 3.11.18 standalone through uv (its SQLite is read back by `serve`, >= 3.51.3 required); the system
 #   Python of Ubuntu 24.04 (SQLite 3.45.1) is never used.
 # * The token comes from a mounted FILE (mode 0600), never from an environment variable; the image holds no secret.
