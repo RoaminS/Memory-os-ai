@@ -1,4 +1,4 @@
-# Connecting your assistants to Memory OS AI
+# Connecting your assistants to Memory OS ai
 
 Applies to releases **4.0.6 and later** (current release: **4.4.1**). At its introduction in 4.0.6 (October 2026),
 `quickstart` was covered by synthetic tests; this sentence says nothing about 4.1.x.

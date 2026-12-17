@@ -1,10 +1,10 @@
 <!-- mcp-name: io.github.RoaminS/memory-os-ai -->
 
 <h1 align="center">
-  <a href="https://github.com/RoaminS/Memory-os-ai"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/RoaminS/Memory-os-ai/main/docs/assets/memory-os-ai-cube-wordmark-on-dark.svg"><source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/RoaminS/Memory-os-ai/main/docs/assets/memory-os-ai-cube-wordmark-on-light.svg"><img src="https://raw.githubusercontent.com/RoaminS/Memory-os-ai/main/docs/assets/memory-os-ai-cube-wordmark-on-light.svg" height="188" alt="Memory OS AI" /></picture></a>
+  <a href="https://github.com/RoaminS/Memory-os-ai"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/RoaminS/Memory-os-ai/main/docs/assets/memory-os-ai-cube-wordmark-on-dark.svg"><source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/RoaminS/Memory-os-ai/main/docs/assets/memory-os-ai-cube-wordmark-on-light.svg"><img src="https://raw.githubusercontent.com/RoaminS/Memory-os-ai/main/docs/assets/memory-os-ai-cube-wordmark-on-light.svg" height="188" alt="Memory OS ai" /></picture></a>
 </h1>
 
-[![Memory OS AI MCP server](https://glama.ai/mcp/servers/RoaminS/Memory-os-ai/badges/score.svg)](https://glama.ai/mcp/servers/RoaminS/Memory-os-ai)
+[![Memory OS ai MCP server](https://glama.ai/mcp/servers/RoaminS/Memory-os-ai/badges/score.svg)](https://glama.ai/mcp/servers/RoaminS/Memory-os-ai)
 
 [Website](https://memory-os-ai.dev/) · [Documentation](https://memory-os-ai.dev/docs/) · [Assistants](https://memory-os-ai.dev/integrations/)
 
@@ -14,7 +14,7 @@ the same project state on your machine: dated decisions, open tasks and verifiab
 
 <div align="center">
 
-[![Memory OS AI demo video (84 s), click to play](https://raw.githubusercontent.com/RoaminS/Memory-os-ai/main/docs/assets/memory-os-ai-demo-poster.png)](https://github.com/user-attachments/assets/f2b8b684-4a3e-4d6e-8637-c40c0087aa38)
+[![Memory OS ai demo video (84 s), click to play](https://raw.githubusercontent.com/RoaminS/Memory-os-ai/main/docs/assets/memory-os-ai-demo-poster.png)](https://github.com/user-attachments/assets/f2b8b684-4a3e-4d6e-8637-c40c0087aa38)
 
 <sub>84-second demo, with music. Rendered from a real run of memory-os-ai 4.2.0 on 2026-12-04, in an isolated
 sandbox with synthetic project data.</sub>
@@ -50,7 +50,7 @@ sandbox with synthetic project data.</sub>
 ## Why
 
 A decision stored in one assistant's native memory is not automatically available to another provider. Shared files
-help with handoffs, but need upkeep. Memory OS AI is a **local MCP server** your assistants call:
+help with handoffs, but need upkeep. Memory OS ai is a **local MCP server** your assistants call:
 
 - **Resume** — at session start, a compact brief (≤ 1,500 tokens): decisions in force, open tasks, next action.
 - **Decide** — record a dated decision; a correction *explicitly* replaces the old one and history is kept
@@ -754,7 +754,7 @@ Out of scope and reporting: [SECURITY.md](SECURITY.md).
 **4.4.1**: a corrective release. A request body of `memory-os-admin ui` nested beyond 800 levels gets the same error
 code (`json_invalid`) under Python 3.11, 3.12 and 3.13; in 4.4.0 the code of the refusal depended on the Python version.
 The Antigravity plugin asks `uvx` for Python 3.11, the version qualified on every supported platform, and its manifest
-follows the published schema; the plugin and the MCP Registry entry show the Memory OS AI cube. The package metadata and
+follows the published schema; the plugin and the MCP Registry entry show the Memory OS ai cube. The package metadata and
 this README link to [memory-os-ai.dev](https://memory-os-ai.dev/). The SQLite schema (8), the integrity model, the
 ranking algorithm, the brief composition, the dependencies and the lexical closure are unchanged. The P-A and P-B
 evaluations were not run for 4.4.1 (waiver D17, renewed). No measured gain is claimed. Declared limits:

@@ -1,4 +1,4 @@
-# Memory OS AI — Instructions for Claude Code
+# Memory OS ai — Instructions for Claude Code
 
 Follow the shared memory protocol in [`AGENTS.md`](AGENTS.md): it is the same for Claude, Codex and any other
 agent connected to the memory-os-v4 server, so work can be resumed from one AI to another.

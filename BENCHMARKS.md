@@ -1,4 +1,4 @@
-# Benchmarks — Memory OS AI
+# Benchmarks — Memory OS ai
 
 > **Not a leaderboard.** This page reports **retrieval** measurements only, each tied to a commit, a frozen
 > protocol and SHA-256 values. It says nothing about the quality of generated answers or about agent task
