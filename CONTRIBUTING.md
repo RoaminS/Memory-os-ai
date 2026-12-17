@@ -1,4 +1,4 @@
-# Contributing to Memory OS AI
+# Contributing to Memory OS ai
 
 Use Python 3.11 or 3.12. Install from the repository root:
 

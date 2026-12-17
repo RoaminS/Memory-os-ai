@@ -1,6 +1,6 @@
 # Third-party notices
 
-Memory OS AI is distributed under `LGPL-3.0-or-later` (see `LICENSE` and `LICENSE.GPL-3.0`). The wheel also ships
+Memory OS ai is distributed under `LGPL-3.0-or-later` (see `LICENSE` and `LICENSE.GPL-3.0`). The wheel also ships
 the third-party data file below, under its own licence. The package licence expression is therefore
 `LGPL-3.0-or-later AND MIT`.
 
