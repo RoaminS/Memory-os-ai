@@ -328,6 +328,8 @@ def test_non_ui_client_through_a_real_relay_sees_what_a_direct_stdio_server_show
         assert tools[name] == stdio[name] == shared_gate[name], name
     assert not any(set(tool.get("_meta") or {}) & {"ui", mcp_app.ANTIGRAVITY_UI} for tool in tools.values())
     assert initialized["capabilities"]["extensions"] == {mcp_app.UI_EXTENSION: {}}     # static declaration
+    assert [icon["sizes"] for icon in initialized["serverInfo"]["icons"]] == [["128x128"], ["64x64"]]      # 4.5.0: the logo
+    assert all(tool["icons"][0]["src"].startswith("data:image/png;base64,") for tool in tools.values())
     assert resources["result"] == {"resources": []}                                    # A2
     [content] = read["result"]["contents"]                                             # still served
     assert sha256_text(content["text"]) == mcp_app.UI_FILES["dashboard.html"]

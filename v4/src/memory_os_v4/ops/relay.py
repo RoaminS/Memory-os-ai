@@ -152,7 +152,7 @@ from mcp.server.models import InitializationOptions
 from mcp.server.stdio import stdio_server
 from mcp.shared.exceptions import McpError
 
-from .. import mcp_app
+from .. import branding, mcp_app
 from .auth import SecretFileError, http_client, read_token
 from .durable_relay import DurableRelay, PreflightRefusal, MUTATIONS
 from .settings import OpsSettings, RelayTiming, RelayTimingError, relay_timing_refusal
@@ -1001,7 +1001,7 @@ class SessionToolCatalog:
         # relay-local unresolved inventory, which has a different response shape.
         local = types.Tool(name="memory_request_status",
                            description="Local unresolved calls; no automatic replay. Available during upstream outages.",
-                           inputSchema=RequestStatusIn.model_json_schema())
+                           inputSchema=RequestStatusIn.model_json_schema(), icons=branding.tool_icons())
         return mcp_app.present_tools([tool.model_copy(deep=True) for tool in self._tools], ui) + [local]
 
     def names(self) -> frozenset[str]:
@@ -1215,7 +1215,8 @@ async def serve(settings: OpsSettings) -> None:
 async def _serve_stdio(relay: Relay, durable: DurableRelay, init: types.InitializeResult) -> None:
     """The stdio server of the relay, over a verified upstream (``serve``)."""
     server = Server(init.serverInfo.name, version=init.serverInfo.version,
-                    instructions=init.instructions)
+                    instructions=init.instructions,
+                    website_url=branding.WEBSITE_URL, icons=branding.server_icons())
 
     catalog = SessionToolCatalog()
     # 4.4.0 (A17): fixed for the session, like the identity (a new upstream capability needs a new client session).

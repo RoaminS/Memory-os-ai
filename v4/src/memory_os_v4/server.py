@@ -42,7 +42,7 @@ from mcp.types import (INTERNAL_ERROR, CallToolResult, ErrorData, Resource, Reso
                        ToolAnnotations)
 from pydantic import BaseModel, ValidationError
 
-from . import _winfs, code_anchors, logfile, mcp_app, secret_guard
+from . import _winfs, branding, code_anchors, logfile, mcp_app, secret_guard
 from .config import Config
 from .brief_tokens import TokenizerUnavailable
 from .instructions import build_instructions
@@ -1281,12 +1281,14 @@ class _MemoryServer(Server):
 # (same lazy-vs-eager tradeoff as everything else here: the engine itself is
 # lazy, but `Server(instructions=...)` needs a string at construction time) --
 # see instructions.py `build_instructions` for the facet-channel addendum.
-server = _MemoryServer("memory-os-v4", version=__version__, instructions=build_instructions(Config.from_env()))
+server = _MemoryServer("memory-os-v4", version=__version__, instructions=build_instructions(Config.from_env()),
+                       website_url=branding.WEBSITE_URL, icons=branding.server_icons())
 
 
 def _tool(name: str, model_cls: type[BaseModel]) -> Tool:
     fields = {"name": name, "title": name.replace("memory_", "").replace("_", " ").title(),
-              "description": TOOL_DESCRIPTIONS.get(name, name), "inputSchema": model_cls.model_json_schema()}
+              "description": TOOL_DESCRIPTIONS.get(name, name), "inputSchema": model_cls.model_json_schema(),
+              "icons": branding.tool_icons()}
     if name in mcp_app.UI_TOOLS:
         # ``_meta`` by its alias: ``Tool(meta=...)`` would be serialized under an extra key "meta" (mcp 1.30.0).
         fields["_meta"] = mcp_app.tool_meta(name)
