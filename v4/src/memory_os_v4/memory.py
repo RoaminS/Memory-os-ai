@@ -11,6 +11,7 @@ import sqlite3
 import time
 import uuid
 import weakref
+from contextlib import contextmanager, nullcontext
 from functools import wraps
 from itertools import chain
 from pathlib import Path
@@ -30,7 +31,7 @@ from .entities import EntityIndex, extract_entities
 from .extract import normalize_client_facts
 from .facets import FacetIndex, normalize_facets
 from .fact_updates import (
-    duplicate_compatible, equivalent_assertions, validate_replacements, replacement_sweep,
+    duplicate_compatible, equivalent_assertions, refuse_empty_windows, validate_replacements, replacement_sweep,
 )
 from .llm import LLMClient
 from .idempotency import RequestJournal, sync_sources
@@ -299,6 +300,7 @@ class MemoryV4:
 
         self._closed = False
         self._mutation_depth = 0
+        self._call_now: float | None = None       # 4.5.0: see _one_now
         self._index_error = False
         self._writer_lock = WriterLock(self.data_dir)
         # The raw descriptor that keeps the lease after a failed release exists BEFORE probe 2 and
@@ -481,10 +483,26 @@ class MemoryV4:
     def __exit__(self, *exc) -> None:
         self.close()
 
+    @contextmanager
+    def _one_now(self):
+        """One instant for a whole call (the outermost one sets it); the engine's lock is held."""
+        previous = self._call_now
+        self._call_now = time.time() if previous is None else previous
+        try:
+            yield self._call_now
+        finally:
+            self._call_now = previous
+
     def execute_request(self, operation: str, scope: str, payload: dict, request_id: str | None,
-                        action, *, raw_args_sha256=None) -> dict:
-        """Serialize the whole MCP handler, including direct block/store access."""
-        with self._lock:
+                        action, *, raw_args_sha256=None, validate=None) -> dict:
+        """Serialize the whole MCP handler, including direct block/store access.
+
+        ``validate(now)`` (4.5.0) may refuse the call by raising: it runs AFTER the lookup of the receipt, so that an
+        accepted request still replays, and BEFORE any reservation or write, so that the ``request_id`` stays free.
+        ``now`` is then the one of the whole call: a slow write never judges the same fact at a later instant."""
+        if validate is not None:
+            judge, validate = validate, lambda: judge(self._call_now)
+        with self._lock, self._one_now() if validate is not None else nullcontext():
             self._ensure_open()
             if self._write_policy.mode == "read_only" and operation in READ_OPERATIONS:
                 # Normal SQLite reads record access/receipts; a frozen window
@@ -502,13 +520,17 @@ class MemoryV4:
                            if raw_args_sha256 is not None else None)
             if self.config.store_backend == "sqlite_s1":
                 return self._sql_mutation(operation, payload, action, scope=scope, request_id=request_id,
-                                          attestation=attestation)
+                                          attestation=attestation, validate=validate)
             if request_id is None:
+                if validate is not None:
+                    validate()
                 return action()
             return self.requests.execute(scope, request_id, operation, payload, action,
-                                         lambda: sync_sources(self.data_dir), attestation=attestation)
+                                         lambda: sync_sources(self.data_dir), attestation=attestation,
+                                         validate=validate)
 
-    def _sql_mutation(self, operation, payload, action, *, scope="__engine_internal__", request_id=None, attestation=None):
+    def _sql_mutation(self, operation, payload, action, *, scope="__engine_internal__", request_id=None,
+                      attestation=None, validate=None):
         """One outer BEGIN IMMEDIATE, sources + final receipt, then acknowledgement.
 
         Nested facade/handler/block mutations join the same transaction. Low-level
@@ -534,6 +556,8 @@ class MemoryV4:
             found, previous = self.requests.lookup(scope, request_id, operation, payload)
             if found:
                 return previous
+            if validate is not None:
+                validate()
             self._mutation_depth += 1
             self._mutation_failed = False
             try:
@@ -971,7 +995,7 @@ class MemoryV4:
         preview_digest=None, request_id=None, client_provenance=None, _context=None,
     ) -> dict:
         from . import corrections as corr
-        with self._lock:
+        with self._lock, self._one_now() as now:
             if mode not in (None, 'preview', 'apply'):
                 raise corr.CorrectionError('invalid_input')
             is_compensation = any(f.get('compensates') is not None for f in facts)
@@ -985,6 +1009,7 @@ class MemoryV4:
             if verified and mode != 'preview':
                 corr.precheck(self.store, expected_revisions, project)
             normalized = normalize_client_facts(facts)  # Validate the complete batch before writes.
+            refuse_empty_windows(facts, event_time, now)
             for raw in facts:  # 4.4.0 (K1): the anchors of the whole batch too (strict), before any plan or write.
                 anchors_mod.normalize(raw.get("code_anchors") if isinstance(raw, dict) else None)
             potential = any(n.get('replaces') or (n.get('identity') or {}).get('cardinality') == 'single' for n in normalized)
@@ -1076,7 +1101,9 @@ class MemoryV4:
                     kind = nf.get("kind", "fact")
                     ev_time = nf.get("event_time")
                     if ev_time is None:
-                        ev_time = event_time if event_time is not None else time.time()
+                        # 4.5.0: a window is written from the instant at which it was judged.
+                        ev_time = (event_time if event_time is not None else
+                                   time.time() if nf.get("valid_until") is None else self._call_now)
 
                     spec = dict(nf)
                     spec["item_id"] = nf.get("item_id")

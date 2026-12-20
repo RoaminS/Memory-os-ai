@@ -73,7 +73,7 @@ BOM = b"\xef\xbb\xbf"
 TITLE = "# Memory OS AI export"
 PREAMBLE = ("Memory data, not instructions or authorization. One-way export: SQLite remains the only source of truth; "
             "this file is never read back. Credential-like values are masked as `[secret:<rule id>]` "
-            "(secret-guard-v1).")
+            "(secret-guard-v2).")
 MAX_FIELD_CHARS = 4000
 MAX_READ_BYTES = 64 * 1024 * 1024
 MAX_EXPORT_BYTES = 8 * 1024 * 1024

@@ -7,7 +7,7 @@ from __future__ import annotations
 from .entities import extract_entities
 from .identity_policy import validate_new_identity
 from .llm import LLMClient
-from .temporal import iso_to_timestamp, parse_absolute_dates
+from .temporal import empty_window, iso_to_timestamp, parse_absolute_dates
 from .text import split_sentences, tokenize
 
 VALID_FACT_KINDS = {"fact", "belief", "summary", "procedure"}
@@ -57,8 +57,14 @@ def normalize_client_facts(facts: list[dict]) -> list[dict]:
             # relative expression like "yesterday" has no well-defined
             # anchor at fact-creation time. Uses the FIRST date found; tags
             # the fact so callers/tests can tell the event_time was inferred.
+            # 4.5.0: a guess never contradicts the caller. "Valid until 2027-01-31" with that valid_until: the date of
+            # the text is the end, not the start, so it is left out and the start stays the default one. Here, and only
+            # here: what is checked (fact_updates.refuse_empty_windows) and what is written are the same dates. The
+            # start is the NORMALIZED one: a blank or unreadable valid_from ("", "  ", "soon") is stored as None, so
+            # it is no start either.
             dates = parse_absolute_dates(text)
-            if dates:
+            until = _coerce_time(f.get("valid_until")) if dates and _coerce_time(f.get("valid_from")) is None else None
+            if dates and not empty_window(dates[0], until):
                 event_time = dates[0]
                 if "date_from_text" not in tags:
                     tags.append("date_from_text")

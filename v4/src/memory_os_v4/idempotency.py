@@ -78,7 +78,8 @@ class RequestJournal:
         _winfs.sync_dir(self.path.parent)               # no effect on Windows (D23), as before
 
     def execute(self, scope: str, request_id: str, operation: str, payload: dict,
-                action: Callable[[], dict], sync: Callable[[], None], *, attestation: dict | None = None) -> dict:
+                action: Callable[[], dict], sync: Callable[[], None], *, attestation: dict | None = None,
+                validate: Callable[[], None] | None = None) -> dict:
         if self._poisoned:
             raise RuntimeError("Request journal write failed; inspect requests.jsonl and restart before retrying writes")
         fingerprint = hashlib.sha256(_json({"operation": operation, "payload": payload}).encode()).hexdigest()
@@ -94,6 +95,8 @@ class RequestJournal:
                 )
             # A fresh copy keeps callers from modifying the durable response in memory.
             return json.loads(_json(previous["result"]))
+        if validate is not None:
+            validate()                                  # 4.5.0: a refusal here leaves no pending reservation
         record = {"scope": scope, "request_id": request_id, "fingerprint": fingerprint, "state": "pending",
                   "operation": operation, **(attestation or {})}
         self._append(record)

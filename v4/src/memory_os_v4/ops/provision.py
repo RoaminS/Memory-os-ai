@@ -743,5 +743,8 @@ def apply(preview: dict, *, download_approved: bool = False, startup: bool = Fal
     if startup:
         shutil.rmtree(stage, ignore_errors=True)       # ours alone (random name): a failing start never fills the disk
     elif stage.exists():
-        (stage / "PROVENANCE.json").write_text(json.dumps(report, indent=2, sort_keys=True) + "\n")
+        try:
+            (stage / "PROVENANCE.json").write_text(json.dumps(report, indent=2, sort_keys=True) + "\n")
+        except OSError:                   # 4.5.0: a full disk, the very failure to report: the answer says it
+            report["provenance_written"] = False
     return report

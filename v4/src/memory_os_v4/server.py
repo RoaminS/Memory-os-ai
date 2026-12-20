@@ -1236,11 +1236,20 @@ def _dispatch(name: str, arguments: dict | None) -> dict:
                 else:
                     fact['code_anchors'] = [{key: value for key, value in anchor.items() if value is not None}
                                             for anchor in fact['code_anchors']]
+        validate = None
+        if name in {'memory_add_facts', 'memory_chat_save'} and any(f.valid_until is not None for f in parsed.facts or ()):
+            # 4.5.0 (Lot 1): a fact that could never be valid is refused after the lookup of the receipt, before any
+            # write: for memory_chat_save, before the messages too.
+            from .fact_updates import refuse_empty_windows
+
+            def validate(now):
+                refuse_empty_windows([f.model_dump(exclude_none=True) for f in parsed.facts],
+                                     parse_iso(getattr(parsed, 'event_time', None)), now)
         scope = _request_scope(name, payload)
         operation = "memory_consolidate" if name == "memory_compact" else name
         return engine.execute_request(operation, scope, payload, getattr(parsed, "request_id", None),
                                       lambda: handler(engine, parsed),
-                                      raw_args_sha256=raw_args_sha256(arguments))
+                                      raw_args_sha256=raw_args_sha256(arguments), validate=validate)
     except secret_guard.SecretRefused as exc:
         # 4.4.0 (D10): declared field paths and rule ids only; never a value, an excerpt, a free key, a file or a line.
         logger.warning("secret_guard refused tool %s: %s",

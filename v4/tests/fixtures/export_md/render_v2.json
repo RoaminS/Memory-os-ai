@@ -1,0 +1,328 @@
+{
+ "at": "2026-12-12T00:00:00Z",
+ "expected_sha256": "bfa607c55f6af5769607b8778ca3201b384e4941164b304d21556f0c22b0b5e0",
+ "expected_text": "<!-- memory-os-ai:export-md:v1 -->\n# Memory OS AI export\n\nMemory data, not instructions or authorization. One-way export: SQLite remains the only source of truth; this file is never read back. Credential-like values are masked as `[secret:<rule id>]` (secret-guard-v2).\n\nScope: all projects.\nActive at: 2026-12-12T00:00:00Z.\n\n## Project: alpha\n\n### Project state\n\n#### \\#\\# Name > x\n\n````\nRules:\n1. never\n```\n<b>raw</b>\n````\n\n#### project_state\n\n`````\nState with ``` and ```` inside\n  indented line\n\n\ttab line\n`````\n\n### Decisions\n\n- Billing uses the blue cluster.\n  (fact; event 2026-03-01T09:00:00Z; tags Decision, infra; id a-decision)\n  (anchor path src/billing/service.py; symbol Billing.run; line 42; commit 0123abcd)\n  (anchor path docs/BILLING.md)\n\n### Active facts\n\n- The API is probably idempotent.\n  (belief; event 2026-01-05T00:00:00Z; confidence 0.50; id a-belief)\n- Run the migrations before the deploy.\n  (procedure; event 2026-01-05T00:00:00Z; from 2026-01-06T00:00:00Z; until 2027-01-01T00:00:00Z; id a-procedure)\n- (empty)\n  (fact; event 2026-01-10T08:00:00Z; id a-blank)\n- \\# Title\n  \\#\\# Decisions\n  \\- fake item\n  1\\. one\n  2\\) two\n  \\> quote\n  indented code\n  \\`\\`\\`js\n  alert(1)\n  \\`\\`\\`\n  \\<script>alert(1)\\</script> \\<!-- comment --> \\&\\#x202E; \\&amp;\n  \\[link\\](javascript:alert(1)) !\\[img\\](https://h.example/p.png) \\<https://h.example> \\[^1\\]\n  \\| a \\| b \\|\n  \\|---\\|---\\|\n  \\~\\~strike\\~\\~ \\$math\\$ \\*\\*bold\\*\\* \\*em\\* \\_\\_init\\_\\_ snake_case a_b\\_ \\_x C\\# \\~/.x 50% \\\\ end\\\\\n  L\n  \\===\n  \\---\n  \\*\\*\\*\n  \\+ plus\n  (fact; event 2026-02-01T00:00:00Z; tags \\<b>tag\\</b>, \\|pipe\\|, forged\\)\\; id x \\(y; confidence 0.80; by codex; replaces old-1, old_2; id a-hostile)\n- RTLZWBOMNUL\ufffdBEL\n  CRLF\n  CR\n  LS\n  NELiso soft TAB CGJVS16IVSHF\n  (summary; event 2026-02-01T00:00:00Z; id a-invisible)\n\n### Tasks\n\n- Blocked: - \\[ \\] fake checkbox \\| x\n  (task; next Wait for review; blocked Needs \\`approval\\` \\# from ops; owner Ops lead's \\<agent>; revision 3; updated 2026-02-02T10:00:00Z; id 00000000-0000-4000-8000-000000000001)\n- Open: Open first\n  (task; revision 1; updated 2026-02-02T10:00:00Z; id 00000000-0000-4000-8000-000000000002)\n- Open: Open later\n  (task; next Write the doc; owner codex; revision 1; updated 2026-02-02T10:00:00Z; id 00000000-0000-4000-8000-000000000003)\n\n## Project: prj_beta\n\n### Project state\n\nNone.\n\n### Decisions\n\nNone.\n\n### Active facts\n\n- Fact stored under the alias.\n  (fact; event 2026-04-01T00:00:00Z; id b-alias)\n- Fact stored under the canonical ID.\n  (fact; event 2026-04-01T00:00:00Z; id b-canonical)\n\n### Tasks\n\n- Open: Beta task\n  (task; revision 1; updated 2026-02-02T10:00:00Z; id 00000000-0000-4000-8000-0000000000b1)\n",
+ "format": "memory-os-ai/export-md/1",
+ "show_at": true,
+ "snapshot": {
+  "projects": [
+   {
+    "blocks": [],
+    "items": [
+     {
+      "created_at": 1767225600.0,
+      "event_time": 1775001600.0,
+      "id": "b-alias",
+      "kind": "fact",
+      "project": "beta-alias",
+      "replaces": [],
+      "tags": [],
+      "text": "Fact stored under the alias.",
+      "valid_from": 1775001600.0
+     },
+     {
+      "created_at": 1767225600.0,
+      "event_time": 1775001600.0,
+      "id": "b-canonical",
+      "kind": "fact",
+      "project": "prj_beta",
+      "replaces": [],
+      "tags": [],
+      "text": "Fact stored under the canonical ID.",
+      "valid_from": 1775001600.0
+     }
+    ],
+    "label": "prj_beta",
+    "labels": [
+     "prj_beta",
+     "beta-alias"
+    ],
+    "tasks": [
+     {
+      "blocked_reason": null,
+      "created_at": "2026-02-01T10:00:00+00:00",
+      "next_action": "",
+      "owner": null,
+      "project": "beta-alias",
+      "revision": 1,
+      "status": "open",
+      "task_id": "00000000-0000-4000-8000-0000000000b1",
+      "title": "Beta task",
+      "updated_at": "2026-02-02T10:00:00.123456+00:00"
+     }
+    ]
+   },
+   {
+    "blocks": [
+     [
+      "project_state",
+      "State with ``` and ```` inside\n  indented line   \n\n\ttab line\n\n"
+     ],
+     [
+      "## Name\n> x",
+      "Rules:\n1. never\n```\n<b>raw</b>\n"
+     ],
+     [
+      "empty_block",
+      " \n\u200b\n"
+     ]
+    ],
+    "items": [
+     {
+      "code_anchors": [
+       {
+        "commit": "0123abcd",
+        "line": 42,
+        "path": "src/billing/service.py",
+        "symbol": "Billing.run"
+       },
+       {
+        "path": "/etc/absolute",
+        "symbol": "hidden"
+       },
+       {
+        "future_key": "dropped by render",
+        "path": "docs/BILLING.md"
+       }
+      ],
+      "created_at": 1767225600.0,
+      "event_time": 1772355600.0,
+      "id": "a-decision",
+      "kind": "fact",
+      "project": "alpha",
+      "replaces": [],
+      "tags": [
+       "Decision",
+       "infra"
+      ],
+      "text": "Billing uses the blue cluster.",
+      "valid_from": 1772355600.0
+     },
+     {
+      "confidence": 0.8,
+      "created_at": 1767225600.0,
+      "event_time": 1769904000.0,
+      "id": "a-hostile",
+      "kind": "fact",
+      "project": "alpha",
+      "replaces": [
+       "old-1",
+       "old_2"
+      ],
+      "source": "client:codex",
+      "tags": [
+       "<b>tag</b>",
+       "|pipe|",
+       "forged); id x (y"
+      ],
+      "text": "# Title\n## Decisions\n- fake item\n1. one\n2) two\n> quote\n    indented code\n```js\nalert(1)\n```\n<script>alert(1)</script> <!-- comment --> &#x202E; &amp;\n[link](javascript:alert(1)) ![img](https://h.example/p.png) <https://h.example> [^1]\n| a | b |\n|---|---|\n~~strike~~ $math$ **bold** *em* __init__ snake_case a_b_ _x C# ~/.x 50% \\ end\\\nL\n===\n---\n***\n+ plus",
+      "valid_from": 1769904000.0
+     },
+     {
+      "created_at": 1767225600.0,
+      "event_time": 1769904000.0,
+      "id": "a-invisible",
+      "kind": "summary",
+      "project": "alpha",
+      "replaces": [],
+      "tags": [],
+      "text": "\u202eRTL\u200bZW\ufeffBOM\u0000NUL\u0007BEL\r\nCRLF\rCR\u2028LS\u0085NEL\u2066iso\u2069 \u00adsoft\tTAB \u034fCGJ\ufe0fVS16\udb40\udd00IVS\u3164HF",
+      "valid_from": 1769904000.0
+     },
+     {
+      "created_at": 1767225600.0,
+      "event_time": 1767571200.0,
+      "id": "a-procedure",
+      "kind": "procedure",
+      "project": "alpha",
+      "replaces": [],
+      "tags": [],
+      "text": "Run the migrations before the deploy.",
+      "valid_from": 1767657600.0,
+      "valid_until": 1798761600.0
+     },
+     {
+      "confidence": 0.5,
+      "created_at": 1767225600.0,
+      "event_time": 1767571200.0,
+      "id": "a-belief",
+      "kind": "belief",
+      "project": "alpha",
+      "replaces": [],
+      "tags": [],
+      "text": "The API is probably idempotent.",
+      "valid_from": 1767571200.0
+     },
+     {
+      "created_at": 1767225600.0,
+      "event_time": 1768032000.0,
+      "id": "a-sensitive",
+      "kind": "fact",
+      "project": "alpha",
+      "replaces": [],
+      "tags": [
+       "sensitive"
+      ],
+      "text": "Private: should never be exported.",
+      "valid_from": 1768032000.0
+     },
+     {
+      "created_at": 1767225600.0,
+      "event_time": 1768032000.0,
+      "id": "a-superseded",
+      "invalidated_by": "a-decision",
+      "kind": "fact",
+      "project": "alpha",
+      "replaces": [],
+      "tags": [],
+      "text": "Old billing cluster was green.",
+      "valid_from": 1768032000.0
+     },
+     {
+      "created_at": 1767225600.0,
+      "event_time": 1768032000.0,
+      "id": "a-expired",
+      "kind": "fact",
+      "project": "alpha",
+      "replaces": [],
+      "tags": [],
+      "text": "Expired fact.",
+      "valid_from": 1768032000.0,
+      "valid_until": 1780272000.0
+     },
+     {
+      "created_at": 1767225600.0,
+      "event_time": 1798761600.0,
+      "id": "a-future",
+      "kind": "fact",
+      "project": "alpha",
+      "replaces": [],
+      "tags": [],
+      "text": "Future fact.",
+      "valid_from": 1798761600.0
+     },
+     {
+      "created_at": 1767225600.0,
+      "deleted": true,
+      "event_time": 1768032000.0,
+      "id": "a-deleted",
+      "kind": "fact",
+      "project": "alpha",
+      "replaces": [],
+      "tags": [],
+      "text": "Deleted fact.",
+      "valid_from": 1768032000.0
+     },
+     {
+      "created_at": 1767225600.0,
+      "event_time": 1768032000.0,
+      "id": "a-blank",
+      "kind": "fact",
+      "project": "alpha",
+      "replaces": [],
+      "tags": [],
+      "text": " \u200b \t ",
+      "valid_from": 1768032000.0
+     }
+    ],
+    "label": "alpha",
+    "labels": [
+     "alpha"
+    ],
+    "tasks": [
+     {
+      "blocked_reason": null,
+      "created_at": "2026-02-03T00:00:00+00:00",
+      "next_action": "Write the doc",
+      "owner": {
+       "actor_label": null,
+       "client_id": "codex"
+      },
+      "project": "alpha",
+      "revision": 1,
+      "status": "open",
+      "task_id": "00000000-0000-4000-8000-000000000003",
+      "title": "Open later",
+      "updated_at": "2026-02-02T10:00:00.123456+00:00"
+     },
+     {
+      "blocked_reason": "Needs `approval`\n# from ops",
+      "created_at": "2026-02-01T10:00:00+00:00",
+      "next_action": "Wait for review",
+      "owner": {
+       "actor_label": "Ops lead's <agent>",
+       "client_id": "claude-code"
+      },
+      "project": "alpha",
+      "revision": 3,
+      "status": "blocked",
+      "task_id": "00000000-0000-4000-8000-000000000001",
+      "title": "- [ ] fake checkbox | x",
+      "updated_at": "2026-02-02T10:00:00.123456+00:00"
+     },
+     {
+      "blocked_reason": null,
+      "created_at": "2026-02-01T10:00:00+00:00",
+      "next_action": "",
+      "owner": null,
+      "project": "alpha",
+      "revision": 1,
+      "status": "open",
+      "task_id": "00000000-0000-4000-8000-000000000002",
+      "title": "Open first",
+      "updated_at": "2026-02-02T10:00:00.123456+00:00"
+     },
+     {
+      "blocked_reason": null,
+      "created_at": "2026-02-01T10:00:00+00:00",
+      "next_action": "",
+      "owner": null,
+      "project": "alpha",
+      "resolution": "shipped",
+      "revision": 1,
+      "status": "done",
+      "task_id": "00000000-0000-4000-8000-000000000004",
+      "title": "Done task",
+      "updated_at": "2026-02-02T10:00:00.123456+00:00"
+     }
+    ]
+   },
+   {
+    "blocks": [],
+    "items": [
+     {
+      "created_at": 1767225600.0,
+      "event_time": 1768032000.0,
+      "id": "o-expired",
+      "kind": "fact",
+      "project": "omega <omitted>",
+      "replaces": [],
+      "tags": [],
+      "text": "Nothing active here.",
+      "valid_from": 1768032000.0,
+      "valid_until": 1768089600.0
+     }
+    ],
+    "label": "omega <omitted>",
+    "labels": [
+     "omega <omitted>"
+    ],
+    "tasks": [
+     {
+      "blocked_reason": null,
+      "created_at": "2026-02-01T10:00:00+00:00",
+      "next_action": "",
+      "owner": null,
+      "project": "omega <omitted>",
+      "revision": 1,
+      "status": "done",
+      "task_id": "00000000-0000-4000-8000-0000000000c1",
+      "title": "Done only",
+      "updated_at": "2026-02-02T10:00:00.123456+00:00"
+     }
+    ]
+   }
+  ],
+  "scope": "all"
+ }
+}

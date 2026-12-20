@@ -4,7 +4,7 @@
 LEXICAL module: SQLite engines of the lexical profile only (``Config.lexical``, no model), no server over HTTP, no
 marker, no skip. Groups, as in the other modules with natives (``test_logfile_440.py``):
 
-- every system, without a store: the sealed rendering (``fixtures/export_md/render_v1.json``), determinism (hash seed,
+- every system, without a store: the sealed rendering (``fixtures/export_md/render_v2.json``), determinism (hash seed,
   input order, no local time), the escape table and its properties, a structure that a memory text cannot forge, the
   fence, the mask (every field, after normalization, before the cut), selection and order (``brief.eligible``), the
   arguments, the writer (exclusive and atomic creation, refusals, ``--replace``, injected failures, a race) and
@@ -74,7 +74,9 @@ SRC = Path(export_md.__file__).resolve().parents[2]          # the v4/src of the
 ROOT = SRC.parents[1]
 FIXTURE = golden.FIXTURE
 # sha256 of the fixture's bytes (export_md_fixture_440.py write), sealed with this module.
-FIXTURE_SHA256 = "b186c99c05852b75493c728c5d439f4a6e95636ed6e892cc5849ecf32ada076c"
+FIXTURE_SHA256 = "faa2039a815c3abbed61462c80c0dc84eca5b91ec78bac9ebb5638c393d44722"
+# The fixture of 4.4.x, never rewritten: the same snapshot, the same text but for the name of the mask's catalog.
+FIXTURE_V1_SHA256 = "b186c99c05852b75493c728c5d439f4a6e95636ed6e892cc5849ecf32ada076c"
 MARK = "MEMTEXT-" + "export440-" + "beef"                     # planted in memory texts and labels
 GH = "gh" + "p_" + "Synth3ticTestValue0nly" + "AbCdEfGh12"
 PASSWORD = "password=" + "Synth3tic" + "Value9"
@@ -225,7 +227,15 @@ def temporaries(directory: Path) -> list[str]:
 
 
 # ------------------------------------------------------------------------------------------- the sealed rendering
-def test_render_golden_v1_bytes():
+def test_render_golden_v2_is_v1_but_for_the_catalog_of_the_mask():
+    data = FIXTURE.with_name("render_v1.json").read_bytes()
+    assert hashlib.sha256(data).hexdigest() == FIXTURE_V1_SHA256
+    old, new = json.loads(data), json.loads(FIXTURE.read_bytes())
+    assert old["snapshot"] == new["snapshot"] and old["expected_text"].count("secret-guard-v1") == 1
+    assert old["expected_text"].replace("secret-guard-v1", secret_guard.CATALOG_ID) == new["expected_text"]
+
+
+def test_render_golden_bytes():
     data = FIXTURE.read_bytes()
     assert hashlib.sha256(data).hexdigest() == FIXTURE_SHA256
     document = json.loads(data)
@@ -540,7 +550,8 @@ def test_mask_applied_to_every_rendered_field():
 def test_mask_runs_after_normalisation_and_before_escape():
     nul = "\x00".join(GH)
     zero_width = GH[:10] + "\u200b" + GH[10:]
-    assert secret_guard.mask(nul) == nul and secret_guard.mask(zero_width) == zero_width   # the guard alone misses
+    assert secret_guard.mask(nul) == "[secret:github_token]"           # 4.5.0: the NUL-free view is masked too
+    assert secret_guard.mask(zero_width) == zero_width                 # the guard alone misses
     assert secret_guard.mask(pem("\r")) == pem("\r")
     for text in (nul, zero_width, pem("\r"), pem("\r\n"), "token " + GH):
         result = body("Value: " + text)

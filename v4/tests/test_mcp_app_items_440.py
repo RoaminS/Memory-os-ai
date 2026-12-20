@@ -108,7 +108,7 @@ def test_deployed_capabilities_carry_the_mcp_app_key_additively(lexical):
                                        "mime_type": "text/html;profile=mcp-app",
                                        "sha256": mcp_app.UI_FILES["dashboard.html"],
                                        "ui_metadata": "client_capability", "http": "delegated"}
-    assert capabilities["write_guards"] == {"secret_guard": "secret-guard-v1"}
+    assert capabilities["write_guards"] == {"secret_guard": "secret-guard-v2"}
 
 
 # ------------------------------------------------------------------------------------------------- listing

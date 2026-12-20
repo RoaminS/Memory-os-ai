@@ -3,6 +3,9 @@
 Pure Python, no engine, no file system beyond the sealed fixture: portable (every cell, lexical included). Every
 credential-shaped value is built by concatenation at run time (the sealed fixture stores positives as ``parts``), so
 that no such string is ever committed.
+
+4.5.0: the server applies ``secret-guard-v2`` (``test_secret_guard_catalog_450``); everything here holds for it too, on
+the text as it is (``scan_text``: one view), and the definition of v1 stays pinned as the floor.
 """
 import hashlib
 import json
@@ -16,7 +19,7 @@ from pathlib import Path
 import pytest
 
 from memory_os_v4 import models, secret_guard
-from memory_os_v4.secret_guard import (CATALOG_ID, CATALOG_SHA256, DEFAULT, Finding, Guard, Rule, SecretRefused,
+from memory_os_v4.secret_guard import (CATALOG_ID, CATALOG_V1_ID, CATALOG_V1_SHA256, DEFAULT, Finding, Guard, Rule, SecretRefused,
                                        catalog_digest, is_placeholder)
 
 FIXTURE = Path(__file__).resolve().parent / "fixtures" / "secret_guard" / "catalog_v1.json"
@@ -58,10 +61,10 @@ def test_fixture_is_sealed_and_pins_the_catalog_definition():
     seal = FIXTURE.with_suffix(".sha256").read_text(encoding="ascii").split()
     assert seal == [hashlib.sha256(FIXTURE.read_bytes()).hexdigest(), FIXTURE.name]
     data = fixture()
-    assert data["id"] == CATALOG_ID == "secret-guard-v1" and data["synthetic_only"] is True
+    assert data["id"] == CATALOG_V1_ID == "secret-guard-v1" and data["synthetic_only"] is True
     # Any change of a pattern, a flag, an acceptance, a mask mode or a placeholder changes the digest: a new
     # catalog id and a new sealed fixture are then required (never a silent change of secret-guard-v1).
-    assert data["catalog_sha256"] == CATALOG_SHA256 == catalog_digest()
+    assert data["catalog_sha256"] == CATALOG_V1_SHA256 == catalog_digest(secret_guard.RULES_V1, CATALOG_V1_ID)
     assert [rule.id for rule in secret_guard.RULES_V1] == RULE_IDS
     assert all(re.fullmatch(r"[a-z_]{1,40}", rule_id) for rule_id in RULE_IDS)
 

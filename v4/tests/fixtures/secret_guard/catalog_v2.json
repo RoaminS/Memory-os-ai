@@ -1,0 +1,2077 @@
+{
+ "id": "secret-guard-v2",
+ "synthetic_only": true,
+ "date": "2026-12-17",
+ "catalog_sha256": "8e19652bfbc794c28154dc1e6a0954023556fa572b813c416b33422f49c43a10",
+ "extends": {
+  "fixture": "catalog_v1.json",
+  "sha256": "8567e06184b1fd891037eb53ad201287266d82608477c7579553fa8087745e85",
+  "catalog_sha256": "0c9a69dd54de3d67c69ed7202c2484a609c2ecb2aca953dbcfc310076c32c854"
+ },
+ "note": "Synthetic controls added by secret-guard-v2 to those of catalog_v1.json, which v2 must give unchanged. Every positive is stored as PARTS joined at test time. expect = the rule ids of Guard.findings (every view of the text); mask = the exact output of Guard.mask; v1 = secret-guard-v1 already refused the text.",
+ "cases": [
+  {
+   "id": "resume-path-query",
+   "kind": "positive",
+   "parts": [
+    "secret=/cb?token=",
+    "Synth3tic",
+    "Value0nly"
+   ],
+   "expect": [
+    "credential_assignment"
+   ],
+   "mask": "secret=/cb?token=[secret:credential_assignment]",
+   "v1": false
+  },
+  {
+   "id": "resume-two-levels",
+   "kind": "positive",
+   "parts": [
+    "secret=/a?next=/b&api_key=/c?token=",
+    "Synth3tic",
+    "Value0nly"
+   ],
+   "expect": [
+    "credential_assignment"
+   ],
+   "mask": "secret=/a?next=/b&api_key=/c?token=[secret:credential_assignment]",
+   "v1": false
+  },
+  {
+   "id": "resume-three-labels",
+   "kind": "positive",
+   "parts": [
+    "secret=/a?token=/b?password=/c?access_token=",
+    "Synth3tic",
+    "Value0nly"
+   ],
+   "expect": [
+    "credential_assignment"
+   ],
+   "mask": "secret=/a?token=/b?password=/c?access_token=[secret:credential_assignment]",
+   "v1": false
+  },
+  {
+   "id": "resume-relative-path",
+   "kind": "positive",
+   "parts": [
+    "token: ./cb?password=",
+    "Synth3tic",
+    "Value0nly"
+   ],
+   "expect": [
+    "credential_assignment"
+   ],
+   "mask": "token: ./cb?password=[secret:credential_assignment]",
+   "v1": false
+  },
+  {
+   "id": "resume-parent-path",
+   "kind": "positive",
+   "parts": [
+    "token: ../cb?password=",
+    "Synth3tic",
+    "Value0nly"
+   ],
+   "expect": [
+    "credential_assignment"
+   ],
+   "mask": "token: ../cb?password=[secret:credential_assignment]",
+   "v1": true
+  },
+  {
+   "id": "resume-home-path",
+   "kind": "positive",
+   "parts": [
+    "secret=~/cb?token=",
+    "Synth3tic",
+    "Value0nly"
+   ],
+   "expect": [
+    "credential_assignment"
+   ],
+   "mask": "secret=~/cb?token=[secret:credential_assignment]",
+   "v1": false
+  },
+  {
+   "id": "resume-quoted-path",
+   "kind": "positive",
+   "parts": [
+    "secret=\"/cb?token=",
+    "Synth3tic",
+    "Value0nly",
+    "\""
+   ],
+   "expect": [
+    "credential_assignment"
+   ],
+   "mask": "secret=\"/cb?token=[secret:credential_assignment]\"",
+   "v1": false
+  },
+  {
+   "id": "resume-single-quoted-path",
+   "kind": "positive",
+   "parts": [
+    "secret='/cb?token=",
+    "Synth3tic",
+    "Value0nly",
+    "'"
+   ],
+   "expect": [
+    "credential_assignment"
+   ],
+   "mask": "secret='/cb?token=[secret:credential_assignment]'",
+   "v1": false
+  },
+  {
+   "id": "resume-backquoted-path",
+   "kind": "positive",
+   "parts": [
+    "secret=`/cb?token=",
+    "Synth3tic",
+    "Value0nly",
+    "`"
+   ],
+   "expect": [
+    "credential_assignment"
+   ],
+   "mask": "secret=`/cb?token=[secret:credential_assignment]`",
+   "v1": false
+  },
+  {
+   "id": "resume-quoted-three-labels",
+   "kind": "positive",
+   "parts": [
+    "{\"secret\": \"/a?token=/b?password=",
+    "Synth3tic",
+    "Value0nly",
+    "\"}"
+   ],
+   "expect": [
+    "credential_assignment"
+   ],
+   "mask": "{\"secret\": \"/a?token=/b?password=[secret:credential_assignment]\"}",
+   "v1": false
+  },
+  {
+   "id": "resume-json-in-a-value",
+   "kind": "positive",
+   "parts": [
+    "secret=/cb?state={\"token\": \"",
+    "Synth3tic",
+    "Value0nly",
+    "\"}"
+   ],
+   "expect": [
+    "credential_assignment"
+   ],
+   "mask": "secret=/cb?state={\"token\": \"[secret:credential_assignment]\"}",
+   "v1": true
+  },
+  {
+   "id": "resume-json-escaped-quotes",
+   "kind": "positive",
+   "parts": [
+    "secret=\"/cb?x={\\\"token\\\":\\\"",
+    "Synth3tic",
+    "Value0nly",
+    "\\\"}\""
+   ],
+   "expect": [
+    "credential_assignment"
+   ],
+   "mask": "secret=\"/cb?x={\\\"token\\\":\\\"[secret:credential_assignment]\\\"}\"",
+   "v1": true
+  },
+  {
+   "id": "resume-label-as-a-value",
+   "kind": "positive",
+   "parts": [
+    "token=password: ",
+    "Synth3tic",
+    "Value0nly"
+   ],
+   "expect": [
+    "credential_assignment"
+   ],
+   "mask": "token=password: [secret:credential_assignment]",
+   "v1": false
+  },
+  {
+   "id": "resume-repeated-label",
+   "kind": "positive",
+   "parts": [
+    "password: password: ",
+    "Synth3tic",
+    "Value0nly"
+   ],
+   "expect": [
+    "credential_assignment"
+   ],
+   "mask": "password: password: [secret:credential_assignment]",
+   "v1": false
+  },
+  {
+   "id": "resume-repeated-label-quoted",
+   "kind": "positive",
+   "parts": [
+    "\"password\": \"password\": \"",
+    "Synth3tic",
+    "Value0nly",
+    "\""
+   ],
+   "expect": [
+    "credential_assignment"
+   ],
+   "mask": "\"password\": \"password\": \"[secret:credential_assignment]\"",
+   "v1": false
+  },
+  {
+   "id": "resume-after-a-line-end",
+   "kind": "positive",
+   "parts": [
+    "secret=/cb?\ntoken=",
+    "Synth3tic",
+    "Value0nly"
+   ],
+   "expect": [
+    "credential_assignment"
+   ],
+   "mask": "secret=/cb?\ntoken=[secret:credential_assignment]",
+   "v1": true
+  },
+  {
+   "id": "resume-after-a-crlf",
+   "kind": "positive",
+   "parts": [
+    "secret=/cb?\r\ntoken=",
+    "Synth3tic",
+    "Value0nly",
+    "\r\n"
+   ],
+   "expect": [
+    "credential_assignment"
+   ],
+   "mask": "secret=/cb?\r\ntoken=[secret:credential_assignment]\r\n",
+   "v1": true
+  },
+  {
+   "id": "resume-after-a-semicolon",
+   "kind": "positive",
+   "parts": [
+    "secret=/cb;token=",
+    "Synth3tic",
+    "Value0nly"
+   ],
+   "expect": [
+    "credential_assignment"
+   ],
+   "mask": "secret=/cb;token=[secret:credential_assignment]",
+   "v1": true
+  },
+  {
+   "id": "resume-after-an-ampersand",
+   "kind": "positive",
+   "parts": [
+    "secret=/cb?a=1&token=",
+    "Synth3tic",
+    "Value0nly"
+   ],
+   "expect": [
+    "credential_assignment"
+   ],
+   "mask": "secret=/cb?a=1&token=[secret:credential_assignment]",
+   "v1": false
+  },
+  {
+   "id": "resume-after-a-placeholder",
+   "kind": "positive",
+   "parts": [
+    "token=<TOKEN>&token=",
+    "Synth3tic",
+    "Value0nly"
+   ],
+   "expect": [
+    "credential_assignment"
+   ],
+   "mask": "token=<TOKEN>&token=[secret:credential_assignment]",
+   "v1": true
+  },
+  {
+   "id": "resume-after-an-x-placeholder",
+   "kind": "positive",
+   "parts": [
+    "token=xxxxxxxx token=",
+    "Synth3tic",
+    "Value0nly"
+   ],
+   "expect": [
+    "credential_assignment"
+   ],
+   "mask": "token=xxxxxxxx token=[secret:credential_assignment]",
+   "v1": true
+  },
+  {
+   "id": "resume-after-a-quoted-placeholder",
+   "kind": "positive",
+   "parts": [
+    "password=\"<DB_PASSWORD>\" password=\"",
+    "Synth3tic",
+    "Value0nly",
+    "\""
+   ],
+   "expect": [
+    "credential_assignment"
+   ],
+   "mask": "password=\"<DB_PASSWORD>\" password=\"[secret:credential_assignment]\"",
+   "v1": true
+  },
+  {
+   "id": "resume-after-an-elided-value",
+   "kind": "positive",
+   "parts": [
+    "token=\"sk-...\" token=",
+    "Synth3tic",
+    "Value0nly"
+   ],
+   "expect": [
+    "credential_assignment"
+   ],
+   "mask": "token=\"sk-...\" token=[secret:credential_assignment]",
+   "v1": true
+  },
+  {
+   "id": "resume-after-a-call",
+   "kind": "positive",
+   "parts": [
+    "token=make_token2(secret=",
+    "Synth3tic",
+    "Value0nly"
+   ],
+   "expect": [
+    "credential_assignment"
+   ],
+   "mask": "token=make_token2(secret=[secret:credential_assignment]",
+   "v1": true
+  },
+  {
+   "id": "resume-after-the-guard-mark",
+   "kind": "positive",
+   "parts": [
+    "token=[secret:github_token] token=",
+    "Synth3tic",
+    "Value0nly"
+   ],
+   "expect": [
+    "credential_assignment"
+   ],
+   "mask": "token=[secret:github_token] token=[secret:credential_assignment]",
+   "v1": true
+  },
+  {
+   "id": "query-then-index",
+   "kind": "positive",
+   "parts": [
+    "https://h.invalid/x?access_token=",
+    "Synth3tic",
+    "Value0nly",
+    "&filter[name]=a"
+   ],
+   "expect": [
+    "credential_assignment"
+   ],
+   "mask": "https://h.invalid/x?access_token=[secret:credential_assignment]&filter[name]=a",
+   "v1": false
+  },
+  {
+   "id": "query-then-list",
+   "kind": "positive",
+   "parts": [
+    "token=",
+    "Synth3tic",
+    "Value0nly",
+    "&ids[]=1"
+   ],
+   "expect": [
+    "credential_assignment"
+   ],
+   "mask": "token=[secret:credential_assignment]&ids[]=1",
+   "v1": false
+  },
+  {
+   "id": "query-then-call",
+   "kind": "positive",
+   "parts": [
+    "token=",
+    "Synth3tic",
+    "Value0nly",
+    "&callback=f(x)"
+   ],
+   "expect": [
+    "credential_assignment"
+   ],
+   "mask": "token=[secret:credential_assignment]&callback=f(x)",
+   "v1": false
+  },
+  {
+   "id": "resume-then-query-then-index",
+   "kind": "positive",
+   "parts": [
+    "secret=/cb?token=",
+    "Synth3tic",
+    "Value0nly",
+    "&ids[]=1"
+   ],
+   "expect": [
+    "credential_assignment"
+   ],
+   "mask": "secret=/cb?token=[secret:credential_assignment]&ids[]=1",
+   "v1": false
+  },
+  {
+   "id": "pem-first-line-elided",
+   "kind": "positive",
+   "parts": [
+    "-----BEGIN PRIV",
+    "ATE KEY-----\nxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n",
+    "MIIEvQIBADANBgkqhkiG",
+    "9w0BAQEFAASCBKcwggSj\n-----END PRIVATE KEY-----"
+   ],
+   "expect": [
+    "pem_private_key"
+   ],
+   "mask": "[secret:pem_private_key]",
+   "v1": false
+  },
+  {
+   "id": "nul-interleaved-assignment",
+   "kind": "positive",
+   "parts": [
+    "t\u0000o\u0000k\u0000e\u0000n\u0000=\u0000",
+    "S\u0000y\u0000n\u0000t\u0000h\u00003\u0000t\u0000i\u0000c\u0000",
+    "V\u0000a\u0000l\u0000u\u0000e\u00000\u0000n\u0000l\u0000y",
+    "\u0000"
+   ],
+   "expect": [
+    "credential_assignment"
+   ],
+   "mask": "t\u0000o\u0000k\u0000e\u0000n\u0000=\u0000[secret:credential_assignment]\u0000",
+   "v1": false
+  },
+  {
+   "id": "nul-interleaved-token",
+   "kind": "positive",
+   "parts": [
+    "k\u0000e\u0000y\u0000 \u0000g\u0000h\u0000",
+    "p\u0000_\u0000S\u0000y\u0000n\u0000t\u0000h\u00003\u0000t\u0000i\u0000c\u0000T\u0000e\u0000s\u0000t\u0000V\u0000a\u0000l\u0000u\u0000e\u00000\u0000n\u0000l\u0000y\u0000",
+    "A\u0000b\u0000C\u0000d\u0000E\u0000f\u0000G\u0000h\u00001\u00002\u0000"
+   ],
+   "expect": [
+    "github_token"
+   ],
+   "mask": "k\u0000e\u0000y\u0000 \u0000[secret:github_token]\u0000",
+   "v1": false
+  },
+  {
+   "id": "nul-split-label",
+   "kind": "positive",
+   "parts": [
+    "tok\u0000en=",
+    "Synth3tic",
+    "Value0nly"
+   ],
+   "expect": [
+    "credential_assignment"
+   ],
+   "mask": "tok\u0000en=[secret:credential_assignment]",
+   "v1": false
+  },
+  {
+   "id": "nul-split-value",
+   "kind": "positive",
+   "parts": [
+    "token=",
+    "Synth3tic\u0000\u0000",
+    "Value0nly"
+   ],
+   "expect": [
+    "credential_assignment"
+   ],
+   "mask": "token=[secret:credential_assignment]",
+   "v1": true
+  },
+  {
+   "id": "nul-nested",
+   "kind": "positive",
+   "parts": [
+    "s\u0000e\u0000c\u0000r\u0000e\u0000t\u0000=\u0000/\u0000c\u0000b\u0000?\u0000t\u0000o\u0000k\u0000e\u0000n\u0000=\u0000",
+    "S\u0000y\u0000n\u0000t\u0000h\u00003\u0000t\u0000i\u0000c\u0000",
+    "V\u0000a\u0000l\u0000u\u0000e\u00000\u0000n\u0000l\u0000y",
+    "\u0000"
+   ],
+   "expect": [
+    "credential_assignment"
+   ],
+   "mask": "s\u0000e\u0000c\u0000r\u0000e\u0000t\u0000=\u0000/\u0000c\u0000b\u0000?\u0000t\u0000o\u0000k\u0000e\u0000n\u0000=\u0000[secret:credential_assignment]\u0000",
+   "v1": false
+  },
+  {
+   "id": "url-encoded-operator",
+   "kind": "positive",
+   "parts": [
+    "token%3D",
+    "Synth3tic",
+    "Value0nly"
+   ],
+   "expect": [
+    "credential_assignment"
+   ],
+   "mask": "token%3D[secret:credential_assignment]",
+   "v1": false
+  },
+  {
+   "id": "url-encoded-colon-lowercase",
+   "kind": "positive",
+   "parts": [
+    "password%3a",
+    "Synth3tic",
+    "Value0nly"
+   ],
+   "expect": [
+    "credential_assignment"
+   ],
+   "mask": "password%3a[secret:credential_assignment]",
+   "v1": false
+  },
+  {
+   "id": "url-encoded-question-mark",
+   "kind": "positive",
+   "parts": [
+    "https://h.invalid/?next=%2Fcb%3Ftoken=",
+    "Synth3tic",
+    "Value0nly"
+   ],
+   "expect": [
+    "credential_assignment"
+   ],
+   "mask": "https://h.invalid/?next=%2Fcb%3Ftoken=[secret:credential_assignment]",
+   "v1": false
+  },
+  {
+   "id": "url-encoded-twice",
+   "kind": "positive",
+   "parts": [
+    "next=%252Fcb%253Ftoken%253D",
+    "Synth3tic",
+    "Value0nly"
+   ],
+   "expect": [
+    "credential_assignment"
+   ],
+   "mask": "next=%252Fcb%253Ftoken%253D[secret:credential_assignment]",
+   "v1": false
+  },
+  {
+   "id": "url-encoded-nested",
+   "kind": "positive",
+   "parts": [
+    "secret=/cb?next=%2Fa%3Ftoken%3D",
+    "Synth3tic",
+    "Value0nly"
+   ],
+   "expect": [
+    "credential_assignment"
+   ],
+   "mask": "secret=/cb?next=%2Fa%3Ftoken%3D[secret:credential_assignment]",
+   "v1": false
+  },
+  {
+   "id": "url-encoded-before-a-token",
+   "kind": "positive",
+   "parts": [
+    "next%3Dgh",
+    "p_Synth3ticTestValue0nly",
+    "AbCdEfGh12"
+   ],
+   "expect": [
+    "github_token"
+   ],
+   "mask": "next%3D[secret:github_token]",
+   "v1": false
+  },
+  {
+   "id": "url-encoded-credentials",
+   "kind": "positive",
+   "parts": [
+    "next=https%3A%2F%2Fuser%3A",
+    "Synth3",
+    "tic%40h.invalid%2Fx"
+   ],
+   "expect": [
+    "url_credentials"
+   ],
+   "mask": "next=https%3A%2F%2Fuser%3A[secret:url_credentials]%40h.invalid%2Fx",
+   "v1": false
+  },
+  {
+   "id": "json-escaped-query",
+   "kind": "positive",
+   "parts": [
+    "\"https://h.invalid/x?a=1\\u0026token\\u003d",
+    "Synth3tic",
+    "Value0nly",
+    "\""
+   ],
+   "expect": [
+    "credential_assignment"
+   ],
+   "mask": "\"https://h.invalid/x?a=1\\u0026token\\u003d[secret:credential_assignment]\"",
+   "v1": false
+  },
+  {
+   "id": "json-escaped-line-end",
+   "kind": "positive",
+   "parts": [
+    "{\"log\": \"start\\npassword: ",
+    "Synth3tic",
+    "Value0nly",
+    "\"}"
+   ],
+   "expect": [
+    "credential_assignment"
+   ],
+   "mask": "{\"log\": \"start\\npassword: [secret:credential_assignment]\"}",
+   "v1": false
+  },
+  {
+   "id": "json-escaped-tab-before-a-token",
+   "kind": "positive",
+   "parts": [
+    "\"key:\\tgh",
+    "p_Synth3ticTestValue0nly",
+    "AbCdEfGh12\""
+   ],
+   "expect": [
+    "github_token"
+   ],
+   "mask": "\"key:\\t[secret:github_token]\"",
+   "v1": false
+  },
+  {
+   "id": "json-in-json",
+   "kind": "positive",
+   "parts": [
+    "{\"a\": \"{\\\"b\\\": \\\"{\\\\\\\"token\\\\\\\": \\\\\\\"",
+    "Synth3tic",
+    "Value0nly",
+    "\\\\\\\"}\\\"}\"}"
+   ],
+   "expect": [
+    "credential_assignment"
+   ],
+   "mask": "{\"a\": \"{\\\"b\\\": \\\"{\\\\\\\"token\\\\\\\": \\\\\\\"[secret:credential_assignment]\\\\\\\"}\\\"}\"}",
+   "v1": false
+  },
+  {
+   "id": "json-escaped-accent",
+   "kind": "positive",
+   "parts": [
+    "\"cl\\u00e9 API : ",
+    "Synth3tic",
+    "Value0nly",
+    "\""
+   ],
+   "expect": [
+    "credential_assignment"
+   ],
+   "mask": "\"cl\\u00e9 API : [secret:credential_assignment]\"",
+   "v1": false
+  },
+  {
+   "id": "json-escaped-slashes",
+   "kind": "positive",
+   "parts": [
+    "\"https:\\/\\/user:",
+    "Synth3",
+    "tic@h.invalid\""
+   ],
+   "expect": [
+    "url_credentials"
+   ],
+   "mask": "\"https:\\/\\/user:[secret:url_credentials]@h.invalid\"",
+   "v1": false
+  },
+  {
+   "id": "json-then-url-encoding",
+   "kind": "positive",
+   "parts": [
+    "x=%7B%22a%22%3A%22%5Cnpassword%3D",
+    "Synth3tic",
+    "Value0nly",
+    "%22%7D"
+   ],
+   "expect": [
+    "credential_assignment"
+   ],
+   "mask": "x=%7B%22a%22%3A%22%5Cnpassword%3D[secret:credential_assignment]%22%7D",
+   "v1": false
+  },
+  {
+   "id": "form-value-after-a-plus",
+   "kind": "positive",
+   "parts": [
+    "q=token%3A+",
+    "Synth3tic",
+    "Value0nly",
+    "+next"
+   ],
+   "expect": [
+    "credential_assignment"
+   ],
+   "mask": "q=token%3A+[secret:credential_assignment]+next",
+   "v1": false
+  },
+  {
+   "id": "form-value-after-encoded-operator-and-plus",
+   "kind": "positive",
+   "parts": [
+    "q=password+%3D+",
+    "Synth3tic",
+    "Value0nly"
+   ],
+   "expect": [
+    "credential_assignment"
+   ],
+   "mask": "q=password+%3D+[secret:credential_assignment]",
+   "v1": false
+  },
+  {
+   "id": "form-bearer",
+   "kind": "positive",
+   "parts": [
+    "h=Authorization%3A+Bearer+",
+    "Synth3ticValue",
+    "0nly1234&x=1"
+   ],
+   "expect": [
+    "bearer_token"
+   ],
+   "mask": "h=Authorization%3A+Bearer+[secret:bearer_token]&x=1",
+   "v1": false
+  },
+  {
+   "id": "form-plus-inside-a-value",
+   "kind": "positive",
+   "parts": [
+    "token%3D",
+    "Synth3tic+Val",
+    "ue0nly"
+   ],
+   "expect": [
+    "credential_assignment"
+   ],
+   "mask": "token%3D[secret:credential_assignment]",
+   "v1": false
+  },
+  {
+   "id": "form-plus-splits-a-short-start",
+   "kind": "positive",
+   "parts": [
+    "token%3D",
+    "Ab1+",
+    "Value0nly"
+   ],
+   "expect": [
+    "credential_assignment"
+   ],
+   "mask": "token%3D[secret:credential_assignment]",
+   "v1": false
+  },
+  {
+   "id": "form-value-then-ampersand",
+   "kind": "positive",
+   "parts": [
+    "next=%2Fcb%3Ftoken%3D",
+    "Synth3tic",
+    "Value0nly",
+    "&x=1"
+   ],
+   "expect": [
+    "credential_assignment"
+   ],
+   "mask": "next=%2Fcb%3Ftoken%3D[secret:credential_assignment]&x=1",
+   "v1": false
+  },
+  {
+   "id": "form-encoded-plus-in-a-value",
+   "kind": "positive",
+   "parts": [
+    "token%3D",
+    "Ab1%2B",
+    "Value0nly"
+   ],
+   "expect": [
+    "credential_assignment"
+   ],
+   "mask": "token%3D[secret:credential_assignment]",
+   "v1": false
+  },
+  {
+   "id": "url-encoded-accent",
+   "kind": "positive",
+   "parts": [
+    "cl%C3%A9%20API%3D",
+    "Synth3tic",
+    "Value0nly"
+   ],
+   "expect": [
+    "credential_assignment"
+   ],
+   "mask": "cl%C3%A9%20API%3D[secret:credential_assignment]",
+   "v1": false
+  },
+  {
+   "id": "url-encoded-no-break-space",
+   "kind": "positive",
+   "parts": [
+    "Mot%20de%20passe%C2%A0%3A%C2%A0",
+    "Synth3tic",
+    "Value0nly"
+   ],
+   "expect": [
+    "credential_assignment"
+   ],
+   "mask": "Mot%20de%20passe%C2%A0%3A%C2%A0[secret:credential_assignment]",
+   "v1": false
+  },
+  {
+   "id": "hex-escape",
+   "kind": "positive",
+   "parts": [
+    "token\\x3d",
+    "Synth3tic",
+    "Value0nly"
+   ],
+   "expect": [
+    "credential_assignment"
+   ],
+   "mask": "token\\x3d[secret:credential_assignment]",
+   "v1": false
+  },
+  {
+   "id": "form-bearer-without-escape",
+   "kind": "positive",
+   "parts": [
+    "https://h.invalid/?h=Bearer+",
+    "Synth3ticValue",
+    "0nly1234"
+   ],
+   "expect": [
+    "bearer_token"
+   ],
+   "mask": "https://h.invalid/?h=Bearer+[secret:bearer_token]",
+   "v1": false
+  },
+  {
+   "id": "resume-bearer",
+   "kind": "positive",
+   "parts": [
+    "Bearer authorization-header/Bearer ",
+    "Synth3ticValue",
+    "0nly1234"
+   ],
+   "expect": [
+    "bearer_token"
+   ],
+   "mask": "Bearer authorization-header/Bearer [secret:bearer_token]",
+   "v1": false
+  },
+  {
+   "id": "markdown-bold-label",
+   "kind": "positive",
+   "parts": [
+    "**Password**: ",
+    "Synth3tic",
+    "Value0nly"
+   ],
+   "expect": [
+    "credential_assignment"
+   ],
+   "mask": "**Password**: [secret:credential_assignment]",
+   "v1": false
+  },
+  {
+   "id": "markdown-bold-label-and-colon",
+   "kind": "positive",
+   "parts": [
+    "**Mot de passe :** ",
+    "Synth3tic",
+    "Value0nly"
+   ],
+   "expect": [
+    "credential_assignment"
+   ],
+   "mask": "**Mot de passe :** [secret:credential_assignment]",
+   "v1": false
+  },
+  {
+   "id": "markdown-code-label",
+   "kind": "positive",
+   "parts": [
+    "`password`: ",
+    "Synth3tic",
+    "Value0nly"
+   ],
+   "expect": [
+    "credential_assignment"
+   ],
+   "mask": "`password`: [secret:credential_assignment]",
+   "v1": false
+  },
+  {
+   "id": "markdown-code-label-and-value",
+   "kind": "positive",
+   "parts": [
+    "- `api_key` : `",
+    "Synth3tic",
+    "Value0nly",
+    "`"
+   ],
+   "expect": [
+    "credential_assignment"
+   ],
+   "mask": "- `api_key` : `[secret:credential_assignment]`",
+   "v1": false
+  },
+  {
+   "id": "markdown-underscored-label",
+   "kind": "positive",
+   "parts": [
+    "__password__: ",
+    "Synth3tic",
+    "Value0nly"
+   ],
+   "expect": [
+    "credential_assignment"
+   ],
+   "mask": "__password__: [secret:credential_assignment]",
+   "v1": false
+  },
+  {
+   "id": "markdown-bold-then-code",
+   "kind": "positive",
+   "parts": [
+    "**Token:** `",
+    "Synth3tic",
+    "Value0nly",
+    "`"
+   ],
+   "expect": [
+    "credential_assignment"
+   ],
+   "mask": "**Token:** `[secret:credential_assignment]`",
+   "v1": false
+  },
+  {
+   "id": "string-prefix-bytes",
+   "kind": "positive",
+   "parts": [
+    "password=b\"",
+    "Synth3tic",
+    "Value0nly",
+    "\""
+   ],
+   "expect": [
+    "credential_assignment"
+   ],
+   "mask": "password=b\"[secret:credential_assignment]\"",
+   "v1": false
+  },
+  {
+   "id": "string-prefix-raw",
+   "kind": "positive",
+   "parts": [
+    "password = r'",
+    "Synth3tic",
+    "Value0nly",
+    "'"
+   ],
+   "expect": [
+    "credential_assignment"
+   ],
+   "mask": "password = r'[secret:credential_assignment]'",
+   "v1": false
+  },
+  {
+   "id": "string-prefix-csharp",
+   "kind": "positive",
+   "parts": [
+    "password = @\"",
+    "Synth3tic",
+    "Value0nly",
+    "\""
+   ],
+   "expect": [
+    "credential_assignment"
+   ],
+   "mask": "password = @\"[secret:credential_assignment]\"",
+   "v1": false
+  },
+  {
+   "id": "triple-quotes",
+   "kind": "positive",
+   "parts": [
+    "password = \"\"\"",
+    "Synth3tic",
+    "Value0nly",
+    "\"\"\""
+   ],
+   "expect": [
+    "credential_assignment"
+   ],
+   "mask": "password = \"\"\"[secret:credential_assignment]\"\"\"",
+   "v1": false
+  },
+  {
+   "id": "french-quotes",
+   "kind": "positive",
+   "parts": [
+    "mot de passe : \u00ab\u00a0",
+    "Synth3tic",
+    "Value0nly",
+    "\u00a0\u00bb"
+   ],
+   "expect": [
+    "credential_assignment"
+   ],
+   "mask": "mot de passe : \u00ab\u00a0[secret:credential_assignment]\u00a0\u00bb",
+   "v1": false
+  },
+  {
+   "id": "curly-quotes",
+   "kind": "positive",
+   "parts": [
+    "password: \u201c",
+    "Synth3tic",
+    "Value0nly",
+    "\u201d"
+   ],
+   "expect": [
+    "credential_assignment"
+   ],
+   "mask": "password: \u201c[secret:credential_assignment]\u201d",
+   "v1": false
+  },
+  {
+   "id": "operator-make",
+   "kind": "positive",
+   "parts": [
+    "API_TOKEN ?= ",
+    "Synth3tic",
+    "Value0nly"
+   ],
+   "expect": [
+    "credential_assignment"
+   ],
+   "mask": "API_TOKEN ?= [secret:credential_assignment]",
+   "v1": false
+  },
+  {
+   "id": "operator-or",
+   "kind": "positive",
+   "parts": [
+    "token ||= \"",
+    "Synth3tic",
+    "Value0nly",
+    "\""
+   ],
+   "expect": [
+    "credential_assignment"
+   ],
+   "mask": "token ||= \"[secret:credential_assignment]\"",
+   "v1": false
+  },
+  {
+   "id": "operator-nullish",
+   "kind": "positive",
+   "parts": [
+    "token ??= \"",
+    "Synth3tic",
+    "Value0nly",
+    "\""
+   ],
+   "expect": [
+    "credential_assignment"
+   ],
+   "mask": "token ??= \"[secret:credential_assignment]\"",
+   "v1": false
+  },
+  {
+   "id": "operator-append",
+   "kind": "positive",
+   "parts": [
+    "TOKEN+=",
+    "Synth3tic",
+    "Value0nly"
+   ],
+   "expect": [
+    "credential_assignment"
+   ],
+   "mask": "TOKEN+=[secret:credential_assignment]",
+   "v1": false
+  },
+  {
+   "id": "operator-arrow",
+   "kind": "positive",
+   "parts": [
+    "password <- \"",
+    "Synth3tic",
+    "Value0nly",
+    "\""
+   ],
+   "expect": [
+    "credential_assignment"
+   ],
+   "mask": "password <- \"[secret:credential_assignment]\"",
+   "v1": false
+  },
+  {
+   "id": "floor-value-then-placeholder-string",
+   "kind": "positive",
+   "parts": [
+    "token=",
+    "Synth3tic",
+    "Value0nly=",
+    "\"placeholder\""
+   ],
+   "expect": [
+    "credential_assignment"
+   ],
+   "mask": "token=[secret:credential_assignment]\"placeholder\"",
+   "v1": true
+  },
+  {
+   "id": "floor-value-then-template-string",
+   "kind": "positive",
+   "parts": [
+    "password=",
+    "Synth3tic",
+    "Value0nly=",
+    "\"<PASSWORD>\""
+   ],
+   "expect": [
+    "credential_assignment"
+   ],
+   "mask": "password=[secret:credential_assignment]\"<PASSWORD>\"",
+   "v1": true
+  },
+  {
+   "id": "floor-value-then-word-string",
+   "kind": "positive",
+   "parts": [
+    "token: ",
+    "Synth3tic",
+    "Value0nly",
+    " = \"obligatoire\""
+   ],
+   "expect": [
+    "credential_assignment"
+   ],
+   "mask": "token: [secret:credential_assignment] = \"obligatoire\"",
+   "v1": true
+  },
+  {
+   "id": "floor-value-then-other-value",
+   "kind": "positive",
+   "parts": [
+    "password=",
+    "Synth3tic",
+    "Value0nly=",
+    "\"abcd12345\""
+   ],
+   "expect": [
+    "credential_assignment"
+   ],
+   "mask": "password=[secret:credential_assignment]\"abcd12345\"",
+   "v1": true
+  },
+  {
+   "id": "form-plus-after-3d-in-a-value",
+   "kind": "positive",
+   "parts": [
+    "token%3D",
+    "Q3d+",
+    "xyZ98765"
+   ],
+   "expect": [
+    "credential_assignment"
+   ],
+   "mask": "token%3D[secret:credential_assignment]",
+   "v1": false
+  },
+  {
+   "id": "form-plus-after-3a-in-a-value",
+   "kind": "positive",
+   "parts": [
+    "token%3D",
+    "Ab3A+",
+    "Hunter2024"
+   ],
+   "expect": [
+    "credential_assignment"
+   ],
+   "mask": "token%3D[secret:credential_assignment]",
+   "v1": false
+  },
+  {
+   "id": "form-bearer-repeated",
+   "kind": "positive",
+   "parts": [
+    "bearer+bearer+",
+    "Synth3ticValue",
+    "0nly1234"
+   ],
+   "expect": [
+    "bearer_token"
+   ],
+   "mask": "bearer+bearer+[secret:bearer_token]",
+   "v1": false
+  },
+  {
+   "id": "doc-url-template",
+   "kind": "negative",
+   "text": "https://h.invalid/cb?token=<TOKEN>&page=2",
+   "expect": [],
+   "mask": "https://h.invalid/cb?token=<TOKEN>&page=2"
+  },
+  {
+   "id": "doc-url-x",
+   "kind": "negative",
+   "text": "https://h.invalid/cb?token=xxxx",
+   "expect": [],
+   "mask": "https://h.invalid/cb?token=xxxx"
+  },
+  {
+   "id": "doc-url-elided",
+   "kind": "negative",
+   "text": "https://h.invalid/cb?token=...",
+   "expect": [],
+   "mask": "https://h.invalid/cb?token=..."
+  },
+  {
+   "id": "doc-url-response-type",
+   "kind": "negative",
+   "text": "https://h.invalid/auth?response_type=token&client_id=app2024",
+   "expect": [],
+   "mask": "https://h.invalid/auth?response_type=token&client_id=app2024"
+  },
+  {
+   "id": "doc-url-encoded",
+   "kind": "negative",
+   "text": "https://h.invalid/auth?redirect_uri=https%3A%2F%2Fapp.invalid%2Fcb%3Fstate%3D1&response_type=token%20id",
+   "expect": [],
+   "mask": "https://h.invalid/auth?redirect_uri=https%3A%2F%2Fapp.invalid%2Fcb%3Fstate%3D1&response_type=token%20id"
+  },
+  {
+   "id": "doc-url-encoded-template",
+   "kind": "negative",
+   "text": "next=%2Fcb%3Ftoken%3D<TOKEN>",
+   "expect": [],
+   "mask": "next=%2Fcb%3Ftoken%3D<TOKEN>"
+  },
+  {
+   "id": "doc-url-encoded-number",
+   "kind": "negative",
+   "text": "next=%2Fcb%3Fmax_tokens%3D30000000",
+   "expect": [],
+   "mask": "next=%2Fcb%3Fmax_tokens%3D30000000"
+  },
+  {
+   "id": "doc-url-encoded-user",
+   "kind": "negative",
+   "text": "https://h.invalid/?next=https%3A%2F%2Fh2.invalid%2F%40user",
+   "expect": [],
+   "mask": "https://h.invalid/?next=https%3A%2F%2Fh2.invalid%2F%40user"
+  },
+  {
+   "id": "doc-url-encoded-email",
+   "kind": "negative",
+   "text": "mailto?to=a%40b.invalid&cc=c%40d.invalid",
+   "expect": [],
+   "mask": "mailto?to=a%40b.invalid&cc=c%40d.invalid"
+  },
+  {
+   "id": "doc-nested-template",
+   "kind": "negative",
+   "text": "secret=/cb?token=<TOKEN>",
+   "expect": [],
+   "mask": "secret=/cb?token=<TOKEN>"
+  },
+  {
+   "id": "doc-nested-x",
+   "kind": "negative",
+   "text": "secret=/cb?token=xxxxxxxx",
+   "expect": [],
+   "mask": "secret=/cb?token=xxxxxxxx"
+  },
+  {
+   "id": "doc-nested-path",
+   "kind": "negative",
+   "text": "secret=/cb?token=/run/secrets/t1",
+   "expect": [],
+   "mask": "secret=/cb?token=/run/secrets/t1"
+  },
+  {
+   "id": "doc-nested-three-paths",
+   "kind": "negative",
+   "text": "secret=/a?token=/b?password=/c/d1",
+   "expect": [],
+   "mask": "secret=/a?token=/b?password=/c/d1"
+  },
+  {
+   "id": "doc-nested-letters",
+   "kind": "negative",
+   "text": "token=password: changeme",
+   "expect": [],
+   "mask": "token=password: changeme"
+  },
+  {
+   "id": "doc-nested-short",
+   "kind": "negative",
+   "text": "secret=/cb?token=abc1",
+   "expect": [],
+   "mask": "secret=/cb?token=abc1"
+  },
+  {
+   "id": "doc-quoted-nested-template",
+   "kind": "negative",
+   "text": "secret=\"/cb?token=<TOKEN>\"",
+   "expect": [],
+   "mask": "secret=\"/cb?token=<TOKEN>\""
+  },
+  {
+   "id": "doc-repeated-placeholder",
+   "kind": "negative",
+   "text": "token=<TOKEN> token=<TOKEN>",
+   "expect": [],
+   "mask": "token=<TOKEN> token=<TOKEN>"
+  },
+  {
+   "id": "doc-placeholder-then-file",
+   "kind": "negative",
+   "text": "token=<TOKEN> token_file=/run/t1",
+   "expect": [],
+   "mask": "token=<TOKEN> token_file=/run/t1"
+  },
+  {
+   "id": "code-call",
+   "kind": "negative",
+   "text": "token = make_token2(user1)",
+   "expect": [],
+   "mask": "token = make_token2(user1)"
+  },
+  {
+   "id": "code-nested-call",
+   "kind": "negative",
+   "text": "token = f(password=get_password2(x1))",
+   "expect": [],
+   "mask": "token = f(password=get_password2(x1))"
+  },
+  {
+   "id": "code-index",
+   "kind": "negative",
+   "text": "password = config[\"db1\"]",
+   "expect": [],
+   "mask": "password = config[\"db1\"]"
+  },
+  {
+   "id": "code-ampersand-call",
+   "kind": "negative",
+   "text": "token=a&b&make(1)",
+   "expect": [],
+   "mask": "token=a&b&make(1)"
+  },
+  {
+   "id": "code-self-call",
+   "kind": "negative",
+   "text": "secret=self.token2[0]",
+   "expect": [],
+   "mask": "secret=self.token2[0]"
+  },
+  {
+   "id": "code-keyword-arguments",
+   "kind": "negative",
+   "text": "connect(password=password, token=token)",
+   "expect": [],
+   "mask": "connect(password=password, token=token)"
+  },
+  {
+   "id": "code-comparison-chain",
+   "kind": "negative",
+   "text": "ok = token == other1 and secret != other2",
+   "expect": [],
+   "mask": "ok = token == other1 and secret != other2"
+  },
+  {
+   "id": "code-format",
+   "kind": "negative",
+   "text": "\"token=%s, secret=%s\" % (a1, b2)",
+   "expect": [],
+   "mask": "\"token=%s, secret=%s\" % (a1, b2)"
+  },
+  {
+   "id": "code-fstring",
+   "kind": "negative",
+   "text": "f\"token={token}&secret={secret1}\"",
+   "expect": [],
+   "mask": "f\"token={token}&secret={secret1}\""
+  },
+  {
+   "id": "code-javascript-template",
+   "kind": "negative",
+   "text": "`/cb?token=${token1}&x=${y2}`",
+   "expect": [],
+   "mask": "`/cb?token=${token1}&x=${y2}`"
+  },
+  {
+   "id": "code-regex",
+   "kind": "negative",
+   "text": "r\"(?:token|secret)=[^&]+\"",
+   "expect": [],
+   "mask": "r\"(?:token|secret)=[^&]+\""
+  },
+  {
+   "id": "code-json-escapes",
+   "kind": "negative",
+   "text": "\"token\\u003d<TOKEN>\\u0026page\\u003d2\"",
+   "expect": [],
+   "mask": "\"token\\u003d<TOKEN>\\u0026page\\u003d2\""
+  },
+  {
+   "id": "code-json-line-ends",
+   "kind": "negative",
+   "text": "\"first\\ntoken: <TOKEN>\\nnext: 12345678\"",
+   "expect": [],
+   "mask": "\"first\\ntoken: <TOKEN>\\nnext: 12345678\""
+  },
+  {
+   "id": "code-windows-path",
+   "kind": "negative",
+   "text": "C:\\new\\token\\run1\\secret.txt",
+   "expect": [],
+   "mask": "C:\\new\\token\\run1\\secret.txt"
+  },
+  {
+   "id": "code-windows-setting",
+   "kind": "negative",
+   "text": "token: C:\\\\run\\\\new\\\\t1.txt",
+   "expect": [],
+   "mask": "token: C:\\\\run\\\\new\\\\t1.txt"
+  },
+  {
+   "id": "code-percent",
+   "kind": "negative",
+   "text": "progress 100%25 done, 50% left",
+   "expect": [],
+   "mask": "progress 100%25 done, 50% left"
+  },
+  {
+   "id": "code-css",
+   "kind": "negative",
+   "text": "width:50%;token:none",
+   "expect": [],
+   "mask": "width:50%;token:none"
+  },
+  {
+   "id": "nul-clean",
+   "kind": "negative",
+   "text": "c\u0000l\u0000e\u0000a\u0000n\u0000",
+   "expect": [],
+   "mask": "c\u0000l\u0000e\u0000a\u0000n\u0000"
+  },
+  {
+   "id": "nul-template",
+   "kind": "negative",
+   "text": "t\u0000oken=<TOKEN>\u0000",
+   "expect": [],
+   "mask": "t\u0000oken=<TOKEN>\u0000"
+  },
+  {
+   "id": "pem-elided-then-prose",
+   "kind": "negative",
+   "text": "-----BEGIN PRIVATE KEY-----\nxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\nThen rotate the key and tell the team.",
+   "expect": [],
+   "mask": "-----BEGIN PRIVATE KEY-----\nxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\nThen rotate the key and tell the team."
+  },
+  {
+   "id": "pem-elided-lines",
+   "kind": "negative",
+   "text": "-----BEGIN PRIVATE KEY-----\nxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\nxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\nxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n-----END PRIVATE KEY-----",
+   "expect": [],
+   "mask": "-----BEGIN PRIVATE KEY-----\nxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\nxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\nxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n-----END PRIVATE KEY-----"
+  },
+  {
+   "id": "search-en",
+   "kind": "negative",
+   "text": "https://h.invalid/search?q=django+csrf+token%3A+missing+or+incorrect",
+   "expect": [],
+   "mask": "https://h.invalid/search?q=django+csrf+token%3A+missing+or+incorrect"
+  },
+  {
+   "id": "search-en-two-labels",
+   "kind": "negative",
+   "text": "https://h.invalid/issues?q=is%3Aissue+invalid+token%3A+expired+jwt",
+   "expect": [],
+   "mask": "https://h.invalid/issues?q=is%3Aissue+invalid+token%3A+expired+jwt"
+  },
+  {
+   "id": "search-en-percent-spaces",
+   "kind": "negative",
+   "text": "https://h.invalid/search?q=invalid%20token%3A%20expired%20jwt",
+   "expect": [],
+   "mask": "https://h.invalid/search?q=invalid%20token%3A%20expired%20jwt"
+  },
+  {
+   "id": "search-en-quoted",
+   "kind": "negative",
+   "text": "https://h.invalid/search?q=%22password%3A+incorrect%22+login",
+   "expect": [],
+   "mask": "https://h.invalid/search?q=%22password%3A+incorrect%22+login"
+  },
+  {
+   "id": "search-en-equals",
+   "kind": "negative",
+   "text": "https://h.invalid/search?q=secret%3D+not+found+in+vault",
+   "expect": [],
+   "mask": "https://h.invalid/search?q=secret%3D+not+found+in+vault"
+  },
+  {
+   "id": "search-en-last-word",
+   "kind": "negative",
+   "text": "https://h.invalid/issues?q=invalid+token%3A&type=issues",
+   "expect": [],
+   "mask": "https://h.invalid/issues?q=invalid+token%3A&type=issues"
+  },
+  {
+   "id": "search-en-in-a-redirect",
+   "kind": "negative",
+   "text": "?redirect=%2Fsearch%3Fq%3Dinvalid%2Btoken%253A%2Bexpired%2Bjwt",
+   "expect": [],
+   "mask": "?redirect=%2Fsearch%3Fq%3Dinvalid%2Btoken%253A%2Bexpired%2Bjwt"
+  },
+  {
+   "id": "search-en-string-id",
+   "kind": "negative",
+   "text": "secret: id=\"my-secret1\"",
+   "expect": [],
+   "mask": "secret: id=\"my-secret1\""
+  },
+  {
+   "id": "search-fr",
+   "kind": "negative",
+   "text": "https://h.invalid/recherche?q=mot+de+passe%3A+oubli%C3%A9+ou+incorrect&hl=fr",
+   "expect": [],
+   "mask": "https://h.invalid/recherche?q=mot+de+passe%3A+oubli%C3%A9+ou+incorrect&hl=fr"
+  },
+  {
+   "id": "search-fr-token",
+   "kind": "negative",
+   "text": "https://h.invalid/recherche?q=erreur+token%3A+expir%C3%A9+apr%C3%A8s+connexion&num=20",
+   "expect": [],
+   "mask": "https://h.invalid/recherche?q=erreur+token%3A+expir%C3%A9+apr%C3%A8s+connexion&num=20"
+  },
+  {
+   "id": "search-fr-equals",
+   "kind": "negative",
+   "text": "https://h.invalid/recherche?q=mot+de+passe+%3D+conseils+pratiques&source=hp",
+   "expect": [],
+   "mask": "https://h.invalid/recherche?q=mot+de+passe+%3D+conseils+pratiques&source=hp"
+  },
+  {
+   "id": "search-fr-api-key",
+   "kind": "negative",
+   "text": "https://h.invalid/recherche?q=api+key%3A+comment+la+renouveler+en+2026&ie=UTF-8",
+   "expect": [],
+   "mask": "https://h.invalid/recherche?q=api+key%3A+comment+la+renouveler+en+2026&ie=UTF-8"
+  },
+  {
+   "id": "form-words-after-the-operator",
+   "kind": "negative",
+   "text": "token%3Dmissing+or+incorrect",
+   "expect": [],
+   "mask": "token%3Dmissing+or+incorrect"
+  },
+  {
+   "id": "form-sum",
+   "kind": "negative",
+   "text": "a%3Db+c+d&token=<TOKEN>",
+   "expect": [],
+   "mask": "a%3Db+c+d&token=<TOKEN>"
+  },
+  {
+   "id": "markdown-template",
+   "kind": "negative",
+   "text": "**Password**: <PASSWORD>",
+   "expect": [],
+   "mask": "**Password**: <PASSWORD>"
+  },
+  {
+   "id": "markdown-words",
+   "kind": "negative",
+   "text": "**Token:** rotation monthly",
+   "expect": [],
+   "mask": "**Token:** rotation monthly"
+  },
+  {
+   "id": "markdown-code-path",
+   "kind": "negative",
+   "text": "`token`: `/run/secrets/t1`",
+   "expect": [],
+   "mask": "`token`: `/run/secrets/t1`"
+  },
+  {
+   "id": "annotation-without-value",
+   "kind": "negative",
+   "text": "password: str | None = None",
+   "expect": [],
+   "mask": "password: str | None = None"
+  },
+  {
+   "id": "annotation-call",
+   "kind": "negative",
+   "text": "token: str = get_token2(x1)",
+   "expect": [],
+   "mask": "token: str = get_token2(x1)"
+  },
+  {
+   "id": "annotation-template",
+   "kind": "negative",
+   "text": "password: str = \"<PASSWORD>\"",
+   "expect": [],
+   "mask": "password: str = \"<PASSWORD>\""
+  },
+  {
+   "id": "string-prefix-template",
+   "kind": "negative",
+   "text": "password=b\"<PASSWORD>\"",
+   "expect": [],
+   "mask": "password=b\"<PASSWORD>\""
+  },
+  {
+   "id": "operator-make-template",
+   "kind": "negative",
+   "text": "API_TOKEN ?= <TOKEN>",
+   "expect": [],
+   "mask": "API_TOKEN ?= <TOKEN>"
+  },
+  {
+   "id": "arrow-comparison",
+   "kind": "negative",
+   "text": "token<-1 or secret<-12345678",
+   "expect": [],
+   "mask": "token<-1 or secret<-12345678"
+  },
+  {
+   "id": "french-quotes-words",
+   "kind": "negative",
+   "text": "mot de passe : \u00ab oubli \u00bb",
+   "expect": [],
+   "mask": "mot de passe : \u00ab oubli \u00bb"
+  },
+  {
+   "id": "own-mark-in-a-url",
+   "kind": "negative",
+   "text": "https://[secret:github_token]@h.invalid/x.git",
+   "expect": [],
+   "mask": "https://[secret:github_token]@h.invalid/x.git"
+  },
+  {
+   "id": "own-mark-with-a-user",
+   "kind": "negative",
+   "text": "https://user:[secret:url_credentials]@h.invalid/x",
+   "expect": [],
+   "mask": "https://user:[secret:url_credentials]@h.invalid/x"
+  },
+  {
+   "id": "own-marks-in-a-url",
+   "kind": "negative",
+   "text": "https://[secret:github_token]:[secret:url_credentials]@h.invalid/x",
+   "expect": [],
+   "mask": "https://[secret:github_token]:[secret:url_credentials]@h.invalid/x"
+  },
+  {
+   "id": "own-mark-inside-a-password",
+   "kind": "positive",
+   "parts": [
+    "https://user:x[secret:",
+    "github_token]xxx@h.invalid/x"
+   ],
+   "expect": [
+    "url_credentials"
+   ],
+   "mask": "https://user:[secret:url_credentials]@h.invalid/x",
+   "v1": true
+  },
+  {
+   "id": "own-mark-before-a-placeholder",
+   "kind": "positive",
+   "parts": [
+    "https://user:[secret:",
+    "github_token]xxxx@h.invalid/x"
+   ],
+   "expect": [
+    "url_credentials"
+   ],
+   "mask": "https://user:[secret:url_credentials]@h.invalid/x",
+   "v1": true
+  },
+  {
+   "id": "own-mark-after-a-placeholder",
+   "kind": "positive",
+   "parts": [
+    "https://user:xxxx[secret:",
+    "github_token]@h.invalid/x"
+   ],
+   "expect": [
+    "url_credentials"
+   ],
+   "mask": "https://user:[secret:url_credentials]@h.invalid/x",
+   "v1": true
+  },
+  {
+   "id": "own-marks-two-in-a-password",
+   "kind": "positive",
+   "parts": [
+    "https://user:[secret:github_token][secret:",
+    "url_credentials]@h.invalid/x"
+   ],
+   "expect": [
+    "url_credentials"
+   ],
+   "mask": "https://user:[secret:url_credentials]@h.invalid/x",
+   "v1": true
+  },
+  {
+   "id": "own-mark-as-user-and-inside-a-password",
+   "kind": "positive",
+   "parts": [
+    "https://[secret:github_token]:x[secret:",
+    "github_token]xxx@h.invalid/x"
+   ],
+   "expect": [
+    "url_credentials"
+   ],
+   "mask": "https://[secret:[secret:url_credentials]@h.invalid/x",
+   "v1": true
+  },
+  {
+   "id": "own-mark-as-user-with-a-placeholder",
+   "kind": "negative",
+   "text": "https://[secret:github_token]:xxxx@h.invalid/x",
+   "expect": [],
+   "mask": "https://[secret:github_token]:xxxx@h.invalid/x"
+  },
+  {
+   "id": "blind-html-entity",
+   "kind": "blind_spot",
+   "text": "password&#61;Hunter2024!",
+   "expect": [],
+   "mask": "password&#61;Hunter2024!"
+  },
+  {
+   "id": "blind-value-on-the-next-line",
+   "kind": "blind_spot",
+   "text": "password:\n  Hunter2024!",
+   "expect": [],
+   "mask": "password:\n  Hunter2024!"
+  },
+  {
+   "id": "blind-unquoted-template-prefix",
+   "kind": "blind_spot",
+   "text": "password=<TOKEN>Hunter2024!",
+   "expect": [],
+   "mask": "password=<TOKEN>Hunter2024!"
+  },
+  {
+   "id": "blind-path-like-value",
+   "kind": "blind_spot",
+   "text": "secret=/Hunter2024!",
+   "expect": [],
+   "mask": "secret=/Hunter2024!"
+  },
+  {
+   "id": "blind-call-like-value",
+   "kind": "blind_spot",
+   "text": "password=Hunter2024!(old)",
+   "expect": [],
+   "mask": "password=Hunter2024!(old)"
+  },
+  {
+   "id": "blind-telegram-token",
+   "kind": "blind_spot",
+   "text": "TELEGRAM_BOT_TOKEN=123456789:AASynth3ticValue0nlySynth3ticValue0n",
+   "expect": [],
+   "mask": "TELEGRAM_BOT_TOKEN=123456789:AASynth3ticValue0nlySynth3ticValue0n"
+  },
+  {
+   "id": "blind-user-and-value",
+   "kind": "blind_spot",
+   "text": "token=admin:Hunter2024!",
+   "expect": [],
+   "mask": "token=admin:Hunter2024!"
+  },
+  {
+   "id": "blind-comma",
+   "kind": "blind_spot",
+   "text": "password=Ab1,Hunter2024!",
+   "expect": [],
+   "mask": "password=Ab1,Hunter2024!"
+  },
+  {
+   "id": "blind-unclosed-quote",
+   "kind": "blind_spot",
+   "text": "password=\"Hunter2024!",
+   "expect": [],
+   "mask": "password=\"Hunter2024!"
+  },
+  {
+   "id": "blind-format-string",
+   "kind": "blind_spot",
+   "text": "password = f\"Hunter2024!\"",
+   "expect": [],
+   "mask": "password = f\"Hunter2024!\""
+  },
+  {
+   "id": "blind-annotation",
+   "kind": "blind_spot",
+   "text": "password: str = \"Hunter2024!\"",
+   "expect": [],
+   "mask": "password: str = \"Hunter2024!\""
+  },
+  {
+   "id": "blind-union-annotation",
+   "kind": "blind_spot",
+   "text": "password: str | None = \"Hunter2024!\"",
+   "expect": [],
+   "mask": "password: str | None = \"Hunter2024!\""
+  },
+  {
+   "id": "blind-bold-code-label",
+   "kind": "blind_spot",
+   "text": "**`password`**: Hunter2024!",
+   "expect": [],
+   "mask": "**`password`**: Hunter2024!"
+  },
+  {
+   "id": "blind-four-url-levels",
+   "kind": "blind_spot",
+   "text": "token%2525253DHunter2024x",
+   "expect": [],
+   "mask": "token%2525253DHunter2024x"
+  },
+  {
+   "id": "blind-form-raw-ampersand",
+   "kind": "blind_spot",
+   "text": "password%3DAb1&cd2efgh",
+   "expect": [],
+   "mask": "password%3DAb1&cd2efgh"
+  },
+  {
+   "id": "blind-form-raw-plus-in-a-url-password",
+   "kind": "blind_spot",
+   "text": "https%3A%2F%2Fu%3AHunter+2024%40h.io",
+   "expect": [],
+   "mask": "https%3A%2F%2Fu%3AHunter+2024%40h.io"
+  },
+  {
+   "id": "blind-form-raw-plus-after-bearer",
+   "kind": "blind_spot",
+   "text": "h=Bearer+Synth3tic+Value0nly",
+   "expect": [],
+   "mask": "h=Bearer+Synth3tic+Value0nly"
+  },
+  {
+   "id": "blind-ansi-colour",
+   "kind": "blind_spot",
+   "text": "password=\u001b[31mHunter2024!\u001b[0m",
+   "expect": [],
+   "mask": "password=\u001b[31mHunter2024!\u001b[0m"
+  },
+  {
+   "id": "blind-name-and-value",
+   "kind": "blind_spot",
+   "text": "{\"name\": \"password\", \"value\": \"Hunter2024!\"}",
+   "expect": [],
+   "mask": "{\"name\": \"password\", \"value\": \"Hunter2024!\"}"
+  },
+  {
+   "id": "blind-list",
+   "kind": "blind_spot",
+   "text": "\"password\": [\"Hunter2024!\"]",
+   "expect": [],
+   "mask": "\"password\": [\"Hunter2024!\"]"
+  },
+  {
+   "id": "blind-yaml-tag",
+   "kind": "blind_spot",
+   "text": "password: !!str Hunter2024!",
+   "expect": [],
+   "mask": "password: !!str Hunter2024!"
+  },
+  {
+   "id": "blind-html-label",
+   "kind": "blind_spot",
+   "text": "<b>Password</b>: Hunter2024!",
+   "expect": [],
+   "mask": "<b>Password</b>: Hunter2024!"
+  },
+  {
+   "id": "blind-table-cell",
+   "kind": "blind_spot",
+   "text": "| password | Hunter2024! |",
+   "expect": [],
+   "mask": "| password | Hunter2024! |"
+  },
+  {
+   "id": "known-fp-arn",
+   "kind": "known_false_positive",
+   "parts": [
+    "secret%3A",
+    "prod-db-AbCd12",
+    ""
+   ],
+   "expect": [
+    "credential_assignment"
+   ],
+   "mask": "secret%3A[secret:credential_assignment]",
+   "v1": false
+  },
+  {
+   "id": "known-fp-image-tag",
+   "kind": "known_false_positive",
+   "parts": [
+    "token%3A",
+    "v1.2.3-alpha",
+    ""
+   ],
+   "expect": [
+    "credential_assignment"
+   ],
+   "mask": "token%3A[secret:credential_assignment]",
+   "v1": false
+  },
+  {
+   "id": "known-fp-source-line",
+   "kind": "known_false_positive",
+   "parts": [
+    "\"Invalid\\ntoken: ",
+    "expected=JWT",
+    "\""
+   ],
+   "expect": [
+    "credential_assignment"
+   ],
+   "mask": "\"Invalid\\ntoken: [secret:credential_assignment]\"",
+   "v1": false
+  },
+  {
+   "id": "known-fp-c-index",
+   "kind": "known_false_positive",
+   "parts": [
+    "token=",
+    "checksum1",
+    "&masks[0]"
+   ],
+   "expect": [
+    "credential_assignment"
+   ],
+   "mask": "token=[secret:credential_assignment]&masks[0]",
+   "v1": false
+  },
+  {
+   "id": "known-fp-mailto",
+   "kind": "known_false_positive",
+   "parts": [
+    "mailto:a?subject=Password%3A%20",
+    "reset-request!",
+    ""
+   ],
+   "expect": [
+    "credential_assignment"
+   ],
+   "mask": "mailto:a?subject=Password%3A%20[secret:credential_assignment]",
+   "v1": false
+  },
+  {
+   "id": "known-fp-bytes",
+   "kind": "known_false_positive",
+   "parts": [
+    "password=b'",
+    "password1",
+    "'"
+   ],
+   "expect": [
+    "credential_assignment"
+   ],
+   "mask": "password=b'[secret:credential_assignment]'",
+   "v1": false
+  },
+  {
+   "id": "known-fp-search-glued",
+   "kind": "known_false_positive",
+   "parts": [
+    "q=secret%3A",
+    "manager+aws+v2",
+    ""
+   ],
+   "expect": [
+    "credential_assignment"
+   ],
+   "mask": "q=secret%3A[secret:credential_assignment]",
+   "v1": false
+  },
+  {
+   "id": "known-fp-markdown-word",
+   "kind": "known_false_positive",
+   "parts": [
+    "- `token`: ",
+    "base64-encoded",
+    " string"
+   ],
+   "expect": [
+    "credential_assignment"
+   ],
+   "mask": "- `token`: [secret:credential_assignment] string",
+   "v1": false
+  },
+  {
+   "id": "known-fp-latin1-url",
+   "kind": "known_false_positive",
+   "parts": [
+    "q=token%3A+",
+    "expir%E9",
+    "+hier"
+   ],
+   "expect": [
+    "credential_assignment"
+   ],
+   "mask": "q=token%3A+[secret:credential_assignment]+hier",
+   "v1": false
+  },
+  {
+   "id": "known-fp-search-with-a-version",
+   "kind": "known_false_positive",
+   "parts": [
+    "q=token%3Dfixed+in+",
+    "v2.1.0",
+    ""
+   ],
+   "expect": [
+    "credential_assignment"
+   ],
+   "mask": "q=token%3D[secret:credential_assignment]",
+   "v1": false
+  }
+ ]
+}

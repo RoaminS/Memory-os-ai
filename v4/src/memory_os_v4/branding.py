@@ -1,4 +1,4 @@
-"""The validated Memory OS AI logo (3D cube), as the MCP ``icons`` of the server and of its tools.
+"""The validated Memory OS ai logo (3D cube), as the MCP ``icons`` of the server and of its tools.
 
 MCP 2025-11-25 carries icons on ``Implementation`` (``serverInfo``) and on ``Tool``; a client shows them or ignores them.
 They are embedded as ``data:`` URIs: nothing is fetched, so the logo works offline and tells no third party that the

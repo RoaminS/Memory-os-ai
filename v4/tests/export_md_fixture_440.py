@@ -1,5 +1,5 @@
-"""4.4.0, Lot 4 (export-md, E3/E4): the snapshot of the sealed fixture ``fixtures/export_md/render_v1.json`` and its
-writer. Not a test module (not collected): ``test_export_md_440`` reads the fixture and checks its seal.
+"""4.4.0, Lot 4 (export-md, E3/E4): the snapshot of the sealed fixture ``fixtures/export_md/render_v2.json`` (4.5.0:
+``secret-guard-v2`` in the preamble; ``render_v1.json`` is the one of 4.4.x, kept as it was) and its writer. Not a test module (not collected): ``test_export_md_440`` reads the fixture and checks its seal.
 
 The snapshot is synthetic and holds no credential-shaped value (masking is tested with values built at run time): two
 projects shown (one of them with a registry alias), one omitted (nothing active), hostile Markdown in every field,
@@ -7,7 +7,7 @@ invisible and control characters, every selection rule (sensitive, superseded, e
 
 Run as a script, it renders the snapshot with the tree under test and writes the fixture (canonical JSON, ASCII, LF)::
 
-    PYTHONPATH=v4/src python v4/tests/export_md_fixture_440.py write v4/tests/fixtures/export_md/render_v1.json
+    PYTHONPATH=v4/src python v4/tests/export_md_fixture_440.py write v4/tests/fixtures/export_md/render_v2.json
 """
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ import json
 from pathlib import Path
 import sys
 
-FIXTURE = Path(__file__).resolve().parent / "fixtures" / "export_md" / "render_v1.json"
+FIXTURE = Path(__file__).resolve().parent / "fixtures" / "export_md" / "render_v2.json"
 
 
 def utc(year, month, day, hour=0, minute=0, second=0) -> float:

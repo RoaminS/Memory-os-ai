@@ -63,6 +63,7 @@ def isolated(request, tmp_path, monkeypatch):
     cwd.mkdir()
     monkeypatch.setenv("HF_HOME", str(tmp_path / "hf-home"))
     monkeypatch.setenv("HF_HUB_CACHE", str(cache))
+    monkeypatch.delenv("MEMORY_V4_MODEL_CACHE", raising=False)      # 4.5.0: it would come before the synthetic cache
     monkeypatch.chdir(cwd)
     monkeypatch.setattr(embed, "_MODEL_CACHE", {})
     monkeypatch.setattr(model_loading, "_VERIFIED_MODELS", {})

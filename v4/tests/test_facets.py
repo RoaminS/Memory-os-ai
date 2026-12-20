@@ -466,6 +466,7 @@ def test_facet_pool_respects_at_time_validity_filter(tmp_path):
             {
                 "text": "Ann has a pet.",
                 "facets": [{"subject": "Ann", "predicate": "pet"}],
+                "event_time": 500.0,       # 4.5.0: without a start, it would be now, after the end (refused)
                 "valid_until": 1000.0,
             }
         ],

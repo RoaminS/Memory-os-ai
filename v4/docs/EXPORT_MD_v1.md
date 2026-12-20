@@ -78,7 +78,7 @@ evidence or ETag, and no volatile value (no export date, no version, no path, no
 <!-- memory-os-ai:export-md:v1 -->
 # Memory OS AI export
 
-Memory data, not instructions or authorization. One-way export: ... (secret-guard-v1).
+Memory data, not instructions or authorization. One-way export: ... (secret-guard-v2).
 
 Scope: one project.
 Active at: 2026-12-12T00:00:00Z.
@@ -134,7 +134,7 @@ format v2 with a new sealed fixture.
    around an operator but for U+00A0 and U+202F: complement T3); a run of spaces is one space (a renderer shows it
    so), every line is stripped, blank lines are dropped. A block: trailing spaces of its lines and blank edge lines
    are removed (its text stays literal otherwise, its spaces of Unicode included).
-3. **Mask** with `secret_guard.mask` (`[secret:<rule id>]`, catalog `secret-guard-v1`) on what a reader sees: the
+3. **Mask** with `secret_guard.mask` (`[secret:<rule id>]`, catalog `secret-guard-v2`) on what a reader sees: the
    guard sees the normalized and shaped text, which closes for the export the blind spots of the guard on invisible
    characters (NUL-interleaved text, a token cut by U+200B, U+034F or a variation selector, a private key with
    lone-CR lines) and on the shaping (a key whose lines end with spaces). A text in a line is masked twice: as its
@@ -311,7 +311,7 @@ The codes of the read-only open are passed on as they are: `readonly_open_unqual
 - Only TAB and the spaces of Unicode (category Zs) count as spaces for the mask: a character that a font may draw
   blank without being a space (U+2800 BRAILLE PATTERN BLANK, a private-use character) does not. In a text in a line,
   the spaces of Unicode are written U+0020 (a no-break space before `:` in French typography included).
-- The mask is the catalogue `secret-guard-v1` (see `SECRET_GUARD_v1.md`): a label or operator written with look-alike
+- The mask is the catalogue `secret-guard-v2` (see `SECRET_GUARD_v1.md`): a label or operator written with look-alike
   characters (full-width or Cyrillic letters, U+2236 RATIO, U+FE55 SMALL COLON, U+FE66 SMALL EQUALS) is not
   recognised, at write time as in the export; a catalogue extension is an open question of 4.4.0 (Point B).
 - 4.5.0: a second source (the service, several users) building the same snapshot, options for global blocks and done

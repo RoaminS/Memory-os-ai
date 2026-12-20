@@ -736,7 +736,7 @@ Loopback-only service, bearer token in a 0600 file (never written into client co
 policy (from 4.4.0 enforced at write time: the write guard refuses credential-like content before any write, its
 blind spots documented), dated append-only history, compare-and-set on tasks and core blocks.
 
-- **Write guard (from 4.4.0).** Deterministic patterns of the catalog `secret-guard-v1` (no entropy measure, no
+- **Write guard (from 4.4.0).** Deterministic patterns of the catalog `secret-guard-v2` (no entropy measure, no
   network, no switch), applied once before any write; a refusal (`secret_detected`) names the field (or the file and
   line) and the rule, never the value, and leaves no receipt. A heuristic, not a data-loss-prevention system: its
   blind spots and known false positives are in `v4/docs/SECRET_GUARD_v1.md`. Data stored earlier is not rewritten;

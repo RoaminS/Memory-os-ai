@@ -9,10 +9,18 @@ from __future__ import annotations
 from .projects import matches
 
 from collections import defaultdict
+import time
 import unicodedata
 
 from .store import MemoryItem, Store
+from .temporal import empty_window
 from .identity_policy import validate_new_identity
+
+
+# The code is ``empty_validity_window``; a fixed text, which quotes nothing of the caller.
+EMPTY_WINDOW = ("valid_until must be later than valid_from: this fact would never be valid; nothing was stored. "
+                "valid_from defaults to event_time, then to now: give the start of a fact that has already ended. "
+                "valid_until is exclusive, and a date alone is midnight UTC: for a whole day, give the next day.")
 
 
 def mutation_policy():
@@ -24,6 +32,30 @@ def mutation_policy():
 
 def start(item: MemoryItem) -> float:
     return item.valid_from if item.valid_from is not None else item.event_time
+
+
+def refuse_empty_windows(facts: list[dict], event_time: float | None = None, now: float | None = None) -> None:
+    """4.5.0, Lot 1: refuse a CALL that gives a fact (any kind) an end at or before its start: it would be stored and
+    never valid at any time. ``facts`` are client facts; their times are resolved as the write resolves them
+    (``valid_from``, else ``event_time``, else a date of the text unless it would empty the window, else the call's
+    ``event_time``, else ``now``: the one instant of the call, that the write uses too).
+
+    The server runs it on the whole batch after the lookup of the receipt (an accepted ``request_id`` still replays)
+    and before any write. Only new facts of a call come here: stored items, migrations and restorations are not judged,
+    and :func:`replacement_sweep` never closes a fact at or before its own start."""
+    if all(not isinstance(fact, dict) or fact.get("valid_until") is None for fact in facts):
+        return
+    from .corrections import CorrectionError
+    from .extract import normalize_client_facts
+    normalized = normalize_client_facts(facts)
+    default = event_time if event_time is not None else time.time() if now is None else now
+    refused = []
+    for index, fact in enumerate(normalized):
+        began = fact["event_time"] if fact["event_time"] is not None else default
+        if empty_window(fact["valid_from"] if fact["valid_from"] is not None else began, fact["valid_until"]):
+            refused.append(index)
+    if refused:
+        raise CorrectionError("empty_validity_window", EMPTY_WINDOW, details={"fact_indexes": refused})
 
 
 def duplicate_compatible(a: MemoryItem, b: MemoryItem) -> bool:
@@ -61,8 +93,9 @@ def equivalent_assertions(a: MemoryItem, b: MemoryItem) -> bool:
 def validate_replacements(item: MemoryItem, store: Store) -> None:
     if item.identity is not None:
         validate_new_identity(item.identity)
-    if (item.identity or item.replaces) and item.valid_until is not None and item.valid_until <= start(item):
-        raise ValueError("valid_until must be later than valid_from")
+    if empty_window(start(item), item.valid_until):
+        from .corrections import CorrectionError
+        raise CorrectionError("empty_validity_window", EMPTY_WINDOW)
     for old_id in item.replaces:
         old = store.get(old_id)
         if old is None or old.deleted or old.kind != "fact" or old.project != item.project:

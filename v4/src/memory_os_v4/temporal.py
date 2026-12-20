@@ -227,6 +227,11 @@ def _shift(ref: datetime, n: int, unit: str) -> datetime:
     return ref
 
 
+def empty_window(valid_from: float, valid_until: float | None) -> bool:
+    """A half-open window ``[valid_from, valid_until)`` that holds no instant (:func:`is_valid_at`)."""
+    return valid_until is not None and valid_until <= valid_from
+
+
 def is_valid_at(item: "MemoryItem", t: float) -> bool:
     """True if ``item`` is within its bi-temporal validity window at time ``t``."""
     if item.valid_from is not None and t < item.valid_from:

@@ -75,7 +75,7 @@ def prepare(engine, facts, project, parent_ids=None, event_time=None, source='cl
     """Prepared identities/times make preview/apply stable; never encode or append."""
     normalized = normalize_client_facts(facts)
     prepared = []
-    now = time.time()
+    now = time.time() if engine._call_now is None else engine._call_now
     shadow = Shadow(engine.store)
     initial = {it.id: revision(it, engine.store) for it in engine.store.all(True)}
     impacts = []
@@ -124,8 +124,10 @@ def prepare(engine, facts, project, parent_ids=None, event_time=None, source='cl
         item = engine._build_items([spec], kind=p['kind'])[0]
         try:
             validate_replacements(item, shadow)
+        except CorrectionError as exc:   # 4.5.0: ``empty_validity_window`` keeps its own code
+            raise CorrectionError(exc.code, str(exc), details={'fact_indexes': [len(prepared) - 1]}) from None
         except ValueError as exc:
-            code = 'invalid_correction_time' if 'strictly after' in str(exc) or 'valid_until must' in str(exc) else 'invalid_target'
+            code = 'invalid_correction_time' if 'strictly after' in str(exc) else 'invalid_target'
             raise CorrectionError(code, str(exc)) from exc
         if any(duplicate_compatible(old, item) and equivalent_assertions(old, item) for old in shadow.all(False)):
             continue

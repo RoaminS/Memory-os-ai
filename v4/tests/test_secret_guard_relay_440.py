@@ -68,7 +68,7 @@ def call(relay, name, args):
 
 def answer(code):
     findings = [{"field": "messages.0.content", "pattern": "github_token"}] if code == "secret_detected" else []
-    return {"ok": False, "code": code, "outcome": "not_started", "retryable": False, "catalog": "secret-guard-v1",
+    return {"ok": False, "code": code, "outcome": "not_started", "retryable": False, "catalog": "secret-guard-v2",
             "findings": findings, "findings_truncated": False, "error": code + ": fixed text"}
 
 

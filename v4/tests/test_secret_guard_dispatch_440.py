@@ -49,7 +49,7 @@ def files(root: Path):
 
 def refused(findings, truncated=False):
     return {"ok": False, "code": "secret_detected", "outcome": "not_started", "retryable": False,
-            "catalog": "secret-guard-v1", "findings": findings, "findings_truncated": truncated,
+            "catalog": "secret-guard-v2", "findings": findings, "findings_truncated": truncated,
             "error": secret_guard._MESSAGES["secret_detected"]}
 
 
@@ -328,4 +328,4 @@ def test_a_receipt_completed_before_the_guard_is_refused_not_replayed(engine):
 def test_the_deployed_capabilities_name_the_write_guard(engine):
     from memory_os_v4.capabilities import deployed
     caps = deployed(engine, {"version": __version__, "commit": "a" * 40})
-    assert caps["write_guards"] == {"secret_guard": "secret-guard-v1"}
+    assert caps["write_guards"] == {"secret_guard": "secret-guard-v2"}

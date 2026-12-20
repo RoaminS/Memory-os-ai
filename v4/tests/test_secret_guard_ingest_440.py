@@ -96,7 +96,7 @@ def disk(root: Path):
 
 def refused(findings, truncated=False):
     return {"ok": False, "code": "secret_detected", "outcome": "not_started", "retryable": False,
-            "catalog": "secret-guard-v1", "findings": findings, "findings_truncated": truncated,
+            "catalog": "secret-guard-v2", "findings": findings, "findings_truncated": truncated,
             "error": secret_guard._MESSAGES["secret_detected"]}
 
 

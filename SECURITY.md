@@ -25,7 +25,7 @@ release artifacts published from it; since 4.4.0 also the local dashboard (the M
 the Antigravity plugin bundle of this repository (`integrations/antigravity-plugin/`). The intended security model is
 described in the README ([Security model](README.md#security-model)): a loopback-only service, a bearer token kept in
 a `0600` file and never written into client configurations, no secret stored in memory by policy (from 4.4.0
-enforced at write time: the write guard refuses credential-like content before any write; catalog `secret-guard-v1`,
+enforced at write time: the write guard refuses credential-like content before any write; catalog `secret-guard-v2`,
 its blind spots documented in [v4/docs/SECRET_GUARD_v1.md](v4/docs/SECRET_GUARD_v1.md)). The dashboard of
 `memory-os-admin ui` is served on `127.0.0.1` only, behind a one-time link and a same-origin session cookie; the
 bearer token is never sent to the browser. Another machine is meant to reach the service only through an SSH tunnel
