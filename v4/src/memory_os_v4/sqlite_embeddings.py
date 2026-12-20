@@ -14,6 +14,8 @@ class SQLiteEmbeddings:
         self.store = store
         self.hits = self.misses = 0
         self.legacy_hits = 0
+        # 4.5.0 (Lot 6): key -> SHA-256 of the vector THIS cache encoded or checked; see ``encode(reverify=True)``.
+        self.established: dict[str, str] = {}
         # Snapshot before a cold task mutation updates meta.version. Adopt only
         # the store's declared release; never pick another release's vectors.
         self.legacy_release = store.meta.get("version")
@@ -51,7 +53,13 @@ class SQLiteEmbeddings:
         return {**{k: v for k, v in profile.items() if k != "cache_schema"},
                 "implementation": self.legacy_release}
 
-    def encode(self, texts, encoder, dim, profile):
+    def _unchecked(self, key, vector) -> bool:
+        return self.established.get(key) != hashlib.sha256(vector.tobytes()).hexdigest()
+
+    def encode(self, texts, encoder, dim, profile, *, reverify=False):
+        """``reverify`` (4.5.0, Lot 6, the experimental ONNX encoder): a stored vector that this cache did not encode or
+        check itself is encoded again, kept when the bytes are the same (a hit) and replaced otherwise (a miss). Nothing
+        written by another process is served, whatever its key says; no older key is adopted."""
         if not texts:
             return np.empty((0, dim), dtype=np.float32)
         prefix = _json(profile).encode() + b"\0"
@@ -59,8 +67,9 @@ class SQLiteEmbeddings:
         unique = list(dict.fromkeys(keys))
         with self.store._sql_lock:
             vectors = self._read_vectors(unique, dim)
+            stored = {key: vectors.pop(key) for key in list(vectors) if reverify and self._unchecked(key, vectors[key])}
             adopted = {}
-            legacy_profile = self._legacy_profile(profile)
+            legacy_profile = None if reverify else self._legacy_profile(profile)
             if legacy_profile is not None:
                 legacy_prefix = _json(legacy_profile).encode() + b"\0"
                 legacy_keys = {key: hashlib.sha256(legacy_prefix + text.encode()).hexdigest()
@@ -79,6 +88,11 @@ class SQLiteEmbeddings:
                 if encoded.shape != (len(missing), dim) or not np.isfinite(encoded).all():
                     raise ValueError("Invalid encoded vectors; cache write refused")
                 pending.update({key: vec for key, vec in zip(missing, encoded)})
+                same = {key for key in stored if pending[key].tobytes() == stored[key].tobytes()}
+                for key in same:                    # checked: the row stays as it is, nothing is written
+                    vectors[key] = pending.pop(key)
+                self.hits += sum(key in same for key in keys)
+                self.misses -= len(same)
             if pending:
                 # If an engine transaction exists, cache inserts join it. Otherwise
                 # warming derived state commits separately without a business receipt.
@@ -95,4 +109,6 @@ class SQLiteEmbeddings:
                             (key, dim, blob, hashlib.sha256(blob).hexdigest()),
                         )
                         vectors[key] = vec
+            if reverify:
+                self.established.update((key, hashlib.sha256(vectors[key].tobytes()).hexdigest()) for key in unique)
             return np.stack([vectors[key] for key in keys]).astype(np.float32, copy=False)

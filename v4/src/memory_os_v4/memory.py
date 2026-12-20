@@ -21,6 +21,7 @@ import numpy as np
 
 from . import code_anchors as anchors_mod
 from . import consolidate as consolidate_mod
+from . import onnx_embed
 from .blocks import BlockStore
 from .bm25 import BM25Index
 from .config import Config, LEXICAL_MARKER, PROFILE_LEXICAL, ProfileError
@@ -57,6 +58,9 @@ _PENDING_RE = re.compile(r"\bTODO\b|\ba faire\b|\bà faire\b|\bnext step\b|\bpro
 def _make_embedder(config: Config) -> Embedder | HashEmbedder:
     if config.embed_model == "hash":
         return HashEmbedder(dim=config.hash_dim)
+    if onnx_embed.selected(config.embed_model):  # 4.5.0: experimental, chosen by name, never a fallback
+        return onnx_embed.OnnxEmbedder(config.embed_model, config.device, config.embed_max_seq_length,
+                                       config.embed_batch_size, config.embed_dtype)
     # 4.3.1 (D4 option A): loaded from a verified absolute path only, never a name relative to the cwd.
     return VerifiedEmbedder(config.embed_model, config.device, config.embed_max_seq_length,
                             config.embed_batch_size, config.embed_dtype)
@@ -80,8 +84,11 @@ def _require_semantic_closure(config: Config) -> None:
 
     FAISS is always needed (the vector index exists even with the hash encoder, with
     use_dense=False and with a deferred model); torch, sentence-transformers and transformers
-    unless the encoder is ``hash``. Never called in the lexical profile; never a fallback.
+    unless the encoder is ``hash``. The experimental ONNX encoder has its own list
+    (``onnx_embed.require``). Never called in the lexical profile; never a fallback.
     """
+    if onnx_embed.named(config.embed_model):
+        return onnx_embed.require(config, _module_available)
     modules = ["faiss"] if config.embed_model == "hash" else [
         "faiss", "torch", "sentence_transformers", "transformers"]
     missing = [name for name in modules if not _module_available(name)]
@@ -642,7 +649,8 @@ class MemoryV4:
         if self.config.embed_dtype != "native":
             profile["dtype"] = self.config.embed_dtype
         profile["attestation"] = self._compute_profile()
-        return self._embedding_cache.encode(texts, self.embedder.encode, self.embedder.dim, profile)
+        return self._embedding_cache.encode(texts, self.embedder.encode, self.embedder.dim, profile,
+                                            reverify=not onnx_embed.reused_across_sessions(profile["attestation"]))
 
     def _compute_profile(self):
         if self._lexical:
@@ -685,6 +693,8 @@ class MemoryV4:
             # cache. Rebuild once before serving queries; never adopt unknown
             # vectors by simply stamping the new configuration on their meta.
             need_reembed = True
+        if not onnx_embed.reused_across_sessions(compute_profile):
+            need_reembed = True  # 4.5.0 (Lot 6): stored ONNX vectors come from another process, never served again
         if stored_dim is not None and stored_dim != dim:
             need_reembed = True
 

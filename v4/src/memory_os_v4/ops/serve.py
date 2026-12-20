@@ -157,6 +157,11 @@ def plan(settings, *, profile=None, allow_unqualified=False, home=None, environ=
                                            profile=effective, manager=None)
     except quickstart.QuickstartError as exc:
         raise ServeRefused(getattr(exc, "code", None) or "serve_refused", str(exc)) from None
+    from .. import onnx_embed
+    if effective == "semantic" and onnx_embed.named(environ.get("MEMORY_V4_EMBED_MODEL")):
+        notices.append("WARNING: MEMORY_V4_EMBED_MODEL names the experimental ONNX encoder, which serve does not start: "
+                       "the PyTorch encoder is used, and a store written with ONNX is encoded again "
+                       "(v4/docs/ONNX_ENCODER_v1.md)")
     env = {key: value for key, value in environ.items() if not key.startswith("MEMORY_V4_")}
     env.update(service["env"])
     from ..logfile import ENV_NAMES as LOG_ENV_NAMES

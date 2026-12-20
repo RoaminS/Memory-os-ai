@@ -308,6 +308,11 @@ download. Choose another folder with `MEMORY_V4_MODEL_CACHE`; `HF_HUB_CACHE` and
 start of an older installation gives it its own verified copy; `memory-os-admin doctor` (`model-cache`) says where the
 model is loaded from ([details](v4/docs/OPERATIONS.md#model-cache)).
 
+**Experimental: an ONNX encoder without PyTorch** (`memory-os-ai[onnx]`). It is chosen by name, has its own files and its
+own vectors, and is not installed by `quickstart`. Its vectors are never reused from one start to the next: every start
+encodes the whole store again, about 50 seconds for 1,000 memories on the Mac it was measured on. [What was measured, on
+which machine, and its limits](v4/docs/ONNX_ENCODER_v1.md).
+
 On Ubuntu 24.04 the service is the unit `<label>.service` under `~/.config/systemd/user/` (or under
 `$XDG_CONFIG_HOME/systemd/user/`), started with `systemctl --user daemon-reload` then `enable --now`. It needs a real
 login session of your user with a running systemd user manager: a session without that manager is refused.

@@ -569,7 +569,7 @@ def test_extras_are_explicit():
     assert "sentence-transformers==5.2.3" in constraints
     assert qualified_runtime.check_constraints(constraints, profile="semantic", extras=("ops", "brief"))["ok"]
     assert "pymupdf>=1.24" in meta["optional-dependencies"]["documents"]
-    assert sorted(meta["optional-dependencies"]) == ["brief", "dev", "documents", "ops", "semantic"]
+    assert sorted(meta["optional-dependencies"]) == ["brief", "dev", "documents", "onnx", "ops", "semantic"]
 
 
 def test_legacy_v3_package_is_not_shipped():

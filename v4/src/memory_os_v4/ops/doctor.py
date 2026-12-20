@@ -28,7 +28,7 @@ from .clients import (
 )
 from .diagnostics import exception_label
 from .settings import OpsSettings
-from .. import _winfs
+from .. import _winfs, onnx_embed
 
 PROFILES = ("lexical", "semantic")
 
@@ -270,6 +270,9 @@ def _model_cache(settings: OpsSettings, home: Path, profile: str, source: str) -
             return None
         env, definition = dict(os.environ), None
     record = provision.catalog()
+    if (env.get("MEMORY_V4_RETRIEVAL_PROFILE", "semantic") == "semantic"
+            and onnx_embed.selected(env.get("MEMORY_V4_EMBED_MODEL"))):
+        return _onnx_files(env, where)
     if (env.get("MEMORY_V4_RETRIEVAL_PROFILE", "semantic") != "semantic"
             or env.get("MEMORY_V4_EMBED_MODEL", Config.embed_model) != record["model_id"]):
         return None
@@ -318,6 +321,24 @@ def _model_cache(settings: OpsSettings, home: Path, profile: str, source: str) -
     still = (setting == "private" and declared is not None and any(provision.same_path(declared, path) for path in others))
     end = "; the service still loads " + str(declared) if still else ": the service will not start again with it"
     return Check("model-cache", "WARN" if still else "FAIL", detail + end, f"{repair}, then {restart}")
+
+
+def _onnx_files(env: dict, where: str) -> Check:
+    """The files of the experimental ONNX encoder: they are never repaired nor replaced here."""
+    from . import provision, provision_onnx
+
+    try:
+        folder, state = provision_onnx.state(env)
+    except provision.ProvisionError as exc:
+        return Check("model-cache", "FAIL", f"{exc} ({where})", f"correct that value in {where}")
+    detail = f"experimental ONNX encoder: {state}; files in {folder} ({where})"
+    if state == "ready":
+        return Check("model-cache", "PASS", detail)
+    repair = (f"run `{provision_onnx.COMMAND} --cache-dir {_quoted(folder.parent)}` (add --download-approved to allow "
+              "the download), then restart the server")
+    if state != "missing":
+        repair = f"move {_quoted(folder)} aside (nothing is repaired in place), {repair}"
+    return Check("model-cache", "FAIL", detail + ": the server will not load this encoder", repair)
 
 
 def _store(settings: OpsSettings) -> Check:
@@ -541,7 +562,11 @@ def run(settings: OpsSettings | None = None, home: Path | None = None) -> list[C
         pass
     # This environment is inspected with the catalog of the INSTALLATION profile, whose source is shown.
     profile, source = installation_profile(deployed_info, os.environ)
-    local_runtime = inspect_current(profile=profile, extras=("ops", "brief"))
+    encoding = deployed_info.get("encoding_profile") if isinstance(deployed_info, dict) else None
+    onnx = onnx_embed.is_onnx_profile(encoding) if source == "deployed" else onnx_embed.selected(
+        os.environ.get("MEMORY_V4_EMBED_MODEL"))
+    catalog_profile = onnx_embed.runtime_catalog(onnx_embed.MODEL_NAME if onnx else None, profile)
+    local_runtime = inspect_current(profile=catalog_profile, extras=("ops", "brief"))
     checks = [
         _secret(settings.token_file, "token", required=True),
         _secret(settings.backup_key, "backup-key", required=False, key=True),
@@ -550,7 +575,8 @@ def run(settings: OpsSettings | None = None, home: Path | None = None) -> list[C
         Check(
             "local-runtime",
             "PASS" if local_runtime["ok"] else "FAIL",
-            f"doctor/relay environment runtime versions (not the server), profile {profile} ({source}): "
+            f"doctor/relay environment runtime versions (not the server), profile {profile} ({source}"
+            + ("; ONNX encoder: core packages only, its own packages have no qualified lock" if onnx else "") + "): "
             + (
                 local_runtime["profile_id"]
                 if local_runtime["ok"]
@@ -712,6 +738,8 @@ def _capabilities(info: dict) -> list[Check]:
         deployed_cell = deployed_runtime.get("cell_id")
         if deployed_cell is None and profile == "semantic":
             deployed_cell = REFERENCE_CELL
+        if onnx_embed.is_onnx_profile(encoder):
+            profile = "lexical"                       # the core packages: the only lock an ONNX server can be compared with
         try:
             proof = compare(deployed_runtime["actual"], extras=("ops", "brief"), profile=profile, cell_id=deployed_cell)
         except ValueError as exc:
@@ -731,6 +759,11 @@ def _capabilities(info: dict) -> list[Check]:
     runtime = encoder.get("runtime") if isinstance(encoder, dict) else None
     if lexical:
         checks.append(Check("encoder-runtime", "PASS", "encoder absent by profile (lexical): nothing to attest"))
+    elif onnx_embed.is_onnx_profile(encoder):
+        versions = ", ".join(f"{name} {version}" for name, version in sorted(runtime.items())) if isinstance(
+            runtime, dict) else "versions unavailable"
+        checks.append(Check("encoder-runtime", "WARN", f"experimental ONNX encoder on {encoder.get('platform')}: no "
+                            f"qualified package lock ({versions})", "v4/docs/ONNX_ENCODER_v1.md says what was measured"))
     elif isinstance(runtime, dict):
         proof = compare(runtime, encoding_only=True, cell_id=REFERENCE_CELL)
         names = ", ".join(sorted(proof["mismatches"]))

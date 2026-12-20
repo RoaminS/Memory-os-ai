@@ -30,6 +30,7 @@ def deployed(engine, build: dict) -> dict:
     from .brief_tokens import status
     from .ops.qualified_runtime import inspect_current
     from .config import LEXICAL_MARKER, LEXICAL_POLICY, PROFILE_LEXICAL, inert_cos_settings
+    from . import onnx_embed
     from .fact_updates import mutation_policy
 
     cfg = engine.config
@@ -46,11 +47,14 @@ def deployed(engine, build: dict) -> dict:
             "loaded": engine._retrieval_ready,
             "profile_source": "loaded_encoder" if engine._retrieval_ready else "historical_store_metadata",
         }
+        if onnx_embed.selected(cfg.embed_model):
+            encoding.update(backend=onnx_embed.BACKEND, status="experimental")
     return {
         "schema_version": 1,
         "platform": platform_status(),
         "retrieval_profile": dict(LEXICAL_MARKER) if lexical else {"name": cfg.retrieval_profile, "policy": None},
-        "runtime": inspect_current(profile=cfg.retrieval_profile, extras=('ops', 'brief')),
+        "runtime": inspect_current(profile=onnx_embed.runtime_catalog(cfg.embed_model, cfg.retrieval_profile),
+                                   extras=('ops', 'brief')),
         "engine": {"name": "memory-os-v4", "version": __version__, **build},
         "store": {
             "backend": cfg.store_backend,

@@ -121,6 +121,15 @@ semantic = [
     "typer>=0.24.1,<1",
     "typer-slim>=0.24.0,<1",
 ]
+# EXPERIMENTAL ONNX encoder (v4/docs/ONNX_ENCODER_v1.md), instead of [semantic]: no torch, no transformers. Direct
+# dependencies only: no qualified lock covers them, and the locks of the two profiles are unchanged. onnxruntime is
+# pinned: it sends telemetry by default, and only this version was checked to stay silent (onnx_embed.VERSIONS). It
+# publishes no wheel for macOS on Intel.
+onnx = [
+    "faiss-cpu>=1.13.2,<2",
+    "onnxruntime==1.32.0",
+    "tokenizers>=0.22.2,<1",
+]
 dev = [
     "pytest>=8.0",
     "pytest-cov>=5.0",

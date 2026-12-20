@@ -160,8 +160,26 @@ def cmd_backup_key(args, s: OpsSettings) -> int:
     return 0
 
 
+def _provision_onnx(args) -> int:
+    from . import provision_onnx
+    from .provision import ProvisionError
+    try:
+        if args.table_path is not None:
+            raise ProvisionError("--table-path does not apply to granite-onnx")
+        preview = provision_onnx.plan(cache_dir=args.cache_dir)
+        result = provision_onnx.apply(preview, download_approved=args.download_approved) if args.apply else preview
+        _print_json(result)
+        return 0 if result["ok"] else 1
+    except (OSError, ValueError, ProvisionError) as exc:
+        _print_json({"ok": False, "code": "provision_refused",
+                     "error": str(exc) if isinstance(exc, ProvisionError) else type(exc).__name__})
+        return 1
+
+
 def cmd_provision(args, s: OpsSettings) -> int:
     from .provision import ProvisionError, apply, plan
+    if args.resources == "granite-onnx":         # 4.5.0: the experimental ONNX encoder, its own set of files
+        return _provision_onnx(args)
     try:
         preview = plan(resources=tuple(args.resources.split(",")), cache_dir=args.cache_dir,
                        table_path=args.table_path, local_reuse=True)
@@ -718,7 +736,8 @@ def main(argv: list[str] | None = None) -> int:
                     help='comma-separated clients whose unproven relay entry may be removed (named consent)')
     un.add_argument('--apply', action='store_true')
     pv = sub.add_parser("provision", help="preview pinned resources; no download without two explicit flags")
-    pv.add_argument("--resources", default="granite,cl100k")
+    pv.add_argument("--resources", default="granite,cl100k",
+                    help="granite,cl100k (default), or granite-onnx alone: the experimental ONNX encoder")
     pv.add_argument("--cache-dir", type=Path)
     pv.add_argument("--table-path", type=Path)
     pv.add_argument("--apply", action="store_true")

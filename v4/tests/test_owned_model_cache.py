@@ -838,6 +838,17 @@ def serving(m, monkeypatch):
     return lambda: serve.plan(settings, profile="semantic", home=m.home, detected=detected)
 
 
+def test_serve_says_that_it_does_not_start_the_onnx_encoder(m, serving):
+    """4.5.0: never a silent return to PyTorch, whose vectors replace those of the store."""
+    from memory_os_v4 import onnx_embed
+    fill(m.shared)
+    assert not any("ONNX" in notice for notice in serving()["notices"])
+    m.monkeypatch.setenv("MEMORY_V4_EMBED_MODEL", onnx_embed.MODEL_NAME)
+    result = serving()
+    assert [notice for notice in result["notices"] if "experimental ONNX encoder" in notice and "encoded again" in notice]
+    assert result["env"]["MEMORY_V4_EMBED_MODEL"] == GRANITE
+
+
 def test_serve_uses_the_owned_cache_and_until_then_the_one_it_always_used(m, serving):
     from memory_os_v4.ops.serve import ServeRefused
     with pytest.raises(ServeRefused, match="resources_missing"):
