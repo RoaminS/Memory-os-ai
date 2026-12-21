@@ -334,8 +334,11 @@ def _service(settings, home: Path, python: str, *, run, observation: dict | None
             # 4.3.0, W4 (decision on requirement 5): no service manager on Windows (D11); the service is a foreground
             # ``serve``, seen BY CONSTRUCTION through the writer lease of the installation's store (``writer.lock``).
             from .serve import writer_lease_state
+            from .service_windows import opted_in
             return {"label": label, "path": None, "state": "foreground", "sha256": None, "manager": None,
-                    "loaded_state": "lease-" + writer_lease_state(settings.store_dir)}
+                    "loaded_state": "lease-" + writer_lease_state(settings.store_dir),
+                    # 4.5.0 (Lot 7): present only when the user created the logon task (``plan`` refuses then).
+                    **({"logon_task": True} if opted_in(settings.ops_dir) else {})}
         # No usable service manager: nothing can be observed, so nothing is known about a job. The
         # plan refuses (``plan`` below); it never reports an absent service.
         return {"label": label, "path": None, "state": "absent", "sha256": None, "loaded_state": "unknown",
@@ -501,7 +504,14 @@ def plan(settings, *, home, python, run, clients=None, remove_existing=()):
     # the plan only when the plan would stop it; a kept service is not touched (and a later stop
     # re-attests the job anyway, §6).
     if _winfs.WINDOWS and service["state"] == "foreground":
-        if service["loaded_state"] == "lease-held":
+        if service.get("logon_task"):
+            # 4.5.0 (Lot 7): the task was created by its own command and is removed by it, read back first. Uninstalled
+            # around it, it would start a server at the next logon.
+            block("uninstall_logon_task_present", "uninstall_logon_task_present: this installation has a logon task; run "
+                  "`memory-os-admin logon-task stop --apply`, then `memory-os-admin logon-task remove --apply`, then "
+                  "uninstall again (a task that is not ours is left to you: `memory-os-admin logon-task status` names it); nothing "
+                  "changed")
+        elif service["loaded_state"] == "lease-held":
             block("uninstall_serve_running", "uninstall_serve_running: a server holds the writer lease of this "
                   f"installation's store ({settings.store_dir / 'writer.lock'}): a `memory-os-admin serve` is running. "
                   "Stop it (Ctrl+C in its window), then run uninstall again; nothing changed")

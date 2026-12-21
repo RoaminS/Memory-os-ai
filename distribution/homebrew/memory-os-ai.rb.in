@@ -1,0 +1,72 @@
+# Formula of Memory OS ai for a personal tap, rendered by scripts/render_homebrew_formula_450.py (do not edit by hand).
+# The qualified wheel of the GitHub Release and the wheels of the lexical lock of the cell macos-arm64-py311, each by its
+# URL and SHA-256: nothing is resolved, nothing is compiled.
+class MemoryOsAi < Formula
+  include Language::Python::Virtualenv
+
+  desc "Local-first persistent memory server for AI agents"
+  homepage "https://memory-os-ai.dev/"
+  url "@URL@", using: :nounzip
+  version "@VERSION@"
+  sha256 "@SHA256@"
+  license "LGPL-3.0-or-later"
+
+  depends_on arch: :arm64
+  depends_on :macos
+  depends_on "python@3.11"
+
+  # The compiled modules of rpds-py and tiktoken have no room in their header for the long absolute name Homebrew gives to
+  # every library after the installation; their own names start with @rpath and nothing links to them by name.
+  preserve_rpath
+
+@RESOURCES@
+  def commands
+    %w[memory-os-ai memory-os-v4 memory-os-relay memory-os-admin memory-os-constraints]
+  end
+
+  def install
+    virtualenv_create(libexec, "python3.11", system_site_packages: false)
+    wheels = buildpath/"wheels"
+    wheels.install Dir["*.whl"]
+    resources.each { |r| r.stage(wheels) }
+    system "python3.11", "-m", "pip", "--python=#{libexec}/bin/python", "install",
+           "--no-index", "--no-deps", "--no-cache-dir", *Dir[wheels/"*.whl"]
+    # Run through the opt path: the interpreter that quickstart records in the launchd service then survives
+    # `brew upgrade`, which removes the versioned directory.
+    commands.each do |command|
+      (bin/command).write <<~SH
+        #!/bin/sh
+        exec "#{opt_libexec}/bin/python" "#{opt_libexec}/bin/#{command}" "$@"
+      SH
+    end
+  end
+
+  def caveats
+    <<~EOS
+      Installing writes no configuration and starts nothing. Preview, then install the service and your assistants:
+        memory-os-admin quickstart --profile lexical --clients claude-code,codex
+      After `brew upgrade memory-os-ai`, restart that service. Before `brew uninstall memory-os-ai`, remove it and
+      our client entries: preview first (it changes nothing), then apply:
+        memory-os-admin uninstall
+        memory-os-admin uninstall --apply
+      Your memories (~/.local/share/memory-os) are never removed by Homebrew.
+    EOS
+  end
+
+  test do
+    python = libexec/"bin/python"
+    assert_equal version.to_s, shell_output("#{python} -c 'import memory_os_v4; print(memory_os_v4.__version__)'").strip
+    system python, "-c", "import sqlite3, sys; sys.exit(sqlite3.sqlite_version_info < (3, 51, 3))"
+    assert_path_exists Pathname(shell_output("#{bin}/memory-os-constraints lexical").strip)
+    ENV["MEMORY_V4_DIR"] = (testpath/"store").to_s
+    ENV["MEMORY_V4_RETRIEVAL_PROFILE"] = "lexical"
+    ENV["MEMORY_V4_STORE_BACKEND"] = "sqlite_s1"
+    requests = [
+      { jsonrpc: "2.0", id: 1, method: "initialize",
+        params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "brew", version: "1" } } },
+      { jsonrpc: "2.0", method: "notifications/initialized" },
+      { jsonrpc: "2.0", id: 2, method: "tools/list" },
+    ].map { |request| JSON.generate(request) }.join("\n")
+    assert_match "memory_search", pipe_output("#{bin}/memory-os-ai", "#{requests}\n", 0)
+  end
+end

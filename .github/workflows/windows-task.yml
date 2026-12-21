@@ -1,0 +1,221 @@
+name: Windows logon task (measure, no gate)
+
+# 4.5.0 (Lot 7): the managed start of Windows (memory-os-admin logon-task) against the real Task Scheduler of a
+# GitHub-hosted windows-2025 runner: v4/tests/test_logon_task_windows_450.py, exact inventory. No value of gate:
+# the qualified mode of the Windows cell stays the foreground (P5W, windows-cell.yml), which this file does not touch.
+# Until a run of this workflow has passed on the commit of a release, the task is "experimental, not qualified".
+#
+# What a runner cannot show: a real logon (the task is started on demand), a sign-out, a shutdown, battery, a group policy,
+# an endpoint protection, Windows 10 and 11. Its account is an administrator without UAC; the standard account is a second
+# local account made here (random password, masked, handed to the tests by their environment only), removed at the end.
+#
+# Few runs are allowed, so each must teach something, even a failed one: the FIRST step measures, with the tools of Windows
+# only, the session, the token, the service and whether trivial tasks run (tools/w1/task_diagnostic.ps1); every report
+# carries the HRESULT and the last result of the task; the tests are independent; the events of the Task Scheduler are
+# printed at the end. The product's task needs an interactive session of its user. If the machine has none, the tests that
+# start it are NOT PLAYED, with the measure as their reason, counted apart (tools/w1/task_report.py), and the run ends
+# red with "INCOMPLETE" (code 3), never green.
+#
+# Trigger: the working branch, and the trial branches essai/4.5.0-rN, which deposit no artifact (the wheel is then built
+# in this job, tools/qualify413/trial_ci.py). Never the port 8765; no secret; nothing is published.
+# Writes: RUNNER_TEMP, setup-python's tool cache, and C:\mos-task: the interpreter, the environments and the homes of the
+# tests, because the product refuses a program below a directory that another account may change (D:\ on the runner).
+
+on:
+  push:
+    branches: ["feature/4.5.0", "essai/4.5.0-r*"]
+
+permissions:
+  contents: read
+
+env:
+  UV_VERSION: "0.13.9"
+  CPYTHON: "3.11.18"
+  UV_NO_CONFIG: "1"
+  PYTHONUTF8: "1"
+  # The published 4.4.1 (P2 of its qualification = its PyPI digest): the installation that is updated.
+  OLD_WHEEL_SHA256: "40e8964ad5269287da735344ce4125277b3ef4fd307ec29ac2a872d9141e77bb"
+
+jobs:
+  task-build:
+    # The wheel of this commit, built as the job w3-build of windows-dev.yml.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11"
+      - run: python -m pip install "uv==${UV_VERSION}"
+      - name: Build the wheel of this commit (reproducible)
+        run: |
+          uv python install "${CPYTHON}"
+          uv venv --python "${CPYTHON}" "${RUNNER_TEMP}/buildenv"
+          uv pip install --python "${RUNNER_TEMP}/buildenv/bin/python" --no-deps --require-hashes \
+            -r tools/build-requirements.txt
+          umask 022
+          SOURCE_DATE_EPOCH="$(git log -1 --format=%ct HEAD)"
+          export SOURCE_DATE_EPOCH
+          MEMORY_OS_BUILD_SOURCE_COMMIT="${GITHUB_SHA}" "${RUNNER_TEMP}/buildenv/bin/python" -B -m build --wheel \
+            --no-isolation --outdir dist
+          (cd dist && sha256sum -- *.whl > SHA256SUMS && cat SHA256SUMS)
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !startsWith(github.ref, 'refs/heads/essai/') }}
+        with:
+          name: l7-dist
+          path: dist/
+          if-no-files-found: error
+          retention-days: 7
+
+  windows-task:
+    needs: task-build
+    if: ${{ !cancelled() }}                # a failed build does not cost the diagnostic
+    runs-on: windows-2025
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Diagnostic, what this machine can run (session, token, service, trivial tasks)
+        continue-on-error: true
+        timeout-minutes: 5
+        run: ./tools/w1/task_diagnostic.ps1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11"
+      - name: Private root C:\mos-task, uv
+        run: |
+          $root = "C:\mos-task"
+          New-Item -ItemType Directory $root | Out-Null
+          $me = [System.Security.Principal.WindowsIdentity]::GetCurrent().User
+          $acl = New-Object System.Security.AccessControl.DirectorySecurity
+          $acl.SetAccessRuleProtection($true, $false)
+          foreach ($sid in @($me, (New-Object System.Security.Principal.SecurityIdentifier "S-1-5-18"),
+                             (New-Object System.Security.Principal.SecurityIdentifier "S-1-5-32-544"))) {
+            $acl.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule($sid, "FullControl",
+              "ContainerInherit,ObjectInherit", "None", "Allow")))
+          }
+          $acl.SetOwner($me)
+          Set-Acl -Path $root -AclObject $acl
+          New-Item -ItemType Directory "$root\tmp", "$root\shared", "$root\shared\out", "$root\report" | Out-Null
+          python -m venv "$env:RUNNER_TEMP\uvtool"
+          & "$env:RUNNER_TEMP\uvtool\Scripts\python.exe" -m pip install --disable-pip-version-check "uv==$env:UV_VERSION"
+          if ($LASTEXITCODE -ne 0) { throw "uv install failed" }
+          "UV_CACHE_DIR=$env:RUNNER_TEMP\uv-cache", "UV_PYTHON_INSTALL_DIR=$root\uv-python",
+            "UV_PYTHON_BIN_DIR=$root\uv-bin" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+          "$env:RUNNER_TEMP\uvtool\Scripts" | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
+      - name: Trial branch, the wheel built in this job (no artifact)
+        if: startsWith(github.ref, 'refs/heads/essai/')
+        run: |
+          python -B tools/qualify413/trial_ci.py dist --cpython "$env:CPYTHON" --output "$env:RUNNER_TEMP\l7-dist"
+          if ($LASTEXITCODE -ne 0) { throw "trial_ci.py dist failed ($LASTEXITCODE)" }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: ${{ !startsWith(github.ref, 'refs/heads/essai/') }}
+        with:
+          name: l7-dist
+          path: ${{ runner.temp }}/l7-dist
+      - name: Environments, the lock of the cell with this wheel, the test tools
+        run: |
+          $root = "C:\mos-task"
+          # The environment of the product is where a user has it: below a folder with a space and an accent (N7).
+          $venv = "$root\Zoé Dupont\venv"
+          New-Item -ItemType Directory "$root\Zoé Dupont" | Out-Null
+          "L7_VENV=$venv" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+          function Native([scriptblock]$block) { & $block; if ($LASTEXITCODE -ne 0) { throw "failed ($LASTEXITCODE): $block" } }
+          $wheel = (Get-ChildItem "$env:RUNNER_TEMP\l7-dist\memory_os_ai-*.whl").FullName
+          Native { python -I -B -c "import hashlib, pathlib, sys; w = pathlib.Path(sys.argv[1]); sums = dict(reversed(line.split()) for line in (w.parent / 'SHA256SUMS').read_text().splitlines()); digest = hashlib.sha256(w.read_bytes()).hexdigest(); print(w.name, digest); sys.exit(0 if sums.get(w.name) == digest else 1)" $wheel }
+          Native { uv python install --no-bin "$env:CPYTHON" }
+          foreach ($path in @($venv, "$root\tests")) { Native { uv venv --managed-python --python "$env:CPYTHON" $path } }
+          $manifest = "v4/src/memory_os_v4/resources/qualified_runtime_manifest_lexical_windows-x86_64-py311_v1.json"
+          Native { python -I -B -c "import json, sys; m = json.load(open(sys.argv[1], encoding='utf-8')); open(sys.argv[2], 'w', encoding='utf-8').write(''.join(a['name'] + '==' + a['version'] + ''.join(' --hash=sha256:' + w['sha256'] for w in a['wheels']) + '\n' for a in m['artifacts']))" $manifest "$root\lock.txt" }
+          foreach ($path in @($venv, "$root\tests")) {
+            Native { uv pip install --python "$path\Scripts\python.exe" --link-mode copy --no-deps --require-hashes --only-binary ":all:" -r "$root\lock.txt" }
+          }
+          Native { uv pip install --python "$venv\Scripts\python.exe" --link-mode copy --no-deps $wheel }
+          Native { uv pip install --python "$root\tests\Scripts\python.exe" --link-mode copy -r scripts/qualify_410_pytest_pins.txt "pytest-asyncio==1.3.0" }
+      - name: The published 4.4.1, for the update test alone (its failure costs that test only)
+        continue-on-error: true
+        run: |
+          $root = "C:\mos-task"
+          function Native([scriptblock]$block) { & $block; if ($LASTEXITCODE -ne 0) { throw "failed ($LASTEXITCODE): $block" } }
+          Native { uv venv --managed-python --python "$env:CPYTHON" "$root\old" }
+          "memory-os-ai==4.4.1 --hash=sha256:$env:OLD_WHEEL_SHA256" | Out-File -Encoding ascii "$root\old.txt"
+          Native { uv pip install --python "$root\old\Scripts\python.exe" --link-mode copy --no-deps --require-hashes --only-binary ":all:" -r "$root\old.txt" }
+          $constraints = (& "$root\old\Scripts\memory-os-constraints.exe" lexical).Trim()
+          if ($LASTEXITCODE -ne 0) { throw "memory-os-constraints of 4.4.1 failed" }
+          Native { uv pip install --python "$root\old\Scripts\python.exe" --link-mode copy --only-binary ":all:" -c $constraints "memory-os-ai[ops,brief]==4.4.1" }
+      - name: Logon task tests (exact inventory; what cannot be played is counted apart, never green)
+        timeout-minutes: 35
+        run: |
+          $root = "C:\mos-task"
+          # A second account, for one test only: if it cannot be made, its variables stay absent and that test fails alone.
+          try {
+            $bytes = New-Object byte[] 24
+            [System.Security.Cryptography.RandomNumberGenerator]::Fill($bytes)
+            $password = [Convert]::ToBase64String($bytes) + "aA1!"
+            "::add-mask::$password"
+            $account = ([ADSI]"WinNT://$env:COMPUTERNAME,computer").Create("User", "l7std")
+            $account.SetPassword($password)
+            $account.SetInfo()
+            $users = (New-Object System.Security.Principal.SecurityIdentifier "S-1-5-32-545").Translate([System.Security.Principal.NTAccount]).Value.Split("\")[-1]
+            # A new local account may already be a member: the message is shown, the test asserts what the account is.
+            try { ([ADSI]"WinNT://$env:COMPUTERNAME/$users,group").Add("WinNT://$env:COMPUTERNAME/l7std,user") } catch { "l7std: $($_.Exception.Message.Trim())" }
+            $accounts = @(Get-CimInstance -ClassName Win32_UserAccount -Filter "LocalAccount=True" -ErrorAction Stop | ForEach-Object { $_.Name })
+            if ($accounts -notcontains "l7std") { throw "the account l7std was not created" }
+            # It may read what it runs, never write it; it writes in shared\out only.
+            foreach ($path in @($root, "$root\Zoé Dupont")) {
+              icacls $path /grant "l7std:(RX)" | Out-Null
+              if ($LASTEXITCODE -ne 0) { throw "icacls failed on $path" }
+            }
+            foreach ($path in @("$root\uv-python", $env:L7_VENV, "$root\shared")) {
+              icacls $path /grant "l7std:(OI)(CI)(RX)" | Out-Null
+              if ($LASTEXITCODE -ne 0) { throw "icacls failed on $path" }
+            }
+            icacls "$root\shared\out" /grant "l7std:(OI)(CI)(M)" | Out-Null
+            $env:MEMORY_OS_TASK_STANDARD_USER = "l7std"
+            $env:MEMORY_OS_TASK_STANDARD_PASSWORD = $password
+          } catch { "::warning::no standard account: $($_.Exception.Message.Trim())" }
+          $env:MEMORY_OS_TASK_VENV = $env:L7_VENV
+          $env:MEMORY_OS_TASK_OLD_VENV = "$root\old"
+          $env:MEMORY_OS_TASK_SHARED = "$root\shared"
+          $env:PYTHONPATH = "$PWD\v4\src;$PWD\v4"
+          $env:TEMP = $env:TMP = $env:TMPDIR = "$root\tmp"
+          $py = "$root\tests\Scripts\python.exe"
+          $module = "v4/tests/test_logon_task_windows_450.py"
+          & $py -B -m pytest -c pyproject.toml -q -p no:cacheprovider -rs -s "--junitxml=$root\report\task.xml" $module
+          $pytestRc = $LASTEXITCODE
+          & $py -I -B tools/w1/task_report.py --junit "$root\report\task.xml" --output "$root\report\task.json" --pytest-rc "$pytestRc" --tests $module
+          $verdict = $LASTEXITCODE
+          if ($verdict -eq 3) { "::error::INCOMPLETE: no case failed, but some could not be played here (see the report)"; exit 3 }
+          if ($verdict -ne 0) { throw "logon task verdict refused ($verdict)" }
+      - name: What the Task Scheduler recorded of our tasks
+        if: always()
+        continue-on-error: true
+        run: |
+          Get-WinEvent -LogName 'Microsoft-Windows-TaskScheduler/Operational' -MaxEvents 3000 -ErrorAction SilentlyContinue |
+            Where-Object { $_.Message -match 'memory-os-ai\.|mos-probe-' } | Sort-Object TimeCreated |
+            ForEach-Object { '{0:HH:mm:ss.fff} {1} {2}' -f $_.TimeCreated, $_.Id, ($_.Message -replace '\s+', ' ') }
+          exit 0
+      - name: Nothing is left, no task, no account, no process of ours
+        if: always()
+        run: |
+          $left = @(Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object {
+            $_.TaskPath -eq "\" -and ($_.TaskName -like "memory-os-ai.*" -or $_.TaskName -like "mos-probe-*") })
+          $left | ForEach-Object { Unregister-ScheduledTask -TaskName $_.TaskName -Confirm:$false }
+          $running = @(Get-Process python, pythonw -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "C:\mos-task\*" })
+          $running | Stop-Process -Force
+          "tasks left: $($left.Count); processes left: $($running.Count)"
+          $running | Format-List Id, Path
+          # As in windows-dev.yml: the absence is proven by a successful enumeration of the local accounts.
+          function LocalAccounts { @(Get-CimInstance -ClassName Win32_UserAccount -Filter "LocalAccount=True" -ErrorAction Stop | ForEach-Object { $_.Name }) }
+          if ((LocalAccounts) -contains "l7std") { ([ADSI]"WinNT://$env:COMPUTERNAME,computer").Delete("User", "l7std") }
+          $accounts = LocalAccounts
+          if ($accounts.Count -eq 0 -or $accounts -contains "l7std") { throw "the account l7std is not proven removed" }
+          if ($left.Count -or $running.Count) { throw "a task or a process outlived the tests" }

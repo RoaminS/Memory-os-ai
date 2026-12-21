@@ -433,9 +433,19 @@ def _launchctl(*args: str) -> int:
 
 
 def _manager():
-    """The service manager of this machine (``ops/service.py``); launchd where there is none, as before 4.1.1."""
+    """The service manager of this machine (``ops/service.py``); launchd where there is none, as before 4.1.1.
+
+    4.5.0 (Lot 7): never launchd on Windows, which has no ``launchctl``: a refusal that says what to do, before anything is
+    stopped. The logon task (``ops/service_windows.py``) is not driven from here either: this backup qualifies only when
+    the process list shows no Python that could write (``_writer_processes``), never the case there under a venv."""
     from . import service
-    return service.host_manager() or service.Launchd()
+    manager = service.host_manager()
+    if manager is None and _winfs.WINDOWS:
+        raise BackupError("service_manager_unavailable: this backup stops and restarts a launchd or systemd service, and "
+                          "Windows has neither; nothing stopped. A SQLite store is backed up without a stop: "
+                          "memory-os-admin backup --backend sqlite --online --apply. For a JSONL store, stop the server "
+                          "yourself, then memory-os-admin backup --no-stop (a diagnostic copy, not a qualified backup)")
+    return manager or service.Launchd()
 
 
 def _command(argv: list) -> int:

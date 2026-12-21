@@ -24,6 +24,8 @@ bridge prepare|verify        SSH tunnel to a server on another machine (macOS, L
 serve [--profile P]          run the shared service in the foreground (no launchd/systemd); loopback only
 provision [--apply]          preview pinned resources; no download without --apply --download-approved
 journal-prune --before ISO   offline SQLite journal maintenance: preview by default, --apply
+logon-task ACTION [--apply]  Windows only, experimental, not qualified: start the server at this user's logon
+                             (create, status, start, stop, restart, remove; a preview without --apply)
 audit-naive-times [--tz Z]   read-only: items a pre-4.1.3 server may have dated from a naive local date
 """
 
@@ -50,6 +52,12 @@ def _print_json(obj) -> None:
 
 def cmd_serve(args, s: OpsSettings) -> int:
     from .serve import main
+    return main(args, s)
+
+
+def cmd_logon_task(args, s: OpsSettings) -> int:
+    """4.5.0 (Lot 7): the Windows logon task, on request; one JSON object on stdout."""
+    from .service_windows import main
     return main(args, s)
 
 
@@ -199,6 +207,10 @@ def cmd_quickstart(args, s: OpsSettings) -> int:
     try:
         if args.undo:
             result = quickstart.undo(args.undo, home=Path.home(), with_service=bool(getattr(args, 'with_service', False)))
+            if _winfs.WINDOWS:          # 4.5.0 (Lot 7): the undo does not touch the logon task, and says so
+                from .service_windows import notice
+                kept = notice(s)
+                result = {**result, **({'logon_task': kept} if kept else {})}
             _print_json(result)
             restored = all(r['undo'] in {'restored', 'nothing-to-undo'} for r in result['results'])
             return 0 if restored and result.get('ok', True) else 1
@@ -778,6 +790,14 @@ def main(argv: list[str] | None = None) -> int:
     sv.add_argument("--dry-run", action="store_true", help="print the resolved command and environment, start nothing")
     sv.add_argument("--container-listen-all", action="store_true",
                     help="inside a container only: listen on 0.0.0.0 (publish 127.0.0.1:PORT:PORT on the host)")
+    lt = sub.add_parser("logon-task", allow_abbrev=False,
+                        help="Windows only, experimental (not qualified): start the server at this user's logon with a Task "
+                             "Scheduler task; every change is a preview without --apply")
+    lt.add_argument("action", choices=("create", "status", "start", "stop", "restart", "remove"))
+    lt.add_argument("--profile", choices=["lexical", "semantic"], default=None, help="with create: as for serve")
+    lt.add_argument("--apply", action="store_true", help="do it (create, start, stop, restart, remove)")
+    lt.add_argument("--expect-plan", metavar="SHA256",
+                    help="with create --apply: refuse unless the plan has this digest (plan_digest of a preview)")
     ui = sub.add_parser("ui", allow_abbrev=False,
                         help="local dashboard on 127.0.0.1 only (one-time link; the token never reaches the browser)")
     ui.add_argument("--no-open", action="store_true", help="never open a browser: the one-time link is printed only")
@@ -833,6 +853,11 @@ def main(argv: list[str] | None = None) -> int:
         p.error('--expect-plan takes the 64-hex plan_digest of a preview and requires --apply')
     if args.cmd == 'quickstart' and args.with_service and not args.undo:
         p.error('--with-service requires --undo STAMP')
+    if args.cmd == "logon-task" and (args.profile or args.expect_plan) and args.action != "create":
+        lt.error("--profile and --expect-plan go with create")
+    if args.cmd == "logon-task" and args.expect_plan is not None and (
+            not args.apply or re.fullmatch(r"[0-9a-f]{64}", args.expect_plan) is None):
+        lt.error("--expect-plan takes the 64-hex plan_digest of a preview and requires --apply")
     if args.cmd == "export-md" and args.replace and not args.apply:
         em.error("--replace requires --apply (it replaces a previous export only)")
     if args.cmd == "snippet":   # N1: before the settings (agents-md reads none; a client target reads them itself)
@@ -864,6 +889,7 @@ def main(argv: list[str] | None = None) -> int:
         "setup": cmd_setup,
         "doctor": cmd_doctor,
         "serve": cmd_serve,
+        "logon-task": cmd_logon_task,
         "audit-naive-times": cmd_audit_naive_times,
         "ui": cmd_ui,
         "export-md": cmd_export_md,

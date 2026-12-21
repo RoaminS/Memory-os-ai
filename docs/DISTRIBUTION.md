@@ -46,6 +46,11 @@ the version of the image is recorded in each report, since a hosted image cannot
 
 Neither publishes anything.
 
+Since 4.5.0, `windows-task.yml` runs the native tests of the Windows logon task, without gate value (the qualified mode
+of the Windows cell stays the foreground), and `container-image.yml` is prepared to publish the container image of a
+Release: it is the only workflow that could publish something, it has never run, and it does nothing unless the
+maintainer sets a repository variable to the exact tag ([what exists and what does not](INSTALLERS.md)).
+
 Since 4.4.0 every uploaded artifact is kept 7 days (retention-days: 7): the evidence of a release is downloaded and
 sealed locally the same day; the P9 manifest and the Release assets are the durable record.
 

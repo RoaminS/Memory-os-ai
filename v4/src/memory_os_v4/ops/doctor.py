@@ -194,11 +194,14 @@ def _service(settings: OpsSettings, ready: bool = False) -> Check:
     4.3.0, W4 (contract 4.3.0 D11): Windows has no service manager (``host_manager()`` is None there; a scheduled task
     is deferred until it is measured on a standard account); the service is ``memory-os-admin serve`` in the
     foreground, and its state is the answer of ``/ready`` (``ready``): PASS while it answers ready, WARN otherwise
-    (nothing to repair, never FAIL)."""
+    (nothing to repair, never FAIL). 4.5.0 (Lot 7): when the logon task was created, its state is said first."""
     from . import service as managers
 
     manager = managers.host_manager()
     if manager is None and _winfs.WINDOWS:
+        from . import service_windows
+        if service_windows.opted_in(settings.ops_dir):
+            return _logon_task(settings, ready)
         if ready:
             return Check("service", "PASS", "foreground serve answering /ready (no service manager on Windows, D11)")
         return Check("service", "WARN", "no service manager on Windows (D11) and no server answering /ready",
@@ -234,6 +237,31 @@ def _service(settings: OpsSettings, ready: bool = False) -> Check:
             manager.manual_start(settings.service_label),
         )
     )
+
+
+def _logon_task(settings: OpsSettings, ready: bool) -> Check:
+    """4.5.0 (Lot 7): the Windows logon task of this installation, read only. PASS needs a task read back identical, its
+    interpreter present and ``/ready`` answering; anything else is a WARN that names what to do."""
+    from . import service_windows
+    command = "memory-os-admin logon-task"
+    try:
+        state = service_windows.inspect(settings)
+    except (OSError, ValueError, service_windows.LogonTaskRefused):
+        return Check("service", "WARN", "logon task: state unreadable", f"{command} status")
+    what = f"logon task ({service_windows.QUALIFICATION}) {state['task']}, its server {state['process']}"
+    if state["task"] != "owned":
+        detail = ": " + ", ".join(state["differences"]) if state["differences"] else ""
+        if state["left_behind"]:
+            detail += ("; a task that could not be attested was left in the Task Scheduler at its creation, not changed: "
+                       "unless disabled, it still runs at each logon whatever it holds")
+        return Check("service", "WARN", what + detail, f"{command} status (it is never changed when it is not ours)")
+    if not state["interpreter_present"]:
+        return Check("service", "WARN", what + "; its interpreter no longer exists: it fails at each logon",
+                     f"{command} remove --apply, then create it again from the new environment")
+    if ready:
+        return Check("service", "PASS", what + "; /ready answers")
+    return Check("service", "WARN", what + "; no server answering /ready",
+                 f"{command} start --apply" if state["process"] == "stopped" else "see logs/server.err")
 
 
 def _quoted(value) -> str:

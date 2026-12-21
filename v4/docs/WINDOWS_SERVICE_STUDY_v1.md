@@ -1,5 +1,13 @@
 # Windows: a managed start for the server, a study (4.4.0)
 
+> **4.5.0 (Lot 7).** Option O2 is implemented as an opt-in, experimental and not qualified:
+> [docs/WINDOWS_LOGON_TASK.md](../../docs/WINDOWS_LOGON_TASK.md), `ops/service_windows.py`. Where it departs from the sketch of
+> section 4: the Task Scheduler is called through its COM interface with `ctypes`, not `schtasks.exe` (which answers the
+> same code for "absent" and "denied"); the event is in the global namespace (the same user, from any of his sessions);
+> the manager is separate from `launchd` and `systemd`, so the plan of an installation does not change; a restart after a
+> failure is made by the supervisor, not by the task. Section 5 says that a runner has no interactive logon session: that was
+> never measured (W0 created a task and did not run it); `windows-task.yml` measures it first. The rest of this page is the study of 4.4.0, unchanged.
+
 ## 0. Status
 
 - **Study only. 4.4.0 changes nothing on Windows**: the server runs in the foreground (`memory-os-admin serve`,

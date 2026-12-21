@@ -456,7 +456,8 @@ It checks the bootstrap with `Get-FileHash` against `SHA256SUMS`, then runs exac
 input must be a console; nothing else is ever opened to read the answer); without one it stops after the preview.
 There is no service manager on Windows: after `y`, `quickstart --apply` proves the installation with a temporary
 foreground server and stops it; you then start the service yourself, in the foreground, with the `serve` command it
-prints (`memory-os-admin serve --profile lexical`, Ctrl+C stops it).
+prints (`memory-os-admin serve --profile lexical`, Ctrl+C stops it). Since 4.5.0 a task can start it at your logon, on
+request only: **experimental, not qualified** ([docs/WINDOWS_LOGON_TASK.md](docs/WINDOWS_LOGON_TASK.md)).
 
 ### Assistants on Windows: configured automatically, or a fragment to paste
 
@@ -657,8 +658,8 @@ Details: `v4/docs/SSH_BRIDGE_v1.md` and [docs/CLIENTS.md](docs/CLIENTS.md) ("Rem
     decision; the FIFO order of the P3 audit queue is not proven; the P3 firewall cleanup removes the rules of its
     group or of its name prefix, which is acceptable only on the disposable GitHub-hosted runner, not a guarantee on
     a shared machine.
-  - Not covered: a managed service (scheduled task; a short study in 4.4.0,
-    `v4/docs/WINDOWS_SERVICE_STUDY_v1.md`, not implemented), a standard (non-administrator) account, Windows 10 and 11
+  - Not covered: the start at logon (`memory-os-admin logon-task`, since 4.5.0: experimental, not qualified, see
+    [docs/WINDOWS_LOGON_TASK.md](docs/WINDOWS_LOGON_TASK.md)), a standard (non-administrator) account, Windows 10 and 11
     desktop (not attested), antivirus and indexer interference (a false `busy` is possible), administrators (who keep
     take-ownership), Windows on ARM64, Python 3.12 and 3.13 on Windows, the semantic profile on Windows.
 - SQLite backup key: `memory-os-admin backup-key create` creates it (0600, never printed; a key id identifies a copy),
