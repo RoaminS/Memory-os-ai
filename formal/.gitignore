@@ -1,0 +1,5 @@
+.lake/
+.build/
+# Local, untracked: one line, the path of a `lean` binary outside PATH (see README.md).
+.lean-path
+__pycache__/

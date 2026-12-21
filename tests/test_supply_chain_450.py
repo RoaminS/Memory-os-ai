@@ -125,13 +125,31 @@ def tree(tmp_path):
 
 
 def test_a_long_job_is_played_when_what_it_proves_changed_and_only_then(tree):
-    for name, formal, ui in (("README.md", False, False), ("v4/src/memory_os_v4/temporal.py", True, False),
-                             ("v4/src/memory_os_v4/temporal_other.py", False, False), ("formal/New.lean", True, False),
-                             ("ui/src/app.js", False, True), ("v4/src/memory_os_v4/mcp_app.py", False, True),
+    for name, formal, ui in (("README.md", True, False), ("v4/src/memory_os_v4/temporal.py", True, False),
+                             ("v4/src/memory_os_v4/temporal_other.py", True, False), ("formal/New.lean", True, False),
+                             ("v4/tests/test_formal_450.py", True, False), ("v4/tests/conftest.py", True, False),
+                             ("v4/tests/test_other_450.py", True, False),
+                             ("ui/src/app.js", True, True), ("v4/src/memory_os_v4/mcp_app.py", True, True),
                              (".github/workflows/ci.yml", True, True), ("tools/ci_changes.py", True, True),
-                             ("other/formal/x", False, False), ("formal.md", False, False)):
+                             ("other/formal/x", True, False), ("formal.md", True, False)):
         base = tree(name, "README.md")
         assert (changes.decide("formal", base, tree.root)[0], changes.decide("ui", base, tree.root)[0]) == (formal, ui), name
+
+
+def test_the_formal_job_is_always_played_whatever_changed_or_disappeared(tree):
+    """Its cases with Lean run nowhere else, and they read the whole source tree: nothing is « without effect »."""
+    root = tree.root
+
+    def git(*args):
+        return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false",
+                               *args], cwd=root, check=True, capture_output=True, text=True).stdout.strip()
+    base = git("rev-parse", "HEAD")
+    assert changes.decide("formal", base, root) == (True, "always played")         # nothing changed at all
+    git("rm", "-q", "README.md")                                                   # Codex 4.5.0 Lot 8, round 4
+    git("commit", "-q", "-m", "without its README")
+    assert changes.decide("formal", base, root)[0] is True and changes.decide("ui", base, root)[0] is False
+    for name in ("docs/x.md", "integrations/a.py", "LICENSE", "new_folder/x"):
+        assert changes.decide("formal", tree(name), root)[0] is True, name
 
 
 def test_a_modelled_source_moved_away_is_a_change(tree):
@@ -147,10 +165,7 @@ def test_in_doubt_the_job_is_played_and_without_formal_it_says_that_nothing_was_
     for base in ("", "0" * 40, "f" * 40, "main", "--output=x", "HEAD", "A" * 40):
         assert changes.decide("formal", base, tree.root)[0] is True, base
     base = tree("README.md")
-    assert changes.decide("formal", base, tree.root)[0] is False
-    for broken in ("{", "{}", '{"sources": []}', '{"sources": [1]}'):
-        (tree.root / "formal/model.json").write_text(broken)
-        assert changes.decide("formal", base, tree.root)[0] is True, broken
+    assert changes.decide("ui", base, tree.root)[0] is False
     empty = tmp_path / "empty"
     empty.mkdir()
     assert changes.decide("formal", "", empty) == (False, "there is no formal/ in this tree: NOTHING was proved")

@@ -2,14 +2,16 @@
 
     python tools/ci_changes.py formal|ui >> "$GITHUB_OUTPUT"
 
-Prints ``formal=true`` or ``ui=false``... and the reason on standard error. The base is ``main`` as this branch left it (the
-merge base with ``origin/main``), never the previous push: a proof broken by one push stays red at the next one, whatever
-that one changes. On ``main`` itself, for the weekly run and when asked by hand: everything is played. ``formal``: a file of ``formal/`` or one of the
-sources that ``formal/model.json`` says it models; ``ui``: the pages, what serves them, their checks. In doubt (no base, an
-unknown base, an unreadable model), the answer is true. Without any ``formal/`` in the tree there is nothing to prove: false."""
+Prints ``formal=true`` or ``ui=false``... and the reason on standard error.
+
+``formal``: always, as long as there is a ``formal/`` (without it there is nothing to prove: false). Its tests read the whole
+source tree (its inventory, the package, two ``conftest.py``): any list of what matters, or does not, would miss a file.
+
+``ui``: when the pages, what serves them or their checks changed since ``main`` as this branch left it (the merge base with
+``origin/main``), never since the previous push: what one push breaks stays red at the next one, whatever that one changes. On
+``main`` itself, for the weekly run, when asked by hand and in doubt (no base, an unknown base), the answer is true."""
 from __future__ import annotations
 
-import json
 import os
 from pathlib import Path
 import subprocess
@@ -22,16 +24,9 @@ UI = ("ui/", "v4/src/memory_os_v4/resources/ui/", "v4/src/memory_os_v4/mcp_app.p
       "v4/tests/ui_client_440.py", "v4/tests/test_admin_ui_http_440.py", "v4/tests/test_relay_resources_http_440.py", LEXICAL_LOCK)
 
 
-def watched(job: str, root: Path) -> tuple[str, ...] | None:
-    """The files (or folders, with a final slash) whose change runs ``job``; None: nothing to prove in this tree."""
-    if job == "ui":
-        return (*UI, *ALWAYS)
-    if not (root / "formal").is_dir():
-        return None
-    sources = json.loads((root / "formal/model.json").read_text(encoding="utf-8"))["sources"]
-    if not sources or not all(isinstance(source, str) for source in sources):
-        raise ValueError("formal/model.json names no source")
-    return ("formal/", *sources, LEXICAL_LOCK, *ALWAYS)
+def under(name: str, paths: tuple[str, ...]) -> bool:
+    """``name`` is one of ``paths``, or in one of its folders (written with a final slash)."""
+    return name in paths or any(name.startswith(path) for path in paths if path.endswith("/"))
 
 
 def changed(base: str, root: Path) -> list[str] | None:
@@ -51,16 +46,14 @@ def base_of(event: str, ref: str, root: Path = ROOT) -> str:
 
 
 def decide(job: str, base: str, root: Path = ROOT) -> tuple[bool, str]:
-    try:
-        paths = watched(job, root)
-    except (OSError, ValueError, KeyError, TypeError) as exc:
-        return True, f"formal/model.json cannot be read ({type(exc).__name__})"
-    if paths is None:
+    if job == "formal" and not (root / "formal").is_dir():
         return False, "there is no formal/ in this tree: NOTHING was proved"
+    if job == "formal":
+        return True, "always played"
     files = changed(base, root)
     if files is None:
         return True, "no usable base commit"
-    hit = [name for name in files if name in paths or any(name.startswith(path) for path in paths if path.endswith("/"))]
+    hit = [name for name in files if under(name, (*UI, *ALWAYS))]
     return bool(hit), f"{len(files)} files changed, {len(hit)} watched{': ' + hit[0] if hit else ''}"
 
 

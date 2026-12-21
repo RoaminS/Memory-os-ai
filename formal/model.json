@@ -1,0 +1,171 @@
+{
+ "schema": 1,
+ "public_theorems": {
+  "MemoryOS.replay_while_receipt_exists": "MemoryOS.Example.witness_replay",
+  "MemoryOS.explicit_receipt_persists": "MemoryOS.Example.witness_exact_replay",
+  "MemoryOS.exact_replay": "MemoryOS.Example.witness_exact_replay",
+  "MemoryOS.request_conflict_on_divergence": "MemoryOS.Example.witness_divergence",
+  "MemoryOS.not_done_changes_nothing": "MemoryOS.Example.witness_failed",
+  "MemoryOS.receipt_sequence_increases": "MemoryOS.Example.witness_ordered",
+  "MemoryOS.implicit_receipts_bounded": "MemoryOS.Example.witness_ordered",
+  "MemoryOS.refusal_changes_nothing": "MemoryOS.WorkExample.witness_one_winner",
+  "MemoryOS.no_lost_task_update": "MemoryOS.WorkExample.witness_reopen",
+  "MemoryOS.no_lost_block_update": "MemoryOS.WorkExample.witness_global_name",
+  "MemoryOS.legacy_set_never_overwrites": "MemoryOS.WorkExample.witness_legacy_refused",
+  "MemoryOS.reachable_is_wf": "MemoryOS.WorkExample.witness_reachable",
+  "MemoryOS.history_is_append_only": "MemoryOS.WorkExample.witness_reachable",
+  "MemoryOS.stale_task_tag_refused": "MemoryOS.WorkExample.witness_stale",
+  "MemoryOS.block_tag_identifies_version": "MemoryOS.WorkExample.witness_global_name",
+  "MemoryOS.reopened_task_keeps_its_resolution": "MemoryOS.WorkExample.witness_reopen",
+  "MemoryOS.done_needs_explicit_reopen": "MemoryOS.WorkExample.witness_reopen_required",
+  "MemoryOS.submitted_refusal_keeps_domain": "MemoryOS.WorkExample.witness_one_winner",
+  "MemoryOS.completed_status_means_replay": "MemoryOS.WorkExample.witness_completed",
+  "MemoryOS.Temporal.ends_never_reopen": "MemoryOS.Temporal.Example.witness_windows",
+  "MemoryOS.Temporal.no_replacement_cycle": "MemoryOS.Temporal.Example.witness_edge",
+  "MemoryOS.Temporal.single_states_are_disjoint": "MemoryOS.Temporal.Example.witness_disjoint",
+  "MemoryOS.Temporal.view_shows_one_state": "MemoryOS.Temporal.Example.witness_views",
+  "MemoryOS.Temporal.view_ignores_storage_order": "MemoryOS.Temporal.Example.witness_views",
+  "MemoryOS.Temporal.past_views_are_stable": "MemoryOS.Temporal.Example.witness_past",
+  "MemoryOS.Temporal.forget_only_removes": "MemoryOS.Temporal.Example.forgetting_the_successor_leaves_a_hole",
+  "MemoryOS.Temporal.consolidation_sweep_is_idle": "MemoryOS.Temporal.Example.witness_windows",
+  "MemoryOS.Guard.attempts_are_linear": "MemoryOS.Guard.Toy.rejected_label_hides_a_secret",
+  "MemoryOS.Guard.total_cost_is_linear": "MemoryOS.Guard.Toy.nested_rejected_labels_cost",
+  "MemoryOS.Guard.hit_is_accepted": "MemoryOS.Guard.Toy.rejected_label_hides_a_secret",
+  "MemoryOS.Guard.after_label_misses_only_inside_labels": "MemoryOS.Guard.Overlap.witness_after_label",
+  "MemoryOS.Guard.accepted_text_has_no_secret": "MemoryOS.Guard.Toy.witness_nothing_hidden",
+  "MemoryOS.Guard.clean_means_no_rule_fires": "MemoryOS.Guard.Toy.witness_clean",
+  "MemoryOS.Guard.scan_error_is_a_refusal": "MemoryOS.Guard.Toy.witness_too_deep",
+  "MemoryOS.Guard.refused_write_changes_nothing": "MemoryOS.Guard.Toy.witness_detected",
+  "MemoryOS.Guard.refusal_does_not_reveal_the_value": "MemoryOS.Guard.Toy.witness_same_refusal",
+  "MemoryOS.Guard.more_rules_refuse_more": "MemoryOS.Guard.Toy.witness_detected",
+  "MemoryOS.Temporal.windows_are_not_empty": "MemoryOS.Temporal.Example.empty_window_refused",
+  "MemoryOS.never_applied_twice": "MemoryOS.Example.witness_never_applied_twice",
+  "MemoryOS.divergence_never_applied": "MemoryOS.Example.witness_purge",
+  "MemoryOS.loading_answers_from_receipts_only": "MemoryOS.Example.witness_loading",
+  "MemoryOS.purged_stores_are_wf": "MemoryOS.WorkExample.witness_purged_wf",
+  "MemoryOS.old_epoch_tags_refused": "MemoryOS.WorkExample.witness_old_epoch",
+  "MemoryOS.Guard.v2_keeps_the_v1_floor": "MemoryOS.Guard.Toy.witness_floor",
+  "MemoryOS.Guard.v2_rule_misses_only_inside_labels": "MemoryOS.Guard.Overlap.witness_v2_misses"
+ },
+ "sources": {
+  "v4/src/memory_os_v4/work_state.py": {
+   "digest": "653484de81b95313769c898dab9b24f0daf216040b79c79b1ea9617b0c11ddf6",
+   "etag": "1bc32604756727241320a21f9e606ee5a87ac69e270a71db0905da97824a8cfd",
+   "conflict": "9a129613de0ebd8635ca4a44eb15a4d579d02bf0ecf2b44ad1fa56f4b5a3a163",
+   "head": "c34ce65499e05d00b700f47dda510bba34e60389138bc996e485b9092373368e",
+   "view": "e2daad04e21938cf751399fc849de8627eaaa80c6301b2473e5d1a551873eda6",
+   "write_task": "e30227afbe5d00c3979948b7d818a5ce5d58183f83896124323dae1a7e025e29",
+   "create": "35fe9d8ed4213f6ee53bc29779f18e6fd71388106915536f85bfea81cf43cb69",
+   "update": "17e9f332f1bec496edf56b5e18f1be1976f4d81ecdf38a90abbb867ca5b67122",
+   "block_cas": "759eb77de18194a14aba0ac22018457728ab5bc2a637193739c6331688898fe4"
+  },
+  "v4/src/memory_os_v4/sqlite_engine.py": {
+   "json_value": "1469bce17077ff844c146fbe450babf80bcb05a016937d7c5741ae932bbe5a4d",
+   "snapshot": "d97a8e7decb0e87560beb3bba12d93307167aa37b6b0ce8e5273ff156384ec54",
+   "fingerprint": "2040fa70f7d44d7d6e89050a1cab82e1215badce62c75d3012504fdec7866604",
+   "SQLiteBlocks.set": "730986afe71eb0aa658bd2eb7dfc6c61fccc801fb78ff2bba2e20048bd174760",
+   "SQLiteBlocks.append": "f4ba324290a7fd508457669f08c0369d3d59b3eefdaf7895d8433b696bed5cdb",
+   "SQLiteRequests": "ee15df6fa82fad226a580e350461909df0124f4f9e4cc3044a466230bf7c9f7e"
+  },
+  "v4/src/memory_os_v4/sqlite_stats.py": {
+   "IMPLICIT_RECEIPT_LIMIT": "f3840492e8afb16c5c51c588614ea448ec188c784486ef4ed77f128403067087"
+  },
+  "v4/src/memory_os_v4/sqlite_store.py": {
+   "_json": "a752d0c6a122f2c49ab6e10609daab7921c3fbd45046b627e011f04b3a68fac7",
+   "SQLiteStore.transaction": "ebff8cf640318e8f5061158f1570d17df5d00262dbac5962b3d4540f60410138",
+   "SQLiteStore.write": "2d088660d71ac3df321e023616e9a07b0ec59979ba7c4666a4a02616d70be637",
+   "SQLiteStore.load": "3904fdc197e467e16aca01150609ef427fd68363c84e391bd06e0cd72eceb79c",
+   "SQLiteStore.append_many": "c806af33ab2d910ad30f003bd5b93448bfda83446fb80edbb26b28780a4d3893"
+  },
+  "v4/src/memory_os_v4/idempotency.py": {
+   "raw_args_sha256": "b84dfc570428fd57bc3457487b22dd1a9024f4cc5581e24532a2b472c81264af",
+   "RequestPurgedError": "f12cd1eaa7625ca916675056367e952196dd005aa62626128008359f7428f876"
+  },
+  "v4/src/memory_os_v4/memory.py": {
+   "_atomic_mutation": "9476f5ed1aebb5aec3a20fb1c1970d3db219f8b6ddf1f4fb369ea559ea25d83c",
+   "MemoryV4.execute_request": "3882758faf12638f5287b3cec9a4115d4f03153735c58a37745197c6673230c5",
+   "MemoryV4._sql_mutation": "ac24292164e6e0e17516a45a0221db43936fb6e8239789b84027fdbf8793bbb3",
+   "MemoryV4._build_items": "14fdef6a3c75d1037e9279790320fe3be8095000a672dbf1ed6a9f6aac55c0fd",
+   "MemoryV4._find_duplicate": "3c501d876836328dccbb73097ce0bdaacd70ac3e84fff911c3a566ff43cd79db",
+   "MemoryV4.add_facts": "105e3ef735b7a2ee9e2fc822107ddd7e02d75d708bc2fa68e9f9fff56690a20f",
+   "MemoryV4._add_normalized_facts": "92ad07e2df5edc608dd4a937767b75f7b170cd2d94199d2f80b26ffa9603e133",
+   "MemoryV4.forget": "26fc3777d5a79bc346b12a731341e8275dc34cab344828094e757654741dd8e0",
+   "MemoryV4.flush": "6451b523509138ddb2d69e69a1c92b04178eb5244caecaebc0d56ef2a96d8121",
+   "MemoryV4._created": "5115a9a3072155ac9aad9bebfbd83a7a9e639b85c59742d5ed0463376747c68b",
+   "MemoryV4._one_now": "94ce190b141651e8e95d10cc328b7108685c43e6d66b101f9288dbde37ca48ed",
+   "MemoryV4._one_creation_clock": "6d94e974e5cb55bca04a6e479751eef3f2f9aca88b04123e187fcc98188b8ab9"
+  },
+  "v4/src/memory_os_v4/fact_updates.py": {
+   "start": "ff0a203f851ddd5bfae3d4e80a58cf23d95d2f2d4a491978f04f29b87048abe9",
+   "duplicate_compatible": "eff81b8075eb482579d6c4e2f139fb2c3d087b72df04a6f58fb5e211d28bd452",
+   "equivalent_assertions": "1af21808e67fb7dee63cbfead60f10794a7b0d9dc6b9cc93511dcb3311b9e421",
+   "validate_replacements": "b761f87ae40aa6fad242191879578e162ea57d30b30fd2bdf7a8c798472f69cf",
+   "replacement_sweep": "ade3f2c03b2676df721add232c847ea46f41f4e6fabf75740fdcbfe77f4ef328",
+   "refuse_empty_windows": "c05ef03c1e44e36796dff6aa7a99dbea502c54111f730ced1a8ea5cfd8de9012"
+  },
+  "v4/src/memory_os_v4/corrections.py": {
+   "focus_impacts": "0262ace436d46e9bca1bfd5c628e561518e11ed25a3bdd48588ecbb55b18823e",
+   "guard": "1ac428eb2a641f29a13c97b507603192dead8b42ed1ac5a1461cd8530c6bacd8"
+  },
+  "v4/src/memory_os_v4/temporal.py": {
+   "is_valid_at": "0c1398329361bdee3df141c167be82301a099756d3f9fb788adaaed165fb3886",
+   "empty_window": "2eb13dab6c528eec4da72e512388e500b62c4bfa275ee24eef190021239ec00d"
+  },
+  "v4/src/memory_os_v4/retrieval.py": {
+   "_passes_filters": "7239c4e7737f767beba9cf92f1a79a3c8e8cf7036dc24db04329d43b541d8013"
+  },
+  "v4/src/memory_os_v4/projects.py": {
+   "matches": "e8d6d569332bd3ac2b60b2caa35e15281a3c02ecaad862ccabcdb7378119c990"
+  },
+  "v4/src/memory_os_v4/models.py": {
+   "TaskCreateIn": "1f854fdfc06eb6198a286624a871c09d254d94e5b7dbb4d72bac2e7e516f44a3",
+   "TaskPatchIn": "5af50a8a38951c4c4fa5c3a3f3c4e90edefef1ab05d2147bbb3e42a349e5dae7",
+   "TaskUpdateIn": "a2640d9cc4abd8710beef6e32f382c029d0101dd6da570fbc8c9142b31ab4425",
+   "BlockCasIn": "1abcc6d927abf20bc4cffa6438a3fe879610782986ee55b79db718a7ca0d4468",
+   "BlockSetIn": "4d5865c0f188bffd27609171ced1cab31232b5a7508f5dad1ae10cc93ca01c1c"
+  },
+  "v4/src/memory_os_v4/server.py": {
+   "_request_scope": "0c99b0a7866f86030f1fcc95da4dcda6e85c645b07896ff3bd4e3f64a8a171f0",
+   "_h_request_status": "1d9ca2f2ba17a29b88775ef09626decdeee463237474edde96b1f6e06f8e8e48",
+   "_h_work": "a97f2df5e5652e9034729e828420f69799b7a4d6e58414c01d114a27aa7babb3",
+   "_h_block_set": "2f233fd8659d477beca91b49bbd5682d461a634c29d8dc8bd1a6c0b7048e23ab",
+   "_h_forget": "8fa28bc9d7823f9ae1597a1cc75dbdf448192e561e5cd60ad994116bdf528c19",
+   "_dispatch": "2c643ae9e516beed988e57c0772d274f610a06ed9f3eecf284a4226a5474ac53",
+   "_ReplayOnly": "440518d528bdd385ea8c3e9f2d751ba2cd907af61dd6a29864ba6ec9ac5187d7",
+   "_receipt_first": "bcd6f9b38f236a2767cfd7e5f4412dfaf9bc91422129a0f3851f2223f57c2457",
+   "dispatch": "23887e3bda0e208c4cf8f94e153e222469e690b87832ac1feb006f588c81cc0b"
+  },
+  "v4/src/memory_os_v4/secret_guard.py": {
+   "SecretRefused": "00fe906367451d33eaae634b017aaca88b27b2da3153d55e0b93146f86a766c1",
+   "_views": "5339bd42f6db0176e64d96f5c960c7692ae79e3b0942c31fc95147242ac5526c",
+   "Guard.scan_text": "00183893102ce5083ffce9e166b50925dddd7ce2a5210d3f47ed48dea039beb2",
+   "Guard._strings": "f1e7eaad6feb04a68166de7b243dd01df668d8084e98d5374e76d6e178eb2506",
+   "Guard.findings": "c30755035e121d344040b39f757fa60c7cd7675c1f8b4f305780eabedc9a7de2",
+   "Guard.check": "7785ffa029322d484227f3a334ba93c9bd7cc9cb510db3a6d227e6a2c374a8d7",
+   "Rule": "ce3d22749c62019c0b40c79d6019ccf19f8a6f5cfdd7fdfa774c037bcdb74988"
+  },
+  "v4/src/memory_os_v4/purge_rows.py": {
+   "scope_owner": "50ff3c06e4c1be4690adace964cad5439eb4f02ac68e3ff2212a90759f939445",
+   "blank_receipt": "61170e81c6ed556a36d677e6d9d3e33a7ae1715b443aba083e1da8a977556a1b",
+   "_select_receipts": "1190b887c4848330628dc2b03f1803043e1f3d372cac0b8437123511debfebdf",
+   "for_project": "69a9055910509f0690d8efa5db83be463b5178418b59f9f1ca2dcfd25aa8226d",
+   "plan": "9e5f81f3fe9e97934e85ce94097c66e28bd967f42f8e3699ca1f8dc27b0b2f64",
+   "execute": "f3e1dfb978af81da41796dd9edb119ceb5d55cc33b8d218beef767b5f7091469",
+   "record_commitment": "af399999abaef31e10b9a323a6b7e218a556209a8630f87fa7c0d69913155bff"
+  },
+  "v4/src/memory_os_v4/purge_registry.py": {
+   "commitment_of": "0285b04281548355871a8b1377ba9846480112078ec393c6176a71ed3d36797c",
+   "epoch": "f0bd41f51f4a54d274530b054ba85cfe0fbf2d3a1adaa028d4bedb252400fa6b"
+  },
+  "v4/src/memory_os_v4/startup.py": {
+   "refusal": "d7f93ea60c99f18ceb7a787b21f3c41b1a680b149667637fbc70820f7204ed0c"
+  },
+  "v4/src/memory_os_v4/store.py": {
+   "Store.all": "28974f3a126e51c8ac2db42972a59a2832c477c30f68c408a443f7b11a0b8711",
+   "item_order": "56d463dbc04f1cc25f2015358d2bdc68bbb933f31f4243ff7d1ca41eb86829d7"
+  },
+  "v4/src/memory_os_v4/maintenance.py": {
+   "*": "c9573ada2bc8b9d62258300c606a5227dff4274d46055b6352d232de07e280a9"
+  }
+ }
+}

@@ -323,6 +323,13 @@
    ],
    "motif": "processus enfants du même interpréteur, de Git ou de faux outils (ou seulement les types de subprocess), sans ML ; socket simulée ou port éphémère de la boucle locale ; profil lexical donné par une variable ou par la configuration, ou module chargé sans ouvrir de moteur sémantique ; joué sans échec par P1 de la 4.4.1 (103 cas sous Linux, 87 sous Windows)"
   },
+  "test_formal_450.py": {
+   "besoins": [
+    "inconnu",
+    "processus"
+   ],
+   "motif": "joué sans ML dans l'environnement lexical nu de macOS : 11 cas verts, 6 cas sautés (Lean absent des cellules, saut déclaré dans les trois listes) ; Linux et Windows : à la CI. « inconnu » : la fixture load rend importlib.import_module, pour les modules de formal/ ; « processus » : leantool.py lance lean, hors de ce que la garde suit"
+  },
   "test_guarantees_secrets_windows_430.py": {
    "besoins": [
     "inconnu",

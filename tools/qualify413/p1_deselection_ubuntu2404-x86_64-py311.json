@@ -3360,6 +3360,12 @@
     "test_semantic_loader_431.py:499",
     "test_semantic_loader_431.py:585"
    ]
+  },
+  {
+   "fichier": "test_formal_450.py",
+   "raison": "Lean checks not run",
+   "motif": "Lean est absent des cellules : les 6 cas qui l'emploient se sautent en le disant. Le job « formal » de ci.yml installe Lean et joue ce fichier entier, où un saut est un échec, après formal/check_formal.py et avant le passage long de formal/conformance/run.py",
+   "origine": "4.5.0 (Lot 8)"
   }
  ],
  "retirees": [
@@ -3421,7 +3427,7 @@
   "deselect_commun": 203,
   "deselect_cellule": 92,
   "cas_commun": 288,
-  "sauts_prevus": 14,
+  "sauts_prevus": 15,
   "retirees": 9,
   "b_new": 43,
   "b_port": 108,
