@@ -32,12 +32,16 @@ from mcp.shared.exceptions import McpError
 from mcp.shared.message import SessionMessage
 
 import ui_client_440 as ui
+from virtual_clock_450 import VirtualClock
 from memory_os_v4 import mcp_app
 from memory_os_v4.idempotency import raw_args_sha256
 from memory_os_v4.ops import relay
 from memory_os_v4.ops.auth import SecretFileError, create_token, read_token
 from memory_os_v4.ops.durable_relay import MUTATIONS, READS, response
 from memory_os_v4.ops.settings import OpsSettings
+
+# 4.5.0 (Lot 0): in this process, on in-memory streams: the bounds are read on a VIRTUAL clock, never on the pace of the machine.
+CLOCK = VirtualClock()
 
 # ------------------------------------------------------------------------------------------- the upstream data
 UI_EXTENSION, UI_MIME, DASHBOARD_URI = mcp_app.UI_EXTENSION, mcp_app.UI_MIME, mcp_app.DASHBOARD_URI
@@ -302,7 +306,7 @@ def run(monkeypatch, settings, upstream, scenario, *, ui_caps=True):
                         await scenario(client, init, made)
         return made
 
-    return anyio.run(main)
+    return CLOCK.run(main)
 
 
 async def read_error(awaitable):
@@ -422,7 +426,7 @@ def test_catalog_helpers_still_read_the_unfiltered_snapshot():
             assert replay
             return types.ListToolsResult(tools=[*APP_CATALOG[2:4], hidden_save, hidden_brief])
 
-    anyio.run(catalog.prefetch, Transport())
+    CLOCK.run(catalog.prefetch, Transport())
     assert [item.name for item in catalog.tools()] == ["memory_request_status"]            # closed by default
     assert [item.name for item in catalog.tools(True)] == [mcp_app.OPEN_DASHBOARD, mcp_app.LIST_ITEMS,
                                                            "memory_chat_save", "memory_session_brief",

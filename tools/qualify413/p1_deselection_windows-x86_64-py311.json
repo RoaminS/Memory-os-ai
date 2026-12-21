@@ -19,7 +19,8 @@
   "w": "cas Windows d'une étape de windows-dev.yml qui exige l'environnement de cette étape (variables MEMORY_OS_W3/W4/W5/W6_*, certificat TLS de test, compte adverse, venv e8-exact, roue de cette révision) : sans lui le cas échoue par construction (« … is set by the Wn step of windows-dev.yml ») ; couvert par l'étape dédiée, à inventaire exact et sans saut",
   "k": "nœud paramétré dont seules certaines valeurs simulent un hôte ou un interpréteur POSIX (même motif que la famille de marqueurs posix_only nommée dans l'entrée) ; les autres valeurs de la même fonction passent sous Windows et restent exécutées : le marqueur posé sur la fonction les désélectionnerait, d'où l'entrée au nœud",
   "x": "outillage hors périmètre Windows : bancs de mesure (v4/bench/e2e : campagnes de réponses, lexical C4) et outils de preuve ou de qualification POSIX (module pwd, os.getpriority, fsync d'un descripteur ouvert en lecture, ouverture d'un répertoire, venv lib/python*/site-packages) ; jamais livrés dans la roue ni exécutés sous Windows ; exclusion décidée, motif par entrée (option (c) de Romain du 2026-12-02 et GO du 2026-12-03 (contrat 4.3.0 §8, « GO sur les 4 recommandations après l'audit P1 », point 4 : « le marquage/exclusion décidés ») : « exclus les 17 cas bench/pwd avec motif »)",
-  "v": "vert à vide : nœud qui RÉUSSIT sous Windows sans rien prouver (constat de l'étape 2 de W7-P1b, nœud par nœud : le client est refusé sous Windows par D14 et le fichier relu est la fixture intacte, ou la forme relais est rejetée par son interpréteur POSIX avant la règle que le test vise) ; désélectionné au nœud pour qu'un succès de P1 Windows ne passe pas pour une preuve ; l'invariant reste prouvé sous macOS et Linux"
+  "v": "vert à vide : nœud qui RÉUSSIT sous Windows sans rien prouver (constat de l'étape 2 de W7-P1b, nœud par nœud : le client est refusé sous Windows par D14 et le fichier relu est la fixture intacte, ou la forme relais est rejetée par son interpréteur POSIX avant la règle que le test vise) ; désélectionné au nœud pour qu'un succès de P1 Windows ne passe pas pour une preuve ; l'invariant reste prouvé sous macOS et Linux",
+  "t": "cas natif Windows joué par son propre workflow, seul, qui en vérifie l'inventaire exact : il crée des objets du système et exige l'environnement préparé par ce workflow ; hors de windows-dev.yml, donc hors de B-6 (catégorie w)"
  },
  "lexicale": {
   "ignore": [
@@ -593,6 +594,25 @@
     "origine": "v7",
     "constat_413": "17 échec(s)/erreur(s) sur 18 cas sans l'ignorance",
     "windows": "reprise de la liste ubuntu2404-x86_64-py311 : même cause d'environnement (venv lexical de la cellule, sans faiss/torch), indépendante du système"
+   },
+   {
+    "fichier": "test_empty_validity_window_jsonl_450.py",
+    "categorie": "L2",
+    "motif": "L2 : tous les cas du fichier (56) demandent le profil sémantique ; faiss requis, refus voulu du produit sans lui (memory.py _require_semantic_closure)",
+    "couverture": "suite sémantique macOS (dev450/runtime, faiss et torch) : 56 cas verts (JUnit lot0-v6-sem-1.xml)",
+    "origine": "4.5.0 (Lots 1 et 6)",
+    "preuve": "memory_os_v4.config.ProfileError: The semantic retrieval profile needs packages that are not installed (faiss)",
+    "constat_450": "56 échec(s) ou erreur(s) sur 56 cas (environnement lexical nu de macOS, lexnu-lot0-v6-a.xml)",
+    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows"
+   },
+   {
+    "fichier": "test_onnx_store_450.py",
+    "categorie": "L1",
+    "motif": "L1 : le module saute à sa collecte sans paquet ML (could not import 'faiss') : rien n'y est joué dans le venv lexical",
+    "couverture": "suite sémantique macOS (dev450/runtime, faiss et torch) : 32 cas verts (JUnit lot0-v6-sem-1.xml)",
+    "origine": "4.5.0 (Lots 1 et 6)",
+    "preuve": "could not import 'faiss'",
+    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows"
    }
   ],
   "deselect": [
@@ -4729,6 +4749,110 @@
      "preuve": "PermissionError: [Errno 13] Permission denied: 'C:\\\\mos-w7\\\\qual-p1\\\\p1\\\\basetemp\\\\test_preflight_amendment_keeps0\\\\dev'",
      "couverture": "aucune sous Windows, à dessein : outillage de mesure et de qualification exécuté sous macOS (et Linux pour les cellules), hors du produit livré",
      "origine": "W7-P1b"
+    },
+    {
+     "noeud": "tests/test_logon_task_windows_450.py::test_windows_the_task_is_created_once_and_read_back_identical",
+     "categorie": "t",
+     "motif": "cas natif de windows-task.yml : exige son environnement et le système Windows qu'il prépare",
+     "preuve": "jamais joué par P1 : décidé sur le workflow (windows-task.yml) et la docstring du module, sans échec observé",
+     "couverture": "windows-task.yml, inventaire exact (aucune valeur de porte)",
+     "origine": "4.5.0 (Lot 7)"
+    },
+    {
+     "noeud": "tests/test_logon_task_windows_450.py::test_windows_the_probe_says_which_tasks_run_here",
+     "categorie": "t",
+     "motif": "cas natif de windows-task.yml : exige son environnement et le système Windows qu'il prépare",
+     "preuve": "jamais joué par P1 : décidé sur le workflow (windows-task.yml) et la docstring du module, sans échec observé",
+     "couverture": "windows-task.yml, inventaire exact (aucune valeur de porte)",
+     "origine": "4.5.0 (Lot 7)"
+    },
+    {
+     "noeud": "tests/test_logon_task_windows_450.py::test_windows_start_restart_stop_and_remove_leave_no_process",
+     "categorie": "t",
+     "motif": "cas natif de windows-task.yml : exige son environnement et le système Windows qu'il prépare",
+     "preuve": "jamais joué par P1 : décidé sur le workflow (windows-task.yml) et la docstring du module, sans échec observé",
+     "couverture": "windows-task.yml, inventaire exact (aucune valeur de porte)",
+     "origine": "4.5.0 (Lot 7)"
+    },
+    {
+     "noeud": "tests/test_logon_task_windows_450.py::test_windows_the_supervisor_starts_and_stops_cleanly_under_s4u",
+     "categorie": "t",
+     "motif": "cas natif de windows-task.yml : exige son environnement et le système Windows qu'il prépare",
+     "preuve": "jamais joué par P1 : décidé sur le workflow (windows-task.yml) et la docstring du module, sans échec observé",
+     "couverture": "windows-task.yml, inventaire exact (aucune valeur de porte)",
+     "origine": "4.5.0 (Lot 7)"
+    },
+    {
+     "noeud": "tests/test_logon_task_windows_450.py::test_windows_a_stop_while_the_server_is_loading_leaves_no_process",
+     "categorie": "t",
+     "motif": "cas natif de windows-task.yml : exige son environnement et le système Windows qu'il prépare",
+     "preuve": "jamais joué par P1 : décidé sur le workflow (windows-task.yml) et la docstring du module, sans échec observé",
+     "couverture": "windows-task.yml, inventaire exact (aucune valeur de porte)",
+     "origine": "4.5.0 (Lot 7)"
+    },
+    {
+     "noeud": "tests/test_logon_task_windows_450.py::test_windows_a_stop_while_the_server_is_loading_leaves_no_process_under_s4u",
+     "categorie": "t",
+     "motif": "cas natif de windows-task.yml : exige son environnement et le système Windows qu'il prépare",
+     "preuve": "jamais joué par P1 : décidé sur le workflow (windows-task.yml) et la docstring du module, sans échec observé",
+     "couverture": "windows-task.yml, inventaire exact (aucune valeur de porte)",
+     "origine": "4.5.0 (Lot 7)"
+    },
+    {
+     "noeud": "tests/test_logon_task_windows_450.py::test_windows_the_end_of_the_supervisor_ends_the_server",
+     "categorie": "t",
+     "motif": "cas natif de windows-task.yml : exige son environnement et le système Windows qu'il prépare",
+     "preuve": "jamais joué par P1 : décidé sur le workflow (windows-task.yml) et la docstring du module, sans échec observé",
+     "couverture": "windows-task.yml, inventaire exact (aucune valeur de porte)",
+     "origine": "4.5.0 (Lot 7)"
+    },
+    {
+     "noeud": "tests/test_logon_task_windows_450.py::test_windows_the_end_of_the_supervisor_ends_the_server_under_s4u",
+     "categorie": "t",
+     "motif": "cas natif de windows-task.yml : exige son environnement et le système Windows qu'il prépare",
+     "preuve": "jamais joué par P1 : décidé sur le workflow (windows-task.yml) et la docstring du module, sans échec observé",
+     "couverture": "windows-task.yml, inventaire exact (aucune valeur de porte)",
+     "origine": "4.5.0 (Lot 7)"
+    },
+    {
+     "noeud": "tests/test_logon_task_windows_450.py::test_windows_a_taken_name_and_a_modified_task_are_never_touched",
+     "categorie": "t",
+     "motif": "cas natif de windows-task.yml : exige son environnement et le système Windows qu'il prépare",
+     "preuve": "jamais joué par P1 : décidé sur le workflow (windows-task.yml) et la docstring du module, sans échec observé",
+     "couverture": "windows-task.yml, inventaire exact (aucune valeur de porte)",
+     "origine": "4.5.0 (Lot 7)"
+    },
+    {
+     "noeud": "tests/test_logon_task_windows_450.py::test_windows_the_stop_event_is_private_unique_and_disappears",
+     "categorie": "t",
+     "motif": "cas natif de windows-task.yml : exige son environnement et le système Windows qu'il prépare",
+     "preuve": "jamais joué par P1 : décidé sur le workflow (windows-task.yml) et la docstring du module, sans échec observé",
+     "couverture": "windows-task.yml, inventaire exact (aucune valeur de porte)",
+     "origine": "4.5.0 (Lot 7)"
+    },
+    {
+     "noeud": "tests/test_logon_task_windows_450.py::test_windows_a_program_is_judged_by_its_real_rights",
+     "categorie": "t",
+     "motif": "cas natif de windows-task.yml : exige son environnement et le système Windows qu'il prépare",
+     "preuve": "jamais joué par P1 : décidé sur le workflow (windows-task.yml) et la docstring du module, sans échec observé",
+     "couverture": "windows-task.yml, inventaire exact (aucune valeur de porte)",
+     "origine": "4.5.0 (Lot 7)"
+    },
+    {
+     "noeud": "tests/test_logon_task_windows_450.py::test_windows_a_standard_account_creates_its_own_task_and_cannot_touch_another",
+     "categorie": "t",
+     "motif": "cas natif de windows-task.yml : exige son environnement et le système Windows qu'il prépare",
+     "preuve": "jamais joué par P1 : décidé sur le workflow (windows-task.yml) et la docstring du module, sans échec observé",
+     "couverture": "windows-task.yml, inventaire exact (aucune valeur de porte)",
+     "origine": "4.5.0 (Lot 7)"
+    },
+    {
+     "noeud": "tests/test_logon_task_windows_450.py::test_windows_an_installation_of_4_4_1_gets_the_task_of_this_version_and_keeps_its_data",
+     "categorie": "t",
+     "motif": "cas natif de windows-task.yml : exige son environnement et le système Windows qu'il prépare",
+     "preuve": "jamais joué par P1 : décidé sur le workflow (windows-task.yml) et la docstring du module, sans échec observé",
+     "couverture": "windows-task.yml, inventaire exact (aucune valeur de porte)",
+     "origine": "4.5.0 (Lot 7)"
     }
    ],
    "ignore": [
@@ -5859,6 +5983,12 @@
     "test_semantic_loader_431.py:499",
     "test_semantic_loader_431.py:585"
    ]
+  },
+  {
+   "fichier": "test_onnx_encoder_450.py",
+   "raison": "links need a privilege on Windows",
+   "motif": "saut conditionnel écrit dans le test, skipif(sys.platform == \"win32\") : le cas crée un lien symbolique, que Windows réserve à un compte privilégié ; il tourne sous Linux et macOS",
+   "origine": "4.5.0 (Lots 1 et 6)"
   }
  ],
  "familles_marqueurs": {
@@ -6163,21 +6293,22 @@
   "windows_only": {}
  },
  "comptes": {
-  "ignore": 65,
+  "ignore": 67,
   "ignore_cellule": 2,
   "deselect_commun": 160,
-  "deselect_cellule": 243,
+  "deselect_cellule": 256,
   "deselect_cellule_par_categorie": {
    "g": 25,
    "h": 20,
    "i": 31,
    "j": 1,
    "k": 87,
+   "t": 13,
    "v": 13,
    "w": 47,
    "x": 19
   },
-  "sauts_prevus": 21,
+  "sauts_prevus": 22,
   "marqueurs_posix_only": 1250,
   "fonctions_marquees_w7p1b": 428,
   "marqueurs_posix_only_avant_w7p1b": 121,

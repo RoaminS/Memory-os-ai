@@ -516,10 +516,15 @@ def test_a_timeout_or_an_error_of_the_observation_is_never_absence(tmp_path, scr
     scripts.set(fail={verb: 1})
     assert manager.observe(service, run=scripts) == {"state": "unknown"}
     assert manager.status(service["label"], run=subprocess.run) == "unknown"  # both managers: never "stopped"
-    scripts.set(fail={}, delay={verb: 3})
+    scripts.set(fail={}, delay={verb: 60})
     scripts.timeout = 0.3
     assert manager.observe(service, run=scripts) == {"state": "unknown"}
-    assert manager.status(service["label"], run=subprocess.run, timeout=0.3) == "unknown"
+    given = []
+
+    def run(argv, **kwargs):
+        given.append(kwargs["timeout"])
+        return subprocess.run(argv, **kwargs)
+    assert manager.status(service["label"], run=run, timeout=0.3) == "unknown" and given == [0.3]      # its own limit
 
 
 @pytest.mark.posix_only("launchd-sim")
@@ -528,13 +533,18 @@ def test_a_stop_reports_failure_and_timeout_without_retry(tmp_path, scripts, kin
     manager = managers.MANAGERS[kind]()
     service = planned(tmp_path, manager)
     scripts.service = service
+    sent = []           # counted where the command is sent: a fake cut early may not have logged itself yet
+
+    def run(argv, **kwargs):
+        sent.append([argv[0], argv[1] if kind == "launchd" else argv[2]])
+        return scripts(argv, **kwargs)
     scripts.set(loaded=True, fail={verb: 3})
-    assert manager.stop(service, run=scripts) == "failed"
-    scripts.set(fail={}, delay={verb: 3})
+    assert manager.stop(service, run=run) == "failed"
+    scripts.set(fail={}, delay={verb: 60})
     scripts.timeout = 0.3
-    assert manager.stop(service, run=scripts) == "timeout"
+    assert manager.stop(service, run=run) == "timeout"
     tool = "launchctl" if kind == "launchd" else "systemctl"
-    assert scripts.verbs(tool) == [verb, verb]  # one command per call: no retry, no kill
+    assert sent == [[tool, verb], [tool, verb]]  # one command per call: no retry, no kill
 
 
 @pytest.mark.posix_only("systemd-sim")
@@ -761,7 +771,7 @@ def test_the_wait_of_a_backup_never_concludes_from_an_incomplete_observation(mon
     assert backup._service_loaded("test.memory-os") is True
     assert backup._wait_stopped(settings, "test.memory-os", timeout=0.05) is False   # was True
     monkeypatch.setattr(backup.subprocess, "run", frozen(SHOW_STOPPED_DISABLED))
-    assert backup._wait_stopped(settings, "test.memory-os", timeout=0.05) is True
+    assert backup._wait_stopped(settings, "test.memory-os", timeout=OBSERVED_S) is True
 
 
 @pytest.mark.parametrize("old, new", [
@@ -994,7 +1004,9 @@ def test_the_launchd_wait_of_a_backup_never_concludes_from_an_error(monkeypatch,
     monkeypatch.setattr(backup, "_port_state", lambda port, **kw: "free")
     monkeypatch.setattr(backup.time, "sleep", lambda s: None)
     assert backup._service_loaded("test.memory-os") is (not stopped)
-    assert backup._wait_stopped(SimpleNamespace(port=43219), "test.memory-os", timeout=0.05) is stopped
+    # a success has all the time it needs (it ends at the first round); a refusal is refused at any time
+    limit = OBSERVED_S if stopped else 0.05
+    assert backup._wait_stopped(SimpleNamespace(port=43219), "test.memory-os", timeout=limit) is stopped
 
 
 # ---------------------------------------------------------------- refusals at the preview
@@ -2213,6 +2225,31 @@ import errno  # noqa: E402
 REAL_WRITER_PROCESSES = backup._writer_processes
 REAL_BACKUP_PORT_STATE = backup._port_state
 REAL_WAIT_STOPPED = backup._wait_stopped
+REAL_SERVICE_STATUS = backup._service_status
+OBSERVED_S = 60.0       # 4.5.0 (Lot 0): the bound of an observation that must ANSWER (a blocking bound, never a measure)
+
+
+def wait_one_round(monkeypatch) -> list:
+    """4.5.0 (Lot 0): the wait of a backup reduced to ONE round (``timeout=0``), whatever the pace of the machine.
+
+    With ``timeout=0`` the product gives the observation of the manager its floor, 0.05 s, which is right for a command
+    that answers at once; here that command is a Python script, which may need more on a loaded machine: the round then
+    ended on ``unknown`` before looking at the writers, and the counters of a test moved by one (run c1-441-v1). The
+    round is the product's own; only the limit of its first observation is widened. Returns the answers of the manager,
+    one per round."""
+    rounds = []
+
+    def status(label, *, timeout=5.0):
+        assert timeout == 0.05, timeout                 # the floor the product gives it, checked as a value
+        rounds.append(REAL_SERVICE_STATUS(label, timeout=OBSERVED_S))
+        return rounds[-1]
+
+    def wait(settings, label):
+        with monkeypatch.context() as patch:
+            patch.setattr(backup, "_service_status", status)
+            return REAL_WAIT_STOPPED(settings, label, timeout=0)
+    monkeypatch.setattr(backup, "_wait_stopped", wait)
+    return rounds
 REAL_RESPONDER_PID = backup._responder_pid
 REAL_QS_PORT_STATE = qs._port_state
 NOT_FREE = [errno.ETIMEDOUT, errno.EACCES, errno.EPERM, errno.EWOULDBLOCK, errno.EAGAIN, errno.EHOSTUNREACH,
@@ -2685,7 +2722,7 @@ def test_the_wait_of_a_backup_never_ends_on_a_failed_process_or_port_observation
     assert backup._wait_stopped(settings, "test.memory-os", timeout=0.05) is False
     monkeypatch.setattr(backup.subprocess, "run", lambda argv, **kw: (pgrep_answer(1) if argv[0] == "pgrep" else stopped)(argv, **kw))
     fake_socket(monkeypatch, errno.ECONNREFUSED)                             # control: both observations succeed
-    assert backup._wait_stopped(settings, "test.memory-os", timeout=0.05) is True
+    assert backup._wait_stopped(settings, "test.memory-os", timeout=OBSERVED_S) is True
 
 
 def test_the_wait_of_a_backup_is_bounded_by_a_monotonic_clock(monkeypatch):
@@ -2755,8 +2792,9 @@ def test_backup_of_a_running_service_is_not_qualified_when_the_stop_cannot_be_co
     b.scripts.set(loaded=True)
     monkeypatch.setattr(backup, "_writer_processes", lambda **kw: None if failure == "pgrep-rc-2" else [])
     monkeypatch.setattr(backup, "_port_state", lambda port, **kw: "unknown" if failure == "port-eacces" else "free")
-    monkeypatch.setattr(backup, "_wait_stopped", lambda settings, label: REAL_WAIT_STOPPED(settings, label, timeout=0))
+    rounds = wait_one_round(monkeypatch)
     record = backup.backup(b.settings)
+    assert rounds == ["stopped"]
     assert record["ok"] is False and record["qualified"] is False and "stop not confirmed" in record["error"]
     assert record["stop_confirmed"] is False
     # Failed writer/port probe is indeterminate: never authorises a restart (no exception to fail-closed).
@@ -2775,8 +2813,9 @@ def test_backup_does_not_restart_on_the_zero_return_code_of_the_stop_alone(any_b
     b = any_backup
     b.scripts.set(loaded=True)
     monkeypatch.setattr(backup, "_service_stop", lambda label: 0)            # returns zero, stops nothing
-    monkeypatch.setattr(backup, "_wait_stopped", lambda settings, label: REAL_WAIT_STOPPED(settings, label, timeout=0))
+    rounds = wait_one_round(monkeypatch)
     record = backup.backup(b.settings)
+    assert rounds == ["running"]
     assert record["ok"] is False and "stop not confirmed" in record["error"]
     assert record["stop_confirmed"] is False and record["restart"] == "not-needed-service-still-running"
     assert "restart_rc" not in record and b.start_verb not in b.verbs()
@@ -3051,8 +3090,9 @@ def test_backup_never_restarts_while_a_writer_is_seen_alive(any_backup, monkeypa
     monkeypatch.setattr(backup, "_writer_processes",
                         lambda **kw: ["4242 python -m memory_os_v4.server"] if sighting == "writer-process" else [])
     monkeypatch.setattr(backup, "_port_state", lambda port, **kw: "listening" if sighting == "port-listening" else "free")
-    monkeypatch.setattr(backup, "_wait_stopped", lambda settings, label: REAL_WAIT_STOPPED(settings, label, timeout=0))
+    rounds = wait_one_round(monkeypatch)
     record = backup.backup(b.settings)
+    assert rounds == ["stopped"]
     assert record["ok"] is False and record["qualified"] is False and record["stop_confirmed"] is False
     assert record["restart"] == "not-restarted-writer-alive" and "restart_rc" not in record
     assert b.start_verb not in b.verbs() and b.scripts.state()["loaded"] is False
@@ -3333,8 +3373,9 @@ def test_backup_never_restarts_when_writer_seen_then_probe_fails(any_backup, mon
 
     monkeypatch.setattr(backup, "_writer_processes", writers)
     monkeypatch.setattr(backup, "_port_state", lambda number, **kw: "free")
-    monkeypatch.setattr(backup, "_wait_stopped", lambda settings, label: REAL_WAIT_STOPPED(settings, label, timeout=0))
+    rounds = wait_one_round(monkeypatch)
     record = backup.backup(b.settings)
+    assert rounds == ["stopped"] and calls[0] == 2     # seen alive by the wait, then unreadable before the restart
     assert record["stop_confirmed"] is False and record["restart"] == "not-restarted-writer-unknown"
     assert "restart_rc" not in record and b.start_verb not in b.verbs() and "restart_manual" in record
 

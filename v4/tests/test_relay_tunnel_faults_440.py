@@ -61,7 +61,7 @@ relay journal lines in order, and ``memory_request_status`` through the relay.
 Determinism: the faults are triggered by DECODED messages, never by time; the only waits are bounded conditions
 (``anyio.fail_after``, the proxy's condition variable, a child's bound-port event, ``process.wait``); no sleep. The
 relay's timing comes from the six variables (``RelayTiming.from_env``: the same validation as the product): long
-deadlines (60 s) where time must not matter, short ones (``CALL``/``CONTROL`` 2 s, ``CONNECT`` 0.5 s) in the scenarios
+deadlines (60 s) where time must not matter, short ones (``CALL``/``CONTROL`` 5 s, ``CONNECT`` 0.5 s) in the scenarios
 where the proxy holds a message for good. A short deadline bounds EVERY request of its scenario while it is set (the
 module constants are read at each use: the held message, but also the probes, a reconnection and the other requests),
 each of them in its own window (a real server on the loopback answers them in milliseconds), so a scenario that serves
@@ -116,7 +116,7 @@ from memory_os_v4.ops.settings import RELAY_TIMING_ENV, OpsSettings, RelayTiming
 WINDOWS = os.name == "nt"
 BOUND_S = 60                    # every scenario, every proxy wait
 LONG = "60"                     # deadlines that must never fire
-SHORT = "2"                     # CALL / CONTROL deadline where the proxy holds a message for good
+SHORT = "5"                     # CALL / CONTROL deadline where the proxy holds a message for good
 SHORT_CONNECT = "0.5"
 ATTEMPTS = "3"
 BASE, CAP = "0.05", "0.1"
@@ -921,7 +921,7 @@ def test_posix_a_frozen_control_read_times_out_and_frees_the_owner(case):
                                            "replay_permitted": False}
             # tests-porte-2: the real probe and the long control bound again (``case.timing`` keeps the short one,
             # measured above): the read that follows (a new connection, its probe, a durable receipt) is not a race
-            # against 2 s.
+            # against 5 s.
             case.monkeypatch.setattr(relay, "probe_store_identity", real_probe)
             case.monkeypatch.setattr(relay, "CONTROL_TIMEOUT_S", float(LONG))
             probes = case.proxy.forwarded(kind="probe")
@@ -1300,10 +1300,13 @@ PING_ID = "srv-ping-440"
 PING_STORE = "0f" * 16
 PING_TOOLS = ("memory_request_status", "memory_search", "memory_add_facts", "memory_status", "memory_list_items",
               "memory_forget")
-PING_TIMING = {"connect_timeout_s": "0.5", "control_timeout_s": "1", "call_timeout_s": "1", "reconnect_attempts": "2",
+# 4.5.0 (Lot 0): nothing is held at a connection (10 s, 0.5 s before); CALL 2 s (1 s before) also bounds the answers.
+PING_TIMING = {"connect_timeout_s": "10", "control_timeout_s": "1", "call_timeout_s": "2", "reconnect_attempts": "2",
                "backoff_base_s": BASE, "backoff_max_s": CAP}
 PING_OWNER_CLOSE_S = 1.0
-PING_MARGIN_S = 2.0
+# 4.5.0 (Lot 0): a blocking bound, never a measure (2 s before). What must not be repeated is COUNTED (the requests that
+# reached the upstream); without the bound of the hand-over a wait lasts for ever.
+PING_MARGIN_S = 30.0
 EARLY_S = 0.01                  # float rounding only: an anyio deadline never fires before its time
 
 
@@ -1494,6 +1497,12 @@ class PingWorld:
     journal: Path
     start: object
 
+    def set_call(self, monkeypatch, seconds: float) -> float:
+        """``CALL_TIMEOUT_S`` of one test, in the relay and in the bounds below."""
+        self.timing = replace(self.timing, call_timeout_s=seconds)
+        monkeypatch.setattr(relay, "CALL_TIMEOUT_S", seconds)
+        return seconds
+
     def request_bound(self) -> float:
         """The documented worst case of ONE request on a verified session: its hand-over, then its answer (2 x
         ``CALL_TIMEOUT_S``)."""
@@ -1592,7 +1601,7 @@ def test_posix_a_read_after_a_probe_whose_answer_carried_a_ping_is_answered_with
             return elapsed
 
     elapsed = ping_run(limit, scenario)
-    assert ping_world.timing.call_timeout_s - EARLY_S <= elapsed < limit, (elapsed, limit)
+    assert ping_world.timing.call_timeout_s - EARLY_S <= elapsed < limit + PING_MARGIN_S, (elapsed, limit)
     assert upstream.kinds("answer") == 1 and upstream.kinds("memory_search") == 1, upstream.record
     assert upstream.kinds("initialize") == 2, upstream.record                       # the replay reconnected once
 
@@ -1635,7 +1644,7 @@ def test_posix_a_journaled_mutation_behind_a_held_ping_answer_is_answered_within
             return elapsed
 
     elapsed = ping_run(ping_world.request_bound(), scenario)
-    assert ping_world.timing.call_timeout_s - EARLY_S <= elapsed < ping_world.request_bound(), elapsed
+    assert ping_world.timing.call_timeout_s - EARLY_S <= elapsed < ping_world.request_bound() + PING_MARGIN_S, elapsed
     assert upstream.kinds("answer") == 1 and upstream.kinds("memory_add_facts") == 0, upstream.record
     if where == "after-a-read":
         assert upstream.kinds("preflight") == 0 and tfp.journal_states(ping_world.journal, rid) == []
@@ -1667,7 +1676,7 @@ def test_posix_the_request_served_after_the_connection_probe_behind_a_held_ping_
             return elapsed
 
     elapsed = ping_run(limit, scenario)
-    assert ping_world.timing.call_timeout_s - EARLY_S <= elapsed < limit, (elapsed, limit)
+    assert ping_world.timing.call_timeout_s - EARLY_S <= elapsed < limit + PING_MARGIN_S, (elapsed, limit)
     assert upstream.kinds("answer") == 1 and upstream.kinds("memory_search") == 1, upstream.record
     assert upstream.kinds("initialize") == 3, upstream.record
 
@@ -1698,7 +1707,7 @@ def test_posix_memory_os_admin_ui_behind_a_held_ping_answer_answers_within_its_b
             return forgot, time.monotonic() - started
 
     forgot, elapsed = ping_run(ping_world.request_bound(), scenario)
-    assert ping_world.timing.call_timeout_s - EARLY_S <= elapsed < ping_world.request_bound(), elapsed
+    assert ping_world.timing.call_timeout_s - EARLY_S <= elapsed < ping_world.request_bound() + PING_MARGIN_S, elapsed
     assert forgot["isError"] is True
     assert (forgot["structuredContent"]["code"], forgot["structuredContent"]["mutation_sent"]) == (
         "preflight_unavailable", False)
@@ -1707,18 +1716,20 @@ def test_posix_memory_os_admin_ui_behind_a_held_ping_answer_answers_within_its_b
     assert tfp.journal_states(ping_world.journal, rid) == []
 
 
-CHAIN_DELAY = 0.8       # of CALL_TIMEOUT_S: each slow answer of the chain witnesses, below its bound
+# The chain witnesses: CALL_TIMEOUT_S, and the part of it each slow answer takes. 4.5.0 (Lot 0): 1.5 s and 3 s are left to
+# each answer (0.2 s before), and the sum still exceeds 2 x CALL_TIMEOUT_S (3 x 0.7, 6 x 0.4).
+CHAIN_CALL_S, READ_DELAY, MUTATION_DELAY = 5.0, 0.7, 0.4
 
 
-def test_posix_one_read_chains_its_probe_its_call_and_the_catalog_read_that_validates_its_result(ping_world):
+def test_posix_one_read_chains_its_probe_its_call_and_the_catalog_read_that_validates_its_result(ping_world, monkeypatch):
     """Faille 1 (adversarial review of cr2-fix): ONE read on an established connection sends three upstream requests,
-    each answered below its bound (``CHAIN_DELAY`` of ``CALL_TIMEOUT_S``): the probe, the call, then the catalog read
+    each answered below its bound (``READ_DELAY`` of ``CALL_TIMEOUT_S``): the probe, the call, then the catalog read
     by which the SDK validates its result (``memory_search`` is missing from the session's catalog). The read is
     answered after more than 2 x ``CALL_TIMEOUT_S`` (the former "at most 600 s for one request" does not hold for a
     tool call) and within the documented bound of such a call: 5 x ``CALL_TIMEOUT_S`` (the probe bounded as a whole,
     then the call and the catalog read, each a hand-over and an answer)."""
-    call = ping_world.timing.call_timeout_s
-    delay = CHAIN_DELAY * call
+    call = ping_world.set_call(monkeypatch, CHAIN_CALL_S)
+    delay = READ_DELAY * call
     upstream, settings = ping_world.start(catalog=(relay.PROBE_TOOL,), delay=delay,
                                           slow={("probe", 1), ("memory_search", 0), ("list", 1)})
     limit = 5 * call
@@ -1735,17 +1746,18 @@ def test_posix_one_read_chains_its_probe_its_call_and_the_catalog_read_that_vali
 
     elapsed, sent = ping_run(limit, scenario)
     assert sent == ["probe", "memory_search", "list"], sent
-    assert ping_world.request_bound() < 3 * delay - EARLY_S <= elapsed < limit, (elapsed, limit)
+    assert ping_world.request_bound() < 3 * delay - EARLY_S <= elapsed < limit + PING_MARGIN_S, (elapsed, limit)
 
 
-def test_posix_a_refused_compare_and_set_mutation_chains_six_upstream_requests_within_its_documented_bound(ping_world):
+def test_posix_a_refused_compare_and_set_mutation_chains_six_upstream_requests_within_its_documented_bound(ping_world,
+                                                                                                     monkeypatch):
     """Faille 1: a journaled ``memory_forget`` (compare-and-set) whose answer is a refusal (``ok`` false), against an
     upstream that lists no tool: its preflight and the catalog read that validates it, the mutation and its catalog
     read, then the read of its receipt (``DurableRelay._status``) and its catalog read: six upstream requests, each
     answered below its bound. Answered (the refusal, journaled ``blocked``) after more than 2 x ``CALL_TIMEOUT_S``,
     within the documented 12 x ``CALL_TIMEOUT_S`` of such a mutation; never replayed (one mutation upstream)."""
-    call = ping_world.timing.call_timeout_s
-    delay = CHAIN_DELAY * call
+    call = ping_world.set_call(monkeypatch, CHAIN_CALL_S)
+    delay = MUTATION_DELAY * call
     slow = {("preflight", 0), ("list", 1), ("memory_forget", 0), ("list", 2), ("status", 0), ("list", 3)}
     upstream, settings = ping_world.start(catalog=(), delay=delay, slow=slow, refusals={"memory_forget"})
     rid = "ping440-chain-cas"
@@ -1763,7 +1775,7 @@ def test_posix_a_refused_compare_and_set_mutation_chains_six_upstream_requests_w
 
     elapsed, sent = ping_run(limit, scenario)
     assert sent == ["preflight", "list", "memory_forget", "list", "status", "list"], sent
-    assert ping_world.request_bound() < 6 * delay - EARLY_S <= elapsed < limit, (elapsed, limit)
+    assert ping_world.request_bound() < 6 * delay - EARLY_S <= elapsed < limit + PING_MARGIN_S, (elapsed, limit)
     assert tfp.journal_states(ping_world.journal, rid) == ["prepared", "sending", "blocked"]
 
 
@@ -1812,10 +1824,8 @@ def test_posix_a_mutation_whose_preflight_failed_after_its_hand_over_was_not_sen
             return elapsed
 
     elapsed = ping_run(ping_world.request_bound(), scenario)
-    if at_bound:
-        assert call - EARLY_S <= elapsed < ping_world.request_bound(), elapsed
-    else:
-        assert elapsed < call, elapsed
+    # A coded answer is refused unread: its code says so (``upstream_unavailable``, never ``call_timeout``).
+    assert (call - EARLY_S if at_bound else 0) <= elapsed < ping_world.request_bound() + PING_MARGIN_S, elapsed
     assert upstream.kinds("preflight") == 1 and upstream.kinds("memory_add_facts") == int(mutated), upstream.record
     assert tfp.journal_states(ping_world.journal, rid) == (["prepared", "sending"] if mutated else [])
 

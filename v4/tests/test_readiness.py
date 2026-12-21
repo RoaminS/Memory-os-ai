@@ -105,7 +105,7 @@ def test_busy_engine_returns_bounded_non_ready(app_engine):
     _, engine = app_engine
     with engine._lock:
         with ThreadPoolExecutor(max_workers=1) as pool:
-            assert pool.submit(engine_readiness, engine).result(timeout=2) == (False, "engine_busy")
+            assert pool.submit(engine_readiness, engine).result(timeout=60) == (False, "engine_busy")   # never waits: test_bounds_450
 
 
 @pytest.mark.asyncio

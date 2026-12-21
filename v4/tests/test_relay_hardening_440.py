@@ -31,7 +31,6 @@ import inspect
 import json
 import random
 import re
-import time
 from contextlib import asynccontextmanager
 from dataclasses import FrozenInstanceError, dataclass
 from datetime import timedelta
@@ -48,11 +47,16 @@ from mcp.shared.exceptions import McpError
 from mcp.shared.message import SessionMessage
 
 import ui_client_440 as ui
+from virtual_clock_450 import VirtualClock
 from memory_os_v4.idempotency import raw_args_sha256
 from memory_os_v4.ops import admin_ui, durable_relay, relay, request_journal, settings as ops_settings
 from memory_os_v4.ops.auth import SecretFileError
 from memory_os_v4.ops.durable_relay import MUTATIONS, READS, DurableRelay, PreflightRefusal
 from memory_os_v4.ops.settings import RELAY_TIMING_ENV, OpsSettings, RelayTiming, RelayTimingError
+
+# 4.5.0 (Lot 0): everything here runs in this process on in-memory streams, so every duration is read on a VIRTUAL clock
+# (``virtual_clock_450``): the pace of the machine never decides, and a bound of the product is checked to 0.05 s.
+CLOCK = VirtualClock()
 
 NAME, VERSION = "memory-os-v4", "4.4.0-test"
 STORE_A, STORE_B = "a" * 32, "b" * 32
@@ -246,7 +250,7 @@ def run(world, scenario, *, journal=True):
                     durable.close()
                 if rel is not None:
                     await rel.aclose()
-    return anyio.run(main)
+    return CLOCK.run(main)
 
 
 def read(name="memory_search"):
@@ -371,7 +375,7 @@ def test_backoff_wait_ends_on_abandonment_or_its_delay():
         with anyio.fail_after(5):
             await relay._backoff_wait(3600, abandoned)            # cut short at once
             await relay._backoff_wait(0, None)
-    anyio.run(main)
+    CLOCK.run(main)
 
 
 # ===================================================================== T4-T8: the bounded reconnection sequence
@@ -657,10 +661,10 @@ def test_a_valid_attestation_with_unknown_keys_is_accepted():
         return result(attestation(STORE_A, future_key={"x": 1}, notice="text"))
 
     session.call_tool = call_tool
-    assert anyio.run(relay.probe_store_identity, session) == STORE_A
+    assert CLOCK.run(relay.probe_store_identity, session) == STORE_A
     assert calls == [("memory_request_status", {})]                            # T11: no id, no arguments
     text_only = SimpleNamespace(call_tool=lambda name, arguments: _as_text(attestation(STORE_B)))
-    assert anyio.run(relay.probe_store_identity, text_only) == STORE_B
+    assert CLOCK.run(relay.probe_store_identity, text_only) == STORE_B
 
 
 async def _as_text(data):
@@ -778,7 +782,7 @@ def test_start_upstream_gives_up_after_its_bound_with_connect_timeout(world):
             made = await relay.start_upstream(world.settings, group, owner_task=silent_owner, ready_timeout_s=0.05)
         return made
 
-    rel, durable, state, init = anyio.run(main)
+    rel, durable, state, init = CLOCK.run(main)
     assert (rel, durable) == (None, None) and relay.error_code(init) == "connect_timeout"
     assert started == [state]
 
@@ -787,7 +791,7 @@ def test_serve_is_fail_closed_and_names_the_code(world, capsys):
     """P5 through ``serve``: ``cannot reach <url>: <code>``, exit 1; 421 adds the D13 hint."""
     world.upstream.probes = {n: result(attestation(STORE_A, contract="l3-v1")) for n in range(4)}
     with pytest.raises(SystemExit) as caught:
-        anyio.run(relay.serve, world.settings)
+        CLOCK.run(relay.serve, world.settings)
     assert caught.value.code == 1
     assert capsys.readouterr().err == f"memory-os relay: cannot reach {world.settings.url}: identity_unverified\n"
     rejected = httpx.HTTPStatusError("421", request=httpx.Request("POST", world.settings.url),
@@ -795,7 +799,7 @@ def test_serve_is_fail_closed_and_names_the_code(world, capsys):
     world.upstream.opens = {world.upstream.connections: ExceptionGroup("transport", [rejected])}
     before = world.upstream.connections
     with pytest.raises(SystemExit):
-        anyio.run(relay.serve, world.settings)
+        CLOCK.run(relay.serve, world.settings)
     err = capsys.readouterr().err
     assert err == (f"memory-os relay: cannot reach {world.settings.url}: host_rejected\n"
                    f"memory-os relay: {relay.HOST_REJECTED_HINT}.\n")
@@ -875,9 +879,9 @@ def test_a_real_sdk_session_with_the_call_bound_raises_call_timeout(monkeypatch)
     monkeypatch.setattr(relay, "ClientSession", Recording)
     monkeypatch.setattr(relay, "CALL_TIMEOUT_S", 0.2)
     monkeypatch.setattr(relay, "CONNECT_TIMEOUT_S", 0.2)
-    assert anyio.run(main, True) == "call_timeout"
+    assert CLOCK.run(main, True) == "call_timeout"
     assert built == [timedelta(seconds=0.2)]
-    assert anyio.run(main, False) == "connect_timeout"
+    assert CLOCK.run(main, False) == "connect_timeout"
 
 
 def test_call_timeout_is_uncertain_for_a_mutation_and_replayed_once_for_a_read(world):
@@ -1087,7 +1091,7 @@ def test_no_mutation_is_ever_executed_twice_whatever_the_faults(world, monkeypat
             for seed in range(200):
                 await one(seed)
 
-    anyio.run(main)
+    CLOCK.run(main)
 
 
 def test_local_report_needs_no_upstream_request(world, monkeypatch):
@@ -1250,7 +1254,7 @@ def test_an_unanswered_initialize_is_connect_timeout_even_below_the_call_bound(m
     monkeypatch.setattr(relay, "streamable_http_client", frozen)
     monkeypatch.setattr(relay, "CALL_TIMEOUT_S", 0.1)
     monkeypatch.setattr(relay, "CONNECT_TIMEOUT_S", 5.0)
-    assert anyio.run(main) == "connect_timeout"
+    assert CLOCK.run(main) == "connect_timeout"
 
 
 def test_a_port_lost_during_the_probe_keeps_its_own_code(world, monkeypatch):
@@ -1349,7 +1353,7 @@ def test_every_relayed_resource_read_is_preceded_by_one_store_probe(world):
 
 # =================================== cr1b (adversarial review): ``serve`` bounds its owner's exit (P5, the normal stop)
 OPERATIONS = Path(__file__).resolve().parents[1] / "docs" / "OPERATIONS.md"
-MARGIN_S = 2.0      # processing time on a loaded machine; without the deadline of ``serve`` the owner is held for ever
+MARGIN_S = 0.05     # 4.5.0 (Lot 0): on the virtual clock the processing takes no time (2 s before)
 EARLY_S = 0.01      # float rounding only: an anyio deadline never fires before its time
 
 
@@ -1391,13 +1395,12 @@ def test_serve_bounds_the_owner_after_a_failed_start_against_a_held_close(world,
         with anyio.fail_after(wait + relay.OWNER_CLOSE_S + MARGIN_S):
             await relay.serve(world.settings)
 
-    started = time.monotonic()
     with pytest.raises(SystemExit) as caught:
-        anyio.run(main)
-    elapsed = time.monotonic() - started
+        CLOCK.run(main)
+    elapsed = CLOCK.elapsed
     assert caught.value.code == 1
     assert capsys.readouterr().err == f"memory-os relay: cannot reach {world.settings.url}: identity_unverified\n"
-    assert relay.OWNER_CLOSE_S - EARLY_S <= elapsed < wait + relay.OWNER_CLOSE_S + MARGIN_S, elapsed
+    assert relay.OWNER_CLOSE_S - EARLY_S <= elapsed < relay.OWNER_CLOSE_S + MARGIN_S < wait, (elapsed, wait)
     assert len(held) == 1 and up.opened == up.closed == [0] and up.connections == 1
     assert not (world.settings.ops_dir / "relay").exists()
 
@@ -1442,7 +1445,7 @@ def test_serve_bounds_the_owner_after_its_session_and_cuts_nothing_journaled(wor
             with anyio.fail_after(relay.OWNER_CLOSE_S + MARGIN_S):
                 await done.wait()
 
-    anyio.run(main)
+    CLOCK.run(main)
     answer = marks["answer"]
     assert not answer.isError and answer.structuredContent == {"ok": True, "effect": 1}
     [journal] = sorted((world.settings.ops_dir / "relay").glob("*.jsonl"))
@@ -1524,7 +1527,7 @@ def bounded(world, scenario, limit, *, journal=True):
                         durable.close()
                     if rel is not None:
                         await rel.aclose()
-    return anyio.run(main)
+    return CLOCK.run(main)
 
 
 def test_a_first_connection_without_l3_v2_is_refused_identity_unverified_despite_a_held_close(world, monkeypatch,
@@ -1547,13 +1550,12 @@ def test_a_first_connection_without_l3_v2_is_refused_identity_unverified_despite
         with anyio.fail_after(wait + relay.OWNER_CLOSE_S + MARGIN_S):
             await relay.serve(world.settings)
 
-    started = time.monotonic()
     with pytest.raises(SystemExit) as caught:
-        anyio.run(main)
-    elapsed = time.monotonic() - started
+        CLOCK.run(main)
+    elapsed = CLOCK.elapsed
     assert caught.value.code == 1
     assert capsys.readouterr().err == f"memory-os relay: cannot reach {world.settings.url}: identity_unverified\n"
-    assert attempts * relay.OWNER_CLOSE_S - EARLY_S <= elapsed < wait, (elapsed, wait)
+    assert attempts * relay.OWNER_CLOSE_S - EARLY_S <= elapsed < attempts * relay.OWNER_CLOSE_S + MARGIN_S < wait, elapsed
     assert len(held) == attempts and up.opened == up.closed == list(range(attempts)) == list(range(up.connections))
     assert len(world.pauses) == attempts - 1 and up.count("memory_search") == 0
     assert not (world.settings.ops_dir / "relay").exists()
@@ -1665,7 +1667,7 @@ def test_a_mutation_in_flight_at_the_end_of_stdin_stays_sending_never_replayed_a
                 with anyio.fail_after(relay.OWNER_CLOSE_S + MARGIN_S):
                     await done.wait()
 
-    anyio.run(main)
+    CLOCK.run(main)
     [journal] = sorted((world.settings.ops_dir / "relay").glob("*.jsonl"))
     lines = [json.loads(line) for line in journal.read_text().splitlines()]
     assert [(line["request_id"], line["state"]) for line in lines] == [("m-flight", "prepared"),
@@ -1730,9 +1732,8 @@ def test_an_exit_cut_at_its_bound_keeps_the_exception_of_the_connection(world, m
         return closes
 
     wait = relay.current_timing().startup_bound_s() + relay.STARTUP_MARGIN_S
-    started = time.monotonic()
     closes = bounded(world, scenario, wait + (2 + attempts) * relay.OWNER_CLOSE_S + MARGIN_S)
-    elapsed = time.monotonic() - started
+    elapsed = CLOCK.elapsed
     if held:
         assert len(holds) >= closes and elapsed >= closes * relay.OWNER_CLOSE_S - EARLY_S, (elapsed, closes)
 
@@ -1763,7 +1764,7 @@ def test_a_cancellation_from_outside_still_ends_the_owner_during_a_held_close(wo
                     group.cancel_scope.deadline = held[0] + own  # the owner's own deadline, or a hair after it
             marks["ended"] = anyio.current_time()
 
-    anyio.run(main)
+    CLOCK.run(main)
     assert marks["ended"] - marks["cancel"] < (0 if own == 5.0 else own) + MARGIN_S
     assert up.connections == 1 and up.opened == up.closed == [0] and len(held) == 1
     assert up.count("memory_search") == 0
@@ -1950,10 +1951,9 @@ def test_serve_bounds_the_owner_when_its_start_wait_expires_in_the_middle_of_the
         with anyio.fail_after(wait + relay.OWNER_CLOSE_S + MARGIN_S):
             await relay.serve(world.settings)
 
-    started = time.monotonic()
     with pytest.raises(SystemExit) as caught:
-        anyio.run(main)
-    elapsed = time.monotonic() - started
+        CLOCK.run(main)
+    elapsed = CLOCK.elapsed
     assert caught.value.code == 1
     assert capsys.readouterr().err == f"memory-os relay: cannot reach {world.settings.url}: connect_timeout\n"
     assert wait + relay.OWNER_CLOSE_S - EARLY_S <= elapsed < wait + relay.OWNER_CLOSE_S + MARGIN_S, elapsed
@@ -2089,7 +2089,7 @@ def test_a_held_hand_over_is_bounded_by_call_timeout_s_a_408_for_the_owner_dropp
         await receive.aclose()
         return outcome, elapsed, statistics
 
-    outcome, elapsed, statistics = anyio.run(scenario)
+    outcome, elapsed, statistics = CLOCK.run(scenario)
     assert relay.CALL_TIMEOUT_S - EARLY_S <= elapsed < relay.CALL_TIMEOUT_S + MARGIN_S, elapsed
     assert statistics.current_buffer_used == 0 and statistics.tasks_waiting_send == 0     # not left with the stream
     if kind in ("answer", "error"):
@@ -2129,7 +2129,7 @@ def test_a_free_hand_over_passes_unchanged_and_the_stream_is_closed_as_the_sessi
             await reader3.receive()
         return got, message
 
-    got, message = anyio.run(scenario)
+    got, message = CLOCK.run(scenario)
     assert got == [message] and got[0] is message
 
 
@@ -2163,7 +2163,7 @@ def test_the_owner_session_hands_over_through_the_bound_so_a_held_initialize_end
     monkeypatch.setattr(relay, "streamable_http_client", held)
     monkeypatch.setattr(relay, "CALL_TIMEOUT_S", 0.2)
     monkeypatch.setattr(relay, "CONNECT_TIMEOUT_S", 5.0)
-    code, elapsed = anyio.run(main)
+    code, elapsed = CLOCK.run(main)
     assert code == "connect_timeout" and relay.CALL_TIMEOUT_S - EARLY_S <= elapsed < 2.0, elapsed
 
 
@@ -2188,7 +2188,7 @@ def test_the_clients_of_the_server_ask_for_identity_and_refuse_a_coded_answer_be
         assert client.event_hooks["response"] == [auth.refuse_coded_answer]
         assert client.follow_redirects is False and client._trust_env is False
     finally:
-        anyio.run(client.aclose)
+        CLOCK.run(client.aclose)
     for value, coded in CODINGS.items():
         headers = httpx.Headers([("Content-Encoding", value)] if value else [])
         assert auth.content_coded(headers) is coded, value
@@ -2208,5 +2208,5 @@ def test_the_clients_of_the_server_ask_for_identity_and_refuse_a_coded_answer_be
         await auth.refuse_coded_answer(plain)                 # no error, no read
         return str(refused.value)
 
-    text = anyio.run(answers)
+    text = CLOCK.run(answers)
     assert text == "coded answer refused (a Content-Encoding other than identity); its body was not read"

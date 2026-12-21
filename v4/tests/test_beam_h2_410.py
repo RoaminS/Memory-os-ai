@@ -25,6 +25,20 @@ from bench.e2e.beam_campaign import summarize
 from bench.e2e.client import offline_env
 
 V4 = Path(__file__).resolve().parents[1]
+
+
+@pytest.fixture(autouse=True)
+def system_account(tmp_path_factory):
+    """4.5.0 (Lot 0): the R1 guard protects a FAKE account; the operator's own directories are never looked at. With a
+    patch of its own: some tests undo theirs half-way."""
+    if os.name != 'posix':                                   # no password database there, hence no R1 guard
+        yield None
+        return
+    from operator_account_450 import fake_account
+    with pytest.MonkeyPatch.context() as patch:
+        yield fake_account(patch, tmp_path_factory)
+
+
 DRIVER = r"""
 import asyncio, json, sys
 from pathlib import Path
@@ -610,12 +624,13 @@ def test_tests_and_documents_are_archived_with_the_freeze(frozen_plan):
     assert json.loads((directory / 'plan.json').read_text())['attested_files'] == host.attest(host.head)
 
 
-def test_worker_environment_is_explicit_and_inherits_no_cache_or_import_variable(frozen_plan, tmp_path):
+def test_worker_environment_is_explicit_and_inherits_no_cache_or_import_variable(frozen_plan, tmp_path, system_account):
     """Point 6: the Hugging Face cache is the frozen one; inherited redirections are refused."""
     directory, data, spec, host, fingerprint = frozen_plan
     plan = json.loads((directory / 'plan.json').read_text())
     # 4.2.0 (R1): the shared cache of the 4.1.0 freeze is production and refused; a dedicated cache is used.
-    plan['spec']['model_cache'] = str(beam_h2.GRANITE_CACHE)
+    assert beam_h2.GRANITE_CACHE.parent.parts[-3:] == ('.cache', 'huggingface', 'hub')
+    plan['spec']['model_cache'] = str(system_account / '.cache/huggingface/hub' / beam_h2.GRANITE_CACHE.name)
     with pytest.raises(ValueError, match='production path'):
         beam_h2.worker_environment(plan, 'semantic', Path('/clone'), tmp_path / 'out')
     hub = tmp_path / 'r1' / 'hub'

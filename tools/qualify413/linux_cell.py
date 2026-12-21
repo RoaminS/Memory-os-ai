@@ -360,6 +360,9 @@ class Run:
         self.check("artifacts match SHA256SUMS of the build job",
                    all(declared.get(name) == digest for name, digest in self.report["artifacts"].items()),
                    {"declared": declared, "measured": self.report["artifacts"]})
+        rebuilt = self.dist / "TRIAL-BUILD.json"      # 4.5.0 (Lot 0): trial_ci.py, trial branch, no artifact
+        if rebuilt.exists():
+            self.report["rebuilt_in_this_job"] = json.loads(rebuilt.read_text())
         self.version = self.wheel.name.split("-")[1]
         self.uv = shutil.which("uv")
         rc, out = self.step("uv-version", [self.uv, "--version"])
@@ -976,7 +979,8 @@ class Run:
         finally:
             self.report["logs"] = {p.name: sha256(p) for p in sorted((self.output / "logs").iterdir())}
             (self.output / "report.json").write_text(json.dumps(self.report, indent=1, sort_keys=True, default=str) + "\n")
-            print(json.dumps({k: self.report.get(k) for k in ("cell", "commit", "ok", "error")}, indent=1))
+            print(json.dumps({k: self.report.get(k) for k in ("cell", "commit", "ok", "error")}, indent=1)
+                  .replace("#", "\\u0023"))                       # 4.5.0: the same JSON, where no ``##[command]`` of a log can form
         return 0 if self.report["ok"] else 1
 
 

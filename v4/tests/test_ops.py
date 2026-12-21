@@ -20,6 +20,7 @@ pytest.importorskip("cryptography")
 
 from memory_os_v4.ops import auth, backup, cli, health, hooks, relay  # noqa: E402
 from memory_os_v4.ops.settings import OpsSettings, validate_url  # noqa: E402
+from virtual_clock_450 import VirtualClock  # noqa: E402
 
 ROWS = [
     {"id": "a", "kind": "fact", "text": "A", "created_at": 1.0},
@@ -797,7 +798,7 @@ def _run_dying_transport(settings, monkeypatch, dies_during: str):
             await send.aclose()
         return first.value, ok
 
-    error, ok = anyio.run(main)
+    error, ok = VirtualClock().run(main)      # 4.5.0 (Lot 0): in-memory, its 5 s on a virtual clock
     return error, ok, dying.calls, good.calls
 
 

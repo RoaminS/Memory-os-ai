@@ -528,6 +528,23 @@
     "couverture": "4.1.3 : suite complète macOS (runtime de développement avec faiss/torch, profil sémantique, harnais/run_tests.sh) : PASS (journal p1port-semantic-cover-ignored) ; 4.1.1 : suite sémantique de P1 (cellule 1)",
     "origine": "v7",
     "constat_413": "17 échec(s)/erreur(s) sur 18 cas sans l'ignorance"
+   },
+   {
+    "fichier": "test_empty_validity_window_jsonl_450.py",
+    "categorie": "L2",
+    "motif": "L2 : tous les cas du fichier (56) demandent le profil sémantique ; faiss requis, refus voulu du produit sans lui (memory.py _require_semantic_closure)",
+    "couverture": "suite sémantique macOS (dev450/runtime, faiss et torch) : 56 cas verts (JUnit lot0-v6-sem-1.xml)",
+    "origine": "4.5.0 (Lots 1 et 6)",
+    "preuve": "memory_os_v4.config.ProfileError: The semantic retrieval profile needs packages that are not installed (faiss)",
+    "constat_450": "56 échec(s) ou erreur(s) sur 56 cas (environnement lexical nu de macOS, lexnu-lot0-v6-a.xml)"
+   },
+   {
+    "fichier": "test_onnx_store_450.py",
+    "categorie": "L1",
+    "motif": "L1 : le module saute à sa collecte sans paquet ML (could not import 'faiss') : rien n'y est joué dans le venv lexical",
+    "couverture": "suite sémantique macOS (dev450/runtime, faiss et torch) : 32 cas verts (JUnit lot0-v6-sem-1.xml)",
+    "origine": "4.5.0 (Lots 1 et 6)",
+    "preuve": "could not import 'faiss'"
    }
   ],
   "deselect": [
@@ -3004,7 +3021,7 @@
   }
  ],
  "comptes": {
-  "ignore": 63,
+  "ignore": 65,
   "deselect_commun": 160,
   "deselect_cellule": 92,
   "cas_commun": 240,

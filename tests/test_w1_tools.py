@@ -6,7 +6,6 @@ from pathlib import Path
 import re
 import subprocess
 import sys
-import time
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = (ROOT / ".github/workflows/windows-dev.yml").read_text(encoding="utf-8")
@@ -25,7 +24,7 @@ def load(name):
 
 # ---------------------------------------------------------------- workflow
 def test_windows_dev_runs_on_feature_431_pinned_like_linux_cells_and_read_only():
-    assert re.search(r"^on:\n  push:\n    branches: \[\"feature/4.4.1\"\]\n\n", WORKFLOW, re.M)   # 4.4.1 (4.4.0 Lot 6)
+    assert re.search(r"^on:\n  push:\n    branches: \[\"feature/4.5.0\", \"essai/4.5.0-r\*\"\]\n\n", WORKFLOW, re.M)
     for forbidden in ("workflow_dispatch", "pull_request", "secrets.", "windows-latest", "main"):
         assert forbidden not in WORKFLOW.split("\non:")[1], forbidden
     uses = re.findall(r"uses:\s*(\S+)", WORKFLOW)
@@ -97,7 +96,7 @@ def test_windows_dev_steps_measure_winfs_then_the_suite_and_keep_the_evidence():
     assert "--link-mode copy --no-deps --require-hashes --only-binary \":all:\" -r \"$out\\lock-hashed.txt\"" in w3
     assert w3.count("--link-mode copy") == 4             # the comment, lock, wheel, extra package: never hard links
     assert "w3-wheel-sha256" in w3 and "w3-dist" in w3 and "worktree" not in w3
-    # The wheel comes from the job w3-build, the build of linux-cells.yml (the sealed build refuses Windows).
+    # The wheel comes from the job w3-build, the build of linux-cells.yml (an artifact, never rebuilt on Windows but on a trial branch).
     build = WORKFLOW.split("\n  w3-build:\n")[1]
     assert "runs-on: ubuntu-24.04" in build and "-r tools/build-requirements.txt" in build and "--require-hashes" in build
     assert 'SOURCE_DATE_EPOCH="$(git log -1 --format=%ct HEAD)"' in build and "umask 022" in build
@@ -217,19 +216,25 @@ def test_suite_counts_and_classes(tmp_path):
     assert suite.classify(1, False, {"junit": False}) == "no_report"
 
 
-def test_suite_runner_keeps_counts_per_file_and_honours_the_bound(tmp_path):
+def test_suite_runner_keeps_counts_per_file_and_honours_the_bound(tmp_path, monkeypatch):
     suite = load("w1_suite")
     tests = tmp_path / "tests"
     (tests / "s4").mkdir(parents=True)
     (tests / "test_ok.py").write_text("def test_one():\n    assert True\n")
     (tests / "test_broken.py").write_text("import module_that_does_not_exist_w1\n")
     (tests / "s4" / "test_ok.py").write_text("def test_two():\n    assert True\n")
-    (tests / "test_slow.py").write_text("import time\ndef test_slow():\n    time.sleep(60)\n")
+    (tests / "test_slow.py").write_text("import time\ndef test_slow():\n    time.sleep(3600)\n")
     out = tmp_path / "out"
-    begun = time.monotonic()
+    waits = []
+
+    class Recorded(subprocess.Popen):                # 4.5.0 (Lot 0): the bound each child is GIVEN, not the time it took
+        def wait(self, timeout=None):
+            waits.append(timeout)
+            return super().wait(timeout)
+    monkeypatch.setattr(suite.subprocess, "Popen", Recorded)
     assert suite.main(["--python", sys.executable, "--output", str(out), "--tests", str(tests),
-                       "--per-file", "8"]) == 0
-    assert time.monotonic() - begun < 50
+                       "--per-file", "20"]) == 0      # the slow file sleeps an hour: it was cut
+    assert [w for w in waits if w != 10] == [20.0] * 4                # 10: ``kill_tree``, after the cut
     report = json.loads((out / "suite.json").read_text())
     assert report["format"] == "memory-os-w1-suite-v1" and report["gate_value"] is None
     assert report["files"]["test_ok.py"]["class"] == report["files"]["s4/test_ok.py"]["class"] == "passed"

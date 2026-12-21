@@ -478,15 +478,7 @@ def test_windows_offline_migration_lease_snapshot_and_publication(tmp_path):
     assert stages == []
 
 
-HOLDER = """
-import sys, time
-with open(sys.argv[1], "rb"):
-    print("held", flush=True)
-    time.sleep(float(sys.argv[2]))
-"""
-
-
-def test_windows_publication_is_no_replace_and_waits_for_a_file_held_elsewhere(tmp_path):
+def test_windows_publication_is_no_replace_and_waits_for_a_file_held_elsewhere(tmp_path, monkeypatch):
     """E3, D8: the stage is renamed by ``MoveFileExW`` without replacement. A file of the stage held open by another
     process blocks the rename: it is retried (10 times at 50 ms); a holder that lets go in time is waited for, one
     that keeps it makes ``file_busy``, the stage intact and no destination. An existing destination is refused."""
@@ -504,11 +496,20 @@ def test_windows_publication_is_no_replace_and_waits_for_a_file_held_elsewhere(t
         _publish(stage("stage-a"), existing)
 
     outcomes = {}
-    for name, hold in (("brief", 0.2), ("long", 2.0)):
+    real_sleep = time.sleep
+    for name in ("brief", "long"):
         directory = stage("stage-" + name)
-        holder = subprocess.Popen([sys.executable, "-c", HOLDER, str(directory / "store.sqlite3"), str(hold)],
-                                  stdout=subprocess.PIPE, text=True, env=_env())
+        holder = subprocess.Popen([sys.executable, "-c", HOLD, str(directory / "store.sqlite3")],
+                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, env=_env())
         assert holder.stdout.readline().strip() == "held"
+        pauses = []
+
+        def pause(seconds):          # 4.5.0 (Lot 0): the brief holder lets go at the third retry, not after 0.2 s
+            pauses.append(seconds)
+            if name == "brief" and len(pauses) == 3:
+                holder.communicate(timeout=60)
+            real_sleep(seconds)
+        monkeypatch.setattr(time, "sleep", pause)
         start = time.monotonic()
         try:
             _publish(directory, tmp_path / ("published-" + name))
@@ -516,9 +517,14 @@ def test_windows_publication_is_no_replace_and_waits_for_a_file_held_elsewhere(t
         except _winfs.FileBusyError as exc:
             outcomes[name] = exc.code
         outcomes[name + "_seconds"] = round(time.monotonic() - start, 3)
-        holder.wait(timeout=60)
+        outcomes[name + "_pauses"] = len(pauses)
+        assert set(pauses) == {0.05}                       # D8: 50 ms apart
+        monkeypatch.setattr(time, "sleep", real_sleep)
+        if holder.poll() is None:
+            holder.communicate(timeout=60)
     measure("publication_with_a_held_file", **outcomes)
     assert outcomes["brief"] == "published" and (tmp_path / "published-brief" / "store.sqlite3").is_file()
+    assert 3 <= outcomes["brief_pauses"] <= outcomes["long_pauses"] == _winfs.REPLACE_ATTEMPTS
     assert outcomes["long"] == "file_busy" and (tmp_path / "stage-long" / "store.sqlite3").read_bytes() == b"synthetic"
     assert not (tmp_path / "published-long").exists()
 

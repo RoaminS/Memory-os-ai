@@ -84,7 +84,7 @@ name: Windows development measure (no gate)
 #   under C:\mos-w1, pytest must return 0 and the exact inventory of the module must pass, no skip (--no-skip). This
 #   step decides too; its outputs are uploaded as windows-dev-w6 right after it.
 #
-# Trigger: a push of feature/4.4.1 only. Actions pinned by SHA (the pins of linux-cells.yml), tools by exact version.
+# Trigger: a push of feature/4.5.0, or of a trial branch essai/4.5.0-rN, only. Actions pinned by SHA (the pins of linux-cells.yml), tools by exact version.
 # Writes: tools, caches, the uv Python, TEMP/TMP of suite A and the outputs under RUNNER_TEMP. Declared exceptions:
 # setup-python's tool cache (preinstalled on the image), used only to install uv; C:\mos-w1 (TEMP of the _winfs tests
 # and of suite B), removed by the last step.
@@ -93,10 +93,16 @@ name: Windows development measure (no gate)
 # 4.4.0 (Lot 6): the trigger follows the working branch feature/4.4.0 (feature/4.3.1 in 4.3.1); every upload step
 # keeps its artifact 7 days (retention-days: 7): windows-cell.yml reads windows-dev-w1/w6 only while unexpired (B-6).
 # 4.4.1: the trigger follows the working branch feature/4.4.1; no other change.
+# 4.5.0 (Lot 0, D2): the push trigger follows feature/4.5.0, and the disposable trial branches essai/4.5.0-rN run the same
+# jobs WITHOUT depositing any artifact: every upload and download step is skipped on refs/heads/essai/*, a job that needs
+# the wheel builds it itself (tools/qualify413/trial_ci.py), and the outputs are printed in the log. Not covered by a
+# trial: the Linux-built wheel on Windows (it is rebuilt on Windows), and what windows-cell.yml reads of these artifacts.
+# B-6 reads EVERY windows-dev run of a commit, whatever its branch: a trial must have ENDED before feature/4.5.0 is pushed at
+# the same commit (or be made of other commits), else the qualification of that commit is refused.
 
 on:
   push:
-    branches: ["feature/4.4.1"]
+    branches: ["feature/4.5.0", "essai/4.5.0-r*"]
 
 permissions:
   contents: read
@@ -272,7 +278,13 @@ jobs:
           & $py -I -B tools/w1/winfs_report.py --junit "$env:W1OUT\migration.xml" --output "$env:W1OUT\migration-report.json" --platform windows --pytest-rc "$pytestRc" ($cases | ForEach-Object { "--case=$_" })
           if ($LASTEXITCODE -ne 0) { throw "W2 migration verdict refused" }
           if ($pytestRc -ne 0) { throw "W2 migration tests: pytest returned $pytestRc" }
+      - name: Trial branch, the wheel built in this job (no artifact)
+        if: startsWith(github.ref, 'refs/heads/essai/')
+        run: |
+          python -B tools/qualify413/trial_ci.py dist --cpython "$env:CPYTHON" --uv "$env:RUNNER_TEMP\uvtool\Scripts\uv.exe" --output "$env:RUNNER_TEMP\w3-dist"
+          if ($LASTEXITCODE -ne 0) { throw "trial_ci.py dist failed ($LASTEXITCODE)" }
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: ${{ !startsWith(github.ref, 'refs/heads/essai/') }}
         with:
           name: w3-dist
           path: ${{ runner.temp }}/w3-dist
@@ -289,8 +301,9 @@ jobs:
             "$label rc=$rc" | Out-File -Append -Encoding utf8 "$env:W1OUT\native-rc.txt"
             if ($rc -ne 0) { Get-Content "$out\$label.log" -Tail 40; throw "$label failed ($rc)" }
           }
-          # The wheel of this commit, built on Linux by the job w3-build exactly as linux-cells builds it (the sealed build
-          # refuses a Windows checkout: run 46513566397), checked against its SHA256SUMS.
+          # The wheel of this commit, built on Linux by the job w3-build exactly as linux-cells builds it, checked against its
+          # SHA256SUMS. (In 4.3.0 the sealed build refused a Windows checkout, run 46513566397. 4.4.0 made its names POSIX;
+          # a trial branch, without artifacts, rebuilds it here: not yet proven by a run.)
           $wheel = (Get-ChildItem "$t\w3-dist\memory_os_ai-*.whl").FullName
           Native "w3-wheel-sha256" { & $py -I -B -c "import hashlib, pathlib, sys; w = pathlib.Path(sys.argv[1]); sums = dict(reversed(line.split()) for line in (w.parent / 'SHA256SUMS').read_text().splitlines()); digest = hashlib.sha256(w.read_bytes()).hexdigest(); print(w.name, digest); sys.exit(0 if sums.get(w.name) == digest else 1)" $wheel }
           # E8: the embedded lock of the cell with the SHA-256 of every admitted wheel (its frozen manifest), installed
@@ -449,7 +462,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "W6 verdict refused" }
           if ($pytestRc -ne 0) { throw "W6 tests: pytest returned $pytestRc" }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && !startsWith(github.ref, 'refs/heads/essai/') }}
         with:
           name: windows-dev-w6
           path: ${{ runner.temp }}/w1-out/w6/
@@ -489,8 +502,11 @@ jobs:
           $env:TEMP = $env:TMP = $env:TMPDIR = "C:\mos-w1\tmp"
           & $py -I -B tools/w1/w1_suite.py --python $py --output "$env:W1OUT\suite-private" --budget 2700 --per-file 240
           "w1-suite-private rc=$LASTEXITCODE" | Out-File -Append -Encoding utf8 "$env:W1OUT\native-rc.txt"
+      - name: Trial branch, the outputs in the log (no artifact)
+        if: ${{ !cancelled() && startsWith(github.ref, 'refs/heads/essai/') }}
+        run: python -B tools/qualify413/trial_ci.py show --input "$env:RUNNER_TEMP\w1-out"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && !startsWith(github.ref, 'refs/heads/essai/') }}
         with:
           name: windows-dev-w1
           path: ${{ runner.temp }}/w1-out/
@@ -581,6 +597,7 @@ jobs:
           $sums | Out-File -Encoding ascii lock/SHA256SUMS
           Get-Content lock/SHA256SUMS
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !startsWith(github.ref, 'refs/heads/essai/') }}
         with:
           name: lock-windows-x86_64-py311
           path: lock/
@@ -644,8 +661,11 @@ jobs:
           "$((Get-FileHash -Algorithm SHA256 $res).Hash.ToLower())  $res (anchored ddc59fb57b90ec589fb9d23430396e9b77280b7108e35ccda83d7ff5ac19d165)" |
             Out-File -Encoding utf8 "$out\checkout-resource-sha256.txt"
           Get-Content "$out\checkout-resource-sha256.txt"
+      - name: Trial branch, the outputs in the log (no artifact)
+        if: ${{ !cancelled() && startsWith(github.ref, 'refs/heads/essai/') }}
+        run: python -B tools/qualify413/trial_ci.py show --input "$env:RUNNER_TEMP\w3-out"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && !startsWith(github.ref, 'refs/heads/essai/') }}
         with:
           name: w3-facts
           path: ${{ runner.temp }}/w3-out/
@@ -680,6 +700,7 @@ jobs:
             --no-isolation --outdir dist
           (cd dist && sha256sum * > SHA256SUMS && cat SHA256SUMS)
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !startsWith(github.ref, 'refs/heads/essai/') }}
         with:
           name: w3-dist
           path: dist/

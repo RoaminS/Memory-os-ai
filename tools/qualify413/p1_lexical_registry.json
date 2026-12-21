@@ -1,0 +1,885 @@
+{
+ "format": "memory-os-p1-lexical-registry-v1",
+ "objet": "4.5.0, Lot 0 : fichiers de v4/tests joués par P1 sans ML (36 paquets, sans faiss ni torch). Tout fichier que P1 collecte est ici, ou dans l'« ignore » commun des trois listes p1_deselection_*.json s'il lui faut du ML ; tests/test_p1_classification_450.py refuse un fichier inscrit nulle part. « besoins » est une information pour le lecteur, vérifiée par personne : c'est la passe lexicale nue de P1 qui prouve.",
+ "preuve": "P1 de la 4.4.1 : linux-cells 49762638939 (ubuntu2404-arm64-py311) et windows-cell 49764496017 (windows-x86_64-py311), rapports JUnit",
+ "fichiers": {
+  "conftest.py": {
+   "besoins": [
+    "inconnu"
+   ],
+   "motif": "4.5.0 (Lot 0, v8 de la garde) : importe secret_guard_430, qui exécute son propre texte constant (SENTINEL_SOURCE) et lit sys.stdout et sys.stderr par un nom de boucle ; chargé par chaque passe de v4/tests dans l'environnement lexical nu (lexnu-lot0-v8-a.xml)"
+  },
+  "s4/conftest.py": {
+   "besoins": [],
+   "motif": "aucun cas : chargé par pytest pour les tests de son dossier, qui sont joués sans ML (lexnu-base2-complet-1.xml)"
+  },
+  "s4/test_backup.py": {
+   "besoins": [
+    "moteur",
+    "processus"
+   ],
+   "motif": "processus enfants du même interpréteur, de Git ou de faux outils (ou seulement les types de subprocess), sans ML ; profil lexical donné par une variable ou par la configuration, ou module chargé sans ouvrir de moteur sémantique ; joué sans échec par P1 de la 4.4.1 (5 cas sous Linux, 5 sous Windows) ; ses cas sémantiques sont désélectionnés nœud par nœud dans les trois listes"
+  },
+  "s4/test_recovery.py": {
+   "besoins": [
+    "moteur",
+    "processus"
+   ],
+   "motif": "processus enfants du même interpréteur, de Git ou de faux outils (ou seulement les types de subprocess), sans ML ; moteur du profil sémantique ; tous ses cas sont désélectionnés nœud par nœud dans les trois listes"
+  },
+  "s4/test_rollback.py": {
+   "besoins": [
+    "moteur"
+   ],
+   "motif": "moteur du profil sémantique ; tous ses cas sont désélectionnés nœud par nœud dans les trois listes"
+  },
+  "s4/test_window.py": {
+   "besoins": [
+    "moteur"
+   ],
+   "motif": "profil lexical donné par une variable ou par la configuration, ou module chargé sans ouvrir de moteur sémantique ; joué sans échec par P1 de la 4.4.1 (2 cas sous Linux, 2 sous Windows) ; ses cas sémantiques sont désélectionnés nœud par nœud dans les trois listes"
+  },
+  "test_admin_ui_440.py": {
+   "besoins": [
+    "port"
+   ],
+   "motif": "socket simulée ou port éphémère de la boucle locale ; joué sans échec par P1 de la 4.4.1 (76 cas sous Linux, 76 sous Windows)"
+  },
+  "test_admin_ui_http_440.py": {
+   "besoins": [
+    "port",
+    "processus"
+   ],
+   "motif": "processus enfants du même interpréteur, de Git ou de faux outils (ou seulement les types de subprocess), sans ML ; socket simulée ou port éphémère de la boucle locale ; joué sans échec par P1 de la 4.4.1 (9 cas sous Linux, 7 sous Windows)"
+  },
+  "test_agents_md_snippet_440.py": {
+   "besoins": [
+    "moteur"
+   ],
+   "motif": "profil lexical donné par une variable ou par la configuration, ou module chargé sans ouvrir de moteur sémantique ; joué sans échec par P1 de la 4.4.1 (10 cas sous Linux, 10 sous Windows)"
+  },
+  "test_answer_campaign.py": {
+   "besoins": [],
+   "motif": "joué sans ML dans l'environnement lexical nu de macOS : 25 cas verts (lexnu-lot0-v9-a.xml) ; Linux et Windows : à la CI"
+  },
+  "test_antigravity_plugin_440.py": {
+   "besoins": [
+    "moteur"
+   ],
+   "motif": "profil lexical donné par une variable ou par la configuration, ou module chargé sans ouvrir de moteur sémantique ; joué sans échec par P1 de la 4.4.1 (27 cas sous Linux, 27 sous Windows)"
+  },
+  "test_backup_key_420.py": {
+   "besoins": [
+    "moteur",
+    "processus"
+   ],
+   "motif": "processus enfants du même interpréteur, de Git ou de faux outils (ou seulement les types de subprocess), sans ML ; profil lexical donné par une variable ou par la configuration, ou module chargé sans ouvrir de moteur sémantique ; joué sans échec par P1 de la 4.4.1 (44 cas sous Linux, 17 sous Windows)"
+  },
+  "test_beam.py": {
+   "besoins": [
+    "processus"
+   ],
+   "motif": "processus enfants du même interpréteur, de Git ou de faux outils (ou seulement les types de subprocess), sans ML ; joué sans échec par P1 de la 4.4.1 (35 cas sous Linux, 35 sous Windows)"
+  },
+  "test_beam_acquisition.py": {
+   "besoins": [],
+   "motif": "joué sans ML dans l'environnement lexical nu de macOS : 3 cas verts (lexnu-lot0-v9-a.xml) ; Linux et Windows : à la CI"
+  },
+  "test_bench_enrich.py": {
+   "besoins": [],
+   "motif": "joué sans ML dans l'environnement lexical nu de macOS : 9 cas verts (lexnu-lot0-v9-a.xml) ; Linux et Windows : à la CI"
+  },
+  "test_bench_facets.py": {
+   "besoins": [],
+   "motif": "joué sans ML dans l'environnement lexical nu de macOS : 19 cas verts (lexnu-lot0-v9-a.xml) ; Linux et Windows : à la CI"
+  },
+  "test_bench_loaders.py": {
+   "besoins": [],
+   "motif": "joué sans ML dans l'environnement lexical nu de macOS : 7 cas verts (lexnu-lot0-v9-a.xml) ; Linux et Windows : à la CI"
+  },
+  "test_bench_metrics.py": {
+   "besoins": [],
+   "motif": "joué sans ML dans l'environnement lexical nu de macOS : 15 cas verts (lexnu-lot0-v9-a.xml) ; Linux et Windows : à la CI"
+  },
+  "test_bench_plan.py": {
+   "besoins": [],
+   "motif": "joué sans ML dans l'environnement lexical nu de macOS : 52 cas verts (lexnu-lot0-v9-a.xml) ; Linux et Windows : à la CI"
+  },
+  "test_bench_retrievers.py": {
+   "besoins": [],
+   "motif": "joué sans ML dans l'environnement lexical nu de macOS : 16 cas verts (lexnu-lot0-v9-a.xml) ; Linux et Windows : à la CI"
+  },
+  "test_bench_run.py": {
+   "besoins": [],
+   "motif": "joué sans ML dans l'environnement lexical nu de macOS : 9 cas verts (lexnu-lot0-v9-a.xml) ; Linux et Windows : à la CI"
+  },
+  "test_benchmarks_doc_420.py": {
+   "besoins": [
+    "processus"
+   ],
+   "motif": "processus enfants du même interpréteur, de Git ou de faux outils (ou seulement les types de subprocess), sans ML ; joué sans échec par P1 de la 4.4.1 (256 cas sous Linux, 256 sous Windows)"
+  },
+  "test_bootstrap_411.py": {
+   "besoins": [
+    "inconnu",
+    "port",
+    "processus"
+   ],
+   "motif": "processus enfants du même interpréteur, de Git ou de faux outils (ou seulement les types de subprocess), sans ML ; socket simulée ou port éphémère de la boucle locale ; joué sans échec par P1 de la 4.4.1 (184 cas sous Linux, 152 sous Windows) ; ses cas sémantiques sont désélectionnés nœud par nœud dans les trois listes ; 4.5.0 (Lot 0, v5 de la garde) : exécute un texte de code calculé (exec), lui-même ou par un module de v4/tests qu'il charge, d'où « inconnu » ; 184 cas verts dans l'environnement lexical nu du Lot 0 (dev450/harnais/lexnu-lot0-v2.xml)"
+  },
+  "test_bootstrap_oneliner_413.py": {
+   "besoins": [
+    "inconnu",
+    "port",
+    "processus"
+   ],
+   "motif": "processus enfants du même interpréteur, de Git ou de faux outils (ou seulement les types de subprocess), sans ML ; socket simulée ou port éphémère de la boucle locale ; joué sans échec par P1 de la 4.4.1 (167 cas sous Linux, 41 sous Windows) ; 4.5.0 (Lot 0, v5 de la garde) : exécute un texte de code calculé (exec), lui-même ou par un module de v4/tests qu'il charge, d'où « inconnu » ; 167 cas verts dans l'environnement lexical nu du Lot 0 (dev450/harnais/lexnu-lot0-v2.xml)"
+  },
+  "test_bootstrap_windows_430.py": {
+   "besoins": [
+    "inconnu",
+    "port",
+    "processus"
+   ],
+   "motif": "processus enfants du même interpréteur, de Git ou de faux outils (ou seulement les types de subprocess), sans ML ; socket simulée ou port éphémère de la boucle locale ; joué sans échec par P1 de la 4.4.1 (20 cas sous Linux, 27 sous Windows) ; 4.5.0 (Lot 0, v5 de la garde) : charge un fichier par un chemin calculé (spec_from_file_location), d'où « inconnu » ; 20 cas verts dans l'environnement lexical nu du Lot 0 (dev450/harnais/lexnu-lot0-v2.xml)"
+  },
+  "test_bounds_450.py": {
+   "besoins": [
+    "processus"
+   ],
+   "motif": "4.5.0 (Lot 0, v7 de la garde) : nomme winproc.subprocess.TimeoutExpired pour le lever, sans lancer de processus ; 22 cas verts dans l'environnement lexical nu de macOS (lexnu-lot0-v7-a.xml)"
+  },
+  "test_branding_450.py": {
+   "besoins": [
+    "moteur",
+    "port",
+    "processus"
+   ],
+   "motif": "joué sans ML dans l'environnement lexical nu de macOS : 4 cas verts (lexnu-lot0-v6-a.xml) ; Linux et Windows : à la CI"
+  },
+  "test_bridge_docs_440.py": {
+   "besoins": [
+    "inconnu"
+   ],
+   "motif": "4.5.0 (Lot 0, v7 de la garde) : compile un bloc de code lu dans la documentation, pour sa syntaxe, sans l'exécuter ; 22 cas verts dans l'environnement lexical nu de macOS (lexnu-lot0-v7-a.xml)"
+  },
+  "test_brief_test_runtime.py": {
+   "besoins": [
+    "processus"
+   ],
+   "motif": "processus enfants du même interpréteur, de Git ou de faux outils (ou seulement les types de subprocess), sans ML ; joué sans échec par P1 de la 4.4.1 (2 cas sous Linux, 1 sous Windows)"
+  },
+  "test_cell_411.py": {
+   "besoins": [
+    "port",
+    "processus"
+   ],
+   "motif": "processus enfants du même interpréteur, de Git ou de faux outils (ou seulement les types de subprocess), sans ML ; socket simulée ou port éphémère de la boucle locale ; joué sans échec par P1 de la 4.4.1 (228 cas sous Linux, 213 sous Windows)"
+  },
+  "test_cell_windows_430.py": {
+   "besoins": [
+    "processus"
+   ],
+   "motif": "processus enfants du même interpréteur, de Git ou de faux outils (ou seulement les types de subprocess), sans ML ; joué sans échec par P1 de la 4.4.1 (23 cas sous Linux, 29 sous Windows)"
+  },
+  "test_cl100k_embedded_413.py": {
+   "besoins": [],
+   "motif": "joué sans ML dans l'environnement lexical nu de macOS : 38 cas verts (lexnu-lot0-v9-a.xml) ; Linux et Windows : à la CI"
+  },
+  "test_claude_codex_plugins_441.py": {
+   "besoins": [
+    "moteur"
+   ],
+   "motif": "profil lexical donné par une variable ou par la configuration, ou module chargé sans ouvrir de moteur sémantique ; postérieur à P1 de la 4.4.1 ; joué sans échec dans l'environnement lexical nu de macOS le 2026-12-17 (24 cas)"
+  },
+  "test_cli_bridge_440.py": {
+   "besoins": [
+    "moteur",
+    "port",
+    "processus"
+   ],
+   "motif": "processus enfants du même interpréteur, de Git ou de faux outils (ou seulement les types de subprocess), sans ML ; socket simulée ou port éphémère de la boucle locale ; profil lexical donné par une variable ou par la configuration, ou module chargé sans ouvrir de moteur sémantique ; joué sans échec par P1 de la 4.4.1 (20 cas sous Linux, 1 sous Windows)"
+  },
+  "test_cli_lot4_440.py": {
+   "besoins": [
+    "moteur",
+    "port",
+    "processus"
+   ],
+   "motif": "processus enfants du même interpréteur, de Git ou de faux outils (ou seulement les types de subprocess), sans ML ; socket simulée ou port éphémère de la boucle locale ; profil lexical donné par une variable ou par la configuration, ou module chargé sans ouvrir de moteur sémantique ; joué sans échec par P1 de la 4.4.1 (38 cas sous Linux, 38 sous Windows)"
+  },
+  "test_client_fragments_440.py": {
+   "besoins": [
+    "inconnu",
+    "port",
+    "processus"
+   ],
+   "motif": "processus enfants du même interpréteur, de Git ou de faux outils (ou seulement les types de subprocess), sans ML ; socket simulée ou port éphémère de la boucle locale ; joué sans échec par P1 de la 4.4.1 (295 cas sous Linux, 295 sous Windows) ; 4.5.0 (Lot 0, v7 de la garde) : parcourt un tableau de modules (os, builtins) pour remplacer leurs fonctions par un refus ; 295 cas verts dans l'environnement lexical nu de macOS (lexnu-lot0-v7-a.xml)"
+  },
+  "test_clients_windows_430.py": {
+   "besoins": [
+    "port",
+    "processus"
+   ],
+   "motif": "processus enfants du même interpréteur, de Git ou de faux outils (ou seulement les types de subprocess), sans ML ; socket simulée ou port éphémère de la boucle locale ; joué sans échec par P1 de la 4.4.1 (26 cas sous Linux, 40 sous Windows)"
+  },
+  "test_code_anchors_440.py": {
+   "besoins": [
+    "moteur"
+   ],
+   "motif": "profil lexical donné par une variable ou par la configuration, ou module chargé sans ouvrir de moteur sémantique ; joué sans échec par P1 de la 4.4.1 (115 cas sous Linux, 115 sous Windows)"
+  },
+  "test_config_attestation.py": {
+   "besoins": [],
+   "motif": "joué sans ML dans l'environnement lexical nu de macOS : 2 cas verts (lexnu-lot0-v9-a.xml) ; Linux et Windows : à la CI"
+  },
+  "test_core_blocks.py": {
+   "besoins": [],
+   "motif": "joué sans ML dans l'environnement lexical nu de macOS : 7 cas verts (lexnu-lot0-v9-a.xml) ; Linux et Windows : à la CI"
+  },
+  "test_core_bm25.py": {
+   "besoins": [],
+   "motif": "joué sans ML dans l'environnement lexical nu de macOS : 15 cas verts (lexnu-lot0-v9-a.xml) ; Linux et Windows : à la CI"
+  },
+  "test_core_config.py": {
+   "besoins": [],
+   "motif": "joué sans ML dans l'environnement lexical nu de macOS : 18 cas verts (lexnu-lot0-v9-a.xml) ; Linux et Windows : à la CI"
+  },
+  "test_core_entities.py": {
+   "besoins": [],
+   "motif": "joué sans ML dans l'environnement lexical nu de macOS : 22 cas verts (lexnu-lot0-v9-a.xml) ; Linux et Windows : à la CI"
+  },
+  "test_core_extract.py": {
+   "besoins": [],
+   "motif": "joué sans ML dans l'environnement lexical nu de macOS : 15 cas verts (lexnu-lot0-v9-a.xml) ; Linux et Windows : à la CI"
+  },
+  "test_core_slow_integration.py": {
+   "besoins": [
+    "moteur"
+   ],
+   "motif": "moteur du profil sémantique ; aucun test hors « -m slow » : rien n'est joué sans ML"
+  },
+  "test_core_temporal.py": {
+   "besoins": [],
+   "motif": "joué sans ML dans l'environnement lexical nu de macOS : 19 cas verts (lexnu-lot0-v9-a.xml) ; Linux et Windows : à la CI"
+  },
+  "test_core_text.py": {
+   "besoins": [],
+   "motif": "joué sans ML dans l'environnement lexical nu de macOS : 22 cas verts (lexnu-lot0-v9-a.xml) ; Linux et Windows : à la CI"
+  },
+  "test_diag234_windows_440.py": {
+   "besoins": [
+    "inconnu",
+    "processus"
+   ],
+   "motif": "processus enfants du même interpréteur, de Git ou de faux outils (ou seulement les types de subprocess), sans ML ; joué sans échec par P1 de la 4.4.1 (12 cas sous Linux, 13 sous Windows) ; 4.5.0 (Lot 0, v8 de la garde) : importe secret_guard_430, qui exécute son propre texte constant (SENTINEL_SOURCE) et lit sys.stdout et sys.stderr par un nom de boucle ; 12 cas verts dans l'environnement lexical nu de macOS (lexnu-lot0-v8-a.xml)"
+  },
+  "test_distribution_d1c_fixes.py": {
+   "besoins": [
+    "inconnu",
+    "moteur",
+    "port",
+    "processus"
+   ],
+   "motif": "profil lexical donné par une variable ou par la configuration, ou module chargé sans ouvrir de moteur sémantique ; joué sans échec par P1 de la 4.4.1 (5 cas sous Linux, 5 sous Windows) ; 4.5.0 (Lot 0, v5 de la garde) : charge par son chemin test_l3_tcp.py, qui importe de quoi lier un port et lancer un sous-processus, et exécute un texte de code calculé (exec), d'où « port », « processus » et « inconnu » ; 5 cas verts dans l'environnement lexical nu du Lot 0 (dev450/harnais/lexnu-lot0-v2.xml)"
+  },
+  "test_doctor_pep440_408.py": {
+   "besoins": [],
+   "motif": "joué sans ML dans l'environnement lexical nu de macOS : 12 cas verts (lexnu-lot0-v9-a.xml) ; Linux et Windows : à la CI"
+  },
+  "test_empty_validity_window_450.py": {
+   "besoins": [
+    "moteur"
+   ],
+   "motif": "joué sans ML dans l'environnement lexical nu de macOS : 55 cas verts (lexnu-lot0-v6-a.xml) ; Linux et Windows : à la CI"
+  },
+  "test_evaluation_manifest_retrospective_410.py": {
+   "besoins": [],
+   "motif": "joué sans ML dans l'environnement lexical nu de macOS : 17 cas verts (lexnu-lot0-v9-a.xml) ; Linux et Windows : à la CI"
+  },
+  "test_evidence_archive.py": {
+   "besoins": [],
+   "motif": "joué sans ML dans l'environnement lexical nu de macOS : 4 cas verts (lexnu-lot0-v9-a.xml) ; Linux et Windows : à la CI"
+  },
+  "test_evidence_bootstrap.py": {
+   "besoins": [],
+   "motif": "joué sans ML dans l'environnement lexical nu de macOS : 11 cas verts (lexnu-lot0-v9-a.xml) ; Linux et Windows : à la CI"
+  },
+  "test_export_md_440.py": {
+   "besoins": [
+    "moteur",
+    "port",
+    "processus"
+   ],
+   "motif": "processus enfants du même interpréteur, de Git ou de faux outils (ou seulement les types de subprocess), sans ML ; socket simulée ou port éphémère de la boucle locale ; profil lexical donné par une variable ou par la configuration, ou module chargé sans ouvrir de moteur sémantique ; joué sans échec par P1 de la 4.4.1 (103 cas sous Linux, 87 sous Windows)"
+  },
+  "test_guarantees_secrets_windows_430.py": {
+   "besoins": [
+    "inconnu",
+    "port",
+    "processus"
+   ],
+   "motif": "processus enfants du même interpréteur, de Git ou de faux outils (ou seulement les types de subprocess), sans ML ; socket simulée ou port éphémère de la boucle locale ; joué sans échec par P1 de la 4.4.1 (2 cas sous Linux, 10 sous Windows) ; 4.5.0 (Lot 0, v8 de la garde) : importe secret_guard_430, qui exécute son propre texte constant (SENTINEL_SOURCE) et lit sys.stdout et sys.stderr par un nom de boucle ; 2 cas verts dans l'environnement lexical nu de macOS (lexnu-lot0-v8-a.xml)"
+  },
+  "test_guarantees_undo_windows_430.py": {
+   "besoins": [
+    "inconnu",
+    "port",
+    "processus"
+   ],
+   "motif": "processus enfants du même interpréteur, de Git ou de faux outils (ou seulement les types de subprocess), sans ML ; socket simulée ou port éphémère de la boucle locale ; joué sans échec par P1 de la 4.4.1 (0 cas sous Linux, 30 sous Windows) ; 4.5.0 (Lot 0, v8 de la garde) : importe secret_guard_430, qui exécute son propre texte constant (SENTINEL_SOURCE) et lit sys.stdout et sys.stderr par un nom de boucle ; aucun cas sous macOS dans l'environnement lexical nu (lexnu-lot0-v8-a.xml, module Windows) ; Windows : à la CI"
+  },
+  "test_guarantees_writes_windows_430.py": {
+   "besoins": [
+    "inconnu",
+    "port",
+    "processus"
+   ],
+   "motif": "processus enfants du même interpréteur, de Git ou de faux outils (ou seulement les types de subprocess), sans ML ; socket simulée ou port éphémère de la boucle locale ; joué sans échec par P1 de la 4.4.1 (0 cas sous Linux, 16 sous Windows) ; 4.5.0 (Lot 0, v5 de la garde) : exécute un texte de code calculé (exec), lui-même ou par un module de v4/tests qu'il charge, d'où « inconnu » ; aucun cas sous macOS (module Windows) ; joué sans échec par P1 Windows de la 4.4.1"
+  },
+  "test_http_exposure_431.py": {
+   "besoins": [
+    "moteur",
+    "port"
+   ],
+   "motif": "socket simulée ou port éphémère de la boucle locale ; profil lexical donné par une variable ou par la configuration, ou module chargé sans ouvrir de moteur sémantique ; joué sans échec par P1 de la 4.4.1 (36 cas sous Linux, 36 sous Windows)"
+  },
+  "test_increment1_qualification_gate.py": {
+   "besoins": [],
+   "motif": "joué sans ML dans l'environnement lexical nu de macOS : 2 cas verts (lexnu-lot0-v9-a.xml) ; Linux et Windows : à la CI"
+  },
+  "test_indexing_mps_campaign.py": {
+   "besoins": [
+    "processus"
+   ],
+   "motif": "processus enfants du même interpréteur, de Git ou de faux outils (ou seulement les types de subprocess), sans ML ; joué sans échec par P1 de la 4.4.1 (8 cas sous Linux, 8 sous Windows) ; ses cas sémantiques sont désélectionnés nœud par nœud dans les trois listes"
+  },
+  "test_install_sh_413.py": {
+   "besoins": [
+    "inconnu",
+    "port",
+    "processus"
+   ],
+   "motif": "processus enfants du même interpréteur, de Git ou de faux outils (ou seulement les types de subprocess), sans ML ; socket simulée ou port éphémère de la boucle locale ; joué sans échec par P1 de la 4.4.1 (48 cas sous Linux, 5 sous Windows) ; 4.5.0 (Lot 0, v5 de la garde) : exécute un texte de code calculé (exec), lui-même ou par un module de v4/tests qu'il charge, d'où « inconnu » ; 49 cas verts dans l'environnement lexical nu du Lot 0 (dev450/harnais/lexnu-lot0-v2.xml)"
+  },
+  "test_json_depth_431.py": {
+   "besoins": [],
+   "motif": "joué sans ML dans l'environnement lexical nu de macOS : 21 cas verts (lexnu-lot0-v9-a.xml) ; Linux et Windows : à la CI"
+  },
+  "test_l3_l4_contracts.py": {
+   "besoins": [],
+   "motif": "joué sans ML dans l'environnement lexical nu de macOS : 8 cas verts (lexnu-lot0-v9-a.xml) ; Linux et Windows : à la CI"
+  },
+  "test_lexical_c4.py": {
+   "besoins": [],
+   "motif": "joué sans ML dans l'environnement lexical nu de macOS : 12 cas verts (lexnu-lot0-v9-a.xml) ; Linux et Windows : à la CI"
+  },
+  "test_lexical_capabilities_410.py": {
+   "besoins": [
+    "moteur",
+    "processus"
+   ],
+   "motif": "processus enfants du même interpréteur, de Git ou de faux outils (ou seulement les types de subprocess), sans ML ; profil lexical donné par une variable ou par la configuration, ou module chargé sans ouvrir de moteur sémantique ; joué sans échec par P1 de la 4.4.1 (1 cas sous Linux, 1 sous Windows) ; ses cas sémantiques sont désélectionnés nœud par nœud dans les trois listes"
+  },
+  "test_lexical_dev.py": {
+   "besoins": [],
+   "motif": "joué sans ML dans l'environnement lexical nu de macOS : 5 cas verts (lexnu-lot0-v9-a.xml) ; Linux et Windows : à la CI"
+  },
+  "test_lexical_packaging_410.py": {
+   "besoins": [],
+   "motif": "joué sans ML dans l'environnement lexical nu de macOS : 2 cas verts (lexnu-lot0-v9-a.xml) ; Linux et Windows : à la CI"
+  },
+  "test_lexical_profile.py": {
+   "besoins": [
+    "moteur",
+    "processus"
+   ],
+   "motif": "processus enfants du même interpréteur, de Git ou de faux outils (ou seulement les types de subprocess), sans ML ; profil lexical donné par une variable ou par la configuration, ou module chargé sans ouvrir de moteur sémantique ; joué sans échec par P1 de la 4.4.1 (44 cas sous Linux, 44 sous Windows)"
+  },
+  "test_lme_answer_campaign.py": {
+   "besoins": [],
+   "motif": "joué sans ML dans l'environnement lexical nu de macOS : 33 cas verts (lexnu-lot0-v9-a.xml) ; Linux et Windows : à la CI"
+  },
+  "test_local_stacks_450.py": {
+   "besoins": [],
+   "motif": "joué sans ML dans l'environnement lexical nu de macOS : 71 cas verts (lexnu-lot0-v9-a.xml) ; Linux et Windows : à la CI"
+  },
+  "test_locks_and_clients_411.py": {
+   "besoins": [
+    "inconnu",
+    "port",
+    "processus"
+   ],
+   "motif": "processus enfants du même interpréteur, de Git ou de faux outils (ou seulement les types de subprocess), sans ML ; socket simulée ou port éphémère de la boucle locale ; joué sans échec par P1 de la 4.4.1 (349 cas sous Linux, 345 sous Windows) ; 4.5.0 (Lot 0, v7 de la garde) : charge un script du dépôt dont le nom est un paramètre ; 349 cas verts dans l'environnement lexical nu de macOS (lexnu-lot0-v7-a.xml)"
+  },
+  "test_logfile_440.py": {
+   "besoins": [
+    "moteur",
+    "port",
+    "processus"
+   ],
+   "motif": "processus enfants du même interpréteur, de Git ou de faux outils (ou seulement les types de subprocess), sans ML ; socket simulée ou port éphémère de la boucle locale ; profil lexical donné par une variable ou par la configuration, ou module chargé sans ouvrir de moteur sémantique ; joué sans échec par P1 de la 4.4.1 (55 cas sous Linux, 53 sous Windows)"
+  },
+  "test_logon_task_450.py": {
+   "besoins": [],
+   "motif": "joué sans ML dans l'environnement lexical nu de macOS : 112 cas verts (lexnu-lot0-v9-a.xml) ; Linux et Windows : à la CI"
+  },
+  "test_logon_task_windows_450.py": {
+   "besoins": [],
+   "motif": "joué sans ML dans l'environnement lexical nu de macOS : 2 cas verts (lexnu-lot0-v9-a.xml) ; Linux et Windows : à la CI ; ses 13 cas natifs Windows ne sont joués que par windows-task.yml"
+  },
+  "test_mab_acquisition_audit.py": {
+   "besoins": [],
+   "motif": "joué sans ML dans l'environnement lexical nu de macOS : 21 cas verts (lexnu-lot0-v9-a.xml) ; Linux et Windows : à la CI"
+  },
+  "test_mcp_app_440.py": {
+   "besoins": [
+    "inconnu",
+    "moteur",
+    "port",
+    "processus"
+   ],
+   "motif": "processus enfants du même interpréteur, de Git ou de faux outils (ou seulement les types de subprocess), sans ML ; socket simulée ou port éphémère de la boucle locale ; profil lexical donné par une variable ou par la configuration, ou module chargé sans ouvrir de moteur sémantique ; joué sans échec par P1 de la 4.4.1 (42 cas sous Linux, 42 sous Windows) ; 4.5.0 (Lot 0, v8 de la garde) : lit une ressource du produit par importlib.resources, que la garde ne lit pas ; 42 cas verts dans l'environnement lexical nu de macOS (lexnu-lot0-v8-a.xml)"
+  },
+  "test_mcp_app_http_440.py": {
+   "besoins": [
+    "port",
+    "processus"
+   ],
+   "motif": "processus enfants du même interpréteur, de Git ou de faux outils (ou seulement les types de subprocess), sans ML ; socket simulée ou port éphémère de la boucle locale ; joué sans échec par P1 de la 4.4.1 (2 cas sous Linux, 2 sous Windows)"
+  },
+  "test_mcp_app_items_440.py": {
+   "besoins": [
+    "moteur"
+   ],
+   "motif": "profil lexical donné par une variable ou par la configuration, ou module chargé sans ouvrir de moteur sémantique ; joué sans échec par P1 de la 4.4.1 (18 cas sous Linux, 18 sous Windows)"
+  },
+  "test_mps_result_attestation.py": {
+   "besoins": [],
+   "motif": "joué sans ML dans l'environnement lexical nu de macOS : 3 cas verts (lexnu-lot0-v9-a.xml) ; Linux et Windows : à la CI"
+  },
+  "test_mps_reuse_campaign.py": {
+   "besoins": [
+    "processus"
+   ],
+   "motif": "processus enfants du même interpréteur, de Git ou de faux outils (ou seulement les types de subprocess), sans ML ; joué sans échec par P1 de la 4.4.1 (9 cas sous Linux, 9 sous Windows) ; ses cas sémantiques sont désélectionnés nœud par nœud dans les trois listes"
+  },
+  "test_naive_times_audit_413.py": {
+   "besoins": [
+    "moteur"
+   ],
+   "motif": "moteur du profil sémantique ; tous ses cas sont désélectionnés nœud par nœud dans les trois listes"
+  },
+  "test_onnx_encoder_450.py": {
+   "besoins": [
+    "inconnu",
+    "moteur",
+    "port"
+   ],
+   "motif": "joué sans ML dans l'environnement lexical nu de macOS : 100 cas verts (lexnu-lot0-v6-a.xml) ; Linux et Windows : à la CI ; 4.5.0 (Lot 0, v7 de la garde) : remplace sys.meta_path et sys.modules par de faux onnxruntime et tokenizers (onnx_fixture_450) ; 100 cas verts dans l'environnement lexical nu de macOS (lexnu-lot0-v7-a.xml)"
+  },
+  "test_onnx_real_450.py": {
+   "besoins": [
+    "inconnu",
+    "ml",
+    "processus"
+   ],
+   "motif": "« slow » et skipif sont posés sur le module entier (pytestmark) : un cas ajouté en hérite, et P1 (-m \"not slow\") n'en joue aucun, ni sous macOS, ni à la CI ; le fichier est seulement collecté sans ML, ses 5 cas désélectionnés (lexnu-lot0-v7-a.xml). Inscrit ici, sans rien à désélectionner, comme test_core_slow_integration.py. « ml » : find_spec d'onnxruntime, de tokenizers et de faiss, sans les importer ; « inconnu » : ces noms viennent d'une boucle"
+  },
+  "test_ops.py": {
+   "besoins": [],
+   "motif": "joué sans ML dans l'environnement lexical nu de macOS : 84 cas verts (lexnu-lot0-v9-a.xml) ; Linux et Windows : à la CI"
+  },
+  "test_ops_e2e.py": {
+   "besoins": [
+    "port",
+    "processus"
+   ],
+   "motif": "processus enfants du même interpréteur, de Git ou de faux outils (ou seulement les types de subprocess), sans ML ; socket simulée ou port éphémère de la boucle locale ; tous ses cas sont désélectionnés nœud par nœud dans les trois listes"
+  },
+  "test_owned_model_cache.py": {
+   "besoins": [
+    "moteur"
+   ],
+   "motif": "joué sans ML dans l'environnement lexical nu de macOS : 122 cas verts (lexnu-lot0-v6-a.xml) ; Linux et Windows : à la CI"
+  },
+  "test_owned_model_cache_450.py": {
+   "besoins": [],
+   "motif": "joué sans ML dans l'environnement lexical nu de macOS : 11 cas verts (lexnu-lot0-v9-a.xml) ; Linux et Windows : à la CI"
+  },
+  "test_owned_model_cache_service.py": {
+   "besoins": [
+    "processus"
+   ],
+   "motif": "joué sans ML dans l'environnement lexical nu de macOS : 58 cas verts (lexnu-lot0-v6-a.xml) ; Linux et Windows : à la CI"
+  },
+  "test_pilot_warning_recovery.py": {
+   "besoins": [],
+   "motif": "joué sans ML dans l'environnement lexical nu de macOS : 21 cas verts (lexnu-lot0-v9-a.xml) ; Linux et Windows : à la CI"
+  },
+  "test_production_port_guard_420.py": {
+   "besoins": [
+    "port"
+   ],
+   "motif": "socket simulée ou port éphémère de la boucle locale ; joué sans échec par P1 de la 4.4.1 (7 cas sous Linux, 7 sous Windows)"
+  },
+  "test_qualify_tooling_410.py": {
+   "besoins": [
+    "port",
+    "processus"
+   ],
+   "motif": "processus enfants du même interpréteur, de Git ou de faux outils (ou seulement les types de subprocess), sans ML ; socket simulée ou port éphémère de la boucle locale ; joué sans échec par P1 de la 4.4.1 (595 cas sous Linux, 0 sous Windows) ; ses cas sémantiques sont désélectionnés nœud par nœud dans les trois listes"
+  },
+  "test_r1_tooling_420.py": {
+   "besoins": [
+    "processus"
+   ],
+   "motif": "processus enfants du même interpréteur, de Git ou de faux outils (ou seulement les types de subprocess), sans ML ; joué sans échec par P1 de la 4.4.1 (135 cas sous Linux, 0 sous Windows)"
+  },
+  "test_readme_claims_440.py": {
+   "besoins": [],
+   "motif": "joué sans ML dans l'environnement lexical nu de macOS : 4 cas verts (lexnu-lot0-v9-a.xml) ; Linux et Windows : à la CI"
+  },
+  "test_readonly_open_413.py": {
+   "besoins": [
+    "moteur",
+    "processus"
+   ],
+   "motif": "processus enfants du même interpréteur, de Git ou de faux outils (ou seulement les types de subprocess), sans ML ; moteur du profil sémantique ; tous ses cas sont désélectionnés nœud par nœud dans les trois listes"
+  },
+  "test_relay_hardening_440.py": {
+   "besoins": [
+    "port",
+    "processus"
+   ],
+   "motif": "processus enfants du même interpréteur, de Git ou de faux outils (ou seulement les types de subprocess), sans ML ; socket simulée ou port éphémère de la boucle locale ; joué sans échec par P1 de la 4.4.1 (131 cas sous Linux, 131 sous Windows)"
+  },
+  "test_relay_journal_l3.py": {
+   "besoins": [
+    "moteur",
+    "processus"
+   ],
+   "motif": "processus enfants du même interpréteur, de Git ou de faux outils (ou seulement les types de subprocess), sans ML ; profil lexical donné par une variable ou par la configuration, ou module chargé sans ouvrir de moteur sémantique ; joué sans échec par P1 de la 4.4.1 (23 cas sous Linux, 23 sous Windows)"
+  },
+  "test_relay_l4.py": {
+   "besoins": [],
+   "motif": "joué sans ML dans l'environnement lexical nu de macOS : 9 cas verts (lexnu-lot0-v9-a.xml) ; Linux et Windows : à la CI"
+  },
+  "test_relay_preflight_405.py": {
+   "besoins": [],
+   "motif": "joué sans ML dans l'environnement lexical nu de macOS : 13 cas verts (lexnu-lot0-v9-a.xml) ; Linux et Windows : à la CI"
+  },
+  "test_relay_resources_440.py": {
+   "besoins": [
+    "port",
+    "processus"
+   ],
+   "motif": "processus enfants du même interpréteur, de Git ou de faux outils (ou seulement les types de subprocess), sans ML ; socket simulée ou port éphémère de la boucle locale ; joué sans échec par P1 de la 4.4.1 (36 cas sous Linux, 36 sous Windows)"
+  },
+  "test_relay_resources_http_440.py": {
+   "besoins": [
+    "port",
+    "processus"
+   ],
+   "motif": "processus enfants du même interpréteur, de Git ou de faux outils (ou seulement les types de subprocess), sans ML ; socket simulée ou port éphémère de la boucle locale ; joué sans échec par P1 de la 4.4.1 (4 cas sous Linux, 4 sous Windows)"
+  },
+  "test_relay_tools_cache.py": {
+   "besoins": [],
+   "motif": "joué sans ML dans l'environnement lexical nu de macOS : 5 cas verts (lexnu-lot0-v9-a.xml) ; Linux et Windows : à la CI"
+  },
+  "test_relay_tunnel_faults_440.py": {
+   "besoins": [
+    "port",
+    "processus"
+   ],
+   "motif": "processus enfants du même interpréteur, de Git ou de faux outils (ou seulement les types de subprocess), sans ML ; socket simulée ou port éphémère de la boucle locale ; joué sans échec par P1 de la 4.4.1 (52 cas sous Linux, 0 sous Windows)"
+  },
+  "test_release_assets_413.py": {
+   "besoins": [
+    "inconnu",
+    "port",
+    "processus"
+   ],
+   "motif": "processus enfants du même interpréteur, de Git ou de faux outils (ou seulement les types de subprocess), sans ML ; socket simulée ou port éphémère de la boucle locale ; joué sans échec par P1 de la 4.4.1 (80 cas sous Linux, 79 sous Windows) ; 4.5.0 (Lot 0, v5 de la garde) : exécute un texte de code calculé (exec), lui-même ou par un module de v4/tests qu'il charge, d'où « inconnu » ; 80 cas verts dans l'environnement lexical nu du Lot 0 (dev450/harnais/lexnu-lot0-v2.xml)"
+  },
+  "test_release_assets_430.py": {
+   "besoins": [
+    "inconnu",
+    "port",
+    "processus"
+   ],
+   "motif": "processus enfants du même interpréteur, de Git ou de faux outils (ou seulement les types de subprocess), sans ML ; socket simulée ou port éphémère de la boucle locale ; joué sans échec par P1 de la 4.4.1 (12 cas sous Linux, 12 sous Windows) ; 4.5.0 (Lot 0, v5 de la garde) : exécute un texte de code calculé (exec), lui-même ou par un module de v4/tests qu'il charge, d'où « inconnu » ; 12 cas verts dans l'environnement lexical nu du Lot 0 (dev450/harnais/lexnu-lot0-v2.xml)"
+  },
+  "test_schema7_genuine_upgrade.py": {
+   "besoins": [
+    "processus"
+   ],
+   "motif": "processus enfants du même interpréteur, de Git ou de faux outils (ou seulement les types de subprocess), sans ML ; joué sans échec par P1 de la 4.4.1 (7 cas sous Linux, 7 sous Windows) ; ses cas sémantiques sont désélectionnés nœud par nœud dans les trois listes"
+  },
+  "test_schema8_copy_contract.py": {
+   "besoins": [],
+   "motif": "joué sans ML dans l'environnement lexical nu de macOS : 22 cas verts (lexnu-lot0-v9-a.xml) ; Linux et Windows : à la CI"
+  },
+  "test_secret_guard_430.py": {
+   "besoins": [
+    "inconnu",
+    "processus"
+   ],
+   "motif": "processus enfants du même interpréteur, de Git ou de faux outils (ou seulement les types de subprocess), sans ML ; joué sans échec par P1 de la 4.4.1 (3 cas sous Linux, 3 sous Windows) ; 4.5.0 (Lot 0, v8 de la garde) : importe secret_guard_430, qui exécute son propre texte constant (SENTINEL_SOURCE) et lit sys.stdout et sys.stderr par un nom de boucle ; 3 cas verts dans l'environnement lexical nu de macOS (lexnu-lot0-v8-a.xml)"
+  },
+  "test_secret_guard_catalog_440.py": {
+   "besoins": [],
+   "motif": "joué sans ML dans l'environnement lexical nu de macOS : 74 cas verts (lexnu-lot0-v9-a.xml) ; Linux et Windows : à la CI"
+  },
+  "test_secret_guard_catalog_450.py": {
+   "besoins": [
+    "inconnu"
+   ],
+   "motif": "4.5.0 (Lot 0, v7 de la garde) : lit les valeurs de vars(secret_guard) pour trouver ses expressions régulières ; 109 cas verts dans l'environnement lexical nu de macOS (lexnu-lot0-v7-a.xml)"
+  },
+  "test_secret_guard_compensation_440.py": {
+   "besoins": [
+    "moteur"
+   ],
+   "motif": "profil lexical donné par une variable ou par la configuration, ou module chargé sans ouvrir de moteur sémantique ; joué sans échec par P1 de la 4.4.1 (5 cas sous Linux, 5 sous Windows)"
+  },
+  "test_secret_guard_dispatch_440.py": {
+   "besoins": [
+    "moteur"
+   ],
+   "motif": "profil lexical donné par une variable ou par la configuration, ou module chargé sans ouvrir de moteur sémantique ; joué sans échec par P1 de la 4.4.1 (66 cas sous Linux, 66 sous Windows)"
+  },
+  "test_secret_guard_ingest_440.py": {
+   "besoins": [
+    "moteur"
+   ],
+   "motif": "profil lexical donné par une variable ou par la configuration, ou module chargé sans ouvrir de moteur sémantique ; joué sans échec par P1 de la 4.4.1 (24 cas sous Linux, 25 sous Windows)"
+  },
+  "test_secret_guard_receipts_450.py": {
+   "besoins": [
+    "moteur"
+   ],
+   "motif": "joué sans ML dans l'environnement lexical nu de macOS : 3 cas verts (lexnu-lot0-v6-a.xml) ; Linux et Windows : à la CI"
+  },
+  "test_secret_guard_relay_440.py": {
+   "besoins": [
+    "moteur"
+   ],
+   "motif": "profil lexical donné par une variable ou par la configuration, ou module chargé sans ouvrir de moteur sémantique ; joué sans échec par P1 de la 4.4.1 (9 cas sous Linux, 9 sous Windows)"
+  },
+  "test_secret_guard_surface_440.py": {
+   "besoins": [],
+   "motif": "joué sans ML dans l'environnement lexical nu de macOS : 11 cas verts (lexnu-lot0-v9-a.xml) ; Linux et Windows : à la CI"
+  },
+  "test_secret_registry_430.py": {
+   "besoins": [
+    "inconnu",
+    "processus"
+   ],
+   "motif": "processus enfants du même interpréteur, de Git ou de faux outils (ou seulement les types de subprocess), sans ML ; joué sans échec par P1 de la 4.4.1 (6 cas sous Linux, 6 sous Windows) ; 4.5.0 (Lot 0, v8 de la garde) : importe secret_guard_430, qui exécute son propre texte constant (SENTINEL_SOURCE) et lit sys.stdout et sys.stderr par un nom de boucle ; 6 cas verts dans l'environnement lexical nu de macOS (lexnu-lot0-v8-a.xml)"
+  },
+  "test_semantic_loader_431.py": {
+   "besoins": [
+    "inconnu",
+    "ml",
+    "moteur",
+    "processus"
+   ],
+   "motif": "seule l'analyse sans ML est jouée ; les cas qui demandent faiss/torch se sautent avec une raison déclarée (sauts_prevus) ; joué sans échec par P1 de la 4.4.1 (44 cas sous Linux, 44 sous Windows) ; 4.5.0 (Lot 0, v5 de la garde) : importe un module par un nom calculé et désérialise un pickle (import_module, pickle.loads), d'où « inconnu » ; 44 cas verts dans l'environnement lexical nu du Lot 0 (dev450/harnais/lexnu-lot0-v2.xml)"
+  },
+  "test_serve_413.py": {
+   "besoins": [
+    "moteur",
+    "port",
+    "processus"
+   ],
+   "motif": "processus enfants du même interpréteur, de Git ou de faux outils (ou seulement les types de subprocess), sans ML ; socket simulée ou port éphémère de la boucle locale ; profil lexical donné par une variable ou par la configuration, ou module chargé sans ouvrir de moteur sémantique ; joué sans échec par P1 de la 4.4.1 (13 cas sous Linux, 11 sous Windows)"
+  },
+  "test_server_http_e2e.py": {
+   "besoins": [
+    "port",
+    "processus"
+   ],
+   "motif": "processus enfants du même interpréteur, de Git ou de faux outils (ou seulement les types de subprocess), sans ML ; socket simulée ou port éphémère de la boucle locale ; tous ses cas sont désélectionnés nœud par nœud dans les trois listes"
+  },
+  "test_server_stdio_e2e.py": {
+   "besoins": [
+    "processus"
+   ],
+   "motif": "4.5.0 (Lot 0, v6 de la garde) : lance le serveur par le client stdio de « mcp », que la garde ne voyait pas ; son seul cas demande le profil sémantique et reste désélectionné nœud par nœud dans les trois listes ; collecté sans ML dans l'environnement lexical nu de macOS (lexnu-lot0-v6-c.xml)"
+  },
+  "test_service_411.py": {
+   "besoins": [
+    "processus"
+   ],
+   "motif": "processus enfants du même interpréteur, de Git ou de faux outils (ou seulement les types de subprocess), sans ML ; joué sans échec par P1 de la 4.4.1 (956 cas sous Linux, 469 sous Windows)"
+  },
+  "test_service_windows_430.py": {
+   "besoins": [
+    "inconnu",
+    "moteur",
+    "port",
+    "processus"
+   ],
+   "motif": "processus enfants du même interpréteur, de Git ou de faux outils (ou seulement les types de subprocess), sans ML ; socket simulée ou port éphémère de la boucle locale ; profil lexical donné par une variable ou par la configuration, ou module chargé sans ouvrir de moteur sémantique ; joué sans échec par P1 de la 4.4.1 (52 cas sous Linux, 63 sous Windows) ; 4.5.0 (Lot 0, v8 de la garde) : importe secret_guard_430, qui exécute son propre texte constant (SENTINEL_SOURCE) et lit sys.stdout et sys.stderr par un nom de boucle ; 52 cas verts dans l'environnement lexical nu de macOS (lexnu-lot0-v8-a.xml)"
+  },
+  "test_session_copies.py": {
+   "besoins": [],
+   "motif": "joué sans ML dans l'environnement lexical nu de macOS : 10 cas verts (lexnu-lot0-v9-a.xml) ; Linux et Windows : à la CI"
+  },
+  "test_setup_clients_410_setup.py": {
+   "besoins": [
+    "inconnu",
+    "processus"
+   ],
+   "motif": "processus enfants du même interpréteur, de Git ou de faux outils (ou seulement les types de subprocess), sans ML ; joué sans échec par P1 de la 4.4.1 (228 cas sous Linux, 70 sous Windows) ; ses cas sémantiques sont désélectionnés nœud par nœud dans les trois listes ; 4.5.0 (Lot 0, v7 de la garde) : remplace une de ses propres fonctions par globals() ; 228 cas verts dans l'environnement lexical nu de macOS (lexnu-lot0-v7-a.xml)"
+  },
+  "test_setup_lifecycle_410_setup.py": {
+   "besoins": [
+    "processus"
+   ],
+   "motif": "processus enfants du même interpréteur, de Git ou de faux outils (ou seulement les types de subprocess), sans ML ; joué sans échec par P1 de la 4.4.1 (275 cas sous Linux, 75 sous Windows)"
+  },
+  "test_setup_profile_410_setup.py": {
+   "besoins": [
+    "processus"
+   ],
+   "motif": "processus enfants du même interpréteur, de Git ou de faux outils (ou seulement les types de subprocess), sans ML ; joué sans échec par P1 de la 4.4.1 (57 cas sous Linux, 39 sous Windows) ; ses cas sémantiques sont désélectionnés nœud par nœud dans les trois listes"
+  },
+  "test_setup_recovery_410_setup.py": {
+   "besoins": [
+    "processus"
+   ],
+   "motif": "processus enfants du même interpréteur, de Git ou de faux outils (ou seulement les types de subprocess), sans ML ; joué sans échec par P1 de la 4.4.1 (50 cas sous Linux, 2 sous Windows)"
+  },
+  "test_setup_release_tooling_410_setup.py": {
+   "besoins": [
+    "inconnu",
+    "processus"
+   ],
+   "motif": "processus enfants du même interpréteur, de Git ou de faux outils (ou seulement les types de subprocess), sans ML ; joué sans échec par P1 de la 4.4.1 (18 cas sous Linux, 16 sous Windows) ; ses cas sémantiques sont désélectionnés nœud par nœud dans les trois listes ; 4.5.0 (Lot 0, v7 de la garde) : charge un script de scripts/ dont le nom est un paramètre ; 18 cas verts dans l'environnement lexical nu de macOS (lexnu-lot0-v7-a.xml)"
+  },
+  "test_setup_secrets_410_setup.py": {
+   "besoins": [
+    "processus"
+   ],
+   "motif": "processus enfants du même interpréteur, de Git ou de faux outils (ou seulement les types de subprocess), sans ML ; joué sans échec par P1 de la 4.4.1 (32 cas sous Linux, 13 sous Windows)"
+  },
+  "test_sqlite_lifecycle.py": {
+   "besoins": [],
+   "motif": "joué sans ML dans l'environnement lexical nu de macOS : 1 cas verts (lexnu-lot0-v9-a.xml) ; Linux et Windows : à la CI"
+  },
+  "test_sqlite_routes_411.py": {
+   "besoins": [
+    "port",
+    "processus"
+   ],
+   "motif": "processus enfants du même interpréteur, de Git ou de faux outils (ou seulement les types de subprocess), sans ML ; socket simulée ou port éphémère de la boucle locale ; joué sans échec par P1 de la 4.4.1 (84 cas sous Linux, 69 sous Windows)"
+  },
+  "test_sqlite_runtime_410_setup.py": {
+   "besoins": [
+    "processus"
+   ],
+   "motif": "processus enfants du même interpréteur, de Git ou de faux outils (ou seulement les types de subprocess), sans ML ; joué sans échec par P1 de la 4.4.1 (28 cas sous Linux, 18 sous Windows)"
+  },
+  "test_ssh_bridge_440.py": {
+   "besoins": [
+    "moteur",
+    "port",
+    "processus"
+   ],
+   "motif": "processus enfants du même interpréteur, de Git ou de faux outils (ou seulement les types de subprocess), sans ML ; socket simulée ou port éphémère de la boucle locale ; profil lexical donné par une variable ou par la configuration, ou module chargé sans ouvrir de moteur sémantique ; joué sans échec par P1 de la 4.4.1 (222 cas sous Linux, 0 sous Windows)"
+  },
+  "test_store_identity_440.py": {
+   "besoins": [
+    "moteur",
+    "port",
+    "processus"
+   ],
+   "motif": "processus enfants du même interpréteur, de Git ou de faux outils (ou seulement les types de subprocess), sans ML ; socket simulée ou port éphémère de la boucle locale ; profil lexical donné par une variable ou par la configuration, ou module chargé sans ouvrir de moteur sémantique ; joué sans échec par P1 de la 4.4.1 (7 cas sous Linux, 7 sous Windows)"
+  },
+  "test_store_windows_430.py": {
+   "besoins": [
+    "moteur",
+    "processus"
+   ],
+   "motif": "processus enfants du même interpréteur, de Git ou de faux outils (ou seulement les types de subprocess), sans ML ; joué sans échec par P1 de la 4.4.1 (10 cas sous Linux, 21 sous Windows) ; 4.5.0 (Lot 0, v5 de la garde) : charge par son chemin test_sqlite_migration.py, qui construit un moteur, d'où « moteur » ; 10 cas verts dans l'environnement lexical nu du Lot 0 (dev450/harnais/lexnu-lot0-v2.xml)"
+  },
+  "test_tcp_case_gate.py": {
+   "besoins": [],
+   "motif": "joué sans ML dans l'environnement lexical nu de macOS : 9 cas verts (lexnu-lot0-v9-a.xml) ; Linux et Windows : à la CI"
+  },
+  "test_test_home_isolation.py": {
+   "besoins": [
+    "processus"
+   ],
+   "motif": "processus enfants du même interpréteur, de Git ou de faux outils (ou seulement les types de subprocess), sans ML ; joué sans échec par P1 de la 4.4.1 (2 cas sous Linux, 2 sous Windows)"
+  },
+  "test_test_ports_440.py": {
+   "besoins": [
+    "inconnu",
+    "port",
+    "processus"
+   ],
+   "motif": "processus enfants du même interpréteur, de Git ou de faux outils (ou seulement les types de subprocess), sans ML ; socket simulée ou port éphémère de la boucle locale ; joué sans échec par P1 de la 4.4.1 (10 cas sous Linux, 10 sous Windows) ; 4.5.0 (Lot 0, v5 de la garde) : lit un attribut de socket par un nom calculé (getattr), d'où « inconnu » ; 10 cas verts dans l'environnement lexical nu du Lot 0 (dev450/harnais/lexnu-lot0-v2.xml)"
+  },
+  "test_time_policy_413.py": {
+   "besoins": [
+    "moteur"
+   ],
+   "motif": "profil lexical donné par une variable ou par la configuration, ou module chargé sans ouvrir de moteur sémantique ; joué sans échec par P1 de la 4.4.1 (16 cas sous Linux, 1 sous Windows) ; ses cas sémantiques sont désélectionnés nœud par nœud dans les trois listes"
+  },
+  "test_tz_independence_430.py": {
+   "besoins": [
+    "moteur"
+   ],
+   "motif": "profil lexical donné par une variable ou par la configuration, ou module chargé sans ouvrir de moteur sémantique ; joué sans échec par P1 de la 4.4.1 (2 cas sous Linux, 2 sous Windows)"
+  },
+  "test_ui_build_440.py": {
+   "besoins": [],
+   "motif": "joué sans ML dans l'environnement lexical nu de macOS : 55 cas verts (lexnu-lot0-v9-a.xml) ; Linux et Windows : à la CI"
+  },
+  "test_version_430.py": {
+   "besoins": [],
+   "motif": "joué sans ML dans l'environnement lexical nu de macOS : 2 cas verts (lexnu-lot0-v9-a.xml) ; Linux et Windows : à la CI"
+  },
+  "test_w7fix2_windows_430.py": {
+   "besoins": [
+    "inconnu",
+    "processus"
+   ],
+   "motif": "processus enfants du même interpréteur, de Git ou de faux outils (ou seulement les types de subprocess), sans ML ; joué sans échec par P1 de la 4.4.1 (4 cas sous Linux, 7 sous Windows) ; 4.5.0 (Lot 0, v8 de la garde) : importe secret_guard_430, qui exécute son propre texte constant (SENTINEL_SOURCE) et lit sys.stdout et sys.stderr par un nom de boucle ; 4 cas verts dans l'environnement lexical nu de macOS (lexnu-lot0-v8-a.xml)"
+  },
+  "test_w7fix3_windows_430.py": {
+   "besoins": [
+    "inconnu",
+    "moteur",
+    "port",
+    "processus"
+   ],
+   "motif": "processus enfants du même interpréteur, de Git ou de faux outils (ou seulement les types de subprocess), sans ML ; socket simulée ou port éphémère de la boucle locale ; profil lexical donné par une variable ou par la configuration, ou module chargé sans ouvrir de moteur sémantique ; joué sans échec par P1 de la 4.4.1 (8 cas sous Linux, 14 sous Windows) ; 4.5.0 (Lot 0, v8 de la garde) : importe secret_guard_430, qui exécute son propre texte constant (SENTINEL_SOURCE) et lit sys.stdout et sys.stderr par un nom de boucle ; 8 cas verts dans l'environnement lexical nu de macOS (lexnu-lot0-v8-a.xml)"
+  },
+  "test_w7fix4_windows_430.py": {
+   "besoins": [
+    "inconnu",
+    "moteur",
+    "port",
+    "processus"
+   ],
+   "motif": "processus enfants du même interpréteur, de Git ou de faux outils (ou seulement les types de subprocess), sans ML ; socket simulée ou port éphémère de la boucle locale ; profil lexical donné par une variable ou par la configuration, ou module chargé sans ouvrir de moteur sémantique ; joué sans échec par P1 de la 4.4.1 (14 cas sous Linux, 19 sous Windows) ; 4.5.0 (Lot 0, v8 de la garde) : importe secret_guard_430, qui exécute son propre texte constant (SENTINEL_SOURCE) et lit sys.stdout et sys.stderr par un nom de boucle ; 14 cas verts dans l'environnement lexical nu de macOS (lexnu-lot0-v8-a.xml)"
+  },
+  "test_windows_cell_430.py": {
+   "besoins": [
+    "inconnu"
+   ],
+   "motif": "4.5.0 (Lot 0, v7 de la garde) : charge un outil de tools/qualify413 dont le nom est un paramètre ; 317 cas verts dans l'environnement lexical nu de macOS (lexnu-lot0-v7-a.xml)"
+  },
+  "test_winfs_430.py": {
+   "besoins": [
+    "moteur",
+    "processus"
+   ],
+   "motif": "processus enfants du même interpréteur, de Git ou de faux outils (ou seulement les types de subprocess), sans ML ; profil lexical donné par une variable ou par la configuration, ou module chargé sans ouvrir de moteur sémantique ; joué sans échec par P1 de la 4.4.1 (25 cas sous Linux, 58 sous Windows)"
+  }
+ }
+}

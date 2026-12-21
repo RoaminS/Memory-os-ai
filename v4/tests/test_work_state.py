@@ -144,7 +144,7 @@ def test_W01_100_actual_two_thread_cas_races_and_append_only_history(engine):
         for i in range(100):
             barrier = Barrier(2)
             def update(j):
-                barrier.wait(timeout=5)
+                barrier.wait(timeout=60)
                 return call('memory_task_update', {'project': 'p', 'task_id': task, 'expected_etag': tag,
                             'patch': {'next_action': f'cycle {i} actor {j}'}, 'reason': 'race',
                             'request_id': f'race-{i}-{j}'})

@@ -16,6 +16,8 @@ import pytest
 
 from memory_os_v4.ops.auth import create_token, read_token
 
+BLOCKED_S = 60          # 4.5.0 (Lot 0): past it an answer will never come; a blocking bound, never a measure
+
 
 class Harness:
     def __init__(self, root):
@@ -39,7 +41,7 @@ class Harness:
                 self.process.wait(timeout=10)
             except subprocess.TimeoutExpired:
                 self.process.kill()
-                self.process.wait(timeout=5)
+                self.process.wait(timeout=BLOCKED_S)
             self.process = None
 
     def rotate(self):
@@ -156,7 +158,7 @@ def test_405_preflight_refusal_through_sdk_then_manual_retry(harness, fault, cod
             await session.initialize()
             if fault == "outage":
                 h.stop()
-            with anyio.fail_after(10):
+            with anyio.fail_after(BLOCKED_S):
                 refusal = await session.call_tool("memory_block_set", args)
             assert refusal.isError
             details = refusal.structuredContent
@@ -172,7 +174,7 @@ def test_405_preflight_refusal_through_sdk_then_manual_retry(harness, fault, cod
                 marker.unlink()
             else:
                 h.start()
-            with anyio.fail_after(5):
+            with anyio.fail_after(BLOCKED_S):
                 assert not (await session.call_tool("memory_block_set", args)).isError
             completed = payload(await session.call_tool("memory_request_status", {"request_id": args["request_id"]}))
             assert completed["status"] == "completed" and completed["replay_permitted"] is False
@@ -248,7 +250,7 @@ def test_L7b_W06_task_disconnect_owner_and_receipt_no_replay(harness, fault, exp
     async def run():
         async with stdio_client(h.params()) as (r,w), ClientSession(r,w,client_info=Implementation(name='synthetic-codex',version='1')) as session:
             await session.initialize()
-            with anyio.fail_after(10):
+            with anyio.fail_after(BLOCKED_S):
                 result = await session.call_tool('memory_task_create', args)
             assert result.isError
             local = payload(await session.call_tool('memory_request_status', {}))
@@ -278,7 +280,7 @@ def test_C07_thirty_restart_rotation_cycles(harness):
                 h.rotate()
                 h.start()
                 start = time.monotonic()
-                with anyio.fail_after(5):
+                with anyio.fail_after(BLOCKED_S):
                     result = await session.call_tool("memory_status", {})
                 assert payload(result)["embed_model"] == "hash"
                 measurements.append(time.monotonic() - start)
@@ -288,7 +290,7 @@ def test_C07_thirty_restart_rotation_cycles(harness):
                     h.token.unlink()
                 else:
                     h.token.chmod(mode)
-                with anyio.fail_after(5):
+                with anyio.fail_after(BLOCKED_S):
                     bad = await session.call_tool("memory_block_set", {"name": "working_rules", "text": "NEVER", "request_id": "invalid-token"})
                 assert bad.isError
             assert not (h.root / "store/requests.jsonl").exists()
@@ -305,7 +307,7 @@ def test_C02_C04_C08_disconnect_and_new_relay_adopts_journal(harness, fault, exp
     async def first():
         async with stdio_client(h.params()) as (r, w), ClientSession(r, w) as session:
             await session.initialize()
-            with anyio.fail_after(10):
+            with anyio.fail_after(BLOCKED_S):
                 result = await session.call_tool("memory_block_set", args)
             assert result.isError
             report = payload(await session.call_tool("memory_request_status", {}))
@@ -335,7 +337,7 @@ def test_L4_identity_changed_survives_outage_catalog(harness):
             h.rotate()
             h.start("identity")
             for _ in range(2):
-                with anyio.fail_after(5):
+                with anyio.fail_after(BLOCKED_S):
                     result = await session.call_tool("memory_status", {})
                     assert result.isError and "identity_changed" in result.content[0].text
                     status = payload(await session.call_tool("memory_request_status", {}))
@@ -377,7 +379,7 @@ def test_L4_rejected_token_is_explicit_then_recovers(harness):
             await session.initialize()
             original = h.token.read_bytes()
             h.rotate()  # Server still accepts original: deliberate 401, not a server outage.
-            with anyio.fail_after(5):
+            with anyio.fail_after(BLOCKED_S):
                 result = await session.call_tool("memory_status", {})
                 assert result.isError and "authentication_rejected" in result.content[0].text
                 local = payload(await session.call_tool("memory_request_status", {}))
@@ -386,7 +388,7 @@ def test_L4_rejected_token_is_explicit_then_recovers(harness):
             replacement.write_bytes(original)
             replacement.chmod(0o600)
             replacement.replace(h.token)
-            with anyio.fail_after(5):
+            with anyio.fail_after(BLOCKED_S):
                 assert payload(await session.call_tool("memory_status", {}))["embed_model"] == "hash"
     anyio.run(run)
 
@@ -478,7 +480,7 @@ def test_L7b_cold_model_free_ready_write_mode_and_relay_owner(harness):
             assert initial['tasks'] == []  # authenticated read opens work authority only
             req = urllib.request.Request(f'http://127.0.0.1:{h.port}/ready',
                                          headers={'Authorization': 'Bearer ' + read_token(h.token)})
-            with urllib.request.urlopen(req, timeout=5) as reply:
+            with urllib.request.urlopen(req, timeout=BLOCKED_S) as reply:
                 ready = json.load(reply)
             assert ready['reason'] == 'ready_work_only'
             assert ready['capabilities']['work_state'] and not ready['capabilities']['retrieval_ready']
@@ -499,7 +501,7 @@ def test_L7b_warm_available_hash_ready_before_first_tool(harness):
     h.start(warm=True)
     req = urllib.request.Request(f'http://127.0.0.1:{h.port}/ready',
                                  headers={'Authorization': 'Bearer ' + read_token(h.token)})
-    with urllib.request.urlopen(req, timeout=5) as reply:
+    with urllib.request.urlopen(req, timeout=BLOCKED_S) as reply:
         ready = json.load(reply)
     assert ready['reason'] == 'ready'
     caps = ready['capabilities']

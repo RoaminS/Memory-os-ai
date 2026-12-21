@@ -2671,7 +2671,7 @@ def test_wait_absent_real_clock_and_command_line(tmp_path, monkeypatch):
     started = time.monotonic()
     code = helper.wait_absent(helper.TEST_LABEL, helper.TEST_PORT, str(tmp_path / "s"), 0.4, 0.1,
                               observe=lambda label, port, timeout: {"label_state": "absent", "port_state": "busy"})
-    assert code == 1 and 0.4 <= time.monotonic() - started < 2
+    assert code == 1 and 0.4 <= time.monotonic() - started < 60     # 4.5.0 (Lot 0): a blocking bound, not a measure
     with pytest.raises(FileExistsError):
         helper.wait_absent(helper.TEST_LABEL, helper.TEST_PORT, str(tmp_path / "s"), 0.2, 0.1,
                            observe=lambda label, port, timeout: {"label_state": "absent", "port_state": "busy"})

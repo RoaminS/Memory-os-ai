@@ -26,23 +26,24 @@
        reads the closed store without writing and reads it live while another process runs the engine.
 * P7   installed relay (``windows_relay_case.py``) and MCP SDK under ``-I -S`` with pywin32 (D12), stops by
        ``CTRL_BREAK_EVENT``.
-* P8BW a lexical store made on Linux by the PUBLISHED 4.4.0 wheel (``p8bw_create.py``, digest checked), handed over by
+* P8BW a lexical store made on Linux by the PUBLISHED 4.4.1 wheel (``p8bw_create.py``, digest checked), handed over by
        its ``SHA256SUMS``, opened, backed up and restored by the candidate here (D18).
 
 Trial or qualifying (4.3.0, B-4 option (b) and B-6 of Point B, D22 extended to ``qualify/4.3.0``): every run is a
-TRIAL (``"trial": true, "qualifying": false``) except a PUSH of the dedicated branch ``qualify/4.4.1``. A qualifying
+TRIAL (``"trial": true, "qualifying": false``) except a PUSH of the dedicated branch ``qualify/4.5.0``. A qualifying
 report needs ``--mode qualifying`` and the tool checks AGAIN, before doing anything (exit code 2, no output, no
-report): a GitHub Actions ``push`` of ``refs/heads/qualify/4.4.1``, first attempt only (a re-run is not a new
+report): a GitHub Actions ``push`` of ``refs/heads/qualify/4.5.0``, first attempt only (a re-run is not a new
 decision), in the AUTHORIZED repository only (``RoaminS/Memory-os-ai``: its name, repository id and owner id, from the
 environment, before any git or API action: a fork is refused), ``GITHUB_SHA`` = the HEAD checked out = the head of
-``feature/4.4.1`` fetched explicitly from the URL of that repository (equality), and a ``windows-dev.yml`` run of that
+``feature/4.5.0`` fetched explicitly from the URL of that repository (equality), and a ``windows-dev.yml`` run of that
 repository COMPLETED WITH SUCCESS for exactly this ``head_sha`` (the latest attempt in time of all its runs and
 attempts, none in progress nor failed after it; its W4/W5/W6 steps, their exact inventories without any skip read from
 the artifacts of that attempt, digests required and checked, every ``w`` node of the P1 list passed there; everything
 read again and identical just before the verdict). This is a guard of the workflow, NOT an authentication of Romain's
-decision (Codex W7 r1); the workflow and this guard come from the triggering commit, and the head of feature/4.4.1 is
+decision (Codex W7 r1); the workflow and this guard come from the triggering commit, and the head of feature/4.5.0 is
 the one observed by the fetch (Codex B-4/B-6 r1, a limit kept). In a trial the same lookups are made and recorded as
-information only, without any effect on the mode.
+information only, without any effect on the mode. 4.5.0 (Lot 0, D2): a push of ``essai/4.5.0-rN`` is a trial too, whose
+distribution and P8BW store come from ``trial_ci.py`` instead of artifacts; a qualifying run refuses such a distribution.
 
 The runner is disposable: the firewall rules of P3 are removed by the gate itself; everything else lives under the
 private root ``MEMORY_OS_W7_ROOT`` (``C:\\mos-w7``, made by the workflow with a profile-like DACL) because the product
@@ -93,11 +94,11 @@ CELLS = (CELL,)
 ALL_GATES = ("P1", "P3", "P4", "P5W", "P6W", "P7", "P8BW")
 NEEDS_P4 = ("P5W", "P6W", "P7", "P8BW")
 MODES = ("trial", "qualifying")
-QUALIFY_REF = "refs/heads/qualify/4.4.1"      # B-4 (b): the ONLY qualifying trigger is a push of this branch
-FEATURE_BRANCH = "feature/4.4.1"               # the candidate must be its head (equality, fetched explicitly)
-FEATURE_FETCHED = "refs/remotes/qualify-check/feature-4.4.1"
+QUALIFY_REF = "refs/heads/qualify/4.5.0"      # B-4 (b): the ONLY qualifying trigger is a push of this branch
+FEATURE_BRANCH = "feature/4.5.0"               # the candidate must be its head (equality, fetched explicitly)
+FEATURE_FETCHED = "refs/remotes/qualify-check/feature-4.5.0"
 # B-4 r1 (Codex r1: a fork could qualify): the qualification is anchored to THIS repository, by its name AND its numeric
-# identity, checked from the environment before any git or API action; the fetch of feature/4.4.1 and every B-6 call
+# identity, checked from the environment before any git or API action; the fetch of feature/4.5.0 and every B-6 call
 # name it explicitly (never ``origin``, never GITHUB_REPOSITORY). Source of the numbers: ``gh api
 # repos/RoaminS/Memory-os-ai`` read on 2026-12-03 (``id`` 952458446, ``owner.login`` RoaminS, ``owner.id`` 197639244,
 # ``fork`` false). A fork has another repository id, even under the same name, and another owner id.
@@ -164,8 +165,8 @@ P1_REQUIRED = {"ignore": ("fichier", "categorie", "motif", "couverture"),
                "deselect": ("noeud", "categorie", "motif", "preuve", "couverture"),
                "sauts_prevus": ("fichier", "raison", "motif"),
                "famille": ("motif", "preuve", "couverture", "decision")}
-P8BW_WHEEL_440 = {"filename": "memory_os_ai-4.4.0-py3-none-any.whl", "version": "4.4.0",
-                  "sha256": "b45ea60094b47263e9a014fc9bbb87540b3471b89eb41d1f2b2e0e3596b1ba0c"}
+P8BW_WHEEL_441 = {"filename": "memory_os_ai-4.4.1-py3-none-any.whl", "version": "4.4.1",
+                  "sha256": "40e8964ad5269287da735344ce4125277b3ef4fd307ec29ac2a872d9141e77bb"}
 # Windows variables a child needs (W6: without SYSTEMROOT a Python child fails, WinError 10106); never inherited
 # otherwise: every environment of the gates is rebuilt from these, the gate's own, and nothing else.
 # PSMODULEANALYSISCACHEPATH (4.3.0, W7-P1b r4): the path the hosted image gives Windows PowerShell 5.1 for its module
@@ -183,7 +184,7 @@ WINDOWS_KEEP = ("SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT", "SYSTEMDRIVE", "PR
 # ---------------------------------------------------------------- mode (pure, tested on every system)
 def qualifying_refusal(mode: str, environ) -> str | None:
     """Why a run in ``mode`` is refused before anything (None: allowed), from the environment alone. A trial is always
-    allowed; a qualifying run only in GitHub Actions, for a ``push`` of ``refs/heads/qualify/4.4.1`` (B-4 (b)), at its
+    allowed; a qualifying run only in GitHub Actions, for a ``push`` of ``refs/heads/qualify/4.5.0`` (B-4 (b)), at its
     first attempt (a re-run is not a new decision of Romain: refused, never downgraded), with a full commit SHA."""
     if mode not in MODES:
         return f"unknown mode {mode!r}"
@@ -212,9 +213,9 @@ def qualifying_refusal(mode: str, environ) -> str | None:
 
 
 def candidate_problems(environ, head, feature_head) -> list:
-    """B-4: the commit of the run is the HEAD checked out, and it IS the head of ``feature/4.4.1`` fetched explicitly.
+    """B-4: the commit of the run is the HEAD checked out, and it IS the head of ``feature/4.5.0`` fetched explicitly.
     Equality rather than ``merge-base --is-ancestor``: the qualified commit is then the candidate of the branch at the
-    moment of the decision, never an older commit of it, nor one made on ``qualify/4.4.1`` alone."""
+    moment of the decision, never an older commit of it, nor one made on ``qualify/4.5.0`` alone."""
     sha = environ.get("GITHUB_SHA")
     problems = []
     if not (isinstance(head, str) and re.fullmatch(r"[0-9a-f]{40}", head)):
@@ -229,7 +230,7 @@ def candidate_problems(environ, head, feature_head) -> list:
 
 
 def git_candidate(git=None) -> dict:
-    """HEAD of the checkout and the head of ``feature/4.4.1``, fetched explicitly from the URL of the AUTHORIZED
+    """HEAD of the checkout and the head of ``feature/4.5.0``, fetched explicitly from the URL of the AUTHORIZED
     repository (never ``origin``, which a fork's checkout points at its own copy; a public repository: no credential,
     ``persist-credentials: false``)."""
     git = git or (lambda *argv: subprocess.run(["git", *argv], cwd=ROOT, capture_output=True, text=True,
@@ -459,7 +460,7 @@ def dev_attempt_state(api, repository: str, run_id, attempt: int) -> dict:
 def windows_dev_evidence(api, repository: str, sha: str, listed, tests_root: Path | None = None) -> tuple:
     """B-6 (r1): the windows-dev.yml run of exactly ``sha``, judged on the chronology of ALL its attempts. Every run of
     this ``head_sha`` and every attempt of each is read; the attempt retained is the latest in time (``dev_chronology``)
-    and must be a completed success, a push of feature/4.4.1 in the authorized repository; its ``windows-dev`` job is
+    and must be a completed success, a push of feature/4.5.0 in the authorized repository; its ``windows-dev`` job is
     the one of THAT attempt (``/attempts/{n}/jobs``) with W4/W5/W6 success; the artifacts windows-dev-w1 and
     windows-dev-w6 of its run, each once, unexpired, created INSIDE that job's time span (an artifact of another attempt
     is refused), with a digest given by GitHub (absent: refused, closed by default) equal to the SHA-256 of the zip read
@@ -1761,14 +1762,20 @@ class Run:
         declared = {line.split()[1]: line.split()[0] for line in sums if line.strip()}
         wheels = sorted(self.dist.glob("memory_os_ai-*-py3-none-any.whl"))
         sdists = sorted(self.dist.glob("memory_os_ai-*.tar.gz"))
-        self.check("one wheel and one sdist of the Linux build job (never rebuilt on Windows)",
+        rebuilt = self.dist / "TRIAL-BUILD.json"      # 4.5.0 (Lot 0): trial_ci.py, trial branch, no artifact
+        self.check("one wheel and one sdist REBUILT in this Windows job (trial branch, never a candidate)"
+                   if rebuilt.exists() else "one wheel and one sdist of the Linux build job (never rebuilt on Windows)",
                    len(wheels) == 1 and len(sdists) == 1, [p.name for p in self.dist.iterdir()])
         self.wheel, self.sdist = wheels[0], sdists[0]
         for artifact in (self.wheel, self.sdist):
             self.report["artifacts"][artifact.name] = sha256(artifact)
-        self.check("artifacts match SHA256SUMS of the build job",
+        self.check("artifacts match SHA256SUMS of " + ("this rebuild" if rebuilt.exists() else "the build job"),
                    all(declared.get(name) == digest for name, digest in self.report["artifacts"].items()),
                    {"declared": declared, "measured": self.report["artifacts"]})
+        if rebuilt.exists():
+            if self.mode != "trial":
+                raise Refused("a distribution rebuilt in the job (trial_ci.py) is never qualified")
+            self.report["rebuilt_in_this_job"] = json.loads(rebuilt.read_text(encoding="utf-8"))
         self.version = self.wheel.name.split("-")[1]
         self.uv = shutil.which("uv")
         self.uv_env = {**os.environ, "UV_NO_CONFIG": "1", "UV_PYTHON_INSTALL_DIR": str(self.R / "uv-python"),
@@ -2687,9 +2694,9 @@ class Run:
         made = json.loads((art / "report.json").read_text(encoding="utf-8"))
         created = json.loads((art / "create.json").read_text(encoding="utf-8"))
         self.note("made_by", {k: made.get(k) for k in ("commit", "run_id", "downloaded", "interpreter", "ok")})
-        self.check("made by the PUBLISHED 4.4.0 wheel (SHA-256 of the 4.4.0 qualification)",
-                   made.get("ok") is True and made.get("downloaded") == {P8BW_WHEEL_440["filename"]: P8BW_WHEEL_440["sha256"]}
-                   and created.get("version") == "4.4.0" and created.get("ok") is True
+        self.check("made by the PUBLISHED 4.4.1 wheel (SHA-256 of the 4.4.1 qualification)",
+                   made.get("ok") is True and made.get("downloaded") == {P8BW_WHEEL_441["filename"]: P8BW_WHEEL_441["sha256"]}
+                   and created.get("version") == "4.4.1" and created.get("ok") is True
                    and made.get("commit") == self.report["commit"], {k: made.get(k) for k in ("downloaded", "commit")})
         d = self.R / "p8bw"
         d.mkdir()
@@ -2705,7 +2712,7 @@ class Run:
         self.report["artifacts"]["p8bw-check.json"] = sha256(out)
         self.note("same", check.get("same"))
         problems = p8bw_same_problems(check.get("same"))
-        self.check("the candidate opens the 4.4.0 store and its restoration: the five comparisons (rankings, facts, "
+        self.check("the candidate opens the 4.4.1 store and its restoration: the five comparisons (rankings, facts, "
                    "facts digest, identity, marker) true at both moments", check.get("version") == self.version
                    and not problems, {"error": check.get("error"), "problems": problems})
         self.check("backup, restore drill and verified archive by the candidate",
@@ -2743,10 +2750,14 @@ class Run:
         self.report["logs"] = {p.name: sha256(p) for p in sorted((self.output / "logs").iterdir())}
         (self.output / "report.json").write_text(json.dumps(self.report, indent=1, sort_keys=True, default=str) + "\n",
                                                  encoding="utf-8")
-        print(json.dumps({k: self.report.get(k) for k in ("cell", "commit", "mode", "qualifying", "trial", "ok",
-                                                           "error")}, indent=1))
+        print(in_log({k: self.report.get(k) for k in ("cell", "commit", "mode", "qualifying", "trial", "ok", "error")}, indent=1))
         print(json.dumps({g: self.report["gates"].get(g, {}).get("ok") for g in ["setup", *requested]}))
         return 0 if self.report["ok"] else 1
+
+
+def in_log(value, **options) -> str:
+    """``value`` as JSON for the log of a job: ``#`` written as an escape of JSON, so that no ``##[command]`` can form in it."""
+    return json.dumps(value, default=str, **options).replace("#", "\\u0023")
 
 
 def on_windows() -> bool:
@@ -2767,7 +2778,7 @@ def main(argv=None, environ=None, *, git=None, api=None) -> int:
     args = parser.parse_args(argv)
     refusal = qualifying_refusal(args.mode, environ)
     if refusal:
-        print(json.dumps({"ok": False, "refused": refusal, "mode": args.mode}), file=sys.stderr)
+        print(in_log({"ok": False, "refused": refusal, "mode": args.mode}), file=sys.stderr)
         return 2
     if not on_windows():
         print("refused: a Windows runner is required", file=sys.stderr)
@@ -2778,13 +2789,12 @@ def main(argv=None, environ=None, *, git=None, api=None) -> int:
     record, files, refusal = qualification_preflight(args.mode, environ, token, git=git, api=api)
     del token
     if refusal:
-        print(json.dumps({"ok": False, "refused": refusal, "mode": args.mode}, default=str), file=sys.stderr)
+        print(in_log({"ok": False, "refused": refusal, "mode": args.mode}), file=sys.stderr)
         return 2
-    print(json.dumps({"qualification": {"mode": args.mode, "effect": record["effect"],
-                                        "candidate_problems": record["candidate"]["problems"],
-                                        "windows_dev": {k: record["windows_dev"].get(k) for k in ("run", "verdict",
-                                                                                                  "problems")}}},
-                     default=str, indent=1))
+    print(in_log({"qualification": {"mode": args.mode, "effect": record["effect"],
+                                    "candidate_problems": record["candidate"]["problems"],
+                                    "windows_dev": {k: record["windows_dev"].get(k) for k in ("run", "verdict", "problems")}}},
+                 indent=1))
     return Run(args.output, args.dist, args.cpython, gates, args.mode, args.p8bw_store, record, files).run()
 
 

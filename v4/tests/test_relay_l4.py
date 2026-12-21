@@ -8,6 +8,10 @@ import pytest
 
 from memory_os_v4.ops import relay
 from memory_os_v4.ops.auth import SecretFileError
+from virtual_clock_450 import VirtualClock
+
+# 4.5.0 (Lot 0): in this process, on in-memory streams: the bounds are read on a VIRTUAL clock, never on the pace of the machine.
+CLOCK = VirtualClock()
 
 
 @pytest.mark.parametrize("exc,code", [
@@ -50,7 +54,7 @@ def run_owner(monkeypatch, scenario, versions=("current", "current")):
             await scenario(relay.Relay(send), calls)
             await send.aclose()
         assert opened == closed
-    anyio.run(main)
+    CLOCK.run(main)
     return opened
 
 

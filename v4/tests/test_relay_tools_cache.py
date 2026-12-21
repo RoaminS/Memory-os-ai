@@ -9,6 +9,10 @@ import pytest
 
 from memory_os_v4.ops import relay
 from memory_os_v4.ops.settings import OpsSettings
+from virtual_clock_450 import VirtualClock
+
+# 4.5.0 (Lot 0): in this process, on in-memory streams: the bounds are read on a VIRTUAL clock, never on the pace of the machine.
+CLOCK = VirtualClock()
 
 
 def test_catalog_keeps_last_good_snapshot_and_local_descriptor():
@@ -24,14 +28,14 @@ def test_catalog_keeps_last_good_snapshot_and_local_descriptor():
                 raise RuntimeError("upstream unavailable")
             return types.ListToolsResult(tools=[search, upstream])
     transport = Transport()
-    anyio.run(catalog.prefetch, transport)
+    CLOCK.run(catalog.prefetch, transport)
     search.description = "changed externally"
     first = catalog.tools()
     assert [t.name for t in first] == ["memory_search", "memory_request_status"]
     assert first[0].description is None and first[-1].outputSchema is None
     first[0].inputSchema["pollution"] = True
     transport.fail = True
-    anyio.run(catalog.prefetch, transport)
+    CLOCK.run(catalog.prefetch, transport)
     assert "pollution" not in catalog.tools()[0].inputSchema
     assert len(catalog.tools()) == 2
 
@@ -41,7 +45,7 @@ def test_failed_initial_prefetch_advertises_only_local_status():
     class Down:
         async def submit(self, *a, **kw):
             raise ConnectionError("down before first tools/list")
-    anyio.run(catalog.prefetch, Down())
+    CLOCK.run(catalog.prefetch, Down())
     assert [t.name for t in catalog.tools()] == ["memory_request_status"]
 
 
@@ -111,7 +115,7 @@ def test_sdk_can_validate_local_status_without_upstream_after_disconnect(tmp_pat
             await client_read.aclose()
             group.cancel_scope.cancel()
     monkeypatch.setattr(relay, "owner", fake_owner)
-    anyio.run(scenario)
+    CLOCK.run(scenario)
     assert orphan.path.read_bytes() == original
     assert requests_seen == ["list_tools"]  # Only startup prefetch; zero outage RPCs.
 
@@ -123,12 +127,14 @@ def test_silent_prefetch_is_bounded_and_does_not_hide_parent_cancellation(monkey
             await anyio.sleep_forever()
     async def scenario():
         monkeypatch.setattr(relay, "CATALOG_PREFETCH_TIMEOUT_S", .01)
+        started = anyio.current_time()
         with anyio.fail_after(1):
             await catalog.prefetch(Silent())
+        assert anyio.current_time() - started == pytest.approx(.01)         # the product's bound, not a multiple of it
         assert [tool.name for tool in catalog.tools()] == ["memory_request_status"]
         monkeypatch.setattr(relay, "CATALOG_PREFETCH_TIMEOUT_S", 5)
         with anyio.move_on_after(.01) as outer:
             await catalog.prefetch(Silent())
             pytest.fail("Parent cancellation was swallowed")
         assert outer.cancel_called
-    anyio.run(scenario)
+    CLOCK.run(scenario)

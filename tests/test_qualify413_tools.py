@@ -109,7 +109,7 @@ def test_p1_lists_are_motivated_and_name_what_exists_in_the_tree(cell):
         assert entry["raison"] in (ROOT / "v4/tests" / entry["fichier"]).read_text(), entry
     # ported 4.1.1 entries and new 4.1.3 / 4.4.0 ones are told apart; dropped v7 entries say why
     assert {e["origine"] for e in common["ignore"] + common["deselect"] + own["deselect"]} <= {
-        "v7", "v7 (S1 reclassé b)", "4.1.3", "4.1.3 (run CI n° 2)", ORIGIN_440}
+        "v7", "v7 (S1 reclassé b)", "4.1.3", "4.1.3 (run CI n° 2)", ORIGIN_440, "4.5.0 (Lots 1 et 6)"}
     assert all(d["pourquoi"] for d in listed["retirees"])
     assert listed["comptes"]["ignore"] == len(common["ignore"])
 
@@ -302,7 +302,7 @@ def test_the_tz_matrix_jobs():
     aggregate = WORKFLOW.split("\n  tz-aggregate:\n", 1)[1].split("\n  container-arm64:\n", 1)[0]
     assert "needs: tz-matrix" in aggregate and "tools/qualify413/tz_aggregate.py" in aggregate
     assert "pattern: tz-report-*" in aggregate and (ROOT / "tools/qualify413/tz_aggregate.py").is_file()
-    assert "\n  container-x86_64:\n" in WORKFLOW and 'branches: ["feature/4.4.1"]' in WORKFLOW   # 4.4.1 (4.4.0 Lot 6)
+    assert "\n  container-x86_64:\n" in WORKFLOW and 'branches: ["feature/4.5.0", "essai/4.5.0-r*"]' in WORKFLOW
 
 
 def test_tz_selection_readmits_only_the_time_policy_nodes():

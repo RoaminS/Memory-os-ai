@@ -33,9 +33,26 @@ def listed(engine, project, **args):
     return work.listing(engine, models.TaskListIn(project=str(project), **args), project)
 
 
+def steps_of(connection, function):
+    """4.5.0 (Lot 0): the instructions of the SQLite virtual machine ``function`` runs (counted one by one by the
+    progress handler), and its result: the cost of a query without a clock."""
+    count = [0]
+
+    def step():
+        count[0] += 1
+        return 0
+    connection.set_progress_handler(step, 1)
+    try:
+        return function(), count[0]
+    finally:
+        connection.set_progress_handler(None, 0)
+
+
 def test_indexed_10k_list50_under_30ms_and_bounded_parsing(engine, monkeypatch):
+    """4.5.0 (Lot 0): the name is kept (a node of the P1 lists); "under 30 ms" is now an invariant: a page of 50 costs the
+    same number of SQLite instructions in a project of 10 000 tasks as in one of 100 tasks. The time is printed only."""
     now = time.time()
-    seed(engine, [('p', 'open', now-i) for i in range(10000)])
+    seed(engine, [('p', 'open', now-i) for i in range(10000)] + [('small', 'open', now-i) for i in range(100)])
     monkeypatch.setattr(work, 'all_tasks', lambda *_: pytest.fail('unbounded project load'))
     loads = json.loads
     parsed = []
@@ -53,8 +70,12 @@ def test_indexed_10k_list50_under_30ms_and_bounded_parsing(engine, monkeypatch):
         assert result['ok'] and len(result['tasks']) == 50
     assert len(parsed) == 5000  # no 1M full-record decodings
     p95 = statistics.quantiles(durations, n=100, method='inclusive')[94]
-    print(f'list50 10k p95={p95:.3f} ms')
-    assert p95 < 30
+    connection = engine.store._connection
+    (page, large), (few, small) = (steps_of(connection, lambda project=project: listed(engine, project, limit=50))
+                                   for project in ('p', 'small'))
+    print(f'list50 10k p95={p95:.3f} ms, {large} SQLite instructions (100 tasks: {small})')
+    assert len(page['tasks']) == len(few['tasks']) == 50
+    assert 0 < large <= 1.25 * small and large < 10000      # reading the project would take one instruction a task at least
     plan = engine.store._connection.execute('EXPLAIN QUERY PLAN SELECT * FROM task_lookup '
          'WHERE project=? AND status=? AND updated_epoch>=? ORDER BY updated_epoch DESC,task_id LIMIT ?',
          ('p', 'open', now-14*86400, 51)).fetchall()

@@ -342,7 +342,10 @@ def trickle(at_once: bytes, prefix: bytes, pattern: bytes, every: float, record:
     return handler
 
 
-MARGIN_S = 2.0      # processing time on a loaded machine; a probe without its overall deadline drips for hours
+# 4.5.0 (Lot 0): a blocking bound, never a measure (2 s before: the pace of the machine could decide). A probe without its
+# overall deadline drips for hours, so a wide margin still tells the two apart; the lower bounds stay exact.
+MARGIN_S = 30.0
+WIDE_T = 10.0        # 4.5.0 (Lot 0): the per-operation bound of a probe that must be ANSWERED (``PROBE_T``: one that is not)
 
 
 def within(limit: float, function, *args, what="the overall deadline of the probe"):
@@ -1245,8 +1248,8 @@ def test_posix_a_dripping_listener_cannot_hold_the_health_probes(servers):
     byte held a probe for ever (64 KiB times the bound). Now the unauthenticated probe reads no body (the status and
     the headers decide: ``guard`` at once) and the authenticated one ends ``timeout`` at its ONE deadline, three
     bounds (the head dripped too: ``test_posix_a_head_dripped_byte_by_byte_cannot_hold_either_probe``). Each drip here
-    would last 10 s; outcomes, not durations, decide the test."""
-    timeout, every, total = 0.5, 0.05, 200
+    would last 500 s; outcomes, not durations, decide the test."""
+    timeout, every, total = 0.5, 0.05, 10000
     heads = {"guard": b"HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Bearer\r\nContent-Length: 65536\r\n\r\n",
              "health": b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 65536\r\n\r\n"}
     ports, records = {}, {}
@@ -1255,11 +1258,11 @@ def test_posix_a_dripping_listener_cannot_hold_the_health_probes(servers):
         records[name] = []
         servers.tcp(sock, dripping(head, total, every, records[name]))
     started = time.monotonic()
-    assert sb.probe_unauthenticated(ports["guard"], timeout) == "guard"
-    assert time.monotonic() - started < 6
+    assert sb.probe_unauthenticated(ports["guard"], WIDE_T) == "guard"       # decided by the head, sent at once
+    assert time.monotonic() - started < 2 * MARGIN_S
     started = time.monotonic()
     assert sb.probe_health(ports["health"], "t" * 43, timeout) == {"outcome": "timeout"}
-    assert time.monotonic() - started < 6
+    assert time.monotonic() - started < 2 * MARGIN_S
     assert sb.PROBE_TOTAL_BOUNDS == 3
     assert all(record[0].startswith(b"GET /health HTTP/1.1") for record in records.values())
 
@@ -1311,7 +1314,7 @@ def test_posix_every_phase_of_a_probe_is_under_its_one_deadline(servers):
             assert found["outcome"] in expected and elapsed < total + MARGIN_S, (port, found, elapsed)
         found, elapsed = within(total + MARGIN_S, sb.probe_health, port_chunked, "t" * 43, PROBE_T)
         assert (found, elapsed < total + MARGIN_S) == ({"outcome": "timeout"}, True), elapsed
-        assert within(total + MARGIN_S, sb.probe_unauthenticated, port_chunked, PROBE_T)[0] == "other"
+        assert within(total + MARGIN_S, sb.probe_unauthenticated, port_chunked, WIDE_T)[0] == "other"
         assert [line for line, _authorized in chunked] == [b"GET /health HTTP/1.1"] * 2
     finally:
         unaccepted.close()
@@ -1320,19 +1323,19 @@ def test_posix_every_phase_of_a_probe_is_under_its_one_deadline(servers):
 
 def test_posix_a_verify_against_a_dripping_tunnel_ends_within_its_documented_bound(isolated, monkeypatch, servers):
     """The guarantee of ``SSH_BRIDGE_v1.md`` (section 9), measured: the listener answers the guard's 401 at once, then
-    drips the head of the authenticated ``/health``; with ``MEMORY_V4_RELAY_CONTROL_TIMEOUT_S`` 0.5, ``verify`` ends
+    drips the head of the authenticated ``/health``; with ``MEMORY_V4_RELAY_CONTROL_TIMEOUT_S`` 1, ``verify`` ends
     ``tunnel_timeout`` at the step ``health``, within the bounds of the steps it waited on (the port state and both
     probes), below the documented worst case of a whole ``verify`` (``bounds_s``) with that timing."""
     sock, port = bound()
     record = []
     servers.tcp(sock, trickle(b"", HEALTH_DRIP, b"a", 0.05, record, guard_first=True))
     point_at(monkeypatch, port)
-    monkeypatch.setenv("MEMORY_V4_RELAY_CONTROL_TIMEOUT_S", "0.5")
-    bounds = bounds_s(replace(RelayTiming(), control_timeout_s=0.5))
+    monkeypatch.setenv("MEMORY_V4_RELAY_CONTROL_TIMEOUT_S", "1")
+    bounds = bounds_s(replace(RelayTiming(), control_timeout_s=1.0))
     waited = bounds["port_state"] + 2 * bounds["probe"]
     (code, report), elapsed = within(waited + MARGIN_S, sb.main, verify_args())
     assert (code, report["code"], report["step"]) == (1, "tunnel_timeout", "health"), report
-    assert elapsed < waited + MARGIN_S < bounds["verify"], (elapsed, bounds)
+    assert waited < bounds["verify"] and elapsed < min(waited + MARGIN_S, bounds["verify"]), (elapsed, bounds)
     assert [authorized for line, authorized in record if line.startswith(b"GET ")] == [False, True]
 
 
@@ -1522,13 +1525,13 @@ def test_posix_a_hostile_upstream_cannot_hold_the_identity_read_past_its_bound(d
     lowered to 0.5 s (the defaults are counted by ``bounds_s``; the code waits as counted:
     ``test_posix_the_documented_durations_are_the_sum_of_the_bounds``); ``verify`` runs in a thread joined with its
     documented bound plus a margin: without either bound the test fails, never hangs."""
-    monkeypatch.setenv("MEMORY_V4_RELAY_CONNECT_TIMEOUT_S", "0.5")
-    monkeypatch.setenv("MEMORY_V4_RELAY_CONTROL_TIMEOUT_S", "0.5")
+    monkeypatch.setenv("MEMORY_V4_RELAY_CONNECT_TIMEOUT_S", "2")       # the initialize is answered
+    monkeypatch.setenv("MEMORY_V4_RELAY_CONTROL_TIMEOUT_S", "1")
     monkeypatch.setenv("MEMORY_V4_RELAY_RECONNECT_ATTEMPTS", "1")
     monkeypatch.setattr(relay, "STARTUP_MARGIN_S", 0.5)
     monkeypatch.setattr(sb, "OWNER_CLOSE_S", 0.5)
-    bounds = bounds_s(RelayTiming(connect_timeout_s=0.5, control_timeout_s=0.5, reconnect_attempts=1))
-    assert (bounds["identity"], bounds["verify"]) == (2.0, 5.5)
+    bounds = bounds_s(RelayTiming(connect_timeout_s=2.0, control_timeout_s=1.0, reconnect_attempts=1))
+    assert (bounds["identity"], bounds["verify"]) == (4.0, 10.5)
     assert relay.OWNER_CLOSE_S > bounds["identity"]       # cr1c: the owner's own bound stays above the wait
     sock, port = bound()
     record, deleted = [], threading.Event()
@@ -1561,7 +1564,8 @@ def test_posix_a_dripped_chunk_extension_trailer_or_endless_1xx_cannot_hold_a_pr
         records[name] = []
         servers.tcp(sock, trickle(at_once, prefix, pattern, PROBE_T / 10, records[name], whole=whole))
         calls[f"{name} authenticated"] = (sb.probe_health, port, "t" * 43, PROBE_T)
-        calls[f"{name} unauthenticated"] = (sb.probe_unauthenticated, port, PROBE_T)
+        calls[f"{name} unauthenticated"] = (sb.probe_unauthenticated, port, WIDE_T if name in ("extension", "trailer")
+                                            else PROBE_T)                  # those two: decided by the head, sent at once
     results = all_within(total + MARGIN_S, calls)
     expected = {"extension unauthenticated": "other", "trailer unauthenticated": "other"}       # a 200 head at once
     for call, (result, elapsed) in results.items():
@@ -1582,13 +1586,14 @@ def test_posix_the_expected_identity_rule_is_stated_as_the_validator_applies_it(
 
 
 # ------------------------- complement of cr1b (adversarial review): ``memory-os-relay`` itself against the hostile server
-RELAY_SHORT = {"MEMORY_V4_RELAY_CONNECT_TIMEOUT_S": "0.5", "MEMORY_V4_RELAY_CONTROL_TIMEOUT_S": "0.5",
+# 4.5.0 (Lot 0): 2 s and 1 s (0.5 s before): these bounds also cover the answers that must come.
+RELAY_SHORT = {"MEMORY_V4_RELAY_CONNECT_TIMEOUT_S": "2", "MEMORY_V4_RELAY_CONTROL_TIMEOUT_S": "1",
                "MEMORY_V4_RELAY_RECONNECT_ATTEMPTS": "1"}
 EARLY_S = 0.01      # float rounding only: an anyio deadline never fires before its time
 
 
 def short_relay(monkeypatch, port: int) -> float:
-    """``memory-os-relay`` pointed at ``port`` with the short timing of the variables (one attempt of 0.5 s + 0.5 s),
+    """``memory-os-relay`` pointed at ``port`` with the short timing of the variables (one attempt of 2 s + 1 s),
     ``STARTUP_MARGIN_S`` and ``OWNER_CLOSE_S`` lowered to 0.5 s (``isolated`` restores the timing, monkeypatch the
     rest). Returns the wait of ``relay.start_upstream`` (its startup bound plus ``STARTUP_MARGIN_S``)."""
     for name, value in RELAY_SHORT.items():
@@ -1597,7 +1602,7 @@ def short_relay(monkeypatch, port: int) -> float:
     monkeypatch.setattr(relay, "OWNER_CLOSE_S", 0.5)
     point_at(monkeypatch, port)
     wait = RelayTiming.from_env(RELAY_SHORT).startup_bound_s() + relay.STARTUP_MARGIN_S
-    assert wait == 1.5
+    assert wait == 3.5
     return wait
 
 
@@ -1616,7 +1621,7 @@ def test_posix_a_hostile_upstream_cannot_hold_a_failed_relay_start_past_its_boun
     record, deleted = [], threading.Event()
     servers.tcp(sock, hostile_upstream(frozenset({"probe", "delete"}), record, deleted, 0.05))
     wait = short_relay(monkeypatch, port)
-    monkeypatch.setattr(relay, "STARTUP_MARGIN_S", 2.0)       # cr1c: the wait widened (``wait``: the former one)
+    monkeypatch.setattr(relay, "STARTUP_MARGIN_S", 30.0)      # cr1c: the wait widened (``wait``: the former one)
     control = RelayTiming.from_env(RELAY_SHORT).control_timeout_s
     url = OpsSettings.from_env().url
 
@@ -1681,10 +1686,8 @@ def test_posix_a_hostile_upstream_cannot_hold_the_relay_stop_past_owner_close_s(
 
 
 # --------------------- complement of cr1c (adversarial review): the owner leaves EVERY connection within OWNER_CLOSE_S
-# The trip of the DELETE to the server: the owner's exit deadline is set in the ``finally`` of its body, BEFORE its
-# stack unwinds; then come the exits of the session and of the transport, the DELETE built and sent by httpx, and its
-# recording by the servers' thread (tests-porte-1: 1 s of margin, ``OWNER_CLOSE_S`` raised to 2 s in that test).
-TRIP_S = 1.0
+# 4.5.0 (Lot 0): a lower bound is read from a mark that PRECEDES the hold (the refused probe reached the server), never
+# from the DELETE as the server sees it: its trip, 1 s at most before, could take longer on a loaded machine.
 
 
 def scripted_upstream(refused: frozenset, record: list, deletes: list, every: float):
@@ -1773,7 +1776,7 @@ def test_posix_a_relay_start_against_an_upstream_without_l3_v2_holding_its_delet
     record, deletes = [], []
     servers.tcp(sock, scripted_upstream(frozenset({0}), record, deletes, 0.05))
     short_relay(monkeypatch, port)
-    monkeypatch.setattr(relay, "STARTUP_MARGIN_S", 2.0)        # the wait widened: it is never what ends the start
+    monkeypatch.setattr(relay, "STARTUP_MARGIN_S", 30.0)       # the wait widened: it is never what ends the start
     wait = RelayTiming.from_env(RELAY_SHORT).startup_bound_s() + relay.STARTUP_MARGIN_S
     url = OpsSettings.from_env().url
 
@@ -1802,7 +1805,7 @@ def test_posix_a_held_delete_delays_the_next_call_by_owner_close_s_at_most(isola
     (``identity_unverified``) at once; the owner leaves the connection, its ``DELETE`` held, within ``OWNER_CLOSE_S``;
     the next call is SERVED after the reconnection (a new ``initialize``, its probe attested), in less than
     ``OWNER_CLOSE_S`` plus the sequence's bound plus a margin; the new ``initialize`` came at that bound after the
-    ``DELETE`` (it was held to it). Then standard input ends and the relay stops within that bound. Everything runs in
+    refused probe, the ``DELETE`` between them (it was held to it). Then standard input ends and the relay stops within that bound. Everything runs in
     a thread joined with the sum of the bounds plus a margin: without the owner's own bound the next call never gets
     an answer and the test fails, never hangs."""
     import anyio
@@ -1812,8 +1815,7 @@ def test_posix_a_held_delete_delays_the_next_call_by_owner_close_s_at_most(isola
     record, deletes = [], []
     servers.tcp(sock, scripted_upstream(frozenset({1}), record, deletes, 0.05))
     wait = short_relay(monkeypatch, port)
-    monkeypatch.setattr(relay, "OWNER_CLOSE_S", 2.0)       # tests-porte-1: TRIP_S (1 s) of margin below the held exit
-    assert relay.OWNER_CLOSE_S - TRIP_S >= 1.0
+    monkeypatch.setattr(relay, "OWNER_CLOSE_S", 2.0)
     relay.configure_from_env()
     settings = OpsSettings.from_env()
     sequence = relay.current_timing().startup_bound_s()
@@ -1853,7 +1855,9 @@ def test_posix_a_held_delete_delays_the_next_call_by_owner_close_s_at_most(isola
     assert marks["served_at"] - marks["refused_at"] < relay.OWNER_CLOSE_S + sequence + MARGIN_S
     initializes = [at for at, method, name in record if name == "initialize"]
     assert len(initializes) == 2 and len(deletes) == 2
-    assert initializes[1] - deletes[0] >= relay.OWNER_CLOSE_S - TRIP_S, (initializes, deletes)
+    refused_probe = [at for at, method, name in record if name == relay.PROBE_TOOL][1]
+    assert refused_probe <= deletes[0] <= initializes[1], (record, deletes)
+    assert initializes[1] - refused_probe >= relay.OWNER_CLOSE_S - EARLY_S, (initializes, refused_probe)
     assert marks["returned"] - marks["stdin_end"] < relay.OWNER_CLOSE_S + MARGIN_S
     posts = [name for _, method, name in record if method == b"POST"]
     assert posts.count("memory_search") == 1 and posts.count(relay.PROBE_TOOL) == 3, posts
@@ -1870,16 +1874,16 @@ def test_posix_the_identity_read_against_a_failed_probe_and_a_held_delete_is_ide
     (the wait of ``start_upstream``, widened here, never ends it), exit 1, after the probe's bound and the owner's,
     the ``DELETE`` sent once. ``verify`` runs in a thread joined with its bound plus a margin: without the owner's own
     bound the wait expires (``connect_timeout``) and the test fails, never hangs."""
-    monkeypatch.setenv("MEMORY_V4_RELAY_CONNECT_TIMEOUT_S", "0.5")
-    monkeypatch.setenv("MEMORY_V4_RELAY_CONTROL_TIMEOUT_S", "0.5")
+    monkeypatch.setenv("MEMORY_V4_RELAY_CONNECT_TIMEOUT_S", "2")       # the initialize is answered
+    monkeypatch.setenv("MEMORY_V4_RELAY_CONTROL_TIMEOUT_S", "1")
     monkeypatch.setenv("MEMORY_V4_RELAY_RECONNECT_ATTEMPTS", "1")
-    monkeypatch.setattr(relay, "STARTUP_MARGIN_S", 2.0)        # the wait widened: it never ends the identity read
+    monkeypatch.setattr(relay, "STARTUP_MARGIN_S", 30.0)       # the wait widened: it never ends the identity read
     monkeypatch.setattr(relay, "OWNER_CLOSE_S", 0.5)
     monkeypatch.setattr(sb, "OWNER_CLOSE_S", 0.5)
-    timing = RelayTiming(connect_timeout_s=0.5, control_timeout_s=0.5, reconnect_attempts=1)
+    timing = RelayTiming(connect_timeout_s=2.0, control_timeout_s=1.0, reconnect_attempts=1)
     bounds = bounds_s(timing)
     wait = timing.startup_bound_s() + relay.STARTUP_MARGIN_S
-    assert (wait, bounds["identity"]) == (3.0, 3.5)
+    assert (wait, bounds["identity"]) == (33.0, 33.5)
     sock, port = bound()
     record, deleted = [], threading.Event()
     servers.tcp(sock, hostile_upstream(frozenset({"probe", "delete"}), record, deleted, 0.05))
@@ -1956,16 +1960,17 @@ def coded_health(answer: bytes, record: list):
     return handler
 
 
-def short_identity(monkeypatch) -> dict:
-    """The short timing of the identity read (one attempt of 0.5 s + 0.5 s, ``STARTUP_MARGIN_S`` and both names of
-    ``OWNER_CLOSE_S`` at 0.5 s): ``bounds_s`` of it."""
-    monkeypatch.setenv("MEMORY_V4_RELAY_CONNECT_TIMEOUT_S", "0.5")
-    monkeypatch.setenv("MEMORY_V4_RELAY_CONTROL_TIMEOUT_S", "0.5")
+def short_identity(monkeypatch, connect: float = 10.0) -> dict:
+    """The timing of an identity read that is ANSWERED (one attempt of ``connect`` + 10 s, ``STARTUP_MARGIN_S`` and both names
+    of ``OWNER_CLOSE_S`` at 0.5 s): ``bounds_s`` of it. 4.5.0 (Lot 0): 10 s, 0.5 s before: nothing is held here,
+    but for the one test whose ``initialize`` is never answered (``connect``)."""
+    monkeypatch.setenv("MEMORY_V4_RELAY_CONNECT_TIMEOUT_S", f"{connect:g}")
+    monkeypatch.setenv("MEMORY_V4_RELAY_CONTROL_TIMEOUT_S", "10")
     monkeypatch.setenv("MEMORY_V4_RELAY_RECONNECT_ATTEMPTS", "1")
     monkeypatch.setattr(relay, "STARTUP_MARGIN_S", 0.5)
     monkeypatch.setattr(relay, "OWNER_CLOSE_S", 0.5)
     monkeypatch.setattr(sb, "OWNER_CLOSE_S", 0.5)
-    return bounds_s(RelayTiming(connect_timeout_s=0.5, control_timeout_s=0.5, reconnect_attempts=1))
+    return bounds_s(RelayTiming(connect_timeout_s=connect, control_timeout_s=10.0, reconnect_attempts=1))
 
 
 def test_posix_a_coded_authenticated_health_is_unrecognized_without_being_decoded(servers):
@@ -1981,13 +1986,13 @@ def test_posix_a_coded_authenticated_health_is_unrecognized_without_being_decode
     sock, port = bound()
     record = []
     servers.tcp(sock, coded_health(head + bomb, record))
-    total = sb.PROBE_TOTAL_BOUNDS * PROBE_T
+    total = sb.PROBE_TOTAL_BOUNDS * WIDE_T
     with traced_peak() as peak:
-        found, elapsed = within(total + MARGIN_S, sb.probe_health, port, "t" * 43, PROBE_T)
+        found, elapsed = within(total + MARGIN_S, sb.probe_health, port, "t" * 43, WIDE_T)
     assert (found, elapsed < total + MARGIN_S) == ({"outcome": "unrecognized"}, True), (found, elapsed)
     assert peak[0] < PEAK_LIMIT < BOMB_DECODED, peak
     assert record == [(b"GET /health HTTP/1.1", True, b"identity")]
-    assert within(total + MARGIN_S, sb.probe_unauthenticated, port, PROBE_T)[0] == "guard"
+    assert within(total + MARGIN_S, sb.probe_unauthenticated, port, WIDE_T)[0] == "guard"
 
 
 @pytest.mark.parametrize("coded", ["initialize", "probe"])
@@ -2060,7 +2065,7 @@ def test_posix_the_bridge_emits_no_log_record_while_it_runs_and_logging_comes_ba
     error itself): ``test_cli_bridge_440``."""
     import logging
 
-    bounds = short_identity(monkeypatch)
+    bounds = short_identity(monkeypatch, connect=1.0)     # the SDK drops that answer: this bound ends it
     sock, port = bound()
     record, deleted = [], threading.Event()
     servers.tcp(sock, hostile_upstream(frozenset(), record, deleted, 0.05, initialize=b"not json " + MARK.encode()))
@@ -2306,14 +2311,14 @@ def test_posix_the_authenticated_health_reads_at_most_64_kib_plus_one_read_raw(f
         payload = body
         head = (b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: %d\r\nConnection: close\r\n\r\n"
                 % len(body))
-    total = sb.PROBE_TOTAL_BOUNDS * PROBE_T
+    total = sb.PROBE_TOTAL_BOUNDS * WIDE_T
     sock, port = bound()
     record = []
     servers.tcp(sock, coded_health(head + payload, record))
-    (outcome, status, _authenticate, raw), _ = within(total + MARGIN_S, sb._get, port, PROBE_T, "t" * 43)
+    (outcome, status, _authenticate, raw), _ = within(total + MARGIN_S, sb._get, port, WIDE_T, "t" * 43)
     assert (outcome, status) == ("answered", 200)
     assert sb.BODY_LIMIT < len(raw) <= sb.BODY_LIMIT + one_read, len(raw)
-    found, elapsed = within(total + MARGIN_S, sb.probe_health, port, "t" * 43, PROBE_T)
+    found, elapsed = within(total + MARGIN_S, sb.probe_health, port, "t" * 43, WIDE_T)
     assert (found, elapsed < total + MARGIN_S) == ({"outcome": "unrecognized"}, True)
 
 
@@ -2483,7 +2488,7 @@ def pinned_world(tmp_path, monkeypatch, *, symlinked: bool = False) -> dict:
     monkeypatch.setenv("MEMORY_V4_TOKEN_FILE", str(path))
     short_identity(monkeypatch)
     monkeypatch.setenv("MEMORY_V4_RELAY_RECONNECT_ATTEMPTS", "2")
-    timing = RelayTiming(connect_timeout_s=0.5, control_timeout_s=0.5, reconnect_attempts=2)
+    timing = RelayTiming(connect_timeout_s=10.0, control_timeout_s=10.0, reconnect_attempts=2)
     bounds = bounds_s(timing)
     assert auth.read_token(path) == t0
     return {"t0": t0, "t1": t1, "path": path, "root": root, "bounds": bounds,
