@@ -9,7 +9,10 @@ couvrent les éléments non supprimés. Sinon 503 avec une raison sans contenu p
 4.5.0 : avec `--warm`, le port s'ouvre AVANT le magasin et le modèle. Les deux routes
 portent `engine_state` (`starting`, `store_ready`, `retrieval_loading`, `ready`,
 `failed` ; null sans `--warm`). Jusqu'à `ready`, `/ready` répond 503 avec cet état pour
-raison, ou `retrieval_unavailable` si le modèle n'a pas pu être chargé. `/health` répond
+raison, ou `retrieval_unavailable` si le modèle n'a pas pu être chargé, ou `purge_registry_…` si
+une purge interdit ce magasin : le processus reste alors en place et refuse tout, sans redémarrer
+en boucle. `notices` (présent seulement s'il y a quelque chose à dire) n'empêche jamais `ready`.
+`/health` répond
 200 dès l'ouverture du port : ne jamais en déduire que les données sont servies. Voir
 `OPERATIONS.md`, section 2. Dès que le magasin est ouvert, chaque réponse de `/ready`
 le contrôle (bail, intégrité du magasin, des blocs et des reçus), même modèle absent : un

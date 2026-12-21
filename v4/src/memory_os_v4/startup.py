@@ -8,7 +8,9 @@ One thread, started once the port is bound, walks :data:`STATES`:
 ``retrieval_loading``  the encoder is being loaded and the missing vectors computed, outside the engine lock;
 ``ready``              everything is served (at once after ``store_ready`` in the lexical profile);
 ``failed``             :attr:`EngineStartup.reason` says what: ``store_failed`` (the process ends with the error, as it
-                       always did) or ``retrieval_unavailable`` (the process stays up, tasks and other model-free
+                       always did); the code of a :class:`~memory_os_v4.engine_errors.StoreRefused` (Lot 5: a purge forbids
+                       this store: the process stays up and every operation is refused with that code, instead of a
+                       service manager restarting it for ever); or ``retrieval_unavailable`` (the process stays up, tasks and other model-free
                        operations are served; a call that needs the model starts another load, at most one every
                        :data:`RETRY_S`).
 
@@ -34,7 +36,7 @@ import threading
 from time import monotonic
 from typing import Callable
 
-from .engine_errors import OpeningAborted
+from .engine_errors import OpeningAborted, StoreRefused, store_remedy
 from .opening import stoppable
 
 logger = logging.getLogger("memory_os_v4.server")
@@ -43,6 +45,22 @@ STATES = ("starting", "store_ready", "retrieval_loading", "ready", "failed")
 RETRY_S = 30.0
 STOP_WAIT_S = 8.0
 INITIALIZING = "engine_initializing"
+
+
+class StoreFailed(StoreRefused):
+    """The store could not be opened: what the calls are told until the process has ended."""
+    code = "store_failed"
+
+    def __init__(self) -> None:
+        super().__init__(store_remedy(self.code))
+
+
+def store_refusal(refused: StoreRefused, *, unread_receipt: bool = False) -> dict:
+    """The answer to any operation while the store is refused. As for a starting server, ``unread_receipt`` (a mutation
+    with a ``request_id``) makes the outcome ``unknown``: this attempt did nothing, an earlier one cannot be read."""
+    return {"ok": False, "code": refused.code, "retryable": False, "error": str(refused),
+            "outcome": "unknown" if unread_receipt else "not_started",
+            **({"same_request_id": True} if unread_receipt else {})}
 
 
 def refusal(code: str, *, unread_receipt: bool = False) -> dict:
@@ -80,6 +98,7 @@ class EngineStartup:
         self._engine = None
         self._state, self.reason = "starting", None
         self.error: BaseException | None = None
+        self.refused: StoreRefused | None = None        # the store is not served: what every call is told
 
     @property
     def state(self) -> str:
@@ -92,6 +111,7 @@ class EngineStartup:
                 logger.error("the start-up thread ended without a result while %s", state)
                 if state == "starting":
                     self.error = self.error or RuntimeError("the start-up thread ended while the store was being opened")
+                    self.refused = StoreFailed()
                 self._fail("store_failed" if state == "starting" else "retrieval_unavailable")
                 if state == "starting":
                     self._on_fatal()
@@ -131,8 +151,13 @@ class EngineStartup:
             engine = self._engine = self._open(self._stopped.is_set)
         except OpeningAborted:
             return                                      # stopped: the store is closed again, the lease released
+        except StoreRefused as exc:
+            logger.error("the store was not opened: %s (docs/OPERATIONS.md, Physical purge)", exc.code)
+            self.refused = exc
+            self._fail(exc.code)
+            return
         except BaseException as exc:  # noqa: BLE001 - the main thread ends the process with it
-            self.error = exc
+            self.error, self.refused = exc, StoreFailed()
             self._fail("store_failed")
             self._on_fatal()
             return
@@ -174,10 +199,12 @@ class EngineStartup:
     # ------------------------------------------------------------------------------------------------- the calls
     def refuses(self, needs_model: bool) -> str | None:
         """The refusal code of an operation in the current state, or None when it can be served."""
-        state, reason = self.state, self.reason
+        state = self.state
         if state == "ready":
             return None
-        if state == "starting" or reason == "store_failed":
+        if self.refused is not None:
+            return self.refused.code
+        if state == "starting":
             return INITIALIZING
         if not needs_model:
             return None
@@ -194,7 +221,7 @@ class EngineStartup:
                 self._spawn(self._load)
 
     def store_open(self) -> bool:
-        return self.state != "starting" and self.reason != "store_failed"
+        return self.state != "starting" and self.refused is None
 
     def not_ready(self) -> str | None:
         """The ``reason`` of ``/ready``: None once ready, else the failure or the state."""

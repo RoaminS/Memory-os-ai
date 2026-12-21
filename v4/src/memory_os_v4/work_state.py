@@ -18,6 +18,7 @@ import uuid
 from .blocks import Block
 from .opening import each
 from .projects import matches
+from .purge_registry import epoch as purge_epoch
 from .sqlite_store import _json
 
 
@@ -47,8 +48,10 @@ def digest(value):
 
 
 def etag(engine, scope, object_id, revision):
-    identity = engine.store.meta['store_instance_id']
-    return 'w1:' + identity + ':' + digest([identity, scope, object_id, revision])
+    # 4.5.0 (Lot 5): a physical purge frees block sequences and caller-chosen task ids. Its epoch keeps an ETag issued
+    # before it from ever matching an object made again after it; a store never purged keeps its ETags byte for byte.
+    identity, epoch = engine.store.meta['store_instance_id'], purge_epoch(engine.store)
+    return 'w1:' + identity + ':' + digest([identity, scope, object_id, revision, *([epoch] if epoch else [])])
 
 
 def conflict(engine, expected, current, scope, object_id, revision):
@@ -193,6 +196,9 @@ def listing(engine, args, project):
     binding = {'version': 2, 'store': engine.store.meta['store_instance_id'],
                'project': list(labels), 'filters': digest([sorted(args.status), args.owner, args.limit]),
                'cut': digest(cuts)}
+    epoch = purge_epoch(engine.store)
+    if epoch:
+        binding['purge'] = epoch  # rows were removed: the same cut no longer proves the same source
     at, after = time.time(), None
     if args.cursor:
         try:

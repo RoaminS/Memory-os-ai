@@ -24,6 +24,8 @@ bridge prepare|verify        SSH tunnel to a server on another machine (macOS, L
                              verify [--expect-store-instance-id ID] checks the token file, /health, the server identity
 serve [--profile P]          run the shared service in the foreground (no launchd/systemd); loopback only
 provision [--apply]          preview pinned resources; no download without --apply --download-approved
+purge --item ID|--project P   offline physical erasure in a SQLite store: preview by default, --apply --confirm SHA256;
+                             --resume applies recorded purges to an older copy put back (docs/OPERATIONS.md, RB-07)
 journal-prune --before ISO   offline SQLite journal maintenance: preview by default, --apply
 logon-task ACTION [--apply]  Windows only, experimental, not qualified: start the server at this user's logon
                              (create, status, start, stop, restart, remove; a preview without --apply)
@@ -686,6 +688,32 @@ def cmd_journal_prune(args, s: OpsSettings) -> int:
         return 2
 
 
+def _add_purge_parser(sub) -> None:
+    p = sub.add_parser("purge", allow_abbrev=False,
+                       help="physical erasure in a SQLite store, server stopped: preview by default; --apply --confirm")
+    scope = p.add_mutually_exclusive_group(required=True)
+    scope.add_argument("--item", metavar="ID", help="one item, its source episodes and their summaries")
+    scope.add_argument("--project", metavar="LABEL", help="everything of one project ('*' is refused)")
+    scope.add_argument("--resume", action="store_true",
+                       help="apply the purges this store does not contain yet (an older copy put back, or a cut purge)")
+    p.add_argument("--include", metavar="ID", action="append", default=[],
+                   help="with --item: also purge this item of the same project (repeatable)")
+    p.add_argument("--keep", metavar="ID", action="append", default=[],
+                   help="with --item: keep this source or summary (repeatable)")
+    p.add_argument("--exact-label", action="store_true",
+                   help="with --project: this label alone, whatever a project registry says of its other names")
+    p.add_argument("--apply", action="store_true", help="purge; needs --confirm, nice 15 and the backup key")
+    p.add_argument("--confirm", metavar="SHA256", help="the 'confirm' digest of the preview")
+
+
+def cmd_purge(args, s: OpsSettings) -> int:
+    """4.5.0 (Lot 5): physical purge, operator only, server stopped (``ops/purge.py``); exit 0, or 2 (refused)."""
+    from .purge import command
+    code, report = command(args, s)
+    _print_json(report)
+    return code
+
+
 def cmd_bridge(args, fragment_keys) -> int:
     """4.4.0 (Lot 5, P8, D13, D14): ``bridge prepare|verify`` (``ops/ssh_bridge.py``). Routed BEFORE the settings, like
     ``snippet``: on Windows the refusal comes before any setting, file or socket is read (D14); the module reads the
@@ -722,6 +750,7 @@ def main(argv: list[str] | None = None) -> int:
     jp.add_argument('--before',required=True)
     jp.add_argument('--apply',action='store_true')
     jp.add_argument('--request-id',default=None)
+    _add_purge_parser(sub)
     qs = sub.add_parser('quickstart', help='onboarding (macOS launchd or Linux systemd --user): preview by default; explicit apply/download/demo')
     qs.add_argument('--clients', help='comma-separated chosen clients (default: claude-code,codex)')
     qs.add_argument('--backend', choices=('sqlite', 'jsonl'), default=None,
@@ -878,6 +907,7 @@ def main(argv: list[str] | None = None) -> int:
         return exit_status(report)
     handler = {
         "journal-prune": cmd_journal_prune,
+        "purge": cmd_purge,
         "provision": cmd_provision,
         "quickstart": cmd_quickstart,
         "uninstall": cmd_uninstall,

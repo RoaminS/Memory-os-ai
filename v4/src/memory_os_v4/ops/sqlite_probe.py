@@ -99,7 +99,9 @@ def probe(root: Path, settings, recovery, *, guard=lambda: None):
         async def checks():
             with anyio.fail_after(30):
                 status = await call_tool('memory_status', {'project': '*'}, private)
-                if status.get('total') != len(live) or status.get('embedding_cache', {}).get('misses') != 0:
+                # 4.5.0 (Lot 5): a purge empties the vector cache of the copy, so its vectors are computed again.
+                emptied = bool((recovery.get('purge') or {}).get('embedding_cache_emptied'))
+                if status.get('total') != len(live) or (status.get('embedding_cache', {}).get('misses') != 0 and not emptied):
                     raise BackupError('Private restore count/cache mismatch; rebuild requires a separate qualification')
                 witnesses = []
                 for item in (i for i in live if is_valid_at(i, time.time()) and not i.invalidated_by):

@@ -12,7 +12,7 @@ import json
 import time
 
 from .blocks import Block, BlockStore
-from .idempotency import RequestConflictError, RequestIncompleteError
+from .idempotency import RequestConflictError, RequestIncompleteError, RequestPurgedError
 from .opening import each
 from .sqlite_store import _json
 from .sqlite_stats import IMPLICIT_RECEIPT_LIMIT
@@ -165,6 +165,8 @@ class SQLiteRequests:
         previous = self.records.get((scope, request_id))
         if previous is None:
             return False, None
+        if "purged" in previous:
+            raise RequestPurgedError()
         if previous["fingerprint"] != fingerprint(operation, payload):
             raise RequestConflictError(
                 "request_id already used with a different operation or payload in this scope"

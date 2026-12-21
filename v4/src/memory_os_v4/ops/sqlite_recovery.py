@@ -2,6 +2,9 @@
 
 Requires a same-lineage live authority, complete immutable-prefix comparison,
 explicit tombstone proof, one recovery transaction and a new store identity.
+4.5.0 (Lot 5): a row of the archive may be missing from the authority only if the
+purge registry names it; the registry is applied to the copy BEFORE it is reopened,
+and a registry that is missing, damaged or older than the authority is a refusal.
 There is no production pointer replacement or automatic replay of client calls.
 """
 from __future__ import annotations
@@ -29,8 +32,55 @@ def rows(con, table):
     return con.execute(f'SELECT * FROM "{table}" ORDER BY 1,2').fetchall()
 
 
-def prefix(source, original, guard):
-    """Immutable snapshot records must still exist exactly in current authority."""
+def purges_to_apply(source, original, registry_dir, source_dir):
+    """The purges the authority went through after this archive, from a registry both of them agree with."""
+    from .. import purge_registry as purges
+
+    current, archived = purges.commitment_of(source), purges.commitment_of(original)
+    if current is None and archived is None and registry_dir is None:
+        return None, ()
+    if archived is not None and current is None:
+        raise BackupError('The archive records a purge its authority does not; quarantine retained')
+    if registry_dir is None:
+        raise BackupError('purge_registry_missing: the authority was purged; no archive is reopened without its registry')
+    meta = loads_strict(source.execute("SELECT value_json FROM store_metadata WHERE key='metadata'").fetchone()[0].encode())
+    try:
+        view = purges.look(registry_dir, current, purges.lineage_of(meta), purges.location_of(source_dir))
+        purges.refuse_waiting(view)
+        past = ()
+        if archived is not None:
+            past = view.contained[:archived['entries']]
+            if len(past) < archived['entries'] or past[-1]['sha256'] != archived['head']:
+                # Another file of the same past (a purge made at another place, then here): the same purges, by name.
+                past = purges.look(registry_dir, archived, (), purges.location_of(source_dir)).contained
+    except purges.PurgeRegistryError as exc:
+        raise BackupError(str(exc)) from exc
+    known = purges.purge_ids(past)
+    if not known <= purges.purge_ids(view.contained):
+        raise BackupError('The archive records a purge its authority does not; quarantine retained')
+    if current is None:
+        return None, ()
+    return (purges.record(view.committed.position(len(view.contained))),
+            tuple(e for e in view.contained if e['purge_id'] not in known))
+
+
+def purge_copy(target_db, entries, commitment, authority):
+    """Apply the registry to the private, verified copy only, then rewrite its file without free pages."""
+    from .purge import apply_entries
+
+    store = SQLiteStore(target_db.parent)
+    try:
+        done = apply_entries(store, entries, commitment, operator_receipt=False, authority=authority)
+    finally:
+        store.close()
+    return {'purge_ids': [e['purge_id'] for e in entries], 'embedding_cache_emptied': True,
+            'counts': [changes.counts(selection) for selection, changes in done]}
+
+
+def prefix(source, original, guard, purged=None):
+    """Immutable snapshot records must still exist exactly in current authority.
+
+    ``purged`` (4.5.0): the admission of the registry entries newer than the snapshot; only what they name may differ."""
     for table, keys in (('item_versions', ('item_id', 'revision')),
                         ('task_versions', ('task_id', 'revision')),
                         ('block_versions', ('sequence',)), ('legacy_files', ('path',)),
@@ -44,12 +94,13 @@ def prefix(source, original, guard):
         for row in original.execute(f'SELECT * FROM "{table}"'):
             guard()
             current = source.execute(f'SELECT * FROM "{table}" WHERE {where}', tuple(row[i] for i in positions)).fetchone()
-            if current != row:
+            if current != row and not (purged and purged.admits(table, row, current)):
                 raise BackupError('Authority does not contain the immutable snapshot history')
     # Implicit receipts can be purged. Explicit completed receipts cannot.
     for row in original.execute("SELECT * FROM request_receipts WHERE COALESCE(json_extract(record_json,'$.explicit'),1)<>0"):
         guard()
-        if source.execute('SELECT * FROM request_receipts WHERE sequence=?', (row[0],)).fetchone() != row:
+        current = source.execute('SELECT * FROM request_receipts WHERE sequence=?', (row[0],)).fetchone()
+        if current != row and not (purged and purged.admits('request_receipts', row, current)):
             raise BackupError('Explicit snapshot receipt missing/divergent in authority')
 
 
@@ -67,7 +118,7 @@ def authority_cut(source_db, expected, guard=lambda: None):
         source.close()
 
 
-def prepare_recovery(target_db, source_db, manifest, *, guard=lambda: None, fault=lambda point: None):
+def prepare_recovery(target_db, source_db, manifest, *, guard=lambda: None, fault=lambda point: None, registry_dir=None):
     target_db, source_db = plain_path(target_db), plain_path(source_db)
     if (target_db == source_db or target_db.parent == source_db.parent
             or target_db.is_relative_to(source_db.parent) or source_db.is_relative_to(target_db.parent)):
@@ -84,7 +135,21 @@ def prepare_recovery(target_db, source_db, manifest, *, guard=lambda: None, faul
                 or current['snapshot_receipt_sequence'] < snapshot['snapshot_receipt_sequence']
                 or current['schema_version'] < snapshot['schema_version']):
             raise BackupError('Missing or incompatible authority lineage/cut; quarantine retained')
-        prefix(source, original, guard)
+        commitment, purges = purges_to_apply(source, original, registry_dir, source_db.parent)
+        if purges:
+            from ..purge_rows import Admission
+            prefix(source, original, guard, Admission(original, purges))
+        else:
+            prefix(source, original, guard)
+        snapshot_digest, snapshot_version, purge_report = digest(snapshot), snapshot['schema_version'], None
+        if purges:
+            # BEFORE anything reopens the copy: purged rows leave it for good, then it is the baseline of the recovery.
+            original.close()
+            fault('before_registry_applied')
+            purge_report = purge_copy(target_db, purges, commitment, source)
+            fault('after_registry_applied')
+            original = readonly(target_db, sealed=True)
+            snapshot = inventory(original, guard)
         tombstones = {}
         for item_id, revision, record, checksum in source.execute('SELECT item_id,revision,record_json,record_sha256 FROM item_versions ORDER BY item_id,revision'):
             guard()
@@ -100,10 +165,11 @@ def prepare_recovery(target_db, source_db, manifest, *, guard=lambda: None, faul
         proof = {'source_store_instance_id': current['store_instance_id'],
                  'source_receipt_sequence': current['snapshot_receipt_sequence'],
                  'source_inventory_sha256': digest(current), 'tombstones_sha256': digest(tombstones),
-                 'tombstones_count': len(tombstones), 'snapshot_inventory_sha256': digest(snapshot),
+                 'tombstones_count': len(tombstones), 'snapshot_inventory_sha256': snapshot_digest,
                  'snapshot_receipt_sequence': snapshot['snapshot_receipt_sequence'],
                  'captured_at': dt.datetime.now(dt.timezone.utc).isoformat(),
-                 'empty_list_proof': 'complete immutable history scanned' if not tombstones else None}
+                 'empty_list_proof': 'complete immutable history scanned' if not tombstones else None,
+                 **({'purge': {**purge_report, 'registry': commitment}} if purge_report else {})}
         saved = {table: rows(original, table) for table in
                  ('item_versions', 'block_versions', 'request_receipts', 'embedding_cache',
                   'legacy_files', 'legacy_request_log', 'legacy_pending_requests', 'schema_migrations')}
@@ -154,8 +220,9 @@ def prepare_recovery(target_db, source_db, manifest, *, guard=lambda: None, faul
                       'recovery_request_id': recovery_id, 'recovery_event_sha256': digest(event),
                       'forget_reconciliation': 'complete', 'quarantined': True,
                       'reopening_allowed': False, 'model': old_meta.get('embed_model'),
-                      'schema_upgrade': {'from': snapshot['schema_version'], 'to': store._connection.execute('PRAGMA user_version').fetchone()[0]},
-                      'dim': old_meta.get('dim'), 'encoding_profile': snapshot['encoding_profile']}
+                      'schema_upgrade': {'from': snapshot_version, 'to': store._connection.execute('PRAGMA user_version').fetchone()[0]},
+                      'dim': old_meta.get('dim'), 'encoding_profile': snapshot['encoding_profile'],
+                      **({'purge': proof['purge']} if purge_report else {})}
             requests.complete('operator:s4', recovery_id, 's4_restore_recovery', proof, result,
                               attestation={'store_instance_id': new_id, 'raw_args_sha256': digest(proof)})
         fault('before_recovery_ack')

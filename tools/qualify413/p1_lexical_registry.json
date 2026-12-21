@@ -531,6 +531,66 @@
    ],
    "motif": "socket simulée ou port éphémère de la boucle locale ; joué sans échec par P1 de la 4.4.1 (7 cas sous Linux, 7 sous Windows)"
   },
+  "test_purge_450.py": {
+   "besoins": [
+    "moteur",
+    "port",
+    "processus"
+   ],
+   "motif": "joué sans ML dans l'environnement lexical nu de macOS : 25 cas verts (lexnu-cls2-a.xml) ; Linux et Windows : à la CI"
+  },
+  "test_purge_concurrency_450.py": {
+   "besoins": [
+    "moteur",
+    "port",
+    "processus"
+   ],
+   "motif": "joué sans ML dans l'environnement lexical nu de macOS : 14 cas verts (lexnu-cls2-purge2.xml) ; Linux et Windows : à la CI"
+  },
+  "test_purge_kill_450.py": {
+   "besoins": [
+    "moteur",
+    "port",
+    "processus"
+   ],
+   "motif": "joué sans ML dans l'environnement lexical nu de macOS : 1 cas verts (lexnu-cls2-a.xml) ; Linux et Windows : à la CI"
+  },
+  "test_purge_resume_450.py": {
+   "besoins": [
+    "moteur",
+    "port",
+    "processus"
+   ],
+   "motif": "joué sans ML dans l'environnement lexical nu de macOS : 37 cas verts (lexnu-cls2-purge2.xml) ; Linux et Windows : à la CI"
+  },
+  "test_purge_review_450.py": {
+   "besoins": [
+    "moteur",
+    "port",
+    "processus"
+   ],
+   "motif": "joué sans ML dans l'environnement lexical nu de macOS : 37 cas verts (lexnu-cls2-a.xml) ; Linux et Windows : à la CI"
+  },
+  "test_purge_schema8_450.py": {
+   "besoins": [],
+   "motif": "joué sans ML dans l'environnement lexical nu de macOS : 2 cas verts (lexnu-base2-complet-1.xml, passe complète) ; Linux et Windows : à la CI"
+  },
+  "test_purge_startup_450.py": {
+   "besoins": [
+    "moteur",
+    "port",
+    "processus"
+   ],
+   "motif": "joué sans ML dans l'environnement lexical nu de macOS : 21 cas verts (lexnu-cls2-a.xml) ; Linux et Windows : à la CI"
+  },
+  "test_purge_vectors_450.py": {
+   "besoins": [
+    "moteur",
+    "port",
+    "processus"
+   ],
+   "motif": "joué sans ML dans l'environnement lexical nu de macOS : 1 cas verts (lexnu-cls2-a.xml) ; Linux et Windows : à la CI ; 10 cas sémantiques désélectionnés nœud par nœud dans les trois listes"
+  },
   "test_qualify_tooling_410.py": {
    "besoins": [
     "port",

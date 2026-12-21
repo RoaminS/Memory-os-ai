@@ -202,13 +202,17 @@ def compact_error(data, *, wire_format="legacy", budget_tokens=None, notices=())
         "budget_saturated",
         "wire_format_unavailable",
     }
-    code = data.get("code") if data.get("code") in allowed else "brief_unavailable"
+    from .engine_errors import STORE_FAILURES, store_remedy
+    code = data.get("code") if data.get("code") in allowed | STORE_FAILURES else "brief_unavailable"
     out = {
         "ok": False,
         "mode": "compact",
         "code": code,
-        "text": "Brief unavailable.",
+        # 4.5.0 (Lot 5): often the first call of a client: one line says why, and what the operator has to do.
+        "text": f"Brief unavailable: {store_remedy(code)}." if code in STORE_FAILURES else "Brief unavailable.",
     }
+    if code in STORE_FAILURES:
+        out["retryable"] = False        # as every other answer while the store is not served: waiting changes nothing
     if wire_format == "compact_v2":
         out["wire_format"] = wire_format
     if budget_tokens is not None:

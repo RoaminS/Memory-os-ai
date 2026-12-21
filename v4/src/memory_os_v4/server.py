@@ -51,8 +51,9 @@ from .config import Config
 from .brief_tokens import TokenizerUnavailable
 from .instructions import build_instructions
 from .corrections import CorrectionError
-from .idempotency import raw_args_sha256
+from .idempotency import RequestPurgedError, raw_args_sha256
 from .maintenance import MaintenanceDenied, MaintenancePolicy, MaintenanceWindow, WritePolicy
+from .purge_registry import PurgeRegistryError
 from .qualification import QualificationMetrics, enabled_from_env, result_text
 from .migrate import resolve_under_home as _resolve_under_home
 from .temporal import begin_time_notices, end_time_notices, iso_to_timestamp
@@ -91,16 +92,51 @@ def get_engine(*, model_free=False) -> MemoryV4:
     if _engine is None:
         with _engine_init_lock:
             if _engine is None:
+                if _store_refusal is not None:      # 4.5.0 (Lot 5): refused once, never opened again by this process
+                    raise _refused_again()
                 from .memory import MemoryV4
-                _engine = MemoryV4(config=Config.from_env(), defer_retrieval=model_free)
+                try:
+                    _engine = MemoryV4(config=Config.from_env(), defer_retrieval=model_free)
+                except PurgeRegistryError as exc:
+                    _store_refused(exc)
+                    raise
     return _engine
 
 
+# 4.5.0 (Lot 5): why the store was not opened (a ``purge_registry`` refusal, at the bind or at the first opening), for
+# ``/ready``, ``engine_state`` and the log. Kept until the process ends, with or without --warm: every later call gets
+# the same answer without opening anything (an opening takes the writer lease, which the operator's purge needs). The
+# operator finishes the purge, or puts the registry back, then restarts the service.
+_store_refusal: PurgeRegistryError | None = None
+_store_notice: str | None = None          # same module, not a refusal: said in ``/ready``, the store is served
+
+
+def _store_refused(refused: PurgeRegistryError | None) -> None:
+    global _store_refusal
+    if refused is not None and _store_refusal is None:
+        logger.error("the store was not opened: %s (docs/OPERATIONS.md, Physical purge)", refused.code)
+        _store_refusal = _bare(refused)          # without its traceback: nothing of the failed opening is kept alive
+
+
+def _bare(refused: PurgeRegistryError) -> PurgeRegistryError:
+    again = PurgeRegistryError(refused.code, "")
+    again.args = refused.args                   # the same text
+    return again
+
+
+def _refused_again() -> PurgeRegistryError:
+    """A new exception each time (calls run in several threads), with the code and the text of the first refusal."""
+    return _bare(_store_refusal)
+
+
 def set_engine(engine: MemoryV4 | None) -> None:
-    """Test/selfcheck hook: inject (or reset, with None) the module-level engine."""
-    global _engine
+    """Test/selfcheck hook: inject (or reset, with None) the module-level engine. A reset also forgets a refusal of the
+    store, as a new process would (``_store_refusal``)."""
+    global _engine, _store_refusal
     with _engine_init_lock:
         old, _engine = _engine, engine
+        if engine is None:
+            _store_refusal = None
         if old is not None and old is not engine:
             old.close()
 
@@ -187,7 +223,10 @@ def _receipt_first(name: str, parsed: BaseModel, code: str) -> dict | _ReplayOnl
         request_id, model = arguments.get("request_id"), TOOL_MODELS.get(parsed.operation)
     else:
         request_id, model = getattr(parsed, "request_id", None), type(parsed)
-    if not request_id or model is None or not issubclass(model, models.MutationIn):
+    announced = bool(request_id and model is not None and issubclass(model, models.MutationIn))
+    if _startup.refused is not None:
+        return startup.store_refusal(_startup.refused, unread_receipt=announced)
+    if not announced:
         return startup.refusal(code)
     if not _startup.store_open() or _engine is None:
         return startup.refusal(code, unread_receipt=True)
@@ -1034,6 +1073,9 @@ def _h_request_status(engine: MemoryV4, args: models.RequestStatusIn) -> dict:
         previous = engine.requests.records.get((args.scope, args.request_id))
         if previous is None:
             return {**result, "status": "not_found", "reason": "absence_is_not_nonexecution"}
+        if "purged" in previous:
+            # 4.5.0 (Lot 5): applied, then physically purged. Neither its arguments nor its result exist any more.
+            return {**result, "status": "purged", "reason": "applied_then_content_purged"}
         if not previous.get("raw_args_sha256") or previous.get("store_instance_id") != identity:
             return {**result, "reason": "legacy_unattested"}
         operation = "memory_consolidate" if args.operation == "memory_compact" else args.operation
@@ -1386,6 +1428,14 @@ def _dispatch(name: str, arguments: dict | None) -> dict:
         logger.warning("secret_guard refused tool %s: %s",
                        name if exc.operation == name else f"{name} (preflight of {exc.operation})", exc.log_fields())
         return exc.response()
+    except PurgeRegistryError as exc:           # opened by this very call (no --warm): the same answer
+        announced = parsed.arguments if name == "memory_request_status" else None
+        model = TOOL_MODELS.get(parsed.operation) if announced is not None else model_cls
+        request_id = announced.get("request_id") if isinstance(announced, dict) else getattr(parsed, "request_id", None)
+        return startup.store_refusal(exc, unread_receipt=bool(
+            request_id and model is not None and issubclass(model, models.MutationIn)))
+    except RequestPurgedError as exc:
+        return {"ok": False, "code": exc.code, "error": str(exc), "outcome": "not_started"}
     except CorrectionError as exc:
         return {'ok': False, 'code': exc.code, 'error': str(exc), 'outcome': exc.outcome, **exc.details}
     except RetrievalUnavailable as exc:
@@ -1528,7 +1578,9 @@ def _build_http_app(host: str, port: int):
     ready_threads = anyio.CapacityLimiter(2)
 
     def state() -> str | None:
-        return None if _startup is None else _startup.state
+        if _startup is not None:
+            return _startup.state
+        return "failed" if _store_refusal is not None else None         # 4.5.0 (Lot 5): refused without --warm too
 
     async def health(request):
         # ``pid``: the process that ANSWERS (4.1.1, D6 bis): the operator tools compare it with the
@@ -1558,12 +1610,16 @@ def _build_http_app(host: str, port: int):
         else:
             ok, reason, capabilities = await anyio.to_thread.run_sync(readiness_snapshot, _engine, current,
                                                                       limiter=ready_threads)
+            if reason == "engine_not_loaded" and _store_refusal is not None:
+                reason = _store_refusal.code
             checked = ok or reason in STORE_PROVEN
         if ok and (current["commit"] is None or current["source_dirty"]):
             ok, reason = False, "build_unqualified"
+        notice = getattr(_engine.store, "purge_notice", None) if _engine is not None else _store_notice
         # ``store_checked`` (4.5.0, v5, additive): this answer proved the store (lease, integrity of the store, its
         # blocks and its receipts); a backup downgrades a 503 to a warning only then (``ops.backup``).
         return JSONResponse({"ok": ok, "ready": ok, "reason": reason, "store_checked": checked,
+                             **({"notices": [notice]} if notice else {}),
                              "encoding_profile": capabilities["encoding"]["profile"] if ok else None,
                              "capabilities": capabilities if ok else None, "engine_state": state(),
                              "server": "memory-os-v4", "pid": os.getpid(), **current},
@@ -1629,12 +1685,12 @@ def _run_http(host: str, port: int, *, warm: bool = False) -> None:
     client is answered while the engine loads, and a second server fails on the port before it touches the writer
     lease. A store that cannot be opened ends the process with its own error, as before. Without ``warm``, the engine
     is opened by the first call that needs it, unchanged."""
-    global _startup
+    global _startup, _store_refusal
     # A stop signal during startup (engine opening, warm-up) also ends through a normal exit that closes the engine.
     _exit_cleanly_on_stop_signals()
     # Validate credentials and transport before opening any data directory.
     app = _build_http_app(host, port)
-    _startup = None
+    _startup, _store_refusal = None, None      # a new server: no refusal of an earlier one in this process (tests)
     if warm:
         # JSONL: the constructor of the engine loads the model itself.
         _startup = startup.EngineStartup(_open_engine, prepare_model=_own_the_model_until_stopped, on_fatal=_end_http_server,
@@ -1650,6 +1706,11 @@ def _run_http(host: str, port: int, *, warm: bool = False) -> None:
         logger.warning("memory-os-v4 streamable HTTP on http://%s:%d/mcp/", host, port)
         if _startup is not None:
             _startup.start()
+        elif _engine is None:   # 4.5.0 (Lot 5): the store opens at the first call; a purge that refuses it is said now
+            from .purge_registry import preflight
+            global _store_notice
+            refused, _store_notice = preflight(Config.from_env().data_dir)
+            _store_refused(refused)
 
     start = _startup
     try:

@@ -172,7 +172,14 @@ def listing(engine, project, cursor=None, limit=30):
         next_seq = events[-1]['sequence'] if events else after
         return {'ok':True,'events':events,'next_cursor':_encode({**binding,'sequence':next_seq},journal['key']),
                 'has_more':len(rows)>limit,'coverage_start':journal['coverage_start'], 'coverage':'prospective',
-                'notices':['historical_changes_not_observable'], 'store_instance_id':binding['store']}
+                'notices':['historical_changes_not_observable', *_purge_notice(engine.store)], 'store_instance_id':binding['store']}
+
+
+def _purge_notice(store):
+    """4.5.0 (Lot 5): a physical purge removes events (their sequence numbers are never reused): say so, once purged."""
+    from .purge_registry import METADATA_KEY
+    row = store._connection.execute('SELECT 1 FROM store_metadata WHERE key=?', (METADATA_KEY,)).fetchone()
+    return ['purged_changes_removed'] if row else []
 
 
 def statistics(con):

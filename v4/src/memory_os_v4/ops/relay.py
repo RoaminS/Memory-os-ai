@@ -181,8 +181,9 @@ from mcp.shared.exceptions import McpError
 from mcp.shared.message import SessionMessage
 
 from .. import branding, http_security, mcp_app
+from ..engine_errors import STORE_FAILURES, store_remedy
 from .auth import SERVER_NAME, SecretFileError, http_client, read_token
-from .durable_relay import DurableRelay, IdentityChanged, PreflightRefusal, MUTATIONS
+from .durable_relay import DurableRelay, IdentityChanged, PreflightRefusal, MUTATIONS, STORE_NOT_OPEN, unserved
 from .settings import OpsSettings, RelayTiming, RelayTimingError, relay_timing_refusal
 
 UNCERTAIN = (
@@ -210,7 +211,9 @@ UNVERIFIED = ("memory-os relay: the memory server on this port could not be veri
 LIMITED = "memory-os relay: the memory server asks its clients to wait before they connect again; nothing was sent."
 # The text of a request that was never sent, by its code (``UNAVAILABLE`` otherwise).
 NOT_SENT_TEXTS = {"host_rejected": HOST_REJECTED, "upstream_not_ready": NOT_READY, "rate_limited": LIMITED,
-                  "control_timeout": NOT_ANSWERED, "connect_timeout": NOT_ANSWERED, "identity_unverified": UNVERIFIED}
+                  "control_timeout": NOT_ANSWERED, "connect_timeout": NOT_ANSWERED, "identity_unverified": UNVERIFIED,
+                  # 4.5.0 (Lot 5): the store is not served until an operator acts: never "starting, try again".
+                  **{code: f"memory-os relay: {store_remedy(code)}; nothing was sent." for code in STORE_FAILURES}}
 # 4.5.0 (Lot 2, v5): a mutation refused without any upstream while an earlier attempt with its request_id may have been
 # executed (``unavailable``).
 EARLIER_ATTEMPT = (" An earlier attempt with this request_id was sent and may have been executed: read "
@@ -265,7 +268,9 @@ RETRY_AFTER_MAX_S = 60.0
 
 # 4.4.0 (Lot 5, P4): the codes a connection attempt can end with, besides the codes of 4.3.1.
 # 4.5.0 (Lot 2): ``upstream_not_ready``, the memory server answers but its store is not open yet.
-CONNECT_CODES = frozenset({"connect_timeout", "host_rejected", "identity_unverified", "upstream_not_ready"})
+# (Lot 5) ``STORE_FAILURES``: it answers that its store is not served until an operator acts. The relay outlives them too
+# (transient for IT: it goes on as soon as the server is sound), but they are not in ``RETRYABLE_CODES``.
+CONNECT_CODES = frozenset({"connect_timeout", "host_rejected", "identity_unverified", "upstream_not_ready"}) | STORE_FAILURES
 # 4.5.0 (Lot 2): the server refused a request by its HTTP status, before any execution: never "uncertain".
 REFUSED_STATUS = {413: "payload_too_large", 429: "rate_limited"}
 REFUSED_CODES = frozenset(REFUSED_STATUS.values())
@@ -338,7 +343,8 @@ class RelayConnectError(ConnectionError):
 
     def __init__(self, code: str, *, transient: bool | None = None, http_status: int | None = None):
         self.code, self.http_status = code, http_status
-        self.transient = code in ("connect_timeout", "upstream_not_ready") if transient is None else transient
+        self.transient = (code in {"connect_timeout", "upstream_not_ready", *STORE_FAILURES} if transient is None
+                          else transient)
         super().__init__(f"{code}: nothing was sent")
 
 
@@ -385,12 +391,13 @@ async def probe_store_identity(session) -> str:
     only when the result is not an error, is a JSON object (structured content, else its text of at most 64 KiB),
     ``ok`` is True, ``contract`` is ``l3-v2``, ``replay_permitted`` is False and ``store_instance_id`` passes
     :func:`valid_store_id`; other keys are ignored. Returns the id; raises :class:`RelayConnectError`
-    (``identity_unverified``, or ``upstream_not_ready`` from a server that is opening its store, 4.5.0) otherwise. Not
+    (``identity_unverified``; 4.5.0: ``upstream_not_ready`` from a server that is opening its store, or the code of
+    ``STORE_FAILURES`` it gives) otherwise. Not
     bounded here: the caller bounds it (the owner: ``CONTROL_TIMEOUT_S`` at
     a connection)."""
     data = _probe_body(await session.call_tool(PROBE_TOOL, {}))
-    if data is not None and data.get("ok") is False and data.get("code") == "engine_initializing":
-        raise RelayConnectError("upstream_not_ready")
+    if data is not None and data.get("ok") is False and data.get("code") in STORE_NOT_OPEN:
+        raise RelayConnectError(data["code"] if data["code"] in STORE_FAILURES else "upstream_not_ready")
     if (data is None or data.get("ok") is not True or data.get("contract") != "l3-v2"
             or data.get("replay_permitted") is not False or not valid_store_id(data.get("store_instance_id"))):
         raise RelayConnectError("identity_unverified")
@@ -882,7 +889,7 @@ async def _verify_connection(session, init, state: UpstreamState, *, settings: O
         raise
     except Exception as exc:  # the bound (this one or the session's own), an answered error, a malformed result, a lost port
         inner = _sole(exc)
-        if isinstance(inner, RelayConnectError) and inner.code == "upstream_not_ready":
+        if isinstance(inner, RelayConnectError) and inner.code in {"upstream_not_ready", *STORE_FAILURES}:
             raise inner from exc
         failure = RelayConnectError("identity_unverified", transient=transient(exc))
         if isinstance(exc, TimeoutError) or error_code(exc) == "call_timeout":      # v7: the session's bound may come first
@@ -1971,7 +1978,7 @@ async def _serve_stdio(relay: Relay, durable: DurableRelay, init: types.Initiali
                 # Otherwise the server is only busy: the call itself waits for it, as before 4.5.0.
                 if view.state.out or view.state.locked:
                     if name == "memory_session_brief" and (arguments or {}).get("mode", "compact") == "compact":
-                        return durable.brief_refusal(arguments or {}, {"code": "upstream_unavailable"})
+                        return durable.brief_refusal(arguments or {}, {"code": unserved(exc) or "upstream_unavailable"})
                     # v5: the journals are read first: an earlier attempt of this request_id may have been executed.
                     request_id = (arguments or {}).get("request_id")
                     earlier = (name in MUTATIONS and isinstance(request_id, str) and bool(request_id)

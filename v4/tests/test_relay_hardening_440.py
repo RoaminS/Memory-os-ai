@@ -1153,7 +1153,7 @@ def test_journal_states_are_unchanged_across_a_reconnection(world):
 def test_mutation_texts_say_not_sent_only_before_the_send():
     """E4/E5: the four codes raised before the send; every other one is uncertain."""
     assert durable_relay.NOT_SENT_CODES == {"journal_integrity_uncertain", "request_conflict", "unresolved_request",
-                                            "journal_not_durable"}
+                                            "journal_not_durable", "request_purged"}
 
 
 def test_owner_signature_and_relay_signature_are_additive():

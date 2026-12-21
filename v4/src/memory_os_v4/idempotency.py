@@ -24,6 +24,16 @@ class RequestIncompleteError(RuntimeError):
     pass
 
 
+class RequestPurgedError(RequestConflictError):
+    """4.5.0 (Lot 5): the request was applied once and its content was then physically purged. Refused for good: there
+    is no result to replay, and applying it again would bring the purged content back."""
+    code = "request_purged"
+
+    def __init__(self):
+        super().__init__("request_purged: this request_id was already applied, then its content was physically purged; "
+                         "nothing is replayed and nothing is written")
+
+
 def _json(value: object) -> str:
     return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
 
@@ -94,6 +104,8 @@ class RequestJournal:
         key = (scope, request_id)
         previous = self.records.get(key)
         if previous is not None:
+            if "purged" in previous:
+                raise RequestPurgedError()
             if previous["fingerprint"] != fingerprint:
                 raise RequestConflictError("request_id already used with a different operation or payload in this scope")
             if previous["state"] != "complete":

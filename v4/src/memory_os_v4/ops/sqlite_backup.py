@@ -403,17 +403,24 @@ def verify_archive(archive, key, target, guard=lambda: None):
     return manifest
 
 
-def backup(settings, *, apply=False, fault=lambda point: None):
+def backup(settings, *, apply=False, fault=lambda point: None, work_prefix="sqlite-s4-", for_purge=False):
+    """``for_purge``: the backup a purge makes of the very store it is about to purge (``ops/purge.py``)."""
+    from ..purge_registry import PurgeRegistryError, refuse_backup
+
     try:
         disjoint(settings)
+        if not for_purge:
+            refuse_backup(settings.ops_dir, settings.store_dir)      # the rule of the engine's opening
         caps = _limits()
         space = margin(settings)
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, sqlite3.Error) as exc:
+        refused = {"code": exc.code} if isinstance(exc, PurgeRegistryError) else {}
         return {
             "ok": False,
             "mode": "refused",
             "qualified": False,
             "error": str(exc),
+            **refused,
             "source_sql_writes": False,
         }
     plan = {
@@ -444,7 +451,7 @@ def backup(settings, *, apply=False, fault=lambda point: None):
         key = load_key(settings.backup_key)  # Never create/replace a key as a side effect.
         _winfs.makedirs_private(settings.backup_dir)
         sync_directory(settings.backup_dir.parent)
-        work = Path(tempfile.mkdtemp(prefix="sqlite-s4-", dir=settings.backup_dir))
+        work = Path(tempfile.mkdtemp(prefix=work_prefix, dir=settings.backup_dir))
         logical = snapshot(settings.store_dir / DB, work / DB, budget.check, fault)
         manifest = {
             "format": FORMAT,
@@ -592,10 +599,12 @@ def restore_drill(settings, archive=None, *, apply=False, start_server=False, re
             store_instance_id=manifest["logical_inventory"]["store_instance_id"],
         )
         if reconcile:
+            from ..purge_registry import directory as registry_directory
             from .sqlite_recovery import prepare_recovery, authority_cut
 
             recovered = prepare_recovery(
-                work / "restored" / DB, settings.store_dir / DB, manifest, guard=budget.check
+                work / "restored" / DB, settings.store_dir / DB, manifest, guard=budget.check,
+                registry_dir=registry_directory(settings.ops_dir),
             )
             result.update(recovered, level="reconciled")
             if start_server:

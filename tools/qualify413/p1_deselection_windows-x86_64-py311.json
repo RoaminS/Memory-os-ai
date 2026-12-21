@@ -2217,6 +2217,66 @@
     "windows": "reprise de la liste ubuntu2404-x86_64-py311 : même cause d'environnement (venv lexical de la cellule, sans faiss/torch), indépendante du système"
    },
    {
+    "noeud": "tests/test_purge_vectors_450.py::test_the_marker_leaves_vectors_and_migrated_files_too",
+    "categorie": "b",
+    "motif": "le cas porte sur le profil SÉMANTIQUE (encodeur chargé en différé, vecteurs ou JSONL), qui exige faiss, absent du venv lexical ; refus voulu, sans repli (memory.py _require_semantic_closure)",
+    "preuve": "memory_os_v4.config.ProfileError: The semantic retrieval profile needs packages that are not installed (faiss)",
+    "couverture": "suite sémantique macOS (dev450/runtime, faiss et torch) : 1 cas verts (JUnit cls2-sem-2.xml)",
+    "origine": "4.5.0 (Lots 1 à 7)",
+    "cas_junit": 1,
+    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows"
+   },
+   {
+    "noeud": "tests/test_purge_vectors_450.py::test_an_older_archive_comes_back_without_the_marker",
+    "categorie": "b",
+    "motif": "le cas porte sur le profil SÉMANTIQUE (encodeur chargé en différé, vecteurs ou JSONL), qui exige faiss, absent du venv lexical ; refus voulu, sans repli (memory.py _require_semantic_closure)",
+    "preuve": "memory_os_v4.config.ProfileError: The semantic retrieval profile needs packages that are not installed (faiss)",
+    "couverture": "suite sémantique macOS (dev450/runtime, faiss et torch) : 1 cas verts (JUnit cls2-sem-2.xml)",
+    "origine": "4.5.0 (Lots 1 à 7)",
+    "cas_junit": 1,
+    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows"
+   },
+   {
+    "noeud": "tests/test_purge_vectors_450.py::test_legacy_files_stay_when_they_do_not_hold_the_item",
+    "categorie": "b",
+    "motif": "le cas porte sur le profil SÉMANTIQUE (encodeur chargé en différé, vecteurs ou JSONL), qui exige faiss, absent du venv lexical ; refus voulu, sans repli (memory.py _require_semantic_closure)",
+    "preuve": "memory_os_v4.config.ProfileError: The semantic retrieval profile needs packages that are not installed (faiss)",
+    "couverture": "suite sémantique macOS (dev450/runtime, faiss et torch) : 1 cas verts (JUnit cls2-sem-2.xml)",
+    "origine": "4.5.0 (Lots 1 à 7)",
+    "cas_junit": 1,
+    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows"
+   },
+   {
+    "noeud": "tests/test_purge_vectors_450.py::test_migrated_files_go_only_for_a_whole_project_label",
+    "categorie": "b",
+    "motif": "le cas porte sur le profil SÉMANTIQUE (encodeur chargé en différé, vecteurs ou JSONL), qui exige faiss, absent du venv lexical ; refus voulu, sans repli (memory.py _require_semantic_closure)",
+    "preuve": "memory_os_v4.config.ProfileError: The semantic retrieval profile needs packages that are not installed (faiss)",
+    "couverture": "suite sémantique macOS (dev450/runtime, faiss et torch) : 5 cas verts (JUnit cls2-sem-2.xml)",
+    "origine": "4.5.0 (Lots 1 à 7)",
+    "cas_junit": 5,
+    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows"
+   },
+   {
+    "noeud": "tests/test_purge_vectors_450.py::test_the_private_reopening_of_an_older_archive_is_qualified_after_a_purge",
+    "categorie": "b",
+    "motif": "le cas porte sur le profil SÉMANTIQUE (encodeur chargé en différé, vecteurs ou JSONL), qui exige faiss, absent du venv lexical ; refus voulu, sans repli (memory.py _require_semantic_closure)",
+    "preuve": "memory_os_v4.config.ProfileError: The semantic retrieval profile needs packages that are not installed (faiss)",
+    "couverture": "suite sémantique macOS (dev450/runtime, faiss et torch) : 1 cas verts (JUnit cls2-sem-2.xml)",
+    "origine": "4.5.0 (Lots 1 à 7)",
+    "cas_junit": 1,
+    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows"
+   },
+   {
+    "noeud": "tests/test_purge_vectors_450.py::test_a_purged_request_is_refused_for_good_even_while_the_model_loads",
+    "categorie": "b",
+    "motif": "le cas porte sur le profil SÉMANTIQUE (encodeur chargé en différé, vecteurs ou JSONL), qui exige faiss, absent du venv lexical ; refus voulu, sans repli (memory.py _require_semantic_closure)",
+    "preuve": "ProfileError: The semantic retrieval profile needs packages that are not installed (faiss, torch, sentence_transformers, transformers)",
+    "couverture": "suite sémantique macOS (dev450/runtime, faiss et torch) : 1 cas verts (JUnit cls2-sem-2.xml)",
+    "origine": "4.5.0 (Lots 1 à 7)",
+    "cas_junit": 1,
+    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows"
+   },
+   {
     "noeud": "tests/test_restart_review_450.py::test_b2_a_recorded_mutation_is_replayed_while_the_model_loads_and_when_it_failed",
     "categorie": "b",
     "motif": "le cas porte sur le profil SÉMANTIQUE (encodeur chargé en différé, vecteurs ou JSONL), qui exige faiss, absent du venv lexical ; refus voulu, sans repli (memory.py _require_semantic_closure)",
@@ -6365,6 +6425,36 @@
    "raison": "POSIX signals; Windows: Ctrl+Break, test_w7fix4_windows_430.py (CI)",
    "motif": "saut conditionnel écrit dans le test, skipif(os.name == \"nt\") : le cas emploie un mécanisme POSIX et tourne sous Linux et macOS",
    "origine": "4.5.0 (Lots 1 à 7)"
+  },
+  {
+   "fichier": "test_purge_450.py",
+   "raison": "POSIX modes",
+   "motif": "saut conditionnel écrit dans le test, skipif(os.name == \"nt\") : le cas emploie un mécanisme POSIX et tourne sous Linux et macOS",
+   "origine": "4.5.0 (Lots 1 à 7)"
+  },
+  {
+   "fichier": "test_purge_concurrency_450.py",
+   "raison": "SIGKILL",
+   "motif": "saut conditionnel écrit dans le test, skipif(os.name == \"nt\") : le cas emploie un mécanisme POSIX et tourne sous Linux et macOS",
+   "origine": "4.5.0 (Lots 1 à 7)"
+  },
+  {
+   "fichier": "test_purge_kill_450.py",
+   "raison": "SIGKILL",
+   "motif": "saut conditionnel écrit dans le test, skipif(os.name == \"nt\") : le cas emploie un mécanisme POSIX et tourne sous Linux et macOS",
+   "origine": "4.5.0 (Lots 1 à 7)"
+  },
+  {
+   "fichier": "test_purge_review_450.py",
+   "raison": "POSIX owner and modes",
+   "motif": "saut conditionnel écrit dans le test, skipif(os.name == \"nt\") : le cas emploie un mécanisme POSIX et tourne sous Linux et macOS",
+   "origine": "4.5.0 (Lots 1 à 7)"
+  },
+  {
+   "fichier": "test_purge_review_450.py",
+   "raison": "SIGKILL",
+   "motif": "saut conditionnel écrit dans le test, skipif(os.name == \"nt\") : le cas emploie un mécanisme POSIX et tourne sous Linux et macOS",
+   "origine": "4.5.0 (Lots 1 à 7)"
   }
  ],
  "familles_marqueurs": {
@@ -6671,7 +6761,7 @@
  "comptes": {
   "ignore": 67,
   "ignore_cellule": 2,
-  "deselect_commun": 197,
+  "deselect_commun": 203,
   "deselect_cellule": 256,
   "deselect_cellule_par_categorie": {
    "g": 25,
@@ -6684,7 +6774,7 @@
    "w": 47,
    "x": 19
   },
-  "sauts_prevus": 23,
+  "sauts_prevus": 28,
   "marqueurs_posix_only": 1250,
   "fonctions_marquees_w7p1b": 428,
   "marqueurs_posix_only_avant_w7p1b": 121,

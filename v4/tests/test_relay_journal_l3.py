@@ -376,3 +376,37 @@ def test_unknown_project_preflight_preserves_code_without_preparing_mutation(set
         assert relay.ledger().records == {}
     finally:
         relay.close()
+
+
+# ---- 4.5.0 (Lot 5): a request applied, then physically purged ----
+@pytest.mark.parametrize("known", [True, False], ids=["sent_before", "unknown_to_this_relay"])
+def test_a_purged_request_is_resolved_honestly_and_never_sent_again(settings, known):
+    class Purged(Session):
+        purged = False
+
+        async def call_tool(self, name, args):
+            if self.purged and name == "memory_block_set":
+                self.refused = True
+                return response({"ok": False, "code": "request_purged", "outcome": "not_started"})
+            return await super().call_tool(name, args)
+    session = Purged("after" if known else None)
+    relay = DurableRelay(Transport(session), settings)
+    try:
+        if known:
+            with pytest.raises(RuntimeError, match="outcome uncertain"):
+                call(relay)
+            assert relay.journal.status()["unresolved_count"] == 1
+        session.purged, session.receipts["id"] = True, {"status": "purged", "reason": "applied_then_content_purged"}
+        effects = session.effects
+        if known:
+            report = call(relay, "memory_request_status", {"request_id": "id"}).structuredContent
+            assert report["status"] == "purged" and report["replay_permitted"] is False and "result" not in report
+            assert relay.journal.status()["unresolved_count"] == 0
+            with pytest.raises(RuntimeError, match="code=request_purged; mutation not sent on this attempt"):
+                call(relay)
+            assert not hasattr(session, "refused")
+        else:
+            assert call(relay).structuredContent["code"] == "request_purged" and session.refused
+        assert session.effects == effects and relay.journal.status()["unresolved_count"] == 0
+    finally:
+        relay.close()

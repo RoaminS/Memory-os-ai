@@ -437,6 +437,7 @@ WARNED = ("indexes_not_ready", "retrieval_unavailable", "retrieval_loading", "mo
     *(((503, refusal_, True), 200, None) for refusal_ in (
         "store_failed", "store_integrity", "blocks_integrity", "requests_integrity", "integrity_check_failed",
         "writer_lease_missing", "store_transaction_active", "starting", "engine_busy", "a_reason_of_a_later_version")),
+    ((503, "purge_registry_not_applied", True), 200, None), ((503, "purge_registry_altered", True), 200, None),
     ((503, "retrieval_loading", True), -1, None), ((-1, None, None), -1, None), ((500, None, None), 200, None),
     ((503, None, True), 200, None),
 ])
@@ -474,6 +475,10 @@ def test_every_reason_of_ready_is_classified_for_the_backup():
                 "writer_lease_missing", "store_transaction_active", "starting", "engine_busy"}
     assert given == backup.READY_WARNINGS | failures | ready_for_the_wait
     assert not backup.READY_WARNINGS & failures
+    # Lot 5: a store that a purge forbids is a failure too, whatever the code (``/ready`` gives it as it is).
+    from memory_os_v4 import engine_errors, purge_registry
+    raised = set(re.findall(r'PurgeRegistryError\(\s*"([a-z_]+)"', inspect.getsource(purge_registry)))
+    assert raised == engine_errors.STORE_REFUSALS and not backup.READY_WARNINGS & engine_errors.STORE_REFUSALS
 
 
 def test_a_backup_never_takes_another_process_for_the_service_put_back(settings, monkeypatch):

@@ -636,7 +636,7 @@ def verify(settings, *, expected: str | None = None, platform: str | None = None
     kind, value = _identity(settings, token) if identity is None else identity(settings)
     if kind != "ok":
         # 4.5.0 (Lot 2): a server whose store is not open yet has not attested it; same code, with the hint below.
-        code = ("identity_unverified" if value == "upstream_not_ready"
+        code = ("identity_unverified" if value == "upstream_not_ready" or value in relay.STORE_FAILURES
                 else value if value in RELAY_CODES else "upstream_unavailable")
         details = {"hint": HOST_HINT} if code == "host_rejected" else {}
         if found.get("engine_loaded") is False and code in ("identity_unverified", "control_timeout",
@@ -644,6 +644,8 @@ def verify(settings, *, expected: str | None = None, platform: str | None = None
             details["hint"] = ("the server is still starting: verify again in a few seconds"
                                if value == "upstream_not_ready" else "the engine was cold: start the server with --warm, or raise "
                                "MEMORY_V4_RELAY_CONTROL_TIMEOUT_S, then verify again")
+        if value in relay.STORE_FAILURES:       # 4.5.0 (Lot 5): verifying again changes nothing
+            details["hint"] = relay.store_remedy(value)
         raise BridgeRefused(code, "the identity of the server (serverInfo and store_instance_id) could not be verified "
                             "through the tunnel; nothing was written and no mutation was sent.", step="identity",
                             port=port, **details)

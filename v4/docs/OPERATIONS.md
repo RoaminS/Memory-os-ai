@@ -119,7 +119,8 @@ it is, and `/ready` answers 503 with a `reason` until everything is served:
 | `store_ready`, `retrieval_loading` | 503 (the same word) | also everything that needs no model: tasks, blocks, documents, occurrences, status, the compact brief, the dashboard's reads, the timeline of changes |
 | `ready` | 200 `ready` | everything (the lexical profile comes here at once) |
 | `failed` | 503 `retrieval_unavailable` | the model could not be loaded: the process stays up, the operations without a model are served; a call that needs the model starts another load, at most one every 30 s |
-| null | 503 `engine_not_loaded` | a server started WITHOUT `--warm`: nothing is loading, the first call opens the engine and waits for it, as before |
+| `failed` | 503 `purge_registry_...` | nothing: a purge forbids this store (section "Physical purge"). The process stays up and says so in `/ready`, in its log and in every answer, instead of being started again for ever. It never tries to open that store again, with or without `--warm`: finish the purge, then restart the service |
+| null | 503 `engine_not_loaded` | a server started WITHOUT `--warm`: nothing is loading, the first call opens the engine and waits for it, as before. A refusal of a purge, seen at the start or by that first opening, makes it `failed`, as above |
 
 - A refused call says `{"ok": false, "code": "engine_initializing", "outcome": "not_started", "retryable": true}`:
   this call was not executed, no receipt was written. With a failed model the code is `retrieval_unavailable`.
@@ -128,7 +129,9 @@ it is, and `/ready` answers 503 with a `reason` until everything is served:
   tell: the answer says `outcome: "unknown"`, `same_request_id: true`, and asks to try again with the SAME `request_id`.
   Never change the identifier after such an answer: it could write twice. Through the relay the answer carries that
   `request_id`, which the relay makes up when the client gave none.
-- A store that cannot be opened still ends the process with its error (the service manager starts it again).
+- A store that cannot be opened still ends the process with its error (the service manager starts it again), except the
+  store that a purge forbids (`purge_registry_...`, above). Until it has ended, its calls are refused with
+  `store_failed`. These refusals say `"retryable": false`, the cause and the remedy: waiting changes nothing.
 - A stop signal is served at every phase: the store is closed and its writer lease released, and a model being loaded
   is not waited for. The first copy of the model into its own cache stops at its next block and removes what it wrote;
   if the process had to be killed, the next start removes it (only what a starting server left, and only once that
@@ -141,16 +144,18 @@ it is, and `/ready` answers 503 with a `reason` until everything is served:
   store has to compute again.
 - The JSONL store loads its model while it opens: it goes from `starting` to `ready`, and a model it cannot load is a
   start that fails. The direct stdio transport is unchanged: `initialize` and `tools/list` never waited for the engine,
-  and its only client waits for the first call that opens it.
+  and its only client waits for the first call that opens it. A store that a purge forbids is refused there too for the
+  life of the process: after the purge, restart the client.
 - `memory-os-admin backup` waits for `/ready` after it restarted the service (older servers are judged as before). If the
   service came back but `/ready` still answers 503 after that wait, the backup is a SUCCESS with a warning in its report
   (`warnings`, `service_ready_reason`): the archive is not concerned. `doctor` and `health` keep reporting the 503. Only
   these reasons warn: `store_ready`, `retrieval_loading`, `retrieval_unavailable`, `model_not_loaded`,
   `indexes_not_ready`, and only when the same answer says `store_checked: true` (it proved the writer lease and the
-  integrity of the store, its blocks and its receipts). Every other one is a failure (the store refusals, `starting`,
-  `store_transaction_active`, `engine_busy`, a reason this version does not know), and so are a store not proved, a
-  closed port and another process. While the model loads or after it failed, `/ready` checks the store at each answer:
-  a defect of the store is said with its own reason (`store_integrity`...), never as the state of the model.
+  integrity of the store, its blocks and its receipts). Every other one is a failure (the store refusals,
+  `purge_registry_...` included, `starting`, `store_transaction_active`, `engine_busy`, a reason this version does not
+  know), and so are a store not proved, a closed port and another process. While the model loads or after it failed,
+  `/ready` checks the store at each answer: a defect of the store is said with its own reason (`store_integrity`...),
+  never as the state of the model.
 
 **The relay** (`memory-os-relay`) keeps its stdio session open while the server is away:
 
@@ -159,6 +164,9 @@ it is, and `/ready` answers 503 with a `reason` until everything is served:
   (`upstream_unavailable`, `connect_timeout`, `control_timeout`, `upstream_not_ready` while the store is being opened...)
   and "nothing was sent". "Unreachable" means that nobody answered; a server that answers with an HTTP error is said so,
   with its status (`http_status`, also in `connection.last_error`). `memory_request_status` without ID works throughout.
+- A server that does not serve its store until an operator acts (`purge_registry_...`, `store_failed`) is never called
+  "starting": reads, mutations and the session brief give that code, `"retryable": false`, the cause and the remedy in one
+  line. The relay stays alive, keeps trying by itself, and serves the same session as soon as the server is sound.
 - Meanwhile the relay tries again by itself, one attempt at a time, after growing pauses (0.5 s doubled up to 15 s, with
   jitter; not configurable). A call never waits for those pauses: it connects at once, unless the server asked its
   clients to wait (`Retry-After`, respected up to 60 s: the call is then answered `rate_limited` or
@@ -328,7 +336,10 @@ its own, `client_entry_conflict`).
   (`ready`, `unavailable`, `identity_changed`), the verified `identity`, `observed_identity`, `last_sequence`
   (attempts, code, pauses), `verifications`, `timing`; `control_deadline_s` is the bound in effect. A mutation refused
   by its preflight says "No mutation sent on this attempt" (`attempt_outcome` `not_sent`: `preflight_unavailable`, a
-  preflight not handed over, not answered or answered with a coded answer included, `upstream_not_ready`, `legacy_unattested`, `preflight_invalid`,
+  preflight not handed over, not answered or answered with a coded answer included, `upstream_not_ready`, a store that is
+  not served until an operator acts (`store_failed`, `purge_registry_not_applied`, `purge_registry_altered`,
+  `purge_registry_missing`, `purge_registry_busy`, `purge_registry_full`, `purge_registry_unsynced`,
+  `purge_registry_shared`, `purge_registry_conflict`), `legacy_unattested`, `preflight_invalid`,
   `maintenance_window`, `invalid_arguments`, `backend_unsupported`, `capability_disabled`, `authentication_rejected`,
   `token_*`, `identity_changed`); one refused after its preflight, before it was sent, says "mutation not sent on this
   attempt" (journal integrity, request conflict, an unresolved earlier attempt of the same `request_id`, journal not
@@ -378,6 +389,8 @@ memory-os-admin backup-key create   # creates the 0600 key if missing; prints it
   size). A key replaced between the preview and the apply stops the apply (`backup_key_failed` or
   `preflight_changed`), and the file found is left as it is.
 - The SQLite backup (`backup --backend sqlite --online --apply`) never creates the key; it refuses while it is missing.
+  It also refuses a store that the server would refuse to open because of a purge (`purge_registry_...`, section "Physical
+  purge"), server running or not: no archive, no clear copy. Finish the purge, then back up.
 - On a SQLite store, the JSONL backup (`memory-os-admin backup` without `--backend sqlite`) refuses with
   `sqlite_store_needs_s4` **before** creating any key or stopping any service.
 
@@ -511,6 +524,96 @@ replacement is not previewed: on a previous export the preview answers `target_e
 compare the `sha256` of the report. Windows: refused in 4.4.0 (`readonly_open_unqualified_platform`). Format, codes
 and limits: `EXPORT_MD_v1.md`.
 
+### Physical purge (4.5.0): `memory-os-admin purge`
+`memory_forget` hides an item and keeps every version of it. `memory-os-admin purge` erases, for an operator, in a
+**SQLite** store whose **server is stopped** (it takes the writer lease for the whole run, or refuses:
+`store_in_use`). It is not an MCP tool. Run it as the user who owns the store (`not_store_owner`). A JSONL store is
+refused (`backend_unsupported`).
+
+```
+memory-os-admin purge --item ID [--include ID]... [--keep ID]...     # preview: writes nothing
+memory-os-admin purge --project LABEL [--exact-label]                # preview; '*' is refused
+nice -n 15 memory-os-admin purge <same selection> --apply --confirm <the preview's "confirm">
+memory-os-admin purge --resume                                       # an older copy put back, or a purge that was cut
+```
+
+- **Preview.** One JSON report: identifiers and counts per support, never a text. Read its `notices`. `confirm` binds the
+  apply to this selection AND to this exact store content: if anything was written since, the apply is refused
+  (`preview_stale`; no new digest is given: preview again).
+- **`--item`** follows the provenance: the item, its source episodes, and the summaries of the same sources (`closure`).
+  A source or summary that something kept still cites is listed in `held` and **stays**: it may repeat the information,
+  so add it with `--include`, or spare one with `--keep`. Tasks and blocks are purged with their project only; one chunk
+  of a document is one item.
+- **`--project`** takes facts, episodes, summaries, documents, blocks, tasks, change events with their `reason`, and
+  receipts of one project, under every name a project registry gives it. Set `MEMORY_V4_PROJECT_REGISTRY` as the server
+  has it: without it the report warns, and a `prj_...` identifier is refused (`project_registry_required`) unless
+  `--exact-label` is given. Global blocks are never touched.
+- **What stays elsewhere.** `same_text_elsewhere` names the kept records (any project, global blocks, receipts) that hold
+  the whole text of something purged, word for word (case, accents, spacing and punctuation ignored); an extract or a
+  rewording is not found.
+  `cited_by` names what points to a purged item: its reference will lead nowhere.
+- **What an apply does.** A verified encrypted backup first (nice 15 and the backup key, as for any SQLite backup), or
+  a refusal (`backup_required`, without leaving its clear copy). Then a private copy of the database, next to it (about 3
+  times its size is needed for a moment), is purged in one transaction, rewritten without free pages (`VACUUM`), and
+  checked: integrity, schema 8 unchanged, every other record identical. One atomic rename publishes it. It erases all
+  versions, the result and fingerprints of the receipts, the JSONL files a migration archived in the store when they hold
+  the selection (they mix every project: all of them go, and `export --original` is no longer possible), the WAL and the
+  free pages, and empties the whole vector cache, which the server computes again at its next start.
+- **A purge that was cut** (crash, kill, power) leaves the store as before or as after. Run **the same command** again: it
+  removes the interrupted copies, then finishes, or answers `already_purged`. `clear_copies_left` names every clear copy
+  still around, including those of an ordinary backup or drill, which are yours to delete. If the cut came just before
+  the publication, the purge is already recorded and **the server refuses to open the store**
+  (`purge_registry_not_applied`, in `/ready` and in the server log) until that command, or `--resume`, has run; then
+  restart the service, which does not try again by itself. A report
+  `purge_not_finished` says the same of a disk error at that moment, with the exact command in `finish_with`.
+- **Receipts** are kept, emptied: an old `request_id` is refused with `request_purged`, it inserts nothing again.
+  `memory_request_status` answers `purged` (applied, then its content was erased). Calls without a `request_id` have
+  receipts without a result: those of the project, of the engine and of calls on every project lose their fingerprint. The
+  receipt of a call on every project is emptied only if its result names a purged item (`shared_receipts_emptied`).
+- **ETags and task cursors** issued before a purge are all refused after it (`revision_conflict`, `cursor_stale`), in
+  every project: read again. An object made again after a purge can therefore never be overwritten by an older client.
+- **The purge registry**, `<MEMORY_V4_OPS_DIR>/purge-registry/<store>-<id>.json`, is kept outside the store. It names each
+  purged row, version by version, by a salted digest of its identifier, revision and time of writing, never of its text,
+  and lists the directories where a store that contains these purges was purged or opened. `restore-drill
+  --reconcile-forgets` applies it to an older archive before reopening it, and refuses (`purge_registry_missing`,
+  `purge_registry_altered`) without it. **Copy this directory wherever you copy the backup key**: without it, no purge and
+  no reconciliation of an older archive is possible any more. A registry that would exceed 256 MiB is refused before
+  anything is changed (`purge_registry_full`). Servers and purges write it one at a time, under a lock
+  (`registry.lock`, never to be deleted): a purge that cannot get it within 10 s is refused and changes nothing
+  (`purge_registry_busy`); a server starts and logs that it could not record its directory.
+- **An older copy put back in the same directory** is refused (`purge_registry_not_applied`) while the service's
+  `MEMORY_V4_OPS_DIR` holds the registry. `purge --resume` is a preview: `will_erase` lists what it ERASES for good, the
+  versions the registry names. It keeps, and lists, everything written since (`kept_not_in_registry`), and keeps **whole**
+  an item, a task, a block or a document that has changed since, the purged content included, with the events and receipts
+  that name it (`kept_because_changed`): only a new `purge`, with its own preview and backup, erases those. It makes a
+  verified backup first, or refuses; it does without only if the store is, row for row, the one the purge was decided on
+  and the backup made then is intact (`backup_before` says which, and why). Several purges are published one by one,
+  each atomically: if one fails after others were published, the report says `resume_incomplete`, `store_modified: true`,
+  the purges published (`purge_ids`) and those that were not (`not_applied`); the server refuses the store until a new
+  `--resume` (its preview, then its apply) has finished them.
+- **Trying a purge on a copy.** Copy the store to another directory, with the server stopped, and point `MEMORY_V4_DIR` at
+  the copy. That purge binds the copy only: the original keeps starting, and its reports name the other copy
+  (`purges_of_other_copies`). Give the trial its own `MEMORY_V4_BACKUP_DIR` too: the rotation keeps one archive per day,
+  whichever copy it comes from. If the purged copy then takes the place of the original, that directory is recorded at
+  its first start: the former original is refused there.
+
+**Limits, declared.** The backup made just before the purge, and the older ones, still contain the data until they
+expire (7 days and 4 weeks). SSD blocks, APFS snapshots, Time Machine, Markdown exports and a former JSONL store are not
+covered. Also: the project label stays in the scope of the emptied receipts, with their `request_id`; a kept record that
+cites a purged item keeps its identifier and, for a correction, its `reason` and a digest of the corrected record; the
+relay journals (outside the store) keep their unsalted digest of the arguments of each call; with `--item`, the receipt
+of a call that names no purged identifier in its result (a refused correction, for example) keeps its fingerprint;
+`migration.json` keeps the SHA-256 of each whole original file. The registry's salt is in its file: an identifier that
+the v3 migration computed from a text (`v3ep-`, `v3sum-`) can be guessed by somebody who holds the registry and knows
+nearly all of that text. The startup check needs `MEMORY_V4_OPS_DIR`, knows a store by its
+directory (an older copy opened in a directory where no purged store was ever purged nor opened is not refused: a renamed
+directory, a symbolic link turned to another copy; while such a store holds something that purge named, the server log and
+the `notices` of `/ready` say `purge_decided_on_another_copy`; the original of a purged trial copy gets it too: nothing to
+do there, and it stops once the original is purged of the same things), exists
+from 4.5.0 on (a 4.4.1 server opens an older
+copy, and accepts an ETag from before a purge), and does not detect a store and its registry put back together to an
+earlier state. A purge does not prevent the same content from being saved again later.
+
 ## 4. Runbooks
 Base commands: `U=gui/$(id -u)`; stop `launchctl bootout $U/<label>`; start `launchctl bootstrap $U <plist>`.
 **After editing a plist, `launchctl kickstart -k` does NOT reload it: use bootout + bootstrap, then check the
@@ -541,8 +644,13 @@ process environment** (`ps eww -p <pid> | tr ' ' '\n' | grep MEMORY_V4_`).
   clients (section 2). Restart every client whose relay is older (a 4.4.x relay that reconnects to a server whose
   version changed during its session refuses it, `identity_changed`), and every client after a restore (another
   `store_instance_id`).
-- **RB-07 Secret stored in memory** — `memory_forget` immediately; physical purge with the purge tool when available;
-  **rotate the secret at its source** (the only certain protection); check the next backup does not reintroduce it.
+- **RB-07 Secret stored in memory** — (1) **rotate the secret at its source**: the only certain protection. (2)
+  `memory_forget` immediately: it stops being served, but its text stays in the store. (3) SQLite store: stop the
+  server, then erase it with `memory-os-admin purge` (section "Physical purge" above): preview, read `notices`, `held`
+  and `same_text_elsewhere`, include what must go too, preview again, `--apply --confirm`. (4) Start the server, then
+  make a backup. (5) Delete by hand what the purge does not cover if the case requires it: older archives, partial
+  copies it names, Markdown exports, a former JSONL store, Time Machine. Keep the purge registry: without it no older
+  archive can be reconciled.
 - **RB-08 Truncated log / interrupted migration** — a truncated line means an **uncertain result**, not
   necessarily an unacknowledged write: freeze all writers, preserve a full copy of the store with its hashes,
   compare with the clients' witness logs / request receipts, then run an authorised recovery. Never delete or

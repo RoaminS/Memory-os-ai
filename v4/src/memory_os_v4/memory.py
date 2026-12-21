@@ -346,6 +346,8 @@ class MemoryV4:
                 # The store registers itself in the owned list as soon as its connection exists:
                 # a constructor that fails with its connection still open keeps the lease too.
                 self.store = SQLiteStore(self.data_dir, owned=self._owned_stores)
+                from .purge_registry import gate
+                gate(self.store)  # 4.5.0 (Lot 5): an older copy of a purged store is refused, never served
                 self.requests = SQLiteRequests(self.store)
                 self.blocks = SQLiteBlocks(self.store, self.config.block_char_limit)
                 self.blocks.mutate = self._sql_mutation

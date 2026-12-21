@@ -11,6 +11,7 @@ import time
 import mcp.types as types
 
 from .. import __version__
+from ..engine_errors import STORE_FAILURES, store_remedy
 from ..idempotency import _json, raw_args_sha256
 from .request_journal import NOT_EXECUTED, RelayJournal, directory, key, not_executed
 
@@ -27,7 +28,7 @@ SECRET_REFUSALS = frozenset({"secret_detected", "secret_scan_failed"})
 # 4.4.0 (Lot 5, E4/E5): refusals raised BEFORE the mutation is sent (journal, conflicts, an unresolved earlier attempt):
 # said "not sent on this attempt", never "uncertain".
 NOT_SENT_CODES = frozenset({"journal_integrity_uncertain", "request_conflict", "unresolved_request",
-                            "journal_not_durable"})
+                            "journal_not_durable", "request_purged"})
 
 
 class IdentityChanged(RuntimeError):
@@ -36,6 +37,11 @@ class IdentityChanged(RuntimeError):
 
     def __init__(self, reason: str = "restart the client after operator review"):
         super().__init__(f"identity_changed: {reason}")
+
+
+# 4.5.0: the server answers, its store is not open: it is starting, or the store is not served until an operator acts
+# (``STORE_FAILURES``, Lot 5). Nothing was executed, and no receipt can be read yet.
+STORE_NOT_OPEN = STORE_FAILURES | {"engine_initializing"}
 
 
 def _relay_error(exc):
@@ -49,6 +55,12 @@ def _relay_error(exc):
             return error
         exc = exc.__cause__ or exc.__context__
     return None
+
+
+def unserved(exc) -> str | None:
+    """The ``STORE_FAILURES`` code that the relay found when it connected, or None."""
+    code = (_relay_error(exc) or {}).get("code")
+    return code if code in STORE_FAILURES else None
 
 
 def _verified_store(transport):
@@ -139,6 +151,9 @@ class DurableRelay:
             raise IdentityChanged("the receipt belongs to another store; no replay")
         if (data.get("contract") != "l3-v2" or data.get("request_id") != row["request_id"] or data.get("replay_permitted") is not False):
             raise RuntimeError("Receipt contract unavailable; no replay")
+        if data.get("status") == "purged":
+            # 4.5.0 (Lot 5): the mutation WAS applied, then its content was purged: no uncertainty is left, no result.
+            self.ledger().append(row, "completed")
         if data.get("status") == "completed":
             if "result" not in data:
                 raise RuntimeError("Invalid completed receipt; no replay")
@@ -146,6 +161,16 @@ class DurableRelay:
         elif data.get("status") == "not_found" and self._key(row) in self._refused:
             self._close_unexecuted(row)
         return data
+
+    async def _purged(self, session, row, result):
+        """4.5.0 (Lot 5): the server refused a purged request_id. The receipt says so too: no uncertainty is kept."""
+        try:
+            data = result.structuredContent or json.loads(
+                "".join(c.text for c in result.content if isinstance(c, types.TextContent)))
+            return (data.get("code") == "request_purged"
+                    and (await self._status(session, row)).get("status") == "purged")
+        except Exception:
+            return False  # preserve uncertainty
 
     async def _refusal(self, session, row, result):
         """4.5.0 (Lot 2): what a refusal of this mutation (``ok: false`` and a ``code``) proves. ``(False, None)``:
@@ -165,7 +190,7 @@ class DurableRelay:
             if (result.isError or not isinstance(data, dict) or data.get("ok") is not False
                     or not isinstance(data.get("code"), str)):
                 return False, None
-            if data["code"] == "engine_initializing" and data.get("outcome") == "unknown":
+            if data["code"] in STORE_NOT_OPEN and data.get("outcome") == "unknown":
                 self._refused.add(self._key(row))
             elif data.get("outcome") != "not_started":
                 return False, None
@@ -286,10 +311,10 @@ class DurableRelay:
             else:
                 try:
                     result = await self.transport.submit(lambda s: s.call_tool(name, upstream_args), replay=name in READS)
-                except Exception:
+                except Exception as exc:
                     if name != "memory_session_brief" or args.get("mode", "compact") == "detailed":
                         raise
-                    return brief_error({"code": "upstream_unavailable"})
+                    return brief_error({"code": unserved(exc) or "upstream_unavailable"})
             if name == "memory_session_brief":
                 report = journal.status()
                 if args.get("mode", "compact") == "compact":
@@ -381,6 +406,9 @@ class DurableRelay:
             }:
                 captured["code"] = "upstream_not_ready"
                 raise RuntimeError("Upstream is not ready; mutation not sent")
+            if isinstance(checked_data, dict) and checked_data.get("code") in STORE_FAILURES:
+                captured["code"] = checked_data["code"]             # not a start: waiting changes nothing
+                raise RuntimeError("The server does not serve its store; mutation not sent")
             if isinstance(checked_data, dict) and checked_data.get("code") == "retrieval_unavailable":
                 captured["code"] = "retrieval_unavailable"
                 raise RuntimeError("The server has no usable retrieval model; mutation not sent")
@@ -430,6 +458,9 @@ class DurableRelay:
                 status = await self._status(session, row)
                 if status["status"] == "completed":
                     return response(status["result"])
+                if status["status"] == "purged":
+                    captured["code"] = "request_purged"
+                    raise RuntimeError("Request applied earlier, then its content was purged; mutation not sent")
                 # 4.5.0: this relay's own attempt, refused by a starting server, was just closed by that reading.
                 prior = [r for r in prior if "journal" in r or not not_executed(journal.records[key(r)])]
             if prior:
@@ -448,6 +479,10 @@ class DurableRelay:
             try:
                 data = body(result)
             except (ValueError, RuntimeError):
+                # Final, and judged first: ``not_started`` is also true of it, but a purged receipt IS a receipt, and the
+                # closing below would call the request never executed.
+                if await self._purged(session, row, result):
+                    return result
                 if name in {'memory_task_create', 'memory_task_update', 'memory_block_compare_and_set',
                             'memory_forget'}:
                     # A CAS refusal has a final receipt too. Resolve through a
@@ -495,11 +530,12 @@ class DurableRelay:
                 transport_code = ((_relay_error(exc) or getattr(self.transport, "last_error", None) or {})
                                   .get("code"))
                 if transport_code in {"authentication_rejected", "token_missing", "token_invalid", "identity_changed",
-                                      "host_rejected", "rate_limited", "payload_too_large", "upstream_not_ready"}:
+                                      "host_rejected", "rate_limited", "payload_too_large", "upstream_not_ready",
+                                      *STORE_FAILURES}:
                     captured["code"] = transport_code
             if captured["code"] in {"preflight_unavailable", "upstream_not_ready", "legacy_unattested", "preflight_invalid",
                                     "maintenance_window", "invalid_arguments", "backend_unsupported", "capability_disabled", "authentication_rejected", "token_missing", "token_invalid", "identity_changed",
-                                    "host_rejected", "rate_limited", "payload_too_large", "retrieval_unavailable"}:
+                                    "host_rejected", "rate_limited", "payload_too_large", "retrieval_unavailable", *STORE_FAILURES}:
                 status_required = self.status_required(request_id)
                 details = {"ok": False, "request_id": request_id, "code": captured["code"],
                            "attempt_outcome": "not_sent", "mutation_sent": False,
@@ -514,6 +550,9 @@ class DurableRelay:
                         "repeated automatically; to try again, send it with the SAME request_id."))
                 elif captured["code"] == "upstream_not_ready":
                     details["message"] += " Use the SAME request_id: an earlier attempt may have been executed."
+                elif captured["code"] in STORE_FAILURES:
+                    details["message"] = (f"No mutation sent on this attempt: {store_remedy(captured['code'])}. After that, "
+                                          "use the SAME request_id: an earlier attempt may have been executed.")
                 self.preflight_failure = {**details, "observed_at": time.time()}
                 raise PreflightRefusal(details) from exc
             # 4.4.0 (Lot 5, E4/E5): the codes raised before the mutation was sent say so; every other one is uncertain.
