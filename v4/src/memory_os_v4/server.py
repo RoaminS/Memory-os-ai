@@ -1551,7 +1551,7 @@ server = _MemoryServer("memory-os-v4", version=__version__, instructions=build_i
 def _tool(name: str, model_cls: type[BaseModel]) -> Tool:
     fields = {"name": name, "title": name.replace("memory_", "").replace("_", " ").title(),
               "description": TOOL_DESCRIPTIONS.get(name, name), "inputSchema": model_cls.model_json_schema(),
-              "icons": branding.tool_icons(), "annotations": ToolAnnotations(**TOOL_ANNOTATIONS[name])}
+              "annotations": ToolAnnotations(**TOOL_ANNOTATIONS[name])}
     if name in mcp_app.UI_TOOLS:
         # ``_meta`` by its alias: ``Tool(meta=...)`` would be serialized under an extra key "meta" (mcp 1.30.0).
         fields["_meta"] = mcp_app.tool_meta(name)

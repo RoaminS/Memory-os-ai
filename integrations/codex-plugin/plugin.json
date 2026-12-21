@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "memory-os-ai",
-  "version": "4.4.1",
+  "version": "4.5.0",
   "description": "Local-only SQLite project memory: dated decisions, bi-temporal recall (at_time), compare-and-set tasks across sessions. No cloud, no internal LLM.",
   "author": {
     "name": "Romain Kocupyr",
@@ -98,7 +98,7 @@
         "commerce": false
       },
       "publication": {
-        "release_notes": "First plugin release, with Memory OS AI 4.4.1: dated decisions, point-in-time recall, tracked tasks, write guard, and a local dashboard in hosts that support MCP Apps."
+        "release_notes": "Memory OS ai 4.5.0: reads write nothing, every tool carries MCP annotations, the write guard also refuses a secret hidden by a URL or JSON encoding, and a new fact that would end before it begins is refused."
       }
     }
   }

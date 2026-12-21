@@ -554,10 +554,10 @@ $p = Start-Process -FilePath $args[0] -ArgumentList @('-I', '-B', "`"$($args[1])
 $null = $p.Handle                  # kept open, or the exit code may be lost
 $ended = $p.WaitForExit(120000)
 if (-not $ended) { $p.Kill(); $p.WaitForExit() }
-"ended in time: $ended; exit code: $($p.ExitCode)"
 foreach ($name in 'standard.out', 'standard.err') {
   "--- $name"; Get-Content (Join-Path $args[4] $name) -Tail 60 -ErrorAction SilentlyContinue
 }
+"ended in time: $ended; exit code: $($p.ExitCode)"      # last: the test keeps the last 4,000 characters
 if (-not $ended) { exit 9 }
 exit 0
 """

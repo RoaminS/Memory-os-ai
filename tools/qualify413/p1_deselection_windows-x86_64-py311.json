@@ -598,29 +598,19 @@
    {
     "fichier": "test_empty_validity_window_jsonl_450.py",
     "categorie": "L2",
-    "motif": "L2 : tous les cas du fichier (56) demandent le profil sémantique ; faiss requis, refus voulu du produit sans lui (memory.py _require_semantic_closure)",
-    "couverture": "suite sémantique macOS (dev450/runtime, faiss et torch) : 56 cas verts (JUnit lot0-v6-sem-1.xml)",
-    "origine": "4.5.0 (Lots 1 et 6)",
-    "preuve": "memory_os_v4.config.ProfileError: The semantic retrieval profile needs packages that are not installed (faiss)",
-    "constat_450": "56 échec(s) ou erreur(s) sur 56 cas (environnement lexical nu de macOS, lexnu-lot0-v6-a.xml)",
-    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows"
-   },
-   {
-    "fichier": "test_pure_reads_jsonl_450.py",
-    "categorie": "L2",
-    "motif": "L2 : le module rejoue test_pure_reads_450 sur JSONL et sur SQLite avec l'encodeur hash, profil sémantique ; faiss requis, refus voulu du produit sans lui (memory.py _require_semantic_closure) ; ses quelques cas sans moteur sont joués sans ML par test_pure_reads_450",
-    "couverture": "suite sémantique macOS (dev450/runtime, faiss et torch) : tous ses cas verts (JUnit base5-complet-a)",
+    "motif": "L2 : tous les cas du fichier (44) demandent le profil sémantique ; faiss requis, refus voulu du produit sans lui (memory.py _require_semantic_closure)",
+    "couverture": "suite sémantique macOS (dev450/runtime, faiss et torch) : 44 cas verts (JUnit cls2-sem-2.xml)",
     "origine": "4.5.0 (Lots 1 à 7)",
     "preuve": "memory_os_v4.config.ProfileError: The semantic retrieval profile needs packages that are not installed (faiss)",
-    "constat_450": "constaté dans l'environnement lexical nu de macOS (lexnu-base6-complet-1.xml) : 25 échecs, 9 cas verts, le reste déjà désélectionné",
+    "constat_450": "56 échec(s) ou erreur(s) sur 56 cas, inventaire complet, avec et sans ML (audit du 2026-12-21)",
     "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows"
    },
    {
     "fichier": "test_onnx_store_450.py",
     "categorie": "L1",
     "motif": "L1 : le module saute à sa collecte sans paquet ML (could not import 'faiss') : rien n'y est joué dans le venv lexical",
-    "couverture": "suite sémantique macOS (dev450/runtime, faiss et torch) : 32 cas verts (JUnit lot0-v6-sem-1.xml)",
-    "origine": "4.5.0 (Lots 1 et 6)",
+    "couverture": "suite sémantique macOS (dev450/runtime, faiss et torch) : 29 cas verts (JUnit cls2-sem-2.xml)",
+    "origine": "4.5.0 (Lots 1 à 7)",
     "preuve": "could not import 'faiss'",
     "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows"
    }
@@ -2234,7 +2224,8 @@
     "couverture": "suite sémantique macOS (dev450/runtime, faiss et torch) : 1 cas verts (JUnit cls2-sem-2.xml)",
     "origine": "4.5.0 (Lots 1 à 7)",
     "cas_junit": 1,
-    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows"
+    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows",
+    "constat_450": "1 échec(s) constaté(s) sans ML, cause directe (audit du 2026-12-21)"
    },
    {
     "noeud": "tests/test_purge_vectors_450.py::test_an_older_archive_comes_back_without_the_marker",
@@ -2244,7 +2235,8 @@
     "couverture": "suite sémantique macOS (dev450/runtime, faiss et torch) : 1 cas verts (JUnit cls2-sem-2.xml)",
     "origine": "4.5.0 (Lots 1 à 7)",
     "cas_junit": 1,
-    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows"
+    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows",
+    "constat_450": "1 échec(s) constaté(s) sans ML, cause directe (audit du 2026-12-21)"
    },
    {
     "noeud": "tests/test_purge_vectors_450.py::test_legacy_files_stay_when_they_do_not_hold_the_item",
@@ -2254,7 +2246,8 @@
     "couverture": "suite sémantique macOS (dev450/runtime, faiss et torch) : 1 cas verts (JUnit cls2-sem-2.xml)",
     "origine": "4.5.0 (Lots 1 à 7)",
     "cas_junit": 1,
-    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows"
+    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows",
+    "constat_450": "1 échec(s) constaté(s) sans ML, cause directe (audit du 2026-12-21)"
    },
    {
     "noeud": "tests/test_purge_vectors_450.py::test_migrated_files_go_only_for_a_whole_project_label",
@@ -2264,7 +2257,8 @@
     "couverture": "suite sémantique macOS (dev450/runtime, faiss et torch) : 5 cas verts (JUnit cls2-sem-2.xml)",
     "origine": "4.5.0 (Lots 1 à 7)",
     "cas_junit": 5,
-    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows"
+    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows",
+    "constat_450": "5 échec(s) constaté(s) sans ML, cause directe (audit du 2026-12-21)"
    },
    {
     "noeud": "tests/test_purge_vectors_450.py::test_the_private_reopening_of_an_older_archive_is_qualified_after_a_purge",
@@ -2274,137 +2268,151 @@
     "couverture": "suite sémantique macOS (dev450/runtime, faiss et torch) : 1 cas verts (JUnit cls2-sem-2.xml)",
     "origine": "4.5.0 (Lots 1 à 7)",
     "cas_junit": 1,
-    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows"
+    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows",
+    "constat_450": "1 échec(s) constaté(s) sans ML, cause directe (audit du 2026-12-21)"
    },
    {
     "noeud": "tests/test_purge_vectors_450.py::test_a_purged_request_is_refused_for_good_even_while_the_model_loads",
     "categorie": "b",
     "motif": "le cas porte sur le profil SÉMANTIQUE (encodeur chargé en différé, vecteurs ou JSONL), qui exige faiss, absent du venv lexical ; refus voulu, sans repli (memory.py _require_semantic_closure)",
-    "preuve": "ProfileError: The semantic retrieval profile needs packages that are not installed (faiss, torch, sentence_transformers, transformers)",
+    "preuve": "ProfileError: The semantic retrieval profile needs packages that are not installed (faiss) ; cause INDIRECTE, lue par une personne : le serveur du test s'arrête sur ce refus (« the server ended with ProfileError »), le client voit une connexion refusée",
     "couverture": "suite sémantique macOS (dev450/runtime, faiss et torch) : 1 cas verts (JUnit cls2-sem-2.xml)",
     "origine": "4.5.0 (Lots 1 à 7)",
     "cas_junit": 1,
-    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows"
+    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows",
+    "constat_450": "1 échec(s) constaté(s) sans ML, cause indirecte (audit du 2026-12-21)"
    },
    {
     "noeud": "tests/test_restart_review_450.py::test_b2_a_recorded_mutation_is_replayed_while_the_model_loads_and_when_it_failed",
     "categorie": "b",
     "motif": "le cas porte sur le profil SÉMANTIQUE (encodeur chargé en différé, vecteurs ou JSONL), qui exige faiss, absent du venv lexical ; refus voulu, sans repli (memory.py _require_semantic_closure)",
-    "preuve": "ProfileError: The semantic retrieval profile needs packages that are not installed (faiss, torch, sentence_transformers, transformers)",
+    "preuve": "ProfileError: The semantic retrieval profile needs packages that are not installed (faiss) ; cause INDIRECTE, lue par une personne : le serveur du test s'arrête sur ce refus (« the server ended with ProfileError »), le client voit une connexion refusée",
     "couverture": "suite sémantique macOS (dev450/runtime, faiss et torch) : 1 cas verts (JUnit cls2-sem-2.xml)",
     "origine": "4.5.0 (Lots 1 à 7)",
     "cas_junit": 1,
-    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows"
+    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows",
+    "constat_450": "1 échec(s) constaté(s) sans ML, cause indirecte (audit du 2026-12-21)"
    },
    {
     "noeud": "tests/test_restart_review_450.py::test_a_native_panic_of_the_model_is_a_failure_like_another_and_can_be_tried_again",
     "categorie": "b",
     "motif": "le cas porte sur le profil SÉMANTIQUE (encodeur chargé en différé, vecteurs ou JSONL), qui exige faiss, absent du venv lexical ; refus voulu, sans repli (memory.py _require_semantic_closure)",
-    "preuve": "ProfileError: The semantic retrieval profile needs packages that are not installed (faiss, torch, sentence_transformers, transformers)",
+    "preuve": "ProfileError: The semantic retrieval profile needs packages that are not installed (faiss) ; cause INDIRECTE, lue par une personne : le serveur du test s'arrête sur ce refus (« the server ended with ProfileError »), le client voit une connexion refusée",
     "couverture": "suite sémantique macOS (dev450/runtime, faiss et torch) : 1 cas verts (JUnit cls2-sem-2.xml)",
     "origine": "4.5.0 (Lots 1 à 7)",
     "cas_junit": 1,
-    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows"
+    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows",
+    "constat_450": "1 échec(s) constaté(s) sans ML, cause indirecte (audit du 2026-12-21)"
    },
    {
     "noeud": "tests/test_restart_review_450.py::test_a_read_only_window_comes_before_the_receipts_as_always",
     "categorie": "b",
     "motif": "le cas porte sur le profil SÉMANTIQUE (encodeur chargé en différé, vecteurs ou JSONL), qui exige faiss, absent du venv lexical ; refus voulu, sans repli (memory.py _require_semantic_closure)",
-    "preuve": "ProfileError: The semantic retrieval profile needs packages that are not installed (faiss, torch, sentence_transformers, transformers)",
+    "preuve": "ProfileError: The semantic retrieval profile needs packages that are not installed (faiss) ; cause INDIRECTE, lue par une personne : le serveur du test s'arrête sur ce refus (« the server ended with ProfileError »), le client voit une connexion refusée",
     "couverture": "suite sémantique macOS (dev450/runtime, faiss et torch) : 1 cas verts (JUnit cls2-sem-2.xml)",
     "origine": "4.5.0 (Lots 1 à 7)",
     "cas_junit": 1,
-    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows"
+    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows",
+    "constat_450": "1 échec(s) constaté(s) sans ML, cause indirecte (audit du 2026-12-21)"
    },
    {
     "noeud": "tests/test_restart_review_450.py::test_a_panic_never_reaches_the_hook_of_the_thread",
     "categorie": "b",
     "motif": "le cas porte sur le profil SÉMANTIQUE (encodeur chargé en différé, vecteurs ou JSONL), qui exige faiss, absent du venv lexical ; refus voulu, sans repli (memory.py _require_semantic_closure)",
-    "preuve": "ProfileError: The semantic retrieval profile needs packages that are not installed (faiss, torch, sentence_transformers, transformers)",
+    "preuve": "ProfileError: The semantic retrieval profile needs packages that are not installed (faiss) ; cause INDIRECTE, lue par une personne : le serveur du test s'arrête sur ce refus (« the server ended with ProfileError »), le client voit une connexion refusée",
     "couverture": "suite sémantique macOS (dev450/runtime, faiss et torch) : 1 cas verts (JUnit cls2-sem-2.xml)",
     "origine": "4.5.0 (Lots 1 à 7)",
     "cas_junit": 1,
-    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows"
+    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows",
+    "constat_450": "1 échec(s) constaté(s) sans ML, cause indirecte (audit du 2026-12-21)"
    },
    {
     "noeud": "tests/test_startup_450.py::test_the_port_accepts_before_the_store_is_opened_and_the_store_before_the_model",
     "categorie": "b",
     "motif": "le cas porte sur le profil SÉMANTIQUE (encodeur chargé en différé, vecteurs ou JSONL), qui exige faiss, absent du venv lexical ; refus voulu, sans repli (memory.py _require_semantic_closure)",
-    "preuve": "ProfileError: The semantic retrieval profile needs packages that are not installed (faiss, torch, sentence_transformers, transformers)",
+    "preuve": "ProfileError: The semantic retrieval profile needs packages that are not installed (faiss) ; cause INDIRECTE, lue par une personne : le serveur du test s'arrête sur ce refus (« the server ended with ProfileError »), le client voit une connexion refusée",
     "couverture": "suite sémantique macOS (dev450/runtime, faiss et torch) : 1 cas verts (JUnit cls2-sem-2.xml)",
     "origine": "4.5.0 (Lots 1 à 7)",
     "cas_junit": 1,
-    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows"
+    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows",
+    "constat_450": "1 échec(s) constaté(s) sans ML, cause indirecte (audit du 2026-12-21)"
    },
    {
     "noeud": "tests/test_startup_450.py::test_the_lexical_profile_and_jsonl_go_from_the_store_to_ready[jsonl]",
     "categorie": "b",
     "motif": "le cas porte sur le profil SÉMANTIQUE (encodeur chargé en différé, vecteurs ou JSONL), qui exige faiss, absent du venv lexical ; refus voulu, sans repli (memory.py _require_semantic_closure)",
-    "preuve": "ProfileError: The semantic retrieval profile needs packages that are not installed (faiss)",
+    "preuve": "ProfileError: The semantic retrieval profile needs packages that are not installed (faiss) ; cause INDIRECTE, lue par une personne : le serveur du test s'arrête sur ce refus (« the server ended with ProfileError »), le client voit une connexion refusée",
     "couverture": "suite sémantique macOS (dev450/runtime, faiss et torch) : 1 cas verts (JUnit cls2-sem-2.xml)",
     "origine": "4.5.0 (Lots 1 à 7)",
     "cas_junit": 1,
-    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows"
+    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows",
+    "constat_450": "1 échec(s) constaté(s) sans ML, cause indirecte (audit du 2026-12-21)"
    },
    {
     "noeud": "tests/test_startup_450.py::test_everything_without_a_model_is_served_while_the_encoder_is_held",
     "categorie": "b",
     "motif": "le cas porte sur le profil SÉMANTIQUE (encodeur chargé en différé, vecteurs ou JSONL), qui exige faiss, absent du venv lexical ; refus voulu, sans repli (memory.py _require_semantic_closure)",
-    "preuve": "ProfileError: The semantic retrieval profile needs packages that are not installed (faiss, torch, sentence_transformers, transformers)",
+    "preuve": "ProfileError: The semantic retrieval profile needs packages that are not installed (faiss) ; cause INDIRECTE, lue par une personne : le serveur du test s'arrête sur ce refus (« the server ended with ProfileError »), le client voit une connexion refusée",
     "couverture": "suite sémantique macOS (dev450/runtime, faiss et torch) : 1 cas verts (JUnit cls2-sem-2.xml)",
     "origine": "4.5.0 (Lots 1 à 7)",
     "cas_junit": 1,
-    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows"
+    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows",
+    "constat_450": "1 échec(s) constaté(s) sans ML, cause indirecte (audit du 2026-12-21)"
    },
    {
     "noeud": "tests/test_startup_450.py::test_a_mutation_refused_while_loading_leaves_no_receipt_and_its_preflight_is_refused_too",
     "categorie": "b",
     "motif": "le cas porte sur le profil SÉMANTIQUE (encodeur chargé en différé, vecteurs ou JSONL), qui exige faiss, absent du venv lexical ; refus voulu, sans repli (memory.py _require_semantic_closure)",
-    "preuve": "ProfileError: The semantic retrieval profile needs packages that are not installed (faiss, torch, sentence_transformers, transformers)",
+    "preuve": "ProfileError: The semantic retrieval profile needs packages that are not installed (faiss) ; cause INDIRECTE, lue par une personne : le serveur du test s'arrête sur ce refus (« the server ended with ProfileError »), le client voit une connexion refusée",
     "couverture": "suite sémantique macOS (dev450/runtime, faiss et torch) : 1 cas verts (JUnit cls2-sem-2.xml)",
     "origine": "4.5.0 (Lots 1 à 7)",
     "cas_junit": 1,
-    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows"
+    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows",
+    "constat_450": "1 échec(s) constaté(s) sans ML, cause indirecte (audit du 2026-12-21)"
    },
    {
     "noeud": "tests/test_startup_450.py::test_before_the_store_is_open_every_call_is_refused_and_nothing_waits[semantic]",
     "categorie": "b",
     "motif": "le cas porte sur le profil SÉMANTIQUE (encodeur chargé en différé, vecteurs ou JSONL), qui exige faiss, absent du venv lexical ; refus voulu, sans repli (memory.py _require_semantic_closure)",
-    "preuve": "ProfileError: The semantic retrieval profile needs packages that are not installed (faiss, torch, sentence_transformers, transformers)",
+    "preuve": "ProfileError: The semantic retrieval profile needs packages that are not installed (faiss) ; cause INDIRECTE, lue par une personne : le serveur du test s'arrête sur ce refus (« the server ended with ProfileError »), le client voit une connexion refusée",
     "couverture": "suite sémantique macOS (dev450/runtime, faiss et torch) : 1 cas verts (JUnit cls2-sem-2.xml)",
     "origine": "4.5.0 (Lots 1 à 7)",
     "cas_junit": 1,
-    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows"
+    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows",
+    "constat_450": "1 échec(s) constaté(s) sans ML, cause indirecte (audit du 2026-12-21)"
    },
    {
     "noeud": "tests/test_startup_450.py::test_sixty_calls_while_loading_never_starve_ready",
     "categorie": "b",
     "motif": "le cas porte sur le profil SÉMANTIQUE (encodeur chargé en différé, vecteurs ou JSONL), qui exige faiss, absent du venv lexical ; refus voulu, sans repli (memory.py _require_semantic_closure)",
-    "preuve": "ProfileError: The semantic retrieval profile needs packages that are not installed (faiss, torch, sentence_transformers, transformers)",
+    "preuve": "ProfileError: The semantic retrieval profile needs packages that are not installed (faiss) ; cause INDIRECTE, lue par une personne : le serveur du test s'arrête sur ce refus (« the server ended with ProfileError »), le client voit une connexion refusée",
     "couverture": "suite sémantique macOS (dev450/runtime, faiss et torch) : 1 cas verts (JUnit cls2-sem-2.xml)",
     "origine": "4.5.0 (Lots 1 à 7)",
     "cas_junit": 1,
-    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows"
+    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows",
+    "constat_450": "1 échec(s) constaté(s) sans ML, cause indirecte (audit du 2026-12-21)"
    },
    {
     "noeud": "tests/test_startup_450.py::test_ready_has_its_own_threads_when_every_worker_is_held[semantic]",
     "categorie": "b",
     "motif": "le cas porte sur le profil SÉMANTIQUE (encodeur chargé en différé, vecteurs ou JSONL), qui exige faiss, absent du venv lexical ; refus voulu, sans repli (memory.py _require_semantic_closure)",
-    "preuve": "ProfileError: The semantic retrieval profile needs packages that are not installed (faiss, torch, sentence_transformers, transformers)",
+    "preuve": "ProfileError: The semantic retrieval profile needs packages that are not installed (faiss) ; cause INDIRECTE, lue par une personne : le serveur du test s'arrête sur ce refus (« the server ended with ProfileError »), le client voit une connexion refusée",
     "couverture": "suite sémantique macOS (dev450/runtime, faiss et torch) : 1 cas verts (JUnit cls2-sem-2.xml)",
     "origine": "4.5.0 (Lots 1 à 7)",
     "cas_junit": 1,
-    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows"
+    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows",
+    "constat_450": "1 échec(s) constaté(s) sans ML, cause indirecte (audit du 2026-12-21)"
    },
    {
     "noeud": "tests/test_startup_450.py::test_a_model_that_cannot_be_loaded_leaves_the_tasks_usable_and_is_tried_again_later",
     "categorie": "b",
     "motif": "le cas porte sur le profil SÉMANTIQUE (encodeur chargé en différé, vecteurs ou JSONL), qui exige faiss, absent du venv lexical ; refus voulu, sans repli (memory.py _require_semantic_closure)",
-    "preuve": "ProfileError: The semantic retrieval profile needs packages that are not installed (faiss, torch, sentence_transformers, transformers)",
+    "preuve": "ProfileError: The semantic retrieval profile needs packages that are not installed (faiss) ; cause INDIRECTE, lue par une personne : le serveur du test s'arrête sur ce refus (« the server ended with ProfileError »), le client voit une connexion refusée",
     "couverture": "suite sémantique macOS (dev450/runtime, faiss et torch) : 1 cas verts (JUnit cls2-sem-2.xml)",
     "origine": "4.5.0 (Lots 1 à 7)",
     "cas_junit": 1,
-    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows"
+    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows",
+    "constat_450": "1 échec(s) constaté(s) sans ML, cause indirecte (audit du 2026-12-21)"
    },
    {
     "noeud": "tests/test_startup_450.py::test_the_tools_said_to_need_no_model_really_need_none_and_the_others_do",
@@ -2414,7 +2422,8 @@
     "couverture": "suite sémantique macOS (dev450/runtime, faiss et torch) : 1 cas verts (JUnit cls2-sem-2.xml)",
     "origine": "4.5.0 (Lots 1 à 7)",
     "cas_junit": 1,
-    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows"
+    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows",
+    "constat_450": "1 échec(s) constaté(s) sans ML, cause directe (audit du 2026-12-21)"
    },
    {
     "noeud": "tests/test_startup_450.py::test_the_background_load_gives_the_vectors_of_the_synchronous_one_without_holding_the_lock",
@@ -2424,17 +2433,19 @@
     "couverture": "suite sémantique macOS (dev450/runtime, faiss et torch) : 2 cas verts (JUnit cls2-sem-2.xml)",
     "origine": "4.5.0 (Lots 1 à 7)",
     "cas_junit": 2,
-    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows"
+    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows",
+    "constat_450": "2 échec(s) constaté(s) sans ML, cause directe (audit du 2026-12-21)"
    },
    {
     "noeud": "tests/test_startup_450.py::test_a_correction_refused_by_the_engine_after_the_send_is_closed_by_the_relay[jsonl]",
     "categorie": "b",
     "motif": "le cas porte sur le profil SÉMANTIQUE (encodeur chargé en différé, vecteurs ou JSONL), qui exige faiss, absent du venv lexical ; refus voulu, sans repli (memory.py _require_semantic_closure)",
-    "preuve": "ProfileError: The semantic retrieval profile needs packages that are not installed (faiss)",
+    "preuve": "ProfileError: The semantic retrieval profile needs packages that are not installed (faiss) ; cause INDIRECTE, lue par une personne : le serveur du test s'arrête sur ce refus (« the server ended with ProfileError »), le client voit une connexion refusée",
     "couverture": "suite sémantique macOS (dev450/runtime, faiss et torch) : 1 cas verts (JUnit cls2-sem-2.xml)",
     "origine": "4.5.0 (Lots 1 à 7)",
     "cas_junit": 1,
-    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows"
+    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows",
+    "constat_450": "1 échec(s) constaté(s) sans ML, cause indirecte (audit du 2026-12-21)"
    },
    {
     "noeud": "tests/test_startup_450.py::test_a_stop_signal_at_each_phase_ends_cleanly_with_the_lease_released[copy]",
@@ -2444,7 +2455,8 @@
     "couverture": "suite sémantique macOS (dev450/runtime, faiss et torch) : 1 cas verts (JUnit cls2-sem-2.xml)",
     "origine": "4.5.0 (Lots 1 à 7)",
     "cas_junit": 1,
-    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows"
+    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows",
+    "constat_450": "1 échec(s) constaté(s) sans ML, cause directe (audit du 2026-12-21)"
    },
    {
     "noeud": "tests/test_startup_450.py::test_a_stop_signal_at_each_phase_ends_cleanly_with_the_lease_released[model]",
@@ -2454,206 +2466,788 @@
     "couverture": "suite sémantique macOS (dev450/runtime, faiss et torch) : 1 cas verts (JUnit cls2-sem-2.xml)",
     "origine": "4.5.0 (Lots 1 à 7)",
     "cas_junit": 1,
-    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows"
+    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows",
+    "constat_450": "1 échec(s) constaté(s) sans ML, cause directe (audit du 2026-12-21)"
    },
    {
     "noeud": "tests/test_startup_450.py::test_a_stop_signal_at_each_phase_ends_cleanly_with_the_lease_released[jsonl]",
     "categorie": "b",
     "motif": "le cas porte sur le profil SÉMANTIQUE (encodeur chargé en différé, vecteurs ou JSONL), qui exige faiss, absent du venv lexical ; refus voulu, sans repli (memory.py _require_semantic_closure)",
-    "preuve": "ProfileError: The semantic retrieval profile needs packages that are not installed (faiss)",
+    "preuve": "memory_os_v4.config.ProfileError: The semantic retrieval profile needs packages that are not installed (faiss)",
     "couverture": "suite sémantique macOS (dev450/runtime, faiss et torch) : 1 cas verts (JUnit base3-complet-a)",
     "origine": "4.5.0 (Lots 1 à 7)",
     "cas_junit": 1,
-    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows"
+    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows",
+    "constat_450": "1 échec(s) constaté(s) sans ML, cause directe (audit du 2026-12-21)"
    },
    {
     "noeud": "tests/test_startup_450.py::test_a_stop_signal_at_each_phase_ends_cleanly_with_the_lease_released[reading]",
     "categorie": "b",
     "motif": "le cas porte sur le profil SÉMANTIQUE (encodeur chargé en différé, vecteurs ou JSONL), qui exige faiss, absent du venv lexical ; refus voulu, sans repli (memory.py _require_semantic_closure)",
-    "preuve": "ProfileError: The semantic retrieval profile needs packages that are not installed (faiss) ; déduit du code (magasin JSONL), à rejouer",
+    "preuve": "memory_os_v4.config.ProfileError: The semantic retrieval profile needs packages that are not installed (faiss)",
     "couverture": "suite sémantique macOS (dev450/runtime, faiss et torch) : 1 cas verts (JUnit base3-complet-a)",
     "origine": "4.5.0 (Lots 1 à 7)",
     "cas_junit": 1,
-    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows"
+    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows",
+    "constat_450": "1 échec(s) constaté(s) sans ML, cause directe (audit du 2026-12-21)"
    },
    {
     "noeud": "tests/test_startup_450.py::test_v5_a_defect_of_the_store_is_never_said_to_be_the_model_nor_a_backup_warning[loading]",
     "categorie": "b",
     "motif": "le cas porte sur le profil SÉMANTIQUE (encodeur chargé en différé, vecteurs ou JSONL), qui exige faiss, absent du venv lexical ; refus voulu, sans repli (memory.py _require_semantic_closure)",
-    "preuve": "ProfileError: The semantic retrieval profile needs packages that are not installed (faiss)",
+    "preuve": "ProfileError: The semantic retrieval profile needs packages that are not installed (faiss) ; cause INDIRECTE, lue par une personne : le serveur du test s'arrête sur ce refus (« the server ended with ProfileError »), le client voit une connexion refusée",
     "couverture": "suite sémantique macOS (dev450/runtime, faiss et torch) : 1 cas verts (JUnit base3-complet-a)",
     "origine": "4.5.0 (Lots 1 à 7)",
     "cas_junit": 1,
-    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows"
+    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows",
+    "constat_450": "1 échec(s) constaté(s) sans ML, cause indirecte (audit du 2026-12-21)"
    },
    {
     "noeud": "tests/test_startup_450.py::test_v5_a_defect_of_the_store_is_never_said_to_be_the_model_nor_a_backup_warning[unavailable]",
     "categorie": "b",
     "motif": "le cas porte sur le profil SÉMANTIQUE (encodeur chargé en différé, vecteurs ou JSONL), qui exige faiss, absent du venv lexical ; refus voulu, sans repli (memory.py _require_semantic_closure)",
-    "preuve": "ProfileError: The semantic retrieval profile needs packages that are not installed (faiss)",
+    "preuve": "ProfileError: The semantic retrieval profile needs packages that are not installed (faiss) ; cause INDIRECTE, lue par une personne : le serveur du test s'arrête sur ce refus (« the server ended with ProfileError »), le client voit une connexion refusée",
     "couverture": "suite sémantique macOS (dev450/runtime, faiss et torch) : 1 cas verts (JUnit base3-complet-a)",
     "origine": "4.5.0 (Lots 1 à 7)",
     "cas_junit": 1,
-    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows"
+    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows",
+    "constat_450": "1 échec(s) constaté(s) sans ML, cause indirecte (audit du 2026-12-21)"
    },
    {
     "noeud": "tests/test_opening_450.py::test_an_opening_stops_at_every_line_it_runs[sqlite]",
     "categorie": "b",
     "motif": "le cas porte sur le profil SÉMANTIQUE (encodeur chargé en différé, vecteurs ou JSONL), qui exige faiss, absent du venv lexical ; refus voulu, sans repli (memory.py _require_semantic_closure)",
-    "preuve": "ProfileError: The semantic retrieval profile needs packages that are not installed (faiss) ; déduit du code, à rejouer dans l'environnement lexical nu",
+    "preuve": "memory_os_v4.config.ProfileError: The semantic retrieval profile needs packages that are not installed (faiss)",
     "couverture": "suite sémantique macOS (dev450/runtime, faiss et torch) : 1 cas verts (Lot 2 v7, lot2v7-integ-final)",
     "origine": "4.5.0 (Lots 1 à 7)",
     "cas_junit": 1,
-    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows"
+    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows",
+    "constat_450": "1 échec(s) constaté(s) sans ML, cause directe (audit du 2026-12-21)"
    },
    {
     "noeud": "tests/test_opening_450.py::test_an_opening_stops_at_every_line_it_runs[jsonl]",
     "categorie": "b",
     "motif": "le cas porte sur le profil SÉMANTIQUE (encodeur chargé en différé, vecteurs ou JSONL), qui exige faiss, absent du venv lexical ; refus voulu, sans repli (memory.py _require_semantic_closure)",
-    "preuve": "ProfileError: The semantic retrieval profile needs packages that are not installed (faiss) ; déduit du code, à rejouer dans l'environnement lexical nu",
+    "preuve": "memory_os_v4.config.ProfileError: The semantic retrieval profile needs packages that are not installed (faiss)",
     "couverture": "suite sémantique macOS (dev450/runtime, faiss et torch) : 1 cas verts (Lot 2 v7, lot2v7-integ-final)",
     "origine": "4.5.0 (Lots 1 à 7)",
     "cas_junit": 1,
-    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows"
+    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows",
+    "constat_450": "1 échec(s) constaté(s) sans ML, cause directe (audit du 2026-12-21)"
    },
    {
     "noeud": "tests/test_opening_450.py::test_an_opening_stops_at_every_line_it_runs[jsonl-rebuilt]",
     "categorie": "b",
     "motif": "le cas porte sur le profil SÉMANTIQUE (encodeur chargé en différé, vecteurs ou JSONL), qui exige faiss, absent du venv lexical ; refus voulu, sans repli (memory.py _require_semantic_closure)",
-    "preuve": "ProfileError: The semantic retrieval profile needs packages that are not installed (faiss) ; déduit du code, à rejouer dans l'environnement lexical nu",
+    "preuve": "memory_os_v4.config.ProfileError: The semantic retrieval profile needs packages that are not installed (faiss)",
     "couverture": "suite sémantique macOS (dev450/runtime, faiss et torch) : 1 cas verts (Lot 2 v7, lot2v7-integ-final)",
     "origine": "4.5.0 (Lots 1 à 7)",
     "cas_junit": 1,
-    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows"
+    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows",
+    "constat_450": "1 échec(s) constaté(s) sans ML, cause directe (audit du 2026-12-21)"
    },
    {
     "noeud": "tests/test_opening_450.py::test_an_opening_stops_at_every_line_it_runs[jsonl-late]",
     "categorie": "b",
     "motif": "le cas porte sur le profil SÉMANTIQUE (encodeur chargé en différé, vecteurs ou JSONL), qui exige faiss, absent du venv lexical ; refus voulu, sans repli (memory.py _require_semantic_closure)",
-    "preuve": "ProfileError: The semantic retrieval profile needs packages that are not installed (faiss) ; déduit du code, à rejouer dans l'environnement lexical nu",
+    "preuve": "memory_os_v4.config.ProfileError: The semantic retrieval profile needs packages that are not installed (faiss)",
     "couverture": "suite sémantique macOS (dev450/runtime, faiss et torch) : 1 cas verts (Lot 2 v7, lot2v7-integ-final)",
     "origine": "4.5.0 (Lots 1 à 7)",
     "cas_junit": 1,
-    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows"
+    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows",
+    "constat_450": "1 échec(s) constaté(s) sans ML, cause directe (audit du 2026-12-21)"
    },
    {
     "noeud": "tests/test_opening_450.py::test_an_opening_stops_at_every_line_it_runs[sqlite-cold]",
     "categorie": "b",
     "motif": "le cas porte sur le profil SÉMANTIQUE (encodeur chargé en différé, vecteurs ou JSONL), qui exige faiss, absent du venv lexical ; refus voulu, sans repli (memory.py _require_semantic_closure)",
-    "preuve": "ProfileError: The semantic retrieval profile needs packages that are not installed (faiss) ; déduit du code, à rejouer dans l'environnement lexical nu",
+    "preuve": "ProfileError: The semantic retrieval profile needs packages that are not installed (faiss) ; cause INDIRECTE, lue par une personne : le magasin commun à ces cas, préparé avec faiss par le premier d'entre eux, n'existe pas",
     "couverture": "suite sémantique macOS (dev450/runtime, faiss et torch) : 1 cas verts (Lot 2 v8, lot2v8-integ-final2)",
     "origine": "4.5.0 (Lots 1 à 7)",
     "cas_junit": 1,
-    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows"
+    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows",
+    "constat_450": "1 échec(s) constaté(s) sans ML, cause indirecte (audit du 2026-12-21)"
    },
    {
     "noeud": "tests/test_opening_450.py::test_an_opening_stops_at_every_line_it_runs[sqlite-old]",
     "categorie": "b",
     "motif": "le cas porte sur le profil SÉMANTIQUE (encodeur chargé en différé, vecteurs ou JSONL), qui exige faiss, absent du venv lexical ; refus voulu, sans repli (memory.py _require_semantic_closure)",
-    "preuve": "ProfileError: The semantic retrieval profile needs packages that are not installed (faiss) ; déduit du code, à rejouer dans l'environnement lexical nu",
+    "preuve": "ProfileError: The semantic retrieval profile needs packages that are not installed (faiss) ; cause INDIRECTE, lue par une personne : le magasin commun à ces cas, préparé avec faiss par le premier d'entre eux, n'existe pas",
     "couverture": "suite sémantique macOS (dev450/runtime, faiss et torch) : 1 cas verts (Lot 2 v8, lot2v8-integ-final2)",
     "origine": "4.5.0 (Lots 1 à 7)",
     "cas_junit": 1,
-    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows"
+    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows",
+    "constat_450": "1 échec(s) constaté(s) sans ML, cause indirecte (audit du 2026-12-21)"
    },
    {
     "noeud": "tests/test_opening_450.py::test_an_opening_stops_at_every_line_it_runs[sqlite-checked]",
     "categorie": "b",
     "motif": "le cas porte sur le profil SÉMANTIQUE (encodeur chargé en différé, vecteurs ou JSONL), qui exige faiss, absent du venv lexical ; refus voulu, sans repli (memory.py _require_semantic_closure)",
-    "preuve": "ProfileError: The semantic retrieval profile needs packages that are not installed (faiss) ; déduit du code, à rejouer dans l'environnement lexical nu",
+    "preuve": "ProfileError: The semantic retrieval profile needs packages that are not installed (faiss) ; cause INDIRECTE, lue par une personne : le magasin commun à ces cas, préparé avec faiss par le premier d'entre eux, n'existe pas",
     "couverture": "suite sémantique macOS (dev450/runtime, faiss et torch) : 1 cas verts (Lot 2 v8, lot2v8-integ-final2)",
     "origine": "4.5.0 (Lots 1 à 7)",
     "cas_junit": 1,
-    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows"
+    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows",
+    "constat_450": "1 échec(s) constaté(s) sans ML, cause indirecte (audit du 2026-12-21)"
    },
    {
     "noeud": "tests/test_opening_450.py::test_the_indexes_of_a_background_load_stop_at_every_line[deferred]",
     "categorie": "b",
     "motif": "le cas porte sur le profil SÉMANTIQUE (encodeur chargé en différé, vecteurs ou JSONL), qui exige faiss, absent du venv lexical ; refus voulu, sans repli (memory.py _require_semantic_closure)",
-    "preuve": "ProfileError: The semantic retrieval profile needs packages that are not installed (faiss) ; déduit du code, à rejouer dans l'environnement lexical nu",
+    "preuve": "memory_os_v4.config.ProfileError: The semantic retrieval profile needs packages that are not installed (faiss, torch, sentence_transformers, transformers)",
     "couverture": "suite sémantique macOS (dev450/runtime, faiss et torch) : 1 cas verts (Lot 2 v8, lot2v8-integ-final2)",
     "origine": "4.5.0 (Lots 1 à 7)",
     "cas_junit": 1,
-    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows"
+    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows",
+    "constat_450": "1 échec(s) constaté(s) sans ML, cause directe (audit du 2026-12-21)"
    },
    {
     "noeud": "tests/test_opening_450.py::test_the_indexes_of_a_background_load_stop_at_every_line[deferred-cold]",
     "categorie": "b",
     "motif": "le cas porte sur le profil SÉMANTIQUE (encodeur chargé en différé, vecteurs ou JSONL), qui exige faiss, absent du venv lexical ; refus voulu, sans repli (memory.py _require_semantic_closure)",
-    "preuve": "ProfileError: The semantic retrieval profile needs packages that are not installed (faiss) ; déduit du code, à rejouer dans l'environnement lexical nu",
+    "preuve": "ProfileError: The semantic retrieval profile needs packages that are not installed (faiss) ; cause INDIRECTE, lue par une personne : le magasin commun à ces cas, préparé avec faiss par le premier d'entre eux, n'existe pas",
     "couverture": "suite sémantique macOS (dev450/runtime, faiss et torch) : 1 cas verts (Lot 2 v8, lot2v8-integ-final2)",
     "origine": "4.5.0 (Lots 1 à 7)",
     "cas_junit": 1,
-    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows"
+    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows",
+    "constat_450": "1 échec(s) constaté(s) sans ML, cause indirecte (audit du 2026-12-21)"
    },
    {
     "noeud": "tests/test_opening_450.py::test_the_indexes_of_a_background_load_stop_at_every_line[deferred-old]",
     "categorie": "b",
     "motif": "le cas porte sur le profil SÉMANTIQUE (encodeur chargé en différé, vecteurs ou JSONL), qui exige faiss, absent du venv lexical ; refus voulu, sans repli (memory.py _require_semantic_closure)",
-    "preuve": "ProfileError: The semantic retrieval profile needs packages that are not installed (faiss) ; déduit du code, à rejouer dans l'environnement lexical nu",
+    "preuve": "ProfileError: The semantic retrieval profile needs packages that are not installed (faiss) ; cause INDIRECTE, lue par une personne : le magasin commun à ces cas, préparé avec faiss par le premier d'entre eux, n'existe pas",
     "couverture": "suite sémantique macOS (dev450/runtime, faiss et torch) : 1 cas verts (Lot 2 v8, lot2v8-integ-final2)",
     "origine": "4.5.0 (Lots 1 à 7)",
     "cas_junit": 1,
-    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows"
+    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows",
+    "constat_450": "1 échec(s) constaté(s) sans ML, cause indirecte (audit du 2026-12-21)"
    },
    {
     "noeud": "tests/test_opening_450.py::test_the_indexes_of_a_background_load_stop_at_every_line[deferred-checked]",
     "categorie": "b",
     "motif": "le cas porte sur le profil SÉMANTIQUE (encodeur chargé en différé, vecteurs ou JSONL), qui exige faiss, absent du venv lexical ; refus voulu, sans repli (memory.py _require_semantic_closure)",
-    "preuve": "ProfileError: The semantic retrieval profile needs packages that are not installed (faiss) ; déduit du code, à rejouer dans l'environnement lexical nu",
+    "preuve": "ProfileError: The semantic retrieval profile needs packages that are not installed (faiss) ; cause INDIRECTE, lue par une personne : le magasin commun à ces cas, préparé avec faiss par le premier d'entre eux, n'existe pas",
     "couverture": "suite sémantique macOS (dev450/runtime, faiss et torch) : 1 cas verts (Lot 2 v8, lot2v8-integ-final2)",
     "origine": "4.5.0 (Lots 1 à 7)",
     "cas_junit": 1,
-    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows"
+    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows",
+    "constat_450": "1 échec(s) constaté(s) sans ML, cause indirecte (audit du 2026-12-21)"
    },
    {
     "noeud": "tests/test_opening_450.py::test_every_protected_loop_is_played_by_a_store_and_no_serving_function_is",
     "categorie": "b",
     "motif": "le cas porte sur le profil SÉMANTIQUE (encodeur chargé en différé, vecteurs ou JSONL), qui exige faiss, absent du venv lexical ; refus voulu, sans repli (memory.py _require_semantic_closure)",
-    "preuve": "ProfileError: The semantic retrieval profile needs packages that are not installed (faiss) ; déduit du code, à rejouer dans l'environnement lexical nu",
+    "preuve": "ProfileError: The semantic retrieval profile needs packages that are not installed (faiss) ; cause INDIRECTE, lue par une personne : le magasin commun à ces cas, préparé avec faiss par le premier d'entre eux, n'existe pas",
     "couverture": "suite sémantique macOS (dev450/runtime, faiss et torch) : 1 cas verts (Lot 2 v8, lot2v8-integ-final2)",
     "origine": "4.5.0 (Lots 1 à 7)",
     "cas_junit": 1,
-    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows"
+    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows",
+    "constat_450": "1 échec(s) constaté(s) sans ML, cause indirecte (audit du 2026-12-21)"
    },
    {
     "noeud": "tests/test_opening_450.py::test_a_stop_asked_right_after_an_opening_saves_nothing[sqlite]",
     "categorie": "b",
     "motif": "le cas porte sur le profil SÉMANTIQUE (encodeur chargé en différé, vecteurs ou JSONL), qui exige faiss, absent du venv lexical ; refus voulu, sans repli (memory.py _require_semantic_closure)",
-    "preuve": "ProfileError: The semantic retrieval profile needs packages that are not installed (faiss) ; déduit du code, à rejouer dans l'environnement lexical nu",
+    "preuve": "ProfileError: The semantic retrieval profile needs packages that are not installed (faiss) ; cause INDIRECTE, lue par une personne : le magasin commun à ces cas, préparé avec faiss par le premier d'entre eux, n'existe pas",
     "couverture": "suite sémantique macOS (dev450/runtime, faiss et torch) : 1 cas verts (Lot 2 v10, lot2v10-regle-b10-c)",
     "origine": "4.5.0 (Lots 1 à 7)",
     "cas_junit": 1,
-    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows"
+    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows",
+    "constat_450": "1 échec(s) constaté(s) sans ML, cause indirecte (audit du 2026-12-21)"
    },
    {
     "noeud": "tests/test_opening_450.py::test_a_stop_asked_right_after_an_opening_saves_nothing[jsonl]",
     "categorie": "b",
     "motif": "le cas porte sur le profil SÉMANTIQUE (encodeur chargé en différé, vecteurs ou JSONL), qui exige faiss, absent du venv lexical ; refus voulu, sans repli (memory.py _require_semantic_closure)",
-    "preuve": "ProfileError: The semantic retrieval profile needs packages that are not installed (faiss) ; déduit du code, à rejouer dans l'environnement lexical nu",
+    "preuve": "ProfileError: The semantic retrieval profile needs packages that are not installed (faiss) ; cause INDIRECTE, lue par une personne : le magasin commun à ces cas, préparé avec faiss par le premier d'entre eux, n'existe pas",
     "couverture": "suite sémantique macOS (dev450/runtime, faiss et torch) : 1 cas verts (Lot 2 v10, lot2v10-regle-b10-c)",
     "origine": "4.5.0 (Lots 1 à 7)",
     "cas_junit": 1,
-    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows"
+    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows",
+    "constat_450": "1 échec(s) constaté(s) sans ML, cause indirecte (audit du 2026-12-21)"
    },
    {
     "noeud": "tests/test_startup_450.py::test_a_stop_signal_at_each_phase_ends_cleanly_with_the_lease_released[blocks]",
     "categorie": "b",
     "motif": "le cas porte sur le profil SÉMANTIQUE (encodeur chargé en différé, vecteurs ou JSONL), qui exige faiss, absent du venv lexical ; refus voulu, sans repli (memory.py _require_semantic_closure)",
-    "preuve": "ProfileError: The semantic retrieval profile needs packages that are not installed (faiss) ; déduit du code, à rejouer dans l'environnement lexical nu",
+    "preuve": "memory_os_v4.config.ProfileError: The semantic retrieval profile needs packages that are not installed (faiss)",
     "couverture": "suite sémantique macOS (dev450/runtime, faiss et torch) : 1 cas verts (Lot 2 v7, lot2v7-integ-final)",
     "origine": "4.5.0 (Lots 1 à 7)",
     "cas_junit": 1,
-    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows"
+    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows",
+    "constat_450": "1 échec(s) constaté(s) sans ML, cause directe (audit du 2026-12-21)"
    },
    {
     "noeud": "tests/test_startup_450.py::test_a_stop_signal_at_each_phase_ends_cleanly_with_the_lease_released[indexes]",
     "categorie": "b",
     "motif": "le cas porte sur le profil SÉMANTIQUE (encodeur chargé en différé, vecteurs ou JSONL), qui exige faiss, absent du venv lexical ; refus voulu, sans repli (memory.py _require_semantic_closure)",
-    "preuve": "ProfileError: The semantic retrieval profile needs packages that are not installed (faiss) ; déduit du code, à rejouer dans l'environnement lexical nu",
+    "preuve": "memory_os_v4.config.ProfileError: The semantic retrieval profile needs packages that are not installed (faiss)",
     "couverture": "suite sémantique macOS (dev450/runtime, faiss et torch) : 1 cas verts (Lot 2 v7, lot2v7-integ-final)",
     "origine": "4.5.0 (Lots 1 à 7)",
     "cas_junit": 1,
+    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows",
+    "constat_450": "1 échec(s) constaté(s) sans ML, cause directe (audit du 2026-12-21)"
+   },
+   {
+    "noeud": "tests/test_pure_reads_jsonl_450.py::test_100_calls_of_each_read_only_tool_write_nothing",
+    "categorie": "b",
+    "motif": "le cas rejoue test_pure_reads_450 sur JSONL, ou sur SQLite avec l'encodeur hash : profil sémantique, qui exige faiss, absent du venv lexical ; refus voulu, sans repli (memory.py _require_semantic_closure)",
+    "preuve": "memory_os_v4.config.ProfileError: The semantic retrieval profile needs packages that are not installed (faiss)",
+    "couverture": "suite sémantique macOS (dev450/runtime, faiss et torch) : 2 cas verts (commits-complet-f)",
+    "origine": "4.5.0 (Lots 1 à 7)",
+    "cas_junit": 2,
+    "constat_450": "2 échec(s) sur 2 cas de la fonction, inventaire complet : les 128 cas du fichier joués avec et sans ML (audit du 2026-12-21)",
+    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows"
+   },
+   {
+    "noeud": "tests/test_pure_reads_jsonl_450.py::test_a_request_id_given_to_the_engine_for_a_read_is_not_recorded",
+    "categorie": "b",
+    "motif": "le cas rejoue test_pure_reads_450 sur JSONL, ou sur SQLite avec l'encodeur hash : profil sémantique, qui exige faiss, absent du venv lexical ; refus voulu, sans repli (memory.py _require_semantic_closure)",
+    "preuve": "memory_os_v4.config.ProfileError: The semantic retrieval profile needs packages that are not installed (faiss)",
+    "couverture": "suite sémantique macOS (dev450/runtime, faiss et torch) : 2 cas verts (commits-complet-f)",
+    "origine": "4.5.0 (Lots 1 à 7)",
+    "cas_junit": 2,
+    "constat_450": "2 échec(s) sur 2 cas de la fonction, inventaire complet : les 128 cas du fichier joués avec et sans ML (audit du 2026-12-21)",
+    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows"
+   },
+   {
+    "noeud": "tests/test_pure_reads_jsonl_450.py::test_a_read_only_window_serves_the_reads_and_its_close_writes_nothing",
+    "categorie": "b",
+    "motif": "le cas rejoue test_pure_reads_450 sur JSONL, ou sur SQLite avec l'encodeur hash : profil sémantique, qui exige faiss, absent du venv lexical ; refus voulu, sans repli (memory.py _require_semantic_closure)",
+    "preuve": "memory_os_v4.config.ProfileError: The semantic retrieval profile needs packages that are not installed (faiss)",
+    "couverture": "suite sémantique macOS (dev450/runtime, faiss et torch) : 2 cas verts (commits-complet-f)",
+    "origine": "4.5.0 (Lots 1 à 7)",
+    "cas_junit": 2,
+    "constat_450": "2 échec(s) sur 2 cas de la fonction, inventaire complet : les 128 cas du fichier joués avec et sans ML (audit du 2026-12-21)",
+    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows"
+   },
+   {
+    "noeud": "tests/test_pure_reads_jsonl_450.py::test_reads_then_a_mutation_store_the_counts_and_no_version",
+    "categorie": "b",
+    "motif": "le cas rejoue test_pure_reads_450 sur JSONL, ou sur SQLite avec l'encodeur hash : profil sémantique, qui exige faiss, absent du venv lexical ; refus voulu, sans repli (memory.py _require_semantic_closure)",
+    "preuve": "memory_os_v4.config.ProfileError: The semantic retrieval profile needs packages that are not installed (faiss)",
+    "couverture": "suite sémantique macOS (dev450/runtime, faiss et torch) : 2 cas verts (commits-complet-f)",
+    "origine": "4.5.0 (Lots 1 à 7)",
+    "cas_junit": 2,
+    "constat_450": "2 échec(s) sur 2 cas de la fonction, inventaire complet : les 128 cas du fichier joués avec et sans ML (audit du 2026-12-21)",
+    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows"
+   },
+   {
+    "noeud": "tests/test_pure_reads_jsonl_450.py::test_a_new_version_of_an_item_keeps_the_count_of_its_previous_version",
+    "categorie": "b",
+    "motif": "le cas rejoue test_pure_reads_450 sur JSONL, ou sur SQLite avec l'encodeur hash : profil sémantique, qui exige faiss, absent du venv lexical ; refus voulu, sans repli (memory.py _require_semantic_closure)",
+    "preuve": "memory_os_v4.config.ProfileError: The semantic retrieval profile needs packages that are not installed (faiss)",
+    "couverture": "suite sémantique macOS (dev450/runtime, faiss et torch) : 2 cas verts (commits-complet-f)",
+    "origine": "4.5.0 (Lots 1 à 7)",
+    "cas_junit": 2,
+    "constat_450": "2 échec(s) sur 2 cas de la fonction, inventaire complet : les 128 cas du fichier joués avec et sans ML (audit du 2026-12-21)",
+    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows"
+   },
+   {
+    "noeud": "tests/test_pure_reads_jsonl_450.py::test_a_clean_close_after_reads_only_keeps_the_counts",
+    "categorie": "b",
+    "motif": "le cas rejoue test_pure_reads_450 sur JSONL, ou sur SQLite avec l'encodeur hash : profil sémantique, qui exige faiss, absent du venv lexical ; refus voulu, sans repli (memory.py _require_semantic_closure)",
+    "preuve": "memory_os_v4.config.ProfileError: The semantic retrieval profile needs packages that are not installed (faiss)",
+    "couverture": "suite sémantique macOS (dev450/runtime, faiss et torch) : 2 cas verts (commits-complet-f)",
+    "origine": "4.5.0 (Lots 1 à 7)",
+    "cas_junit": 2,
+    "constat_450": "2 échec(s) sur 2 cas de la fonction, inventaire complet : les 128 cas du fichier joués avec et sans ML (audit du 2026-12-21)",
+    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows"
+   },
+   {
+    "noeud": "tests/test_pure_reads_jsonl_450.py::test_a_sudden_stop_loses_the_accesses_not_stored_yet_and_nothing_else",
+    "categorie": "b",
+    "motif": "le cas rejoue test_pure_reads_450 sur JSONL, ou sur SQLite avec l'encodeur hash : profil sémantique, qui exige faiss, absent du venv lexical ; refus voulu, sans repli (memory.py _require_semantic_closure)",
+    "preuve": "memory_os_v4.config.ProfileError: The semantic retrieval profile needs packages that are not installed (faiss)",
+    "couverture": "suite sémantique macOS (dev450/runtime, faiss et torch) : 2 cas verts (commits-complet-f)",
+    "origine": "4.5.0 (Lots 1 à 7)",
+    "cas_junit": 2,
+    "constat_450": "2 échec(s) sur 2 cas de la fonction, inventaire complet : les 128 cas du fichier joués avec et sans ML (audit du 2026-12-21)",
+    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows"
+   },
+   {
+    "noeud": "tests/test_pure_reads_jsonl_450.py::test_a_mutation_that_fails_keeps_the_accesses_of_the_reads_before_it",
+    "categorie": "b",
+    "motif": "le cas rejoue test_pure_reads_450 sur JSONL, ou sur SQLite avec l'encodeur hash : profil sémantique, qui exige faiss, absent du venv lexical ; refus voulu, sans repli (memory.py _require_semantic_closure)",
+    "preuve": "memory_os_v4.config.ProfileError: The semantic retrieval profile needs packages that are not installed (faiss)",
+    "couverture": "suite sémantique macOS (dev450/runtime, faiss et torch) : 2 cas verts (commits-complet-f)",
+    "origine": "4.5.0 (Lots 1 à 7)",
+    "cas_junit": 2,
+    "constat_450": "2 échec(s) sur 2 cas de la fonction, inventaire complet : les 128 cas du fichier joués avec et sans ML (audit du 2026-12-21)",
+    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows"
+   },
+   {
+    "noeud": "tests/test_pure_reads_jsonl_450.py::test_the_counts_that_441_wrote_in_the_versions_are_taken_over",
+    "categorie": "b",
+    "motif": "le cas rejoue test_pure_reads_450 sur JSONL, ou sur SQLite avec l'encodeur hash : profil sémantique, qui exige faiss, absent du venv lexical ; refus voulu, sans repli (memory.py _require_semantic_closure)",
+    "preuve": "memory_os_v4.config.ProfileError: The semantic retrieval profile needs packages that are not installed (faiss)",
+    "couverture": "suite sémantique macOS (dev450/runtime, faiss et torch) : 2 cas verts (commits-complet-f)",
+    "origine": "4.5.0 (Lots 1 à 7)",
+    "cas_junit": 2,
+    "constat_450": "2 échec(s) sur 2 cas de la fonction, inventaire complet : les 128 cas du fichier joués avec et sans ML (audit du 2026-12-21)",
+    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows"
+   },
+   {
+    "noeud": "tests/test_pure_reads_jsonl_450.py::test_a_damaged_access_count_never_passes_for_a_valid_one",
+    "categorie": "b",
+    "motif": "le cas rejoue test_pure_reads_450 sur JSONL, ou sur SQLite avec l'encodeur hash : profil sémantique, qui exige faiss, absent du venv lexical ; refus voulu, sans repli (memory.py _require_semantic_closure)",
+    "preuve": "memory_os_v4.config.ProfileError: The semantic retrieval profile needs packages that are not installed (faiss)",
+    "couverture": "suite sémantique macOS (dev450/runtime, faiss et torch) : 2 cas verts (commits-complet-f)",
+    "origine": "4.5.0 (Lots 1 à 7)",
+    "cas_junit": 2,
+    "constat_450": "2 échec(s) sur 2 cas de la fonction, inventaire complet : les 128 cas du fichier joués avec et sans ML (audit du 2026-12-21)",
+    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows"
+   },
+   {
+    "noeud": "tests/test_pure_reads_jsonl_450.py::test_consolidate_and_the_ranking_are_those_of_441",
+    "categorie": "b",
+    "motif": "le cas rejoue test_pure_reads_450 sur JSONL, ou sur SQLite avec l'encodeur hash : profil sémantique, qui exige faiss, absent du venv lexical ; refus voulu, sans repli (memory.py _require_semantic_closure)",
+    "preuve": "memory_os_v4.config.ProfileError: The semantic retrieval profile needs packages that are not installed (faiss)",
+    "couverture": "suite sémantique macOS (dev450/runtime, faiss et torch) : 2 cas verts (commits-complet-f)",
+    "origine": "4.5.0 (Lots 1 à 7)",
+    "cas_junit": 2,
+    "constat_450": "2 échec(s) sur 2 cas de la fonction, inventaire complet : les 128 cas du fichier joués avec et sans ML (audit du 2026-12-21)",
+    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows"
+   },
+   {
+    "noeud": "tests/test_pure_reads_jsonl_450.py::test_60_reads_during_a_mutation_see_a_committed_state_and_take_no_write_lock[jsonl_hash-committed]",
+    "categorie": "b",
+    "motif": "le cas rejoue test_pure_reads_450 sur JSONL, ou sur SQLite avec l'encodeur hash : profil sémantique, qui exige faiss, absent du venv lexical ; refus voulu, sans repli (memory.py _require_semantic_closure)",
+    "preuve": "memory_os_v4.config.ProfileError: The semantic retrieval profile needs packages that are not installed (faiss)",
+    "couverture": "suite sémantique macOS (dev450/runtime, faiss et torch) : 1 cas verts (commits-complet-f)",
+    "origine": "4.5.0 (Lots 1 à 7)",
+    "cas_junit": 1,
+    "constat_450": "1 échec(s) sur 4 cas de la fonction, inventaire complet : les 128 cas du fichier joués avec et sans ML (audit du 2026-12-21)",
+    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows"
+   },
+   {
+    "noeud": "tests/test_pure_reads_jsonl_450.py::test_60_reads_during_a_mutation_see_a_committed_state_and_take_no_write_lock[sqlite_hash-committed]",
+    "categorie": "b",
+    "motif": "le cas rejoue test_pure_reads_450 sur JSONL, ou sur SQLite avec l'encodeur hash : profil sémantique, qui exige faiss, absent du venv lexical ; refus voulu, sans repli (memory.py _require_semantic_closure)",
+    "preuve": "memory_os_v4.config.ProfileError: The semantic retrieval profile needs packages that are not installed (faiss)",
+    "couverture": "suite sémantique macOS (dev450/runtime, faiss et torch) : 1 cas verts (commits-complet-f)",
+    "origine": "4.5.0 (Lots 1 à 7)",
+    "cas_junit": 1,
+    "constat_450": "1 échec(s) sur 4 cas de la fonction, inventaire complet : les 128 cas du fichier joués avec et sans ML (audit du 2026-12-21)",
+    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows"
+   },
+   {
+    "noeud": "tests/test_pure_reads_jsonl_450.py::test_60_reads_during_a_mutation_see_a_committed_state_and_take_no_write_lock[sqlite_hash-rolled_back]",
+    "categorie": "b",
+    "motif": "le cas rejoue test_pure_reads_450 sur JSONL, ou sur SQLite avec l'encodeur hash : profil sémantique, qui exige faiss, absent du venv lexical ; refus voulu, sans repli (memory.py _require_semantic_closure)",
+    "preuve": "memory_os_v4.config.ProfileError: The semantic retrieval profile needs packages that are not installed (faiss)",
+    "couverture": "suite sémantique macOS (dev450/runtime, faiss et torch) : 1 cas verts (commits-complet-f)",
+    "origine": "4.5.0 (Lots 1 à 7)",
+    "cas_junit": 1,
+    "constat_450": "1 échec(s) sur 4 cas de la fonction, inventaire complet : les 128 cas du fichier joués avec et sans ML (audit du 2026-12-21)",
+    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows"
+   },
+   {
+    "noeud": "tests/test_pure_reads_jsonl_450.py::test_a_read_runs_while_another_process_holds_the_write_lock",
+    "categorie": "b",
+    "motif": "le cas rejoue test_pure_reads_450 sur JSONL, ou sur SQLite avec l'encodeur hash : profil sémantique, qui exige faiss, absent du venv lexical ; refus voulu, sans repli (memory.py _require_semantic_closure)",
+    "preuve": "memory_os_v4.config.ProfileError: The semantic retrieval profile needs packages that are not installed (faiss)",
+    "couverture": "suite sémantique macOS (dev450/runtime, faiss et torch) : 2 cas verts (commits-complet-f)",
+    "origine": "4.5.0 (Lots 1 à 7)",
+    "cas_junit": 2,
+    "constat_450": "2 échec(s) sur 2 cas de la fonction, inventaire complet : les 128 cas du fichier joués avec et sans ML (audit du 2026-12-21)",
+    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows"
+   },
+   {
+    "noeud": "tests/test_pure_reads_jsonl_450.py::test_the_jsonl_access_file_is_a_valid_file_of_the_store[jsonl_hash]",
+    "categorie": "b",
+    "motif": "le cas rejoue test_pure_reads_450 sur JSONL, ou sur SQLite avec l'encodeur hash : profil sémantique, qui exige faiss, absent du venv lexical ; refus voulu, sans repli (memory.py _require_semantic_closure)",
+    "preuve": "memory_os_v4.config.ProfileError: The semantic retrieval profile needs packages that are not installed (faiss)",
+    "couverture": "suite sémantique macOS (dev450/runtime, faiss et torch) : 1 cas verts (commits-complet-f)",
+    "origine": "4.5.0 (Lots 1 à 7)",
+    "cas_junit": 1,
+    "constat_450": "1 échec(s) sur 2 cas de la fonction, inventaire complet : les 128 cas du fichier joués avec et sans ML (audit du 2026-12-21)",
+    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows"
+   },
+   {
+    "noeud": "tests/test_pure_reads_jsonl_450.py::test_an_interrupted_write_of_the_access_file_leaves_the_previous_one[jsonl_hash]",
+    "categorie": "b",
+    "motif": "le cas rejoue test_pure_reads_450 sur JSONL, ou sur SQLite avec l'encodeur hash : profil sémantique, qui exige faiss, absent du venv lexical ; refus voulu, sans repli (memory.py _require_semantic_closure)",
+    "preuve": "memory_os_v4.config.ProfileError: The semantic retrieval profile needs packages that are not installed (faiss)",
+    "couverture": "suite sémantique macOS (dev450/runtime, faiss et torch) : 1 cas verts (commits-complet-f)",
+    "origine": "4.5.0 (Lots 1 à 7)",
+    "cas_junit": 1,
+    "constat_450": "1 échec(s) sur 2 cas de la fonction, inventaire complet : les 128 cas du fichier joués avec et sans ML (audit du 2026-12-21)",
+    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows"
+   },
+   {
+    "noeud": "tests/test_pure_reads_jsonl_450.py::test_equal_scores_keep_one_fixed_order_through_reads_restarts_vacuum_and_purge",
+    "categorie": "b",
+    "motif": "le cas rejoue test_pure_reads_450 sur JSONL, ou sur SQLite avec l'encodeur hash : profil sémantique, qui exige faiss, absent du venv lexical ; refus voulu, sans repli (memory.py _require_semantic_closure)",
+    "preuve": "memory_os_v4.config.ProfileError: The semantic retrieval profile needs packages that are not installed (faiss)",
+    "couverture": "suite sémantique macOS (dev450/runtime, faiss et torch) : 2 cas verts (commits-complet-f)",
+    "origine": "4.5.0 (Lots 1 à 7)",
+    "cas_junit": 2,
+    "constat_450": "2 échec(s) sur 2 cas de la fonction, inventaire complet : les 128 cas du fichier joués avec et sans ML (audit du 2026-12-21)",
+    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows"
+   },
+   {
+    "noeud": "tests/test_pure_reads_jsonl_450.py::test_the_ranking_is_that_of_441_when_the_raw_scores_of_every_channel_differ",
+    "categorie": "b",
+    "motif": "le cas rejoue test_pure_reads_450 sur JSONL, ou sur SQLite avec l'encodeur hash : profil sémantique, qui exige faiss, absent du venv lexical ; refus voulu, sans repli (memory.py _require_semantic_closure)",
+    "preuve": "memory_os_v4.config.ProfileError: The semantic retrieval profile needs packages that are not installed (faiss)",
+    "couverture": "suite sémantique macOS (dev450/runtime, faiss et torch) : 2 cas verts (commits-complet-f)",
+    "origine": "4.5.0 (Lots 1 à 7)",
+    "cas_junit": 2,
+    "constat_450": "2 échec(s) sur 2 cas de la fonction, inventaire complet : les 128 cas du fichier joués avec et sans ML (audit du 2026-12-21)",
+    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows"
+   },
+   {
+    "noeud": "tests/test_pure_reads_jsonl_450.py::test_every_way_to_a_ranking_is_that_of_441_on_the_store_that_441_leaves",
+    "categorie": "b",
+    "motif": "le cas rejoue test_pure_reads_450 sur JSONL, ou sur SQLite avec l'encodeur hash : profil sémantique, qui exige faiss, absent du venv lexical ; refus voulu, sans repli (memory.py _require_semantic_closure)",
+    "preuve": "memory_os_v4.config.ProfileError: The semantic retrieval profile needs packages that are not installed (faiss)",
+    "couverture": "suite sémantique macOS (dev450/runtime, faiss et torch) : 2 cas verts (commits-complet-f)",
+    "origine": "4.5.0 (Lots 1 à 7)",
+    "cas_junit": 2,
+    "constat_450": "2 échec(s) sur 2 cas de la fonction, inventaire complet : les 128 cas du fichier joués avec et sans ML (audit du 2026-12-21)",
+    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows"
+   },
+   {
+    "noeud": "tests/test_pure_reads_jsonl_450.py::test_neither_the_order_of_the_writes_nor_the_reads_change_a_ranking_with_equal_raw_scores",
+    "categorie": "b",
+    "motif": "le cas rejoue test_pure_reads_450 sur JSONL, ou sur SQLite avec l'encodeur hash : profil sémantique, qui exige faiss, absent du venv lexical ; refus voulu, sans repli (memory.py _require_semantic_closure)",
+    "preuve": "memory_os_v4.config.ProfileError: The semantic retrieval profile needs packages that are not installed (faiss)",
+    "couverture": "suite sémantique macOS (dev450/runtime, faiss et torch) : 4 cas verts (commits-complet-f)",
+    "origine": "4.5.0 (Lots 1 à 7)",
+    "cas_junit": 4,
+    "constat_450": "4 échec(s) sur 4 cas de la fonction, inventaire complet : les 128 cas du fichier joués avec et sans ML (audit du 2026-12-21)",
+    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows"
+   },
+   {
+    "noeud": "tests/test_pure_reads_jsonl_450.py::test_each_surface_breaks_its_ties_by_one_of_the_two_declared_keys",
+    "categorie": "b",
+    "motif": "le cas rejoue test_pure_reads_450 sur JSONL, ou sur SQLite avec l'encodeur hash : profil sémantique, qui exige faiss, absent du venv lexical ; refus voulu, sans repli (memory.py _require_semantic_closure)",
+    "preuve": "memory_os_v4.config.ProfileError: The semantic retrieval profile needs packages that are not installed (faiss)",
+    "couverture": "suite sémantique macOS (dev450/runtime, faiss et torch) : 2 cas verts (commits-complet-f)",
+    "origine": "4.5.0 (Lots 1 à 7)",
+    "cas_junit": 2,
+    "constat_450": "2 échec(s) sur 2 cas de la fonction, inventaire complet : les 128 cas du fichier joués avec et sans ML (audit du 2026-12-21)",
+    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows"
+   },
+   {
+    "noeud": "tests/test_pure_reads_jsonl_450.py::test_the_rank_of_the_first_write_serves_the_neighbours_of_a_document_and_nothing_else",
+    "categorie": "b",
+    "motif": "le cas rejoue test_pure_reads_450 sur JSONL, ou sur SQLite avec l'encodeur hash : profil sémantique, qui exige faiss, absent du venv lexical ; refus voulu, sans repli (memory.py _require_semantic_closure)",
+    "preuve": "memory_os_v4.config.ProfileError: The semantic retrieval profile needs packages that are not installed (faiss)",
+    "couverture": "suite sémantique macOS (dev450/runtime, faiss et torch) : 2 cas verts (commits-complet-f)",
+    "origine": "4.5.0 (Lots 1 à 7)",
+    "cas_junit": 2,
+    "constat_450": "2 échec(s) sur 2 cas de la fonction, inventaire complet : les 128 cas du fichier joués avec et sans ML (audit du 2026-12-21)",
+    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows"
+   },
+   {
+    "noeud": "tests/test_pure_reads_jsonl_450.py::test_the_stages_that_rank_again_break_their_ties_by_id_too",
+    "categorie": "b",
+    "motif": "le cas rejoue test_pure_reads_450 sur JSONL, ou sur SQLite avec l'encodeur hash : profil sémantique, qui exige faiss, absent du venv lexical ; refus voulu, sans repli (memory.py _require_semantic_closure)",
+    "preuve": "memory_os_v4.config.ProfileError: The semantic retrieval profile needs packages that are not installed (faiss)",
+    "couverture": "suite sémantique macOS (dev450/runtime, faiss et torch) : 2 cas verts (commits-complet-f)",
+    "origine": "4.5.0 (Lots 1 à 7)",
+    "cas_junit": 2,
+    "constat_450": "2 échec(s) sur 2 cas de la fonction, inventaire complet : les 128 cas du fichier joués avec et sans ML (audit du 2026-12-21)",
+    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows"
+   },
+   {
+    "noeud": "tests/test_pure_reads_jsonl_450.py::test_the_order_of_the_items_holds_for_items_written_later_out_of_order",
+    "categorie": "b",
+    "motif": "le cas rejoue test_pure_reads_450 sur JSONL, ou sur SQLite avec l'encodeur hash : profil sémantique, qui exige faiss, absent du venv lexical ; refus voulu, sans repli (memory.py _require_semantic_closure)",
+    "preuve": "memory_os_v4.config.ProfileError: The semantic retrieval profile needs packages that are not installed (faiss)",
+    "couverture": "suite sémantique macOS (dev450/runtime, faiss et torch) : 2 cas verts (commits-complet-f)",
+    "origine": "4.5.0 (Lots 1 à 7)",
+    "cas_junit": 2,
+    "constat_450": "2 échec(s) sur 2 cas de la fonction, inventaire complet : les 128 cas du fichier joués avec et sans ML (audit du 2026-12-21)",
+    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows"
+   },
+   {
+    "noeud": "tests/test_pure_reads_jsonl_450.py::test_items_of_one_instant_follow_the_time_of_their_event_then_their_id",
+    "categorie": "b",
+    "motif": "le cas rejoue test_pure_reads_450 sur JSONL, ou sur SQLite avec l'encodeur hash : profil sémantique, qui exige faiss, absent du venv lexical ; refus voulu, sans repli (memory.py _require_semantic_closure)",
+    "preuve": "memory_os_v4.config.ProfileError: The semantic retrieval profile needs packages that are not installed (faiss)",
+    "couverture": "suite sémantique macOS (dev450/runtime, faiss et torch) : 2 cas verts (commits-complet-f)",
+    "origine": "4.5.0 (Lots 1 à 7)",
+    "cas_junit": 2,
+    "constat_450": "2 échec(s) sur 2 cas de la fonction, inventaire complet : les 128 cas du fichier joués avec et sans ML (audit du 2026-12-21)",
+    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows"
+   },
+   {
+    "noeud": "tests/test_pure_reads_jsonl_450.py::test_a_conversation_keeps_its_order_before_and_after_a_restart",
+    "categorie": "b",
+    "motif": "le cas rejoue test_pure_reads_450 sur JSONL, ou sur SQLite avec l'encodeur hash : profil sémantique, qui exige faiss, absent du venv lexical ; refus voulu, sans repli (memory.py _require_semantic_closure)",
+    "preuve": "memory_os_v4.config.ProfileError: The semantic retrieval profile needs packages that are not installed (faiss)",
+    "couverture": "suite sémantique macOS (dev450/runtime, faiss et torch) : 2 cas verts (commits-complet-f)",
+    "origine": "4.5.0 (Lots 1 à 7)",
+    "cas_junit": 2,
+    "constat_450": "2 échec(s) sur 2 cas de la fonction, inventaire complet : les 128 cas du fichier joués avec et sans ML (audit du 2026-12-21)",
+    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows"
+   },
+   {
+    "noeud": "tests/test_pure_reads_jsonl_450.py::test_a_clock_ahead_once_does_not_push_every_later_creation_date",
+    "categorie": "b",
+    "motif": "le cas rejoue test_pure_reads_450 sur JSONL, ou sur SQLite avec l'encodeur hash : profil sémantique, qui exige faiss, absent du venv lexical ; refus voulu, sans repli (memory.py _require_semantic_closure)",
+    "preuve": "memory_os_v4.config.ProfileError: The semantic retrieval profile needs packages that are not installed (faiss)",
+    "couverture": "suite sémantique macOS (dev450/runtime, faiss et torch) : 2 cas verts (commits-complet-f)",
+    "origine": "4.5.0 (Lots 1 à 7)",
+    "cas_junit": 2,
+    "constat_450": "2 échec(s) sur 2 cas de la fonction, inventaire complet : les 128 cas du fichier joués avec et sans ML (audit du 2026-12-21)",
+    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows"
+   },
+   {
+    "noeud": "tests/test_pure_reads_jsonl_450.py::test_one_call_keeps_its_order_when_the_clock_goes_back_by_about_60_s",
+    "categorie": "b",
+    "motif": "le cas rejoue test_pure_reads_450 sur JSONL, ou sur SQLite avec l'encodeur hash : profil sémantique, qui exige faiss, absent du venv lexical ; refus voulu, sans repli (memory.py _require_semantic_closure)",
+    "preuve": "memory_os_v4.config.ProfileError: The semantic retrieval profile needs packages that are not installed (faiss)",
+    "couverture": "suite sémantique macOS (dev450/runtime, faiss et torch) : 12 cas verts (commits-complet-f)",
+    "origine": "4.5.0 (Lots 1 à 7)",
+    "cas_junit": 12,
+    "constat_450": "12 échec(s) sur 12 cas de la fonction, inventaire complet : les 128 cas du fichier joués avec et sans ML (audit du 2026-12-21)",
+    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows"
+   },
+   {
+    "noeud": "tests/test_pure_reads_jsonl_450.py::test_a_call_across_the_60_s_threshold_keeps_its_order",
+    "categorie": "b",
+    "motif": "le cas rejoue test_pure_reads_450 sur JSONL, ou sur SQLite avec l'encodeur hash : profil sémantique, qui exige faiss, absent du venv lexical ; refus voulu, sans repli (memory.py _require_semantic_closure)",
+    "preuve": "memory_os_v4.config.ProfileError: The semantic retrieval profile needs packages that are not installed (faiss)",
+    "couverture": "suite sémantique macOS (dev450/runtime, faiss et torch) : 6 cas verts (commits-complet-f)",
+    "origine": "4.5.0 (Lots 1 à 7)",
+    "cas_junit": 6,
+    "constat_450": "6 échec(s) sur 6 cas de la fonction, inventaire complet : les 128 cas du fichier joués avec et sans ML (audit du 2026-12-21)",
+    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows"
+   },
+   {
+    "noeud": "tests/test_pure_reads_jsonl_450.py::test_a_batch_out_of_order_is_sorted_once_not_item_by_item",
+    "categorie": "b",
+    "motif": "le cas rejoue test_pure_reads_450 sur JSONL, ou sur SQLite avec l'encodeur hash : profil sémantique, qui exige faiss, absent du venv lexical ; refus voulu, sans repli (memory.py _require_semantic_closure)",
+    "preuve": "memory_os_v4.config.ProfileError: The semantic retrieval profile needs packages that are not installed (faiss)",
+    "couverture": "suite sémantique macOS (dev450/runtime, faiss et torch) : 2 cas verts (commits-complet-f)",
+    "origine": "4.5.0 (Lots 1 à 7)",
+    "cas_junit": 2,
+    "constat_450": "2 échec(s) sur 2 cas de la fonction, inventaire complet : les 128 cas du fichier joués avec et sans ML (audit du 2026-12-21)",
+    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows"
+   },
+   {
+    "noeud": "tests/test_pure_reads_jsonl_450.py::test_the_count_of_an_item_that_is_gone_is_dropped_and_never_inherited[sqlite_hash]",
+    "categorie": "b",
+    "motif": "le cas rejoue test_pure_reads_450 sur JSONL, ou sur SQLite avec l'encodeur hash : profil sémantique, qui exige faiss, absent du venv lexical ; refus voulu, sans repli (memory.py _require_semantic_closure)",
+    "preuve": "memory_os_v4.config.ProfileError: The semantic retrieval profile needs packages that are not installed (faiss)",
+    "couverture": "suite sémantique macOS (dev450/runtime, faiss et torch) : 1 cas verts (commits-complet-f)",
+    "origine": "4.5.0 (Lots 1 à 7)",
+    "cas_junit": 1,
+    "constat_450": "1 échec(s) sur 2 cas de la fonction, inventaire complet : les 128 cas du fichier joués avec et sans ML (audit du 2026-12-21)",
+    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows"
+   },
+   {
+    "noeud": "tests/test_pure_reads_jsonl_450.py::test_a_count_left_by_an_item_that_is_gone_is_removed_by_the_next_mutation[sqlite_hash]",
+    "categorie": "b",
+    "motif": "le cas rejoue test_pure_reads_450 sur JSONL, ou sur SQLite avec l'encodeur hash : profil sémantique, qui exige faiss, absent du venv lexical ; refus voulu, sans repli (memory.py _require_semantic_closure)",
+    "preuve": "memory_os_v4.config.ProfileError: The semantic retrieval profile needs packages that are not installed (faiss)",
+    "couverture": "suite sémantique macOS (dev450/runtime, faiss et torch) : 1 cas verts (commits-complet-f)",
+    "origine": "4.5.0 (Lots 1 à 7)",
+    "cas_junit": 1,
+    "constat_450": "1 échec(s) sur 2 cas de la fonction, inventaire complet : les 128 cas du fichier joués avec et sans ML (audit du 2026-12-21)",
+    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows"
+   },
+   {
+    "noeud": "tests/test_pure_reads_jsonl_450.py::test_a_damaged_count_is_seen_by_the_integrity_check_and_the_backup[sqlite_hash]",
+    "categorie": "b",
+    "motif": "le cas rejoue test_pure_reads_450 sur JSONL, ou sur SQLite avec l'encodeur hash : profil sémantique, qui exige faiss, absent du venv lexical ; refus voulu, sans repli (memory.py _require_semantic_closure)",
+    "preuve": "memory_os_v4.config.ProfileError: The semantic retrieval profile needs packages that are not installed (faiss)",
+    "couverture": "suite sémantique macOS (dev450/runtime, faiss et torch) : 1 cas verts (commits-complet-f)",
+    "origine": "4.5.0 (Lots 1 à 7)",
+    "cas_junit": 1,
+    "constat_450": "1 échec(s) sur 2 cas de la fonction, inventaire complet : les 128 cas du fichier joués avec et sans ML (audit du 2026-12-21)",
+    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows"
+   },
+   {
+    "noeud": "tests/test_pure_reads_jsonl_450.py::test_the_access_counts_follow_a_migration_to_sqlite_and_an_export_back",
+    "categorie": "b",
+    "motif": "le cas rejoue test_pure_reads_450 sur JSONL, ou sur SQLite avec l'encodeur hash : profil sémantique, qui exige faiss, absent du venv lexical ; refus voulu, sans repli (memory.py _require_semantic_closure)",
+    "preuve": "memory_os_v4.config.ProfileError: The semantic retrieval profile needs packages that are not installed (faiss)",
+    "couverture": "suite sémantique macOS (dev450/runtime, faiss et torch) : 1 cas verts (commits-complet-f)",
+    "origine": "4.5.0 (Lots 1 à 7)",
+    "cas_junit": 1,
+    "constat_450": "1 échec(s) sur 1 cas de la fonction, inventaire complet : les 128 cas du fichier joués avec et sans ML (audit du 2026-12-21)",
+    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows"
+   },
+   {
+    "noeud": "tests/test_pure_reads_jsonl_450.py::test_a_migration_whose_counts_differ_from_the_source_is_refused",
+    "categorie": "b",
+    "motif": "le cas rejoue test_pure_reads_450 sur JSONL, ou sur SQLite avec l'encodeur hash : profil sémantique, qui exige faiss, absent du venv lexical ; refus voulu, sans repli (memory.py _require_semantic_closure)",
+    "preuve": "memory_os_v4.config.ProfileError: The semantic retrieval profile needs packages that are not installed (faiss)",
+    "couverture": "suite sémantique macOS (dev450/runtime, faiss et torch) : 1 cas verts (commits-complet-f)",
+    "origine": "4.5.0 (Lots 1 à 7)",
+    "cas_junit": 1,
+    "constat_450": "1 échec(s) sur 1 cas de la fonction, inventaire complet : les 128 cas du fichier joués avec et sans ML (audit du 2026-12-21)",
+    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows"
+   },
+   {
+    "noeud": "tests/test_pure_reads_jsonl_450.py::test_equal_dense_scores_are_ranked_by_id_not_by_the_order_of_the_index",
+    "categorie": "b",
+    "motif": "le cas rejoue test_pure_reads_450 sur JSONL, ou sur SQLite avec l'encodeur hash : profil sémantique, qui exige faiss, absent du venv lexical ; refus voulu, sans repli (memory.py _require_semantic_closure)",
+    "preuve": "ModuleNotFoundError: No module named 'faiss'",
+    "couverture": "suite sémantique macOS (dev450/runtime, faiss et torch) : 1 cas verts (commits-complet-f)",
+    "origine": "4.5.0 (Lots 1 à 7)",
+    "cas_junit": 1,
+    "constat_450": "1 échec(s) sur 1 cas de la fonction, inventaire complet : les 128 cas du fichier joués avec et sans ML (audit du 2026-12-21)",
+    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows"
+   },
+   {
+    "noeud": "tests/test_pure_reads_jsonl_450.py::test_more_equal_dense_scores_than_candidates_are_cut_in_id_order",
+    "categorie": "b",
+    "motif": "le cas rejoue test_pure_reads_450 sur JSONL, ou sur SQLite avec l'encodeur hash : profil sémantique, qui exige faiss, absent du venv lexical ; refus voulu, sans repli (memory.py _require_semantic_closure)",
+    "preuve": "ModuleNotFoundError: No module named 'faiss'",
+    "couverture": "suite sémantique macOS (dev450/runtime, faiss et torch) : 6 cas verts (commits-complet-f)",
+    "origine": "4.5.0 (Lots 1 à 7)",
+    "cas_junit": 6,
+    "constat_450": "6 échec(s) sur 6 cas de la fonction, inventaire complet : les 128 cas du fichier joués avec et sans ML (audit du 2026-12-21)",
+    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows"
+   },
+   {
+    "noeud": "tests/test_pure_reads_jsonl_450.py::test_multi_vector_candidates_cut_equal_chunk_scores_by_their_item",
+    "categorie": "b",
+    "motif": "le cas rejoue test_pure_reads_450 sur JSONL, ou sur SQLite avec l'encodeur hash : profil sémantique, qui exige faiss, absent du venv lexical ; refus voulu, sans repli (memory.py _require_semantic_closure)",
+    "preuve": "ModuleNotFoundError: No module named 'faiss'",
+    "couverture": "suite sémantique macOS (dev450/runtime, faiss et torch) : 6 cas verts (commits-complet-f)",
+    "origine": "4.5.0 (Lots 1 à 7)",
+    "cas_junit": 6,
+    "constat_450": "6 échec(s) sur 6 cas de la fonction, inventaire complet : les 128 cas du fichier joués avec et sans ML (audit du 2026-12-21)",
+    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows"
+   },
+   {
+    "noeud": "tests/test_pure_reads_jsonl_450.py::test_two_equal_dense_scores_are_fused_in_id_order_whatever_was_written_first",
+    "categorie": "b",
+    "motif": "le cas rejoue test_pure_reads_450 sur JSONL, ou sur SQLite avec l'encodeur hash : profil sémantique, qui exige faiss, absent du venv lexical ; refus voulu, sans repli (memory.py _require_semantic_closure)",
+    "preuve": "memory_os_v4.config.ProfileError: The semantic retrieval profile needs packages that are not installed (faiss)",
+    "couverture": "suite sémantique macOS (dev450/runtime, faiss et torch) : 6 cas verts (commits-complet-f)",
+    "origine": "4.5.0 (Lots 1 à 7)",
+    "cas_junit": 6,
+    "constat_450": "6 échec(s) sur 6 cas de la fonction, inventaire complet : les 128 cas du fichier joués avec et sans ML (audit du 2026-12-21)",
+    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows"
+   },
+   {
+    "noeud": "tests/test_pure_reads_jsonl_450.py::test_the_neighbours_of_a_document_of_441_are_those_that_441_added",
+    "categorie": "b",
+    "motif": "le cas rejoue test_pure_reads_450 sur JSONL, ou sur SQLite avec l'encodeur hash : profil sémantique, qui exige faiss, absent du venv lexical ; refus voulu, sans repli (memory.py _require_semantic_closure)",
+    "preuve": "memory_os_v4.config.ProfileError: The semantic retrieval profile needs packages that are not installed (faiss)",
+    "couverture": "suite sémantique macOS (dev450/runtime, faiss et torch) : 4 cas verts (commits-complet-f)",
+    "origine": "4.5.0 (Lots 1 à 7)",
+    "cas_junit": 4,
+    "constat_450": "4 échec(s) sur 4 cas de la fonction, inventaire complet : les 128 cas du fichier joués avec et sans ML (audit du 2026-12-21)",
+    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows"
+   },
+   {
+    "noeud": "tests/test_pure_reads_jsonl_450.py::test_the_order_of_a_document_does_not_follow_what_writes_its_chunks_again",
+    "categorie": "b",
+    "motif": "le cas rejoue test_pure_reads_450 sur JSONL, ou sur SQLite avec l'encodeur hash : profil sémantique, qui exige faiss, absent du venv lexical ; refus voulu, sans repli (memory.py _require_semantic_closure)",
+    "preuve": "memory_os_v4.config.ProfileError: The semantic retrieval profile needs packages that are not installed (faiss)",
+    "couverture": "suite sémantique macOS (dev450/runtime, faiss et torch) : 2 cas verts (commits-complet-f)",
+    "origine": "4.5.0 (Lots 1 à 7)",
+    "cas_junit": 2,
+    "constat_450": "2 échec(s) sur 2 cas de la fonction, inventaire complet : les 128 cas du fichier joués avec et sans ML (audit du 2026-12-21)",
+    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows"
+   },
+   {
+    "noeud": "tests/test_pure_reads_jsonl_450.py::test_the_order_of_a_document_goes_through_a_migration_and_an_export",
+    "categorie": "b",
+    "motif": "le cas rejoue test_pure_reads_450 sur JSONL, ou sur SQLite avec l'encodeur hash : profil sémantique, qui exige faiss, absent du venv lexical ; refus voulu, sans repli (memory.py _require_semantic_closure)",
+    "preuve": "memory_os_v4.config.ProfileError: The semantic retrieval profile needs packages that are not installed (faiss)",
+    "couverture": "suite sémantique macOS (dev450/runtime, faiss et torch) : 1 cas verts (commits-complet-f)",
+    "origine": "4.5.0 (Lots 1 à 7)",
+    "cas_junit": 1,
+    "constat_450": "1 échec(s) sur 1 cas de la fonction, inventaire complet : les 128 cas du fichier joués avec et sans ML (audit du 2026-12-21)",
+    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows"
+   },
+   {
+    "noeud": "tests/test_pure_reads_jsonl_450.py::test_the_order_of_a_document_goes_through_a_purge_and_vacuum",
+    "categorie": "b",
+    "motif": "le cas rejoue test_pure_reads_450 sur JSONL, ou sur SQLite avec l'encodeur hash : profil sémantique, qui exige faiss, absent du venv lexical ; refus voulu, sans repli (memory.py _require_semantic_closure)",
+    "preuve": "memory_os_v4.config.ProfileError: The semantic retrieval profile needs packages that are not installed (faiss)",
+    "couverture": "suite sémantique macOS (dev450/runtime, faiss et torch) : 1 cas verts (commits-complet-f)",
+    "origine": "4.5.0 (Lots 1 à 7)",
+    "cas_junit": 1,
+    "constat_450": "1 échec(s) sur 1 cas de la fonction, inventaire complet : les 128 cas du fichier joués avec et sans ML (audit du 2026-12-21)",
+    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows"
+   },
+   {
+    "noeud": "tests/test_pure_reads_jsonl_450.py::test_the_order_of_a_document_goes_through_a_snapshot_and_its_recovery",
+    "categorie": "b",
+    "motif": "le cas rejoue test_pure_reads_450 sur JSONL, ou sur SQLite avec l'encodeur hash : profil sémantique, qui exige faiss, absent du venv lexical ; refus voulu, sans repli (memory.py _require_semantic_closure)",
+    "preuve": "memory_os_v4.config.ProfileError: The semantic retrieval profile needs packages that are not installed (faiss)",
+    "couverture": "suite sémantique macOS (dev450/runtime, faiss et torch) : 1 cas verts (commits-complet-f)",
+    "origine": "4.5.0 (Lots 1 à 7)",
+    "cas_junit": 1,
+    "constat_450": "1 échec(s) sur 1 cas de la fonction, inventaire complet : les 128 cas du fichier joués avec et sans ML (audit du 2026-12-21)",
+    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows"
+   },
+   {
+    "noeud": "tests/test_pure_reads_jsonl_450.py::test_a_document_with_a_chunk_of_unknown_rank_follows_the_order_of_the_store",
+    "categorie": "b",
+    "motif": "le cas rejoue test_pure_reads_450 sur JSONL, ou sur SQLite avec l'encodeur hash : profil sémantique, qui exige faiss, absent du venv lexical ; refus voulu, sans repli (memory.py _require_semantic_closure)",
+    "preuve": "memory_os_v4.config.ProfileError: The semantic retrieval profile needs packages that are not installed (faiss)",
+    "couverture": "suite sémantique macOS (dev450/runtime, faiss et torch) : 2 cas verts (commits-complet-f)",
+    "origine": "4.5.0 (Lots 1 à 7)",
+    "cas_junit": 2,
+    "constat_450": "2 échec(s) sur 2 cas de la fonction, inventaire complet : les 128 cas du fichier joués avec et sans ML (audit du 2026-12-21)",
+    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows"
+   },
+   {
+    "noeud": "tests/test_pure_reads_jsonl_450.py::test_a_document_written_by_450_keeps_its_neighbours",
+    "categorie": "b",
+    "motif": "le cas rejoue test_pure_reads_450 sur JSONL, ou sur SQLite avec l'encodeur hash : profil sémantique, qui exige faiss, absent du venv lexical ; refus voulu, sans repli (memory.py _require_semantic_closure)",
+    "preuve": "memory_os_v4.config.ProfileError: The semantic retrieval profile needs packages that are not installed (faiss)",
+    "couverture": "suite sémantique macOS (dev450/runtime, faiss et torch) : 2 cas verts (commits-complet-f)",
+    "origine": "4.5.0 (Lots 1 à 7)",
+    "cas_junit": 2,
+    "constat_450": "2 échec(s) sur 2 cas de la fonction, inventaire complet : les 128 cas du fichier joués avec et sans ML (audit du 2026-12-21)",
+    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows"
+   },
+   {
+    "noeud": "tests/test_pure_reads_jsonl_450.py::test_a_raw_score_equal_to_one_that_is_not_shown_ranks_otherwise_than_441",
+    "categorie": "b",
+    "motif": "le cas rejoue test_pure_reads_450 sur JSONL, ou sur SQLite avec l'encodeur hash : profil sémantique, qui exige faiss, absent du venv lexical ; refus voulu, sans repli (memory.py _require_semantic_closure)",
+    "preuve": "memory_os_v4.config.ProfileError: The semantic retrieval profile needs packages that are not installed (faiss)",
+    "couverture": "suite sémantique macOS (dev450/runtime, faiss et torch) : 4 cas verts (commits-complet-f)",
+    "origine": "4.5.0 (Lots 1 à 7)",
+    "cas_junit": 4,
+    "constat_450": "4 échec(s) sur 4 cas de la fonction, inventaire complet : les 128 cas du fichier joués avec et sans ML (audit du 2026-12-21)",
+    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows"
+   },
+   {
+    "noeud": "tests/test_pure_reads_jsonl_450.py::test_the_duplicate_that_a_consolidation_keeps_is_ranked_with_its_own_importance",
+    "categorie": "b",
+    "motif": "le cas rejoue test_pure_reads_450 sur JSONL, ou sur SQLite avec l'encodeur hash : profil sémantique, qui exige faiss, absent du venv lexical ; refus voulu, sans repli (memory.py _require_semantic_closure)",
+    "preuve": "memory_os_v4.config.ProfileError: The semantic retrieval profile needs packages that are not installed (faiss)",
+    "couverture": "suite sémantique macOS (dev450/runtime, faiss et torch) : 2 cas verts (commits-complet-f)",
+    "origine": "4.5.0 (Lots 1 à 7)",
+    "cas_junit": 2,
+    "constat_450": "2 échec(s) sur 2 cas de la fonction, inventaire complet : les 128 cas du fichier joués avec et sans ML (audit du 2026-12-21)",
+    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows"
+   },
+   {
+    "noeud": "tests/test_pure_reads_jsonl_450.py::test_a_sudden_stop_can_change_a_later_ranking",
+    "categorie": "b",
+    "motif": "le cas rejoue test_pure_reads_450 sur JSONL, ou sur SQLite avec l'encodeur hash : profil sémantique, qui exige faiss, absent du venv lexical ; refus voulu, sans repli (memory.py _require_semantic_closure)",
+    "preuve": "memory_os_v4.config.ProfileError: The semantic retrieval profile needs packages that are not installed (faiss)",
+    "couverture": "suite sémantique macOS (dev450/runtime, faiss et torch) : 2 cas verts (commits-complet-f)",
+    "origine": "4.5.0 (Lots 1 à 7)",
+    "cas_junit": 2,
+    "constat_450": "2 échec(s) sur 2 cas de la fonction, inventaire complet : les 128 cas du fichier joués avec et sans ML (audit du 2026-12-21)",
+    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows"
+   },
+   {
+    "noeud": "tests/test_pure_reads_jsonl_450.py::test_the_first_search_of_an_engine_with_a_deferred_encoder_and_an_incomplete_cache_writes_nothing",
+    "categorie": "b",
+    "motif": "le cas rejoue test_pure_reads_450 sur JSONL, ou sur SQLite avec l'encodeur hash : profil sémantique, qui exige faiss, absent du venv lexical ; refus voulu, sans repli (memory.py _require_semantic_closure)",
+    "preuve": "memory_os_v4.config.ProfileError: The semantic retrieval profile needs packages that are not installed (faiss, torch, sentence_transformers, transformers)",
+    "couverture": "suite sémantique macOS (dev450/runtime, faiss et torch) : 1 cas verts (commits-complet-f)",
+    "origine": "4.5.0 (Lots 1 à 7)",
+    "cas_junit": 1,
+    "constat_450": "1 échec(s) sur 1 cas de la fonction, inventaire complet : les 128 cas du fichier joués avec et sans ML (audit du 2026-12-21)",
     "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows"
    }
   ]
@@ -5196,7 +5790,7 @@
      "motif": "cas natif de windows-task.yml : exige son environnement et le système Windows qu'il prépare",
      "preuve": "jamais joué par P1 : décidé sur le workflow (windows-task.yml) et la docstring du module, sans échec observé",
      "couverture": "windows-task.yml, inventaire exact (aucune valeur de porte)",
-     "origine": "4.5.0 (Lot 7)"
+     "origine": "4.5.0 (Lots 1 à 7)"
     },
     {
      "noeud": "tests/test_logon_task_windows_450.py::test_windows_the_probe_says_which_tasks_run_here",
@@ -5204,7 +5798,7 @@
      "motif": "cas natif de windows-task.yml : exige son environnement et le système Windows qu'il prépare",
      "preuve": "jamais joué par P1 : décidé sur le workflow (windows-task.yml) et la docstring du module, sans échec observé",
      "couverture": "windows-task.yml, inventaire exact (aucune valeur de porte)",
-     "origine": "4.5.0 (Lot 7)"
+     "origine": "4.5.0 (Lots 1 à 7)"
     },
     {
      "noeud": "tests/test_logon_task_windows_450.py::test_windows_start_restart_stop_and_remove_leave_no_process",
@@ -5212,7 +5806,7 @@
      "motif": "cas natif de windows-task.yml : exige son environnement et le système Windows qu'il prépare",
      "preuve": "jamais joué par P1 : décidé sur le workflow (windows-task.yml) et la docstring du module, sans échec observé",
      "couverture": "windows-task.yml, inventaire exact (aucune valeur de porte)",
-     "origine": "4.5.0 (Lot 7)"
+     "origine": "4.5.0 (Lots 1 à 7)"
     },
     {
      "noeud": "tests/test_logon_task_windows_450.py::test_windows_the_supervisor_starts_and_stops_cleanly_under_s4u",
@@ -5220,7 +5814,7 @@
      "motif": "cas natif de windows-task.yml : exige son environnement et le système Windows qu'il prépare",
      "preuve": "jamais joué par P1 : décidé sur le workflow (windows-task.yml) et la docstring du module, sans échec observé",
      "couverture": "windows-task.yml, inventaire exact (aucune valeur de porte)",
-     "origine": "4.5.0 (Lot 7)"
+     "origine": "4.5.0 (Lots 1 à 7)"
     },
     {
      "noeud": "tests/test_logon_task_windows_450.py::test_windows_a_stop_while_the_server_is_loading_leaves_no_process",
@@ -5228,7 +5822,7 @@
      "motif": "cas natif de windows-task.yml : exige son environnement et le système Windows qu'il prépare",
      "preuve": "jamais joué par P1 : décidé sur le workflow (windows-task.yml) et la docstring du module, sans échec observé",
      "couverture": "windows-task.yml, inventaire exact (aucune valeur de porte)",
-     "origine": "4.5.0 (Lot 7)"
+     "origine": "4.5.0 (Lots 1 à 7)"
     },
     {
      "noeud": "tests/test_logon_task_windows_450.py::test_windows_a_stop_while_the_server_is_loading_leaves_no_process_under_s4u",
@@ -5236,7 +5830,7 @@
      "motif": "cas natif de windows-task.yml : exige son environnement et le système Windows qu'il prépare",
      "preuve": "jamais joué par P1 : décidé sur le workflow (windows-task.yml) et la docstring du module, sans échec observé",
      "couverture": "windows-task.yml, inventaire exact (aucune valeur de porte)",
-     "origine": "4.5.0 (Lot 7)"
+     "origine": "4.5.0 (Lots 1 à 7)"
     },
     {
      "noeud": "tests/test_logon_task_windows_450.py::test_windows_the_end_of_the_supervisor_ends_the_server",
@@ -5244,7 +5838,7 @@
      "motif": "cas natif de windows-task.yml : exige son environnement et le système Windows qu'il prépare",
      "preuve": "jamais joué par P1 : décidé sur le workflow (windows-task.yml) et la docstring du module, sans échec observé",
      "couverture": "windows-task.yml, inventaire exact (aucune valeur de porte)",
-     "origine": "4.5.0 (Lot 7)"
+     "origine": "4.5.0 (Lots 1 à 7)"
     },
     {
      "noeud": "tests/test_logon_task_windows_450.py::test_windows_the_end_of_the_supervisor_ends_the_server_under_s4u",
@@ -5252,7 +5846,7 @@
      "motif": "cas natif de windows-task.yml : exige son environnement et le système Windows qu'il prépare",
      "preuve": "jamais joué par P1 : décidé sur le workflow (windows-task.yml) et la docstring du module, sans échec observé",
      "couverture": "windows-task.yml, inventaire exact (aucune valeur de porte)",
-     "origine": "4.5.0 (Lot 7)"
+     "origine": "4.5.0 (Lots 1 à 7)"
     },
     {
      "noeud": "tests/test_logon_task_windows_450.py::test_windows_a_taken_name_and_a_modified_task_are_never_touched",
@@ -5260,7 +5854,7 @@
      "motif": "cas natif de windows-task.yml : exige son environnement et le système Windows qu'il prépare",
      "preuve": "jamais joué par P1 : décidé sur le workflow (windows-task.yml) et la docstring du module, sans échec observé",
      "couverture": "windows-task.yml, inventaire exact (aucune valeur de porte)",
-     "origine": "4.5.0 (Lot 7)"
+     "origine": "4.5.0 (Lots 1 à 7)"
     },
     {
      "noeud": "tests/test_logon_task_windows_450.py::test_windows_the_stop_event_is_private_unique_and_disappears",
@@ -5268,7 +5862,7 @@
      "motif": "cas natif de windows-task.yml : exige son environnement et le système Windows qu'il prépare",
      "preuve": "jamais joué par P1 : décidé sur le workflow (windows-task.yml) et la docstring du module, sans échec observé",
      "couverture": "windows-task.yml, inventaire exact (aucune valeur de porte)",
-     "origine": "4.5.0 (Lot 7)"
+     "origine": "4.5.0 (Lots 1 à 7)"
     },
     {
      "noeud": "tests/test_logon_task_windows_450.py::test_windows_a_program_is_judged_by_its_real_rights",
@@ -5276,7 +5870,7 @@
      "motif": "cas natif de windows-task.yml : exige son environnement et le système Windows qu'il prépare",
      "preuve": "jamais joué par P1 : décidé sur le workflow (windows-task.yml) et la docstring du module, sans échec observé",
      "couverture": "windows-task.yml, inventaire exact (aucune valeur de porte)",
-     "origine": "4.5.0 (Lot 7)"
+     "origine": "4.5.0 (Lots 1 à 7)"
     },
     {
      "noeud": "tests/test_logon_task_windows_450.py::test_windows_a_standard_account_creates_its_own_task_and_cannot_touch_another",
@@ -5284,7 +5878,7 @@
      "motif": "cas natif de windows-task.yml : exige son environnement et le système Windows qu'il prépare",
      "preuve": "jamais joué par P1 : décidé sur le workflow (windows-task.yml) et la docstring du module, sans échec observé",
      "couverture": "windows-task.yml, inventaire exact (aucune valeur de porte)",
-     "origine": "4.5.0 (Lot 7)"
+     "origine": "4.5.0 (Lots 1 à 7)"
     },
     {
      "noeud": "tests/test_logon_task_windows_450.py::test_windows_an_installation_of_4_4_1_gets_the_task_of_this_version_and_keeps_its_data",
@@ -5292,7 +5886,7 @@
      "motif": "cas natif de windows-task.yml : exige son environnement et le système Windows qu'il prépare",
      "preuve": "jamais joué par P1 : décidé sur le workflow (windows-task.yml) et la docstring du module, sans échec observé",
      "couverture": "windows-task.yml, inventaire exact (aucune valeur de porte)",
-     "origine": "4.5.0 (Lot 7)"
+     "origine": "4.5.0 (Lots 1 à 7)"
     }
    ],
    "ignore": [
@@ -6425,18 +7019,6 @@
    ]
   },
   {
-   "fichier": "test_onnx_encoder_450.py",
-   "raison": "links need a privilege on Windows",
-   "motif": "saut conditionnel écrit dans le test, skipif(sys.platform == \"win32\") : le cas crée un lien symbolique, que Windows réserve à un compte privilégié ; il tourne sous Linux et macOS",
-   "origine": "4.5.0 (Lots 1 et 6)"
-  },
-  {
-   "fichier": "test_startup_450.py",
-   "raison": "POSIX signals; Windows: Ctrl+Break, test_w7fix4_windows_430.py (CI)",
-   "motif": "saut conditionnel écrit dans le test, skipif(os.name == \"nt\") : le cas emploie un mécanisme POSIX et tourne sous Linux et macOS",
-   "origine": "4.5.0 (Lots 1 à 7)"
-  },
-  {
    "fichier": "test_purge_450.py",
    "raison": "POSIX modes",
    "motif": "saut conditionnel écrit dans le test, skipif(os.name == \"nt\") : le cas emploie un mécanisme POSIX et tourne sous Linux et macOS",
@@ -6467,9 +7049,9 @@
    "origine": "4.5.0 (Lots 1 à 7)"
   },
   {
-   "fichier": "test_http_guard_450.py",
-   "raison": "POSIX: the descriptors of a process are limited by setrlimit",
-   "motif": "saut conditionnel écrit dans le test, skipif(sys.platform == \"win32\") : le cas borne les descripteurs du processus par setrlimit, absent de Windows ; il tourne sous Linux et macOS",
+   "fichier": "test_startup_450.py",
+   "raison": "POSIX signals; Windows: Ctrl+Break, test_w7fix4_windows_430.py (CI)",
+   "motif": "saut conditionnel écrit dans le test, skipif(os.name == \"nt\") : le cas emploie un mécanisme POSIX et tourne sous Linux et macOS",
    "origine": "4.5.0 (Lots 1 à 7)"
   },
   {
@@ -6477,6 +7059,18 @@
    "raison": "Lean checks not run",
    "motif": "Lean est absent des cellules : les 6 cas qui l'emploient se sautent en le disant. Le job « formal » de ci.yml installe Lean et joue ce fichier entier, où un saut est un échec, après formal/check_formal.py et avant le passage long de formal/conformance/run.py",
    "origine": "4.5.0 (Lot 8)"
+  },
+  {
+   "fichier": "test_onnx_encoder_450.py",
+   "raison": "links need a privilege on Windows",
+   "motif": "saut conditionnel écrit dans le test, skipif(sys.platform == \"win32\") : le cas crée un lien symbolique, que Windows réserve à un compte privilégié ; il tourne sous Linux et macOS",
+   "origine": "4.5.0 (Lots 1 et 6)"
+  },
+  {
+   "fichier": "test_http_guard_450.py",
+   "raison": "POSIX: the descriptors of a process are limited by setrlimit",
+   "motif": "saut conditionnel écrit dans le test, skipif(sys.platform == \"win32\") : le cas borne les descripteurs du processus par setrlimit, absent de Windows ; il tourne sous Linux et macOS",
+   "origine": "4.5.0 (Lots 1 à 7)"
   }
  ],
  "familles_marqueurs": {
@@ -6781,9 +7375,9 @@
   "windows_only": {}
  },
  "comptes": {
-  "ignore": 68,
+  "ignore": 67,
   "ignore_cellule": 2,
-  "deselect_commun": 203,
+  "deselect_commun": 254,
   "deselect_cellule": 256,
   "deselect_cellule_par_categorie": {
    "g": 25,

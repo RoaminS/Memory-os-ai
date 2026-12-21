@@ -189,7 +189,8 @@ jobs:
           $env:TEMP = $env:TMP = $env:TMPDIR = "$root\tmp"
           $py = "$root\tests\Scripts\python.exe"
           $module = "v4/tests/test_logon_task_windows_450.py"
-          & $py -B -m pytest -c pyproject.toml -q -p no:cacheprovider -rs -s "--junitxml=$root\report\task.xml" $module
+          # -v: each test is named as it starts, so that a crash or the time limit still says where it happened.
+          & $py -B -m pytest -c pyproject.toml -v -p no:cacheprovider -rs -s "--junitxml=$root\report\task.xml" $module
           $pytestRc = $LASTEXITCODE
           & $py -I -B tools/w1/task_report.py --junit "$root\report\task.xml" --output "$root\report\task.json" --pytest-rc "$pytestRc" --tests $module
           $verdict = $LASTEXITCODE

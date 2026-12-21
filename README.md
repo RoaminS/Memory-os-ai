@@ -22,11 +22,11 @@ sandbox with synthetic project data.</sub>
 </div>
 
 > **Status: ALPHA.** Six [platform cells](#platform-cells) are retained; every other platform is refused. Local
-> clients on the same machine; remote/cloud agents are not qualified. Current release: **4.4.1**.
+> clients on the same machine; remote/cloud agents are not qualified. Current release: **4.5.0**.
 > **Zero internal LLM, 0 server-side background tokens**: the server never calls an LLM; your assistant extracts the
 > facts. It spends tokens on the tool list and instructions it loads and on the calls it makes. Optional Claude Code
 > hooks inject the brief at session start and ask for saves; the compact brief is capped at 1,500 `cl100k_base` tokens.
-> **Security in 4.4.1**: a write guard (`secret_guard`, below) refuses credential-like content before any write; loopback-only service by default, bearer token in a private file (`0600` on POSIX, owner-only
+> **Security in 4.5.0**: a write guard (`secret_guard`, below) refuses credential-like content before any write; loopback-only service by default, bearer token in a private file (`0600` on POSIX, owner-only
 > ACL on Windows); a malformed, poisoned or duplicated `Host` and a missing, wrong or duplicated `Authorization` are
 > refused before any dispatch (tested on the real server); a Hub model id (`org/name`) resolves only to a verified
 > absolute snapshot and relative paths are refused ([GHSA-jhr6-gm9c-rqjv](https://github.com/advisories/GHSA-jhr6-gm9c-rqjv)); an explicit absolute path stays an operator choice, used as is.
@@ -66,7 +66,7 @@ No account, no telemetry, no cloud service of ours.
 
 ## Platform cells
 
-A cell is a system, an architecture and a Python minor version. 4.4.1 retains the six cells of 4.3.0 to 4.4.0: the five of
+A cell is a system, an architecture and a Python minor version. 4.5.0 retains the six cells of 4.3.0 to 4.4.1: the five of
 4.1.3 and 4.2.0 (the four of 4.1.1 and 4.1.2, and Ubuntu 24.04 x86_64), and Windows x86_64 with Python 3.11
 ([Install on Windows](#install-on-windows)). With the semantic profile of the macOS Python 3.11 cell, that makes
 seven (cell, profile) pairs: six lexical and one semantic.
@@ -83,7 +83,7 @@ The two Ubuntu cells and the Windows cell are qualified on GitHub-hosted runners
 gates P1 and P3–P7 run at each push of the release branch on arm64, and on manual dispatch on x86_64. On Windows,
 gates P1, P3, P4, P5W, P6W, P7 and P8-B-W run in a dedicated workflow; a run is qualifying only on its dedicated
 branch, at its first attempt, on the exact head of the release branch. Like the local macOS gates, they are run with
-the exact 4.4.1 artifact before its publication. The limits of the Linux and Windows qualification are
+the exact 4.5.0 artifact before its publication. The limits of the Linux and Windows qualification are
 [below](#limits-and-evaluations).
 
 Every other platform is refused before anything is written: macOS on Intel, another Linux distribution or version,
@@ -103,7 +103,7 @@ it reports `non testé` ("not tested").
 downloaded for you, `python3` and `bash`:
 
 ```bash
-env -u BASH_ENV bash -o pipefail -c "unset SSLKEYLOGFILE; curl -q -fsSL --proto '=https' --proto-redir '=https' https://github.com/RoaminS/Memory-os-ai/releases/download/v4.4.1/install.sh | sh"
+env -u BASH_ENV bash -o pipefail -c "unset SSLKEYLOGFILE; curl -q -fsSL --proto '=https' --proto-redir '=https' https://github.com/RoaminS/Memory-os-ai/releases/download/v4.5.0/install.sh | sh"
 ```
 
 Why this form: `env -u BASH_ENV` keeps `bash` from running a startup file named by `BASH_ENV` before anything
@@ -158,7 +158,7 @@ server log goes to standard error, hence `docker logs` (`MEMORY_V4_LOG_FILE=-`);
 path>` at `docker run` writes the rotated log file there instead.
 
 ```bash
-docker build --build-arg WHEEL=memory_os_ai-4.4.1-py3-none-any.whl -t memory-os-ai:local . && docker run --rm -p 127.0.0.1:8765:8765 -v memory-os-data:/data -v /path/to/http.token:/run/memory-os/http.token:ro memory-os-ai:local --container-listen-all
+docker build --build-arg WHEEL=memory_os_ai-4.5.0-py3-none-any.whl -t memory-os-ai:local . && docker run --rm -p 127.0.0.1:8765:8765 -v memory-os-data:/data -v /path/to/http.token:/run/memory-os/http.token:ro memory-os-ai:local --container-listen-all
 ```
 
 <details>
@@ -227,8 +227,8 @@ kept the same as before.
 ```bash
 python3.11 -m venv ~/.memory-os/venv
 V=~/.memory-os/venv/bin
-$V/pip install --no-deps "memory-os-ai==4.4.1"
-$V/pip install -c "$($V/memory-os-constraints lexical)" "memory-os-ai[ops,brief]==4.4.1"
+$V/pip install --no-deps "memory-os-ai==4.5.0"
+$V/pip install -c "$($V/memory-os-constraints lexical)" "memory-os-ai[ops,brief]==4.5.0"
 $V/memory-os-admin quickstart --profile lexical --clients claude-code,codex          # preview: writes nothing
 $V/memory-os-admin quickstart --profile lexical --clients claude-code,codex --apply --download-approved --demo
 ```
@@ -239,8 +239,8 @@ $V/memory-os-admin quickstart --profile lexical --clients claude-code,codex --ap
 ```bash
 python3.11 -m venv ~/.memory-os/venv
 V=~/.memory-os/venv/bin
-$V/pip install --no-deps "memory-os-ai==4.4.1"
-$V/pip install -c "$($V/memory-os-constraints semantic)" "memory-os-ai[ops,brief,semantic]==4.4.1"
+$V/pip install --no-deps "memory-os-ai==4.5.0"
+$V/pip install -c "$($V/memory-os-constraints semantic)" "memory-os-ai[ops,brief,semantic]==4.5.0"
 $V/memory-os-admin quickstart --profile semantic --clients claude-code,codex         # preview: writes nothing
 $V/memory-os-admin quickstart --profile semantic --clients claude-code,codex --apply --download-approved --demo
 ```
@@ -310,7 +310,8 @@ model is loaded from ([details](v4/docs/OPERATIONS.md#model-cache)).
 
 **Experimental: an ONNX encoder without PyTorch** (`memory-os-ai[onnx]`). It is chosen by name, has its own files and its
 own vectors, and is not installed by `quickstart`. Its vectors are never reused from one start to the next: every start
-encodes the whole store again, about 50 seconds for 1,000 memories on the Mac it was measured on. [What was measured, on
+encodes the whole store again (extrapolated from one Mac, not measured on a store: about 50 seconds for 1,000 memories, 8
+minutes for 10,000). [What was measured, on
 which machine, and its limits](v4/docs/ONNX_ENCODER_v1.md).
 
 On Ubuntu 24.04 the service is the unit `<label>.service` under `~/.config/systemd/user/` (or under
@@ -345,10 +346,10 @@ One-click alternatives (they add only the **relay**; the service, token and toke
 they need [`uv`](https://docs.astral.sh/uv/) on the PATH of the app and reinstall the package in uv's own environment,
 under a Python 3.11 that `uv` must already find, whatever the Python of the service environment):
 
-[![Add to Cursor](https://cursor.com/deeplink/mcp-install-dark.svg)](https://cursor.com/link/mcp/install?name=memory-os-ai&config=eyJjb21tYW5kIjoidXZ4IiwiYXJncyI6WyItLXB5dGhvbiIsIjMuMTEiLCItLW5vLXB5dGhvbi1kb3dubG9hZHMiLCItLWZyb20iLCJtZW1vcnktb3MtYWlbb3BzLGJyaWVmXT09NC40LjEiLCJtZW1vcnktb3MtcmVsYXkiXX0%3D)
-[![Install in VS Code](https://img.shields.io/badge/VS_Code-Install_memory--os--ai-0098FF)](https://vscode.dev/redirect/mcp/install?name=memory-os-ai&config=%7B%22command%22%3A%22uvx%22%2C%22args%22%3A%5B%22--python%22%2C%223.11%22%2C%22--no-python-downloads%22%2C%22--from%22%2C%22memory-os-ai%5Bops%2Cbrief%5D%3D%3D4.4.1%22%2C%22memory-os-relay%22%5D%7D)
+[![Add to Cursor](https://cursor.com/deeplink/mcp-install-dark.svg)](https://cursor.com/link/mcp/install?name=memory-os-ai&config=eyJjb21tYW5kIjoidXZ4IiwiYXJncyI6WyItLXB5dGhvbiIsIjMuMTEiLCItLW5vLXB5dGhvbi1kb3dubG9hZHMiLCItLWZyb20iLCJtZW1vcnktb3MtYWlbb3BzLGJyaWVmXT09NC41LjAiLCJtZW1vcnktb3MtcmVsYXkiXX0%3D)
+[![Install in VS Code](https://img.shields.io/badge/VS_Code-Install_memory--os--ai-0098FF)](https://vscode.dev/redirect/mcp/install?name=memory-os-ai&config=%7B%22command%22%3A%22uvx%22%2C%22args%22%3A%5B%22--python%22%2C%223.11%22%2C%22--no-python-downloads%22%2C%22--from%22%2C%22memory-os-ai%5Bops%2Cbrief%5D%3D%3D4.5.0%22%2C%22memory-os-relay%22%5D%7D)
 
-VS Code fallback: `code --add-mcp '{"name":"memory-os-ai","command":"uvx","args":["--python","3.11","--no-python-downloads","--from","memory-os-ai[ops,brief]==4.4.1","memory-os-relay"]}'`
+VS Code fallback: `code --add-mcp '{"name":"memory-os-ai","command":"uvx","args":["--python","3.11","--no-python-downloads","--from","memory-os-ai[ops,brief]==4.5.0","memory-os-relay"]}'`
 
 | Client | quickstart | Notes |
 |---|---|---|
@@ -374,7 +375,7 @@ Where each client is configured, per system (`--clients` name in the first colum
 
 Windows (since 4.3.0): [Assistants on Windows](#assistants-on-windows-configured-automatically-or-a-fragment-to-paste).
 
-- **Refused on Linux in 4.4.1** (as in 4.1.1 to 4.4.0): Windsurf and Claude Desktop. The refusal is explicit
+- **Refused on Linux in 4.5.0** (as in 4.1.1 to 4.4.1): Windsurf and Claude Desktop. The refusal is explicit
   (`client_unsupported_on_os`): no path is guessed and nothing is written. Since 4.1.3, VS Code on Linux (refused in
   4.1.1 and 4.1.2) is configured through the Copilot user configuration `~/.copilot/mcp-config.json`, the location the official VS Code
   documentation names (`mcpServers`; `COPILOT_HOME` set, even empty, refuses it); see [docs/CLIENTS.md](docs/CLIENTS.md).
@@ -423,7 +424,7 @@ Store alias of `python` is refused) and `curl.exe`, which Windows ships:
 
 <!-- memory-os-ai:windows-one-command -->
 ```powershell
-$d = Join-Path $env:TEMP ('memory-os-install-' + [guid]::NewGuid().ToString('N')); New-Item -ItemType Directory -Path $d -ErrorAction Stop | Out-Null; try { $f = Join-Path $d 'install.ps1'; Remove-Item -LiteralPath Env:SSLKEYLOGFILE -ErrorAction SilentlyContinue; curl.exe -q -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 -o $f https://github.com/RoaminS/Memory-os-ai/releases/download/v4.4.1/install.ps1; if ($LASTEXITCODE -eq 0) { powershell -NoProfile -ExecutionPolicy Bypass -File $f; if ($LASTEXITCODE -ne 0) { throw "install.ps1 stopped (code $LASTEXITCODE)" } } else { throw "download failed (curl.exe $LASTEXITCODE); nothing was run" } } finally { Remove-Item -LiteralPath $d -Recurse -Force -ErrorAction SilentlyContinue }
+$d = Join-Path $env:TEMP ('memory-os-install-' + [guid]::NewGuid().ToString('N')); New-Item -ItemType Directory -Path $d -ErrorAction Stop | Out-Null; try { $f = Join-Path $d 'install.ps1'; Remove-Item -LiteralPath Env:SSLKEYLOGFILE -ErrorAction SilentlyContinue; curl.exe -q -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 -o $f https://github.com/RoaminS/Memory-os-ai/releases/download/v4.5.0/install.ps1; if ($LASTEXITCODE -eq 0) { powershell -NoProfile -ExecutionPolicy Bypass -File $f; if ($LASTEXITCODE -ne 0) { throw "install.ps1 stopped (code $LASTEXITCODE)" } } else { throw "download failed (curl.exe $LASTEXITCODE); nothing was run" } } finally { Remove-Item -LiteralPath $d -Recurse -Force -ErrorAction SilentlyContinue }
 ```
 <!-- /memory-os-ai:windows-one-command -->
 
@@ -591,6 +592,45 @@ From 4.4.0 the relay bounds every request and reconnects a bounded number of tim
 variables, never written into client configurations), and checks the identity of the server it reaches (see the SSH
 bridge below); `v4/docs/OPERATIONS.md`, "Relay reconnection, identity and timing".
 
+**Restart or update without disconnecting (since 4.5.0).** The installed service binds its port first, then opens its
+store, then loads its model: `/health` answers at once, `engine_state` and `/ready` say what is served. A call refused
+while it starts says `engine_initializing` and `outcome: not_started`: nothing was executed; a mutation that carries a
+`request_id` says `outcome: unknown` instead, when the receipt of an earlier attempt cannot be read yet: ask again with
+the same `request_id`. The relay keeps its stdio
+session while the server is away, tries again by itself with growing pauses, sends `tools/list_changed` when the server
+is back, and serves a new version of the server on the same store once it has verified it again. Only transient
+failures are outlived; a missing or wrong token, another store or another service on the port still stop it. The
+token is sent only after a server's guard answered a request without it, and a redirect is never followed. A
+mutation is never replayed; one its server says it did not execute is closed, and its `request_id` can be used again, only
+once the relay has read that the same store holds no receipt of it.
+`memory-os-admin backup` waits for `/ready`; a service that is back but not ready is a warning only if its store was just
+checked. Details and limits: `v4/docs/OPERATIONS.md`, "Restarting or updating the
+server while clients are open".
+
+**Reads write nothing (since 4.5.0).** No receipt, no metadata, no item version: the number of times an item was
+returned is counted apart and stored with the next mutation (a sudden stop loses the counts since the last one). Every
+tool carries `readOnlyHint`, `destructiveHint` and `openWorldHint: false`; `memory_chat_save` and `memory_add_facts`
+say `destructiveHint: true`, because `replaces` closes an existing fact. Ties follow fixed orders:
+by id in what a score ranks, before the fusion too; by creation time, then event time, then id in the lists taken in the
+store's order without a score (the procedures and pending items of the detailed brief, among others). `memory_request_status` with `project` no longer gives the result
+of another project's receipt. `v4/docs/OPERATIONS.md`, "Pure reads, access counts and tool annotations".
+
+**Limits of the local HTTP server (since 4.5.0).** Bodies up to 8 MiB (413 beyond), a bounded rate and number of
+requests served at once (a request waits its turn up to 1 s, then 429 with `Retry-After`), bounded connections without
+the token, closed as soon as they are refused; `/health` and `/ready` are never limited. A JSON log
+(`MEMORY_V4_LOG_FORMAT=json`), `/metrics` (`MEMORY_V4_METRICS=1`) and an OpenTelemetry export to a collector of this
+machine only (`MEMORY_V4_OTLP_ENDPOINT`) are off by default; their labels come from closed lists, never a query, a
+project or a request id. `v4/docs/OPERATIONS.md`, "Limits of the HTTP server" and "Measures under load" (measures on
+one Mac, not thresholds).
+
+**Physical purge (since 4.5.0).** `memory_forget` hides an item and keeps its versions. `memory-os-admin purge --item ID`
+or `--project LABEL` erases, outside MCP and with the server stopped, on a SQLite store: a preview first (writes
+nothing), then `--apply --confirm <the preview's confirm>`, after a verified encrypted backup. It erases every version,
+the results of the receipts, the WAL and the free pages, and empties the vector cache; the purge registry, kept in the
+ops directory, is applied to any older archive before it is restored. Copy the registry with the backup key. A process
+that refused the store because of a purge never opens it again: finish the purge, then restart the service (or the client
+of a stdio server). Older backups keep the data until they expire. `v4/docs/OPERATIONS.md`, "Physical purge".
+
 ## Another machine: the SSH bridge (macOS and Linux)
 
 One store, one server, on one machine: since 4.4.0 the clients of another machine can reach that server through an
@@ -670,7 +710,7 @@ Details: `v4/docs/SSH_BRIDGE_v1.md` and [docs/CLIENTS.md](docs/CLIENTS.md) ("Rem
 - SQLite backup key: `memory-os-admin backup-key create` creates it (0600, never printed; a key id identifies a copy),
   and `quickstart --apply` creates it, announced, for a new SQLite install (since 4.2.0); `backup --backend sqlite
   --online --apply` never creates it and refuses while it is missing. Copy it off the machine.
-- Linux clients: Windsurf and Claude Desktop are refused, as in 4.1.1 to 4.4.0. VS Code on Linux is written since
+- Linux clients: Windsurf and Claude Desktop are refused, as in 4.1.1 to 4.4.1. VS Code on Linux is written since
   4.1.3; the official documentation does not say whether VS Code reads that file with no setting enabled: check that
   the server appears.
 - Package metadata: the `Operating System :: POSIX :: Linux` classifier (declared since 4.1.2) covers the two
@@ -701,12 +741,40 @@ Details: `v4/docs/SSH_BRIDGE_v1.md` and [docs/CLIENTS.md](docs/CLIENTS.md) ("Rem
     remote machine over SSH is manual and not blocking; on macOS the listener is not inspected; one more read
     round-trip per relayed request (`v4/docs/SSH_BRIDGE_v1.md`, section 9).
   - CI artifacts are kept 7 days: the P9 manifest and the Release assets are the durable record.
+- What 4.5.0 adds comes with declared limits (details in `docs/releases/v4.5.0.md` and each document):
+  - Restart without disconnecting: the port within 1.0 s (p95) is not established on a quiet Mac yet, and not
+    measured on Linux and Windows; before every connection, the relay sends `GET /health` without the token
+    and goes on only if the server's guard answers: a filter, not a proof of identity. A stop asked while a store is being
+    opened waits for the native call under way only; a JSONL store may have vectors to compute again.
+  - Pure reads: a sudden stop loses the access counts since the last mutation; a read-only window keeps none; the
+    filter of `memory_request_status` protects a client from a mistake, not from another holder of the token. With the
+    neighbours option (off by default), the order of a document's chunks after a `VACUUM` is tested, not promised by SQLite.
+  - `tools/list` is one line of about 55,700 bytes over stdio (59,200 with the UI extension), under the 64 KiB some clients
+    read per line by default; the logo is on the server, not on its tools.
+  - Write guard: its scan costs about 1.5 times that of 4.4.1 on ordinary text, and up to 10 times on a large document
+    that holds one URL or JSON escape (8 MiB of code: 12 to 14 s); a usual message stays under 3 ms.
+  - Local HTTP server: a process that has the token and keeps about 200 connections busy leaves the other clients
+    nothing (they all share one token and one address; a token per client comes with 5.0.0); a local process can fill
+    the listen queue of the system before any program sees a connection.
+  - Dashboard: axe-core and the keyboard path on three browser engines are not established; the checks ran on Chrome
+    only, and the VoiceOver check is left to a person (`v4/docs/CONTROLE_VOICEOVER_450.md`).
+  - Physical purge: SQLite only; the backups made before it keep the data until they expire (7 days and 4 weeks); SSD
+    blocks, APFS snapshots, Time Machine, Markdown exports and a former JSONL store are not covered; without the purge
+    registry, no purge nor restoration of an archive is possible any more.
+  - ONNX encoder: experimental, measured on one Apple M4 only, no qualified lock, its vectors differ from those of
+    PyTorch, every start encodes the whole store again ([measures and limits](v4/docs/ONNX_ENCODER_v1.md)).
+  - Windows logon task: experimental, not qualified; none of its native tests has run on Windows.
+  - Lean models: the model is proved, the Python code is compared with it on shared traces; the Python code is not
+    proved, and the full regular expressions stay outside the proof (`formal/README.md`). The complete Lean has never
+    been run on them, locally nor on GitHub.
+  - Agent framework examples: only `run_example.py` removes the token from what it shows; an example started by hand shows
+    everything that the framework and the relay write ([docs/LOCAL_STACKS.md](docs/LOCAL_STACKS.md)).
 - Legacy package: since 4.1.3 the wheel no longer ships the legacy v3 package `memory_os_ai` nor its command
   `memory-os-ai-v3`; up to 4.1.2 they were shipped, not qualified and not supported.
 - Registry command: the release gate P10-a requires the official MCP Python SDK, as client, to launch the registry
-  command `uvx --from memory-os-ai[ops,brief]==4.4.1 memory-os-relay memory-os-ai` (the runtime arguments of `server.json` plus the package identifier
+  command `uvx --from memory-os-ai[ops,brief]==4.5.0 memory-os-relay memory-os-ai` (the runtime arguments of `server.json` plus the package identifier
   the consumer appends), confined, offline, against a throwaway service, on macOS arm64 with Python 3.11; since 4.1.3
-  it also requires the compact brief through the relay, without `MEMORY_V4_CL100K_PATH`. For 4.4.1 the gate runs on
+  it also requires the compact brief through the relay, without `MEMORY_V4_CL100K_PATH`. For 4.5.0 the gate runs on
   the exact artifact before publication, and its result is not written here. For 4.1.2, P10-a
   passed (30/30 criteria, P2 wheel resolved offline). P10-c, the same check with the wheel downloaded from PyPI,
   passed (32/32 criteria; the wheel uv downloaded has the qualified SHA-256). These results are **not** in the P9
@@ -720,7 +788,7 @@ Details: `v4/docs/SSH_BRIDGE_v1.md` and [docs/CLIENTS.md](docs/CLIENTS.md) ("Rem
   release cannot be edited, and 4.1.2 is not rebuilt).
 - Lexical vs semantic profile, measured for 4.1.0 in November 2026 (manifest frozen on 22 November 2026; not
   re-measured for 4.1.1 to 4.1.3; replayed unchanged on the frozen 4.2.0 commit, R1, with the same numbers,
-  `BENCHMARKS.md` §6; nothing is measured on 4.3.0, 4.3.1, 4.4.0 or 4.4.1), frozen BEAM 100K: this retrospective measurement covers 400 questions
+  `BENCHMARKS.md` §6; nothing is measured on 4.3.0, 4.3.1, 4.4.0, 4.4.1 or 4.5.0), frozen BEAM 100K: this retrospective measurement covers 400 questions
   executed per arm, 355 of them scored, in 20 conversations. Mean Recall@10 is 44.089% for lexical and 45.764% for
   semantic: a lexical − semantic gap of −1.675 percentage points, 95% bootstrap CI by conversation
   [−3.747, +0.404] percentage points. The pre-registered joint parity threshold (lexical ≥ semantic − 2 percentage
@@ -736,7 +804,7 @@ Details: `v4/docs/SSH_BRIDGE_v1.md` and [docs/CLIENTS.md](docs/CLIENTS.md) ("Rem
   candidate as oracle, query-forget ranking is not independently scored, and authenticity is conditional on the local
   attested sources/runtime. At the 4.0.7 release, RC evidence transfer and installed/copy qualification of these gates were still pending.
 - 4.1.0 qualification scope: macOS Apple Silicon (arm64) with Python 3.11 only; the P-A and P-B evaluations were not
-  re-run for 4.1.0 ([release notes](#release-notes)). Their earlier results are not claimed for 4.1.1 to 4.4.1 either (4.2.0: waiver D27; 4.3.0: waiver D21; 4.3.1: waiver D8; 4.4.0: waiver D17; 4.4.1: waiver D17, renewed; each in its release notes).
+  re-run for 4.1.0 ([release notes](#release-notes)). Their earlier results are not claimed for 4.1.1 to 4.5.0 either (4.2.0: waiver D27; 4.3.0: waiver D21; 4.3.1: waiver D8; 4.4.0: waiver D17; 4.4.1: waiver D17, renewed; 4.5.0: waiver D17, its own reason; each in its release notes).
 - No productivity gain is claimed: cross-assistant handoff has not been measured on users yet.
 - Local storage does not stop a cloud assistant from receiving the snippets it reads.
 - 4.0.4 / 4.0.5 fresh installs can resolve an incompatible MCP 2.x: use ≥ 4.0.6 (fully pinned dependencies).
@@ -763,11 +831,40 @@ blind spots documented), dated append-only history, compare-and-set on tasks and
   identity checked by the relays at every connection and before every request; an uncertain mutation is never
   replayed.
 - **Logs.** The server's own log is private and rotated by size (from 4.4.0); the messages of other libraries are
-  withheld; caller data appears only as field names, validation error types and lengths.
+  withheld; caller data appears only as field names, validation error types and lengths. From 4.5.0 the JSON log,
+  `/metrics` and the OpenTelemetry export are off by default; the export goes to a collector of this machine only.
+- **Local HTTP server (from 4.5.0).** Bounded bodies, rates, requests and connections; a connection without the token
+  is never read beyond its head and is closed once refused. Every tool, MCP operation and HTTP route is classified behind an
+  internal authorization seam that refuses by default what has no class and a call without a caller; locally, the owner
+  keeps every right, as before.
+- **Physical purge (from 4.5.0).** Outside MCP, the server stopped, preview then confirmation, a verified backup
+  first; an old `request_id` of a purged call is refused instead of inserting its content again.
+- **Telemetry.** The product sends none. The experimental ONNX encoder sets `ORT_DISABLE_TELEMETRY=1` before onnxruntime
+  loads, which sends telemetry by default; checked on macOS only. Agent frameworks may send traces by default:
+  [docs/LOCAL_STACKS.md](docs/LOCAL_STACKS.md).
 
 Out of scope and reporting: [SECURITY.md](SECURITY.md).
 
 ## Release notes
+
+**4.5.0**: a restart or an update of the service no longer disconnects the clients: the server binds its port first,
+then opens its store, then loads its model, and the relay keeps its session while the server is away, then serves a
+new version on the same store ([operate](#operate)). Reads no longer write anything, and every tool carries MCP
+annotations. Ties now follow fixed, documented orders, stable across restarts, reads, `VACUUM` and purges. The ranking is
+unchanged as soon as the raw scores of each channel differ (exceptions in the release notes); at an equal raw score in a channel, the order by id comes
+before the fusion (as BM25 and entities already did, now the dense channel too) and can give different final scores with
+`rrf`, or with min-max and z-score when a whole channel is tied. No recall gain is claimed. The lists taken in the
+store's order without a score follow creation time, then event time, then id:
+the detailed brief may show other procedures than 4.4.1 on the same store. For ties `consolidate` may keep the other one of two duplicates that 4.4.1
+wrote in one call. The write guard becomes `secret-guard-v2` and fixes a bypass present in 4.4.1; the local HTTP
+server bounds bodies, rates and connections, which also fixes a slowdown that a local process without the token could
+cause in 4.4.1; both are fixed in 4.5.0, without a 4.4.2. `memory-os-admin purge` erases an item or a project
+physically, the server stopped. Experimental and not part of the qualified profiles: an ONNX encoder
+(`memory-os-ai[onnx]`, the telemetry of onnxruntime turned off before it loads, measured on one Mac only) and a Windows
+logon task (not qualified). Models of the guard, of idempotence and of time are proved in Lean, and the Python code is
+compared with them; the Python code itself is not proved (`formal/`, Git only). The SQLite schema (8), `mcp` 1.30.x, the lexical closure (36 packages), the seven locks and
+`embed.py` are unchanged. The P-A and P-B evaluations were not run for 4.5.0 (waiver D17). No measured gain is
+claimed. Declared limits: [above](#limits-and-evaluations) and `docs/releases/v4.5.0.md`.
 
 **4.4.1**: a corrective release. A request body of `memory-os-admin ui` nested beyond 800 levels gets the same error
 code (`json_invalid`) under Python 3.11, 3.12 and 3.13; in 4.4.0 the code of the refusal depended on the Python version.

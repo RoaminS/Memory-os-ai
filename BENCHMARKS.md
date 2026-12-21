@@ -6,8 +6,9 @@
 
 | | |
 |---|---|
-| Release | 4.4.1 |
-| Measured on 4.4.1 | **nothing** — no replay is planned for 4.4.1 without a separate GO |
+| Release | 4.5.0 |
+| Measured on 4.5.0 | **nothing** — no replay is planned for 4.5.0 without a separate GO |
+| Measured on 4.4.1 | **nothing** — no replay was run for 4.4.1 |
 | Measured on 4.4.0 | **nothing** — no replay was run for 4.4.0 |
 | Measured on 4.3.1 | **nothing** — no replay was run for 4.3.1 |
 | Measured on 4.3.0 | **nothing** — no replay was run for 4.3.0 |
@@ -109,7 +110,8 @@ commit `ec1933147c4ee2e71e084efdedc32727b15561e2`: BEAM 100K, no LLM judge, one 
 - These numbers belong to **4.2.0**. **Nothing is claimed for 4.3.0** without a new run.
 - **Nothing is claimed for 4.3.1** either: no replay was run for it.
 - **Nothing is claimed for 4.4.0** either: no replay was run for it.
-- **Nothing is claimed for 4.4.1** either: no replay is planned for it.
+- **Nothing is claimed for 4.4.1** either: no replay was run for it.
+- **Nothing is claimed for 4.5.0** either: no replay is planned for it.
 
 How R1 was run (separate GOs for the dataset download and for the run). The bench tooling exists since 4.2.0; each
 piece is checked by construction and refuses otherwise:

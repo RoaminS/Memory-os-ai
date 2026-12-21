@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 
 import ui_client_440 as ui
-from memory_os_v4 import branding, maintenance, mcp_app, models, server, tool_annotations
+from memory_os_v4 import maintenance, mcp_app, models, server, tool_annotations
 from memory_os_v4.ops import durable_relay, relay
 
 FIXTURE = Path(__file__).resolve().parent / "fixtures" / "mcp_app" / "plain_catalog_v2.json"
@@ -76,7 +76,6 @@ def test_the_plain_catalog_of_450_is_sealed():
     data = FIXTURE.read_bytes()
     assert hashlib.sha256(data).hexdigest() == PLAIN_CATALOG_V2_SHA256
     tools = wire(mcp_app.present_tools([server._tool(name, cls) for name, cls in server.TOOL_MODELS.items()], False))
-    assert all(tool.pop("icons") == wire(branding.tool_icons()) for tool in tools)      # held by test_branding_450
     assert ui.fixture_bytes(tools) == data and len(tools) == 23
     v1 = json.loads(FIXTURE.with_name("plain_catalog_v1.json").read_bytes())
     assert [tool["name"] for tool in tools] == [tool["name"] for tool in v1]

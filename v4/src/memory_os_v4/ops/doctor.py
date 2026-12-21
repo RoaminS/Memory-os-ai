@@ -31,6 +31,8 @@ from .settings import OpsSettings
 from .. import _winfs, onnx_embed
 
 PROFILES = ("lexical", "semantic")
+ONNX_START_COST = ("every start encodes the whole store again (extrapolated on one Mac, not measured: about 50 s for 1,000 "
+                   "memories, 8 min for 10,000)")
 
 
 @dataclass
@@ -533,7 +535,7 @@ def _clients(home: Path) -> list[Check]:
             config_path = client.config_path(home)
         except ClientPathError as exc:
             detail = (
-                f"{client.name}: not supported on this OS in 4.4.1 (no path guessed)"
+                f"{client.name}: not supported on this OS in 4.5.0 (no path guessed)"
                 if exc.code == "client_unsupported_on_os"
                 else f"{client.name}: {exc}"
             )
@@ -797,7 +799,8 @@ def _capabilities(info: dict) -> list[Check]:
         versions = ", ".join(f"{name} {version}" for name, version in sorted(runtime.items())) if isinstance(
             runtime, dict) else "versions unavailable"
         checks.append(Check("encoder-runtime", "WARN", f"experimental ONNX encoder on {encoder.get('platform')}: no "
-                            f"qualified package lock ({versions})", "v4/docs/ONNX_ENCODER_v1.md says what was measured"))
+                            f"qualified package lock ({versions}); {ONNX_START_COST}",
+                            "v4/docs/ONNX_ENCODER_v1.md says what was measured"))
     elif isinstance(runtime, dict):
         proof = compare(runtime, encoding_only=True, cell_id=REFERENCE_CELL)
         names = ", ".join(sorted(proof["mismatches"]))

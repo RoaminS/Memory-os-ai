@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import ast
 import sys
+import types
 import unittest
 
 from _pytest.assertion import rewrite
@@ -66,6 +67,14 @@ def install() -> None:
 
 
 # ------------------------------------------------------------------------------------------------------------- in the body
+def _put_back(owner, name) -> bool:
+    """Whether ``owner`` has no ``name`` of its own, or its very method, bound to it: what ``monkeypatch`` leaves there when it undoes
+    a replacement (pytest 9.0, which the CI plays; 9.2 takes it away)."""
+    left = vars(owner).get(name)
+    return left is None and name not in vars(owner) or (
+        type(left) is types.MethodType and left.__self__ is owner and left.__func__ is vars(type(owner)).get(name))
+
+
 def _named_already() -> str | None:
     """Who a call of the product would pass for, here and now, without having said it; None: nobody, as in a new process."""
     package = sys.modules.get("memory_os_v4")
@@ -83,7 +92,7 @@ def _named_already() -> str | None:
                 return f"something else in place of memory_os_v4.{name}.{path}"
     authorization, server = modules.values()
     if server is not None and (vars(server).get("authorization") is not authorization or type(server.server) is not server._MemoryServer
-                               or not vars(server.server).keys().isdisjoint(path.rpartition(".")[2] for path in SEAM["server"])):
+                               or not all(_put_back(server.server, path.rpartition(".")[2]) for path in SEAM["server"])):
         return "something else in place of memory_os_v4.server.authorization, or of its MCP server"
     if authorization is not None and authorization._caller_refusal(None) is None:       # the seam itself, asked
         return f"a caller ({authorization.principal.get()!r})"
@@ -151,7 +160,9 @@ def pytest_runtest_makereport(item, call):
     if wrong is None and _never_seen(item, call, report):
         wrong = (f"{item.nodeid}: the body of {getattr(item, 'originalname', item.name)} was never seen to begin, so that nothing says that "
                  "nobody was named: write the test as a function of that name, in a test file, without --assert=plain"
-                 + (f"; {type(call.excinfo.value).__name__} came first ({report.when}): {call.excinfo.value}" if call.excinfo else ""))
+                 + (f"; {type(call.excinfo.value).__name__} came first ({report.when}): {call.excinfo.value}" if call.excinfo else "")
+                 + ("; to skip it, say so before the call: pytest.mark.skip" if report.when == "call" and report.skipped
+                    and not hasattr(report, "wasxfail") else ""))
     if wrong is not None:
         report.outcome, report.longrepr = "failed", wrong
         vars(report).pop("wasxfail", None)

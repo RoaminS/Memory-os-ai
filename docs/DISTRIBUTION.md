@@ -16,10 +16,11 @@ pinned:
   (what PyPI knows that day, not a proof), and one CycloneDX inventory per lock, compared with it
   (`tools/supply_chain_450.py`). The inventories are reproducible and not deposited; they carry no artifact hash;
 - `ui` (4.5.0): the Node tests of the two pages, and the built pages identical to their sources;
-- `ui-browser` (4.5.0): the pages in Chromium, Firefox and WebKit with axe-core, when they or what serves them changed;
-- `formal` (4.5.0): the Lean models and their comparison with the Python code, when `formal/` or a modelled source changed.
+- `ui-browser` (4.5.0): the pages in Chromium, Firefox and WebKit with axe-core;
+- `formal` (4.5.0): the Lean models and their comparison with the Python code.
 
-The last two say in the log of their second step whether they were played: a green job may have had nothing to prove.
+Every job is played whole at every run: no list says which files matter to a job. The last two are the long ones, bounded at
+40 and 45 minutes.
 `ci.yml` runs no Python test suite, builds no distribution, deposits no artifact and publishes nothing.
 
 Since 4.1.3, `.github/workflows/linux-cells.yml` qualifies the two Ubuntu 24.04 cells on GitHub-hosted runners
@@ -45,10 +46,10 @@ the version of the image is recorded in each report, since a hosted image cannot
 
 - `windows-cell.yml` qualifies the cell `windows-x86_64-py311` (lexical profile): `build` (Linux) builds the wheel and
   the sdist of the pushed commit as `linux-cells.yml` does, and the Windows jobs check every byte against
-  `SHA256SUMS` (nothing is rebuilt on Windows); `p8bw-store` (Linux) makes a synthetic store with the published 4.4.0
+  `SHA256SUMS` (nothing is rebuilt on Windows); `p8bw-store` (Linux) makes a synthetic store with the published 4.4.1
   wheel; `windows-gates` runs gates P3, P4, P5W, P6W, P7 and P8-B-W, and `windows-p1` gate P1
   (`tools/qualify413/windows_cell.py`). A push of the release branch runs them as a trial; a run is qualifying only for
-  a push of the dedicated branch `qualify/4.4.1`, at its first attempt, in this repository, on the exact head of the
+  a push of the dedicated branch `qualify/4.5.0`, at its first attempt, in this repository, on the exact head of the
   release branch, with a `windows-dev.yml` run of that commit completed with success;
 - `windows-dev.yml` (a measure, without gate value) runs the native Windows tests step by step, with exact
   inventories and no skip accepted in the service, client and bootstrap steps.
@@ -76,10 +77,16 @@ and for the Windows cell since 4.3.0:
   disposable GitHub-hosted runners for the Ubuntu cells since 4.1.3 (in a virtual machine for Ubuntu 24.04 arm64 up to
   4.1.2) and for the Windows cell since 4.3.0;
 - since 4.1.2, gate P10-a: an MCP client (the official Python SDK) launches the registry command of `server.json`,
-  `uvx --from memory-os-ai[ops,brief]==4.4.1 memory-os-relay memory-os-ai` (its runtime arguments plus the
-  package identifier the consumer appends, here for 4.4.1), offline, confined, against
+  `uvx --from memory-os-ai[ops,brief]==4.5.0 memory-os-relay memory-os-ai` (its runtime arguments plus the
+  package identifier the consumer appends, here for 4.5.0), offline, confined, against
   a throwaway service on macOS arm64 with Python 3.11; since 4.1.3 it also requires the compact brief through the
   relay, without `MEMORY_V4_CL100K_PATH`;
+- since 4.5.0, on macOS, two gates under the real launchd, through a broker that refuses the production label and
+  port (a throwaway label, port 18411 and a throwaway home): P4-R (the killed service is started again by launchd)
+  and P5-M (the published previous release replaced by the candidate on the same store); the cells refuse to read
+  the private model folder of the real home and impose `MEMORY_V4_MODEL_CACHE` under their throwaway root;
+- since 4.5.0, the experimental ONNX encoder and the Lean models are annex proofs of gate P9, outside the seven
+  (cell, profile) pairs, recorded in its internal manifest only (the format of the public P9 manifest is unchanged);
 - a P9 manifest that records the per-cell gates, their artifacts and their SHA-256 values. It is not signed. Gates
   P10-a and P10-c are not in it: since 4.1.2 they are recorded in a separate proof complement of the Release, with
   its own checksum file.

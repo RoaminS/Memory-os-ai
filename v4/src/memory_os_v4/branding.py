@@ -1,10 +1,10 @@
-"""The validated Memory OS ai logo (3D cube), as the MCP ``icons`` of the server and of its tools.
+"""The validated Memory OS ai logo (3D cube), as the MCP ``icons`` of the server.
 
-MCP 2025-11-25 carries icons on ``Implementation`` (``serverInfo``) and on ``Tool``; a client shows them or ignores them.
+MCP 2025-11-25 carries icons on ``Implementation`` (``serverInfo``); a client shows them or ignores them.
 They are embedded as ``data:`` URIs: nothing is fetched, so the logo works offline and tells no third party that the
-server is in use. PNG, the format every client that renders icons must support. The tools carry the logo too because
-the Claude desktop app reads the icons of the TOOLS of a local server (``data:`` only, 131072 characters at most each),
-not those of ``serverInfo``; the small size keeps ``tools/list`` light.
+server is in use. PNG, the format every client that renders icons must support. The tools carry none (decision of
+2026-12-21): the same image on each of them took ``tools/list`` beyond the 64 KiB that some clients read per line. The
+Claude desktop app reads only the icons of the tools of a local server: it shows its own there.
 
 Both images are ``docs/assets/memory-os-ai-logo-512.png`` (sha256 64dc9ececd425eaf...) resized (Lanczos) to 64 and
 128 pixels and reduced to a 64-colour palette. Standard library only, no I/O.
@@ -66,8 +66,3 @@ def server_icons() -> list:
     from mcp.types import Icon
     return [Icon(src=_PREFIX + _LOGO_128, mimeType="image/png", sizes=["128x128"]),
             Icon(src=_PREFIX + _LOGO_64, mimeType="image/png", sizes=["64x64"])]
-
-
-def tool_icons() -> list:
-    """The ``icons`` of a tool: the small logo only."""
-    return server_icons()[1:]

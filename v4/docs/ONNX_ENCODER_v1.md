@@ -2,8 +2,8 @@
 
 The semantic profile can compute its vectors with ONNX Runtime on the CPU instead of PyTorch. It is **experimental**: it
 was measured on one Mac only, it has no qualified package lock, and its vectors differ from those of the PyTorch encoder
-(see "What was measured"). **Every start encodes the whole store again** (about 50 seconds for 1,000 memories and 8
-minutes for 10,000 on that Mac; see "An existing store"). The default does not change: PyTorch for the semantic profile, no
+(see "What was measured"). **Every start encodes the whole store again** (extrapolated for that Mac, never measured:
+about 50 seconds for 1,000 memories and 8 minutes for 10,000; see "An existing store"). The default does not change: PyTorch for the semantic profile, no
 model at all for the lexical one.
 
 ## What it is
@@ -73,16 +73,17 @@ is kept when the new vector has the same bytes, and replaced otherwise; nothing 
 JSONL store the vectors are written again.
 
 - **What it costs at start**: the time of encoding the whole store, instead of nothing with PyTorch or before this rule.
-  On the Mac above, about 21 memories per second (see "Speed and memory"): about 50 seconds for 1,000 memories and 8
-  minutes for 10,000, on up to 4 CPU threads. Meanwhile:
+  **Extrapolated, not measured on a store**: at the 21 quotes per second of "Speed and memory" (quotes of at most 1,024
+  characters, on that loaded Mac, up to 4 CPU threads), about 50 seconds for 1,000 memories and 8 minutes for 10,000; longer
+  memories take longer. `memory-os-admin doctor` repeats that cost. Meanwhile:
   - SQLite store: the tasks and the other operations that need no model are served; a search is refused (by a server
     started with `--warm`, which loads in the background) or waits until the encoding ends.
   - JSONL store: the store opens only once everything is encoded; until then every operation, writes included, is
     refused or waits.
   PyTorch is unchanged: its vectors are still reused.
-- **A read-only server can write vectors.** In a `read_only` window, the first search encodes the store, and when a vector
-  differs by one byte from its stored row, that row of `embedding_cache` is replaced. It is derived state, never a memory;
-  a PyTorch server already writes a missing vector in the same way, but with ONNX this can happen under the same identity.
+- **A read writes no vector.** The first search can encode the store. A vector that differs by one byte from its stored row
+  is used at once but waits in memory; the next mutation writes it, in its own transaction. In a `read_only` window nothing
+  is written, and the next start encodes the store again. `embedding_cache` is derived state, never a memory.
 - A store written with PyTorch, opened with this encoder: everything is encoded again. Memories are not modified.
 - Back to PyTorch: unset the variable. With SQLite the PyTorch vectors were kept, so nothing is encoded again; the store
   keeps both sets and is larger. A JSONL store keeps one set and is encoded again.
@@ -94,7 +95,7 @@ JSONL store the vectors are written again.
   machine, another version, another fingerprint), the restore is refused: the copy is never promoted, the store itself is
   not rebuilt, and a rebuild needs a separate qualification. With the same identity, the check passes only if every vector
   has the same bytes as the restored one. The server must be ready within 240 seconds: above roughly 5,000 memories on the
-  Mac above (not measured), the restore is refused for that delay ("exceeded 240 s"), whatever the identity.
+  Mac above (extrapolated, not measured), the restore is refused for that delay ("exceeded 240 s"), whatever the identity.
 
 ## Why one text at a time
 

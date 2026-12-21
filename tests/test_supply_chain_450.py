@@ -1,13 +1,12 @@
-"""4.5.0, Lot 4: the jobs added to ``ci.yml``, the audit and the inventory of the locks (``tools/supply_chain_450.py``), and what
-decides that a long job is played (``tools/ci_changes.py``). Static or with fake tools: no network. That PyPI knows no new
-advisory is said by the job ``dependencies`` itself, never here."""
+"""4.5.0, Lot 4: the jobs added to ``ci.yml``, the audit and the inventory of the locks (``tools/supply_chain_450.py``). Lot 10:
+every job is played whole at every run. Static or with fake tools: no network. That PyPI knows no new advisory is said by the job
+``dependencies`` itself, never here."""
 import importlib.util
 import json
 from datetime import date, timedelta
 from pathlib import Path
 import re
 import stat
-import subprocess
 import sys
 
 import pytest
@@ -23,7 +22,7 @@ def load(name):
     return module
 
 
-chain, changes = load("supply_chain_450"), load("ci_changes")
+chain = load("supply_chain_450")
 
 
 # ------------------------------------------------------------------------------------------------ ci.yml
@@ -62,14 +61,15 @@ def steps(job):
     return jobs()[job].split("\n    steps:\n", 1)[1].split("\n      - ")
 
 
-def test_a_conditional_step_depends_on_the_decision_of_its_own_job_and_on_nothing_else():
-    for name, key, before in (("ui-browser", "ui", 1), ("formal", "formal", 3)):
-        found = steps(name)
-        assert "fetch-depth: 0" in found[0] and found[before].startswith("id: changes\n") and " if:" not in "".join(found[:before + 1])
-        assert found[before] == f'id: changes\n        run: python3 tools/ci_changes.py {key} >> "$GITHUB_OUTPUT"'
-        for step in found[before + 1:]:
-            assert re.findall(r"(?m)(?:^|^ +)if: (.+)$", step) == [f"steps.changes.outputs.{key} == 'true'"], step[:80]
-    assert " if:" not in jobs()["dependencies"] + jobs()["ui"] + jobs()["lint"]
+def test_every_step_of_every_job_is_played_at_every_run():
+    """Codex 4.5.0, Lot 8, rounds 3 and 4: a list of the files that matter to a long job always missed one. There is none left:
+    no condition on a job nor on a step, no filter on a push, no step that reads the decision of another."""
+    code = "\n".join(re.sub(r"(^|\s)#.*$", "", line) for line in CI.splitlines())
+    assert not re.search(r"(?m)^\s*(?:- )?(if|needs):", code) and "outputs" not in code and "GITHUB_OUTPUT" not in code
+    assert re.search(r"(?m)^on:\n  push:\n  pull_request:\n  workflow_dispatch:\n  schedule:\n", code)
+    assert not re.search(r"(?m)^\s*(paths|paths-ignore|branches|branches-ignore):", code)
+    assert not (ROOT / "tools/ci_changes.py").exists()
+    assert len(steps("ui-browser")) == 6 and len(steps("formal")) == 8           # a step taken away is seen too
 
 
 def test_the_models_are_compared_with_the_code_at_every_run_and_a_tree_without_them_fails():
@@ -93,107 +93,6 @@ def test_what_each_job_must_keep():
     pins = (ROOT / "tools/audit-requirements.txt").read_text(encoding="utf-8")
     assert {"pip-audit==2.10.1", "cyclonedx-bom==9.0.2"} <= set(pins.split()) and all(
         re.fullmatch(r"[A-Za-z0-9_.-]+==[\w.]+", line) for line in pins.splitlines() if not line.startswith("#"))
-
-
-# ------------------------------------------------------------------------------------------------ what decides
-@pytest.fixture
-def tree(tmp_path):
-    def git(*args):
-        return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false",
-                               *args], cwd=tmp_path, check=True, capture_output=True, text=True).stdout.strip()
-
-    def write(name, text="x\n"):
-        path = tmp_path / name
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text)
-
-    def commit(*names):
-        base = git("rev-parse", "HEAD")
-        for name in names:
-            write(name, (tmp_path / name).read_text() + "y\n" if (tmp_path / name).exists() else "x\n")
-        git("add", "-A")
-        git("commit", "-q", "-m", "c")
-        return base
-    git("init", "-q")
-    write("formal/model.json", json.dumps({"sources": ["v4/src/memory_os_v4/temporal.py"]}))
-    write("README.md")
-    write("v4/src/memory_os_v4/temporal.py")
-    git("add", "-A")
-    git("commit", "-q", "-m", "0")
-    commit.root = tmp_path
-    return commit
-
-
-def test_a_long_job_is_played_when_what_it_proves_changed_and_only_then(tree):
-    for name, formal, ui in (("README.md", True, False), ("v4/src/memory_os_v4/temporal.py", True, False),
-                             ("v4/src/memory_os_v4/temporal_other.py", True, False), ("formal/New.lean", True, False),
-                             ("v4/tests/test_formal_450.py", True, False), ("v4/tests/conftest.py", True, False),
-                             ("v4/tests/test_other_450.py", True, False),
-                             ("ui/src/app.js", True, True), ("v4/src/memory_os_v4/mcp_app.py", True, True),
-                             (".github/workflows/ci.yml", True, True), ("tools/ci_changes.py", True, True),
-                             ("other/formal/x", True, False), ("formal.md", True, False)):
-        base = tree(name, "README.md")
-        assert (changes.decide("formal", base, tree.root)[0], changes.decide("ui", base, tree.root)[0]) == (formal, ui), name
-
-
-def test_the_formal_job_is_always_played_whatever_changed_or_disappeared(tree):
-    """Its cases with Lean run nowhere else, and they read the whole source tree: nothing is « without effect »."""
-    root = tree.root
-
-    def git(*args):
-        return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false",
-                               *args], cwd=root, check=True, capture_output=True, text=True).stdout.strip()
-    base = git("rev-parse", "HEAD")
-    assert changes.decide("formal", base, root) == (True, "always played")         # nothing changed at all
-    git("rm", "-q", "README.md")                                                   # Codex 4.5.0 Lot 8, round 4
-    git("commit", "-q", "-m", "without its README")
-    assert changes.decide("formal", base, root)[0] is True and changes.decide("ui", base, root)[0] is False
-    for name in ("docs/x.md", "integrations/a.py", "LICENSE", "new_folder/x"):
-        assert changes.decide("formal", tree(name), root)[0] is True, name
-
-
-def test_a_modelled_source_moved_away_is_a_change(tree):
-    root = tree.root
-    base = subprocess.run(["git", "rev-parse", "HEAD"], cwd=root, capture_output=True, text=True, check=True).stdout.strip()
-    subprocess.run(["git", "mv", "v4/src/memory_os_v4/temporal.py", "v4/src/memory_os_v4/moved.py"], cwd=root, check=True)
-    subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", "commit",
-                    "-q", "-m", "m"], cwd=root, check=True)
-    assert changes.decide("formal", base, root)[0] is True
-
-
-def test_in_doubt_the_job_is_played_and_without_formal_it_says_that_nothing_was_proved(tree, tmp_path, monkeypatch, capsys):
-    for base in ("", "0" * 40, "f" * 40, "main", "--output=x", "HEAD", "A" * 40):
-        assert changes.decide("formal", base, tree.root)[0] is True, base
-    base = tree("README.md")
-    assert changes.decide("ui", base, tree.root)[0] is False
-    empty = tmp_path / "empty"
-    empty.mkdir()
-    assert changes.decide("formal", "", empty) == (False, "there is no formal/ in this tree: NOTHING was proved")
-    assert changes.main(["other"]) == 2 and changes.main([]) == 2
-    monkeypatch.setenv("GITHUB_EVENT_NAME", "workflow_dispatch")
-    assert changes.main(["ui"]) == 0 and capsys.readouterr().out == "ui=true\n"
-
-
-def test_the_base_is_main_as_the_branch_left_it_and_a_second_push_does_not_hide_the_first(tree, tmp_path):
-    root = tree.root
-
-    def git(*args):
-        return subprocess.run(["git", *args], cwd=root, check=True, capture_output=True, text=True).stdout.strip()
-    assert changes.base_of("push", "refs/heads/x", root) == ""                     # no origin/main: everything
-    git("update-ref", "refs/remotes/origin/main", "HEAD")
-    main = git("rev-parse", "HEAD")
-    tree("v4/src/memory_os_v4/temporal.py")                                        # push 1: a modelled source
-    tree("README.md")                                                              # push 2: nothing of it
-    base = changes.base_of("push", "refs/heads/x", root)
-    assert base == main and changes.decide("formal", base, root)[0] is True
-    for event, ref in (("schedule", "refs/heads/x"), ("workflow_dispatch", "refs/heads/x"), ("push", "refs/heads/main")):
-        assert changes.base_of(event, ref, root) == ""
-
-
-def test_everything_the_decisions_name_exists():
-    assert (ROOT / changes.LEXICAL_LOCK).is_file()
-    for path in (*changes.UI, *changes.ALWAYS):
-        assert (ROOT / path).exists() or not (ROOT / "ui").exists(), path
 
 
 # ------------------------------------------------------------------------------------------------ the audit

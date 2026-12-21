@@ -145,8 +145,9 @@ l'annonce (en-tête de réponse `Memory-OS-Expected-Store-Contract: sha256-v1` ;
 corps `l3-v2` ne change pas) ;
 un serveur antérieur l'ignore et la fenêtre demeure. Une réponse `ok: false`,
 `outcome: not_started` à une mutation envoyée, confirmée par l'absence de reçu
-dans le même magasin, clôt l'entrée du journal (`completed`, empreinte fixe) ; un
-reçu présent l'emporte sur la réponse. Magasin pas encore ouvert : `outcome:
+dans le même magasin, clôt l'entrée du journal (`blocked`, l'état de la 4.4.0, avec
+une empreinte fixe que seul un lecteur 4.5.0 lit : pour un lecteur 4.4.x, elle reste
+incertaine) ; un reçu présent l'emporte sur la réponse. Magasin pas encore ouvert : `outcome:
 unknown`, rien n'est clos, réessayer avec le même `request_id`.
 
 **Amendement 4.4.0 (Lot 5, P5) : fail-closed.** Un relais 4.4.0 ne sert rien à

@@ -144,7 +144,7 @@ commit?}]`, at most 8, in the stored order, read from the item itself (JSONL and
   heuristic or the write guard's catalog) again when reading, for events written by 4.3.x (whose writer knew the b4
   heuristic only). Task texts (and the reasons of a task's history) are shown as stored (limits).
 - A pure read: no receipt, no transaction, no access count; available in a read-only window and, on a cold server,
-  without loading a model. It walks the store in memory (fine for a local store; an indexed query is for 4.5.0).
+  without loading a model. It walks the store in memory (fine for a local store; no indexed query is implemented).
 
 ### Soft-delete by compare-and-set: `memory_forget` with `expected_revision`
 
@@ -181,6 +181,6 @@ sha256 are constants of `mcp_app.py` (no `.sha256` file in the package). `pyproj
   `writes: false` in the bootstrap, hiding these actions, is a Point B decision.
 - Top bar: one row of 44 px from 720 px wide; narrower (an `aux_pane` of 380-460 px), two rows of 44 px + 36 px. An
   interpretation of the addendum's compact 44px bar; a one-row narrow variant is a Point B decision.
-- Timeline: the `changes` feed in increasing order ("Load more"), `at_time` on facts; a newest-first feed is for 4.5.0.
+- Timeline: the `changes` feed in increasing order ("Load more"), `at_time` on facts; a newest-first feed is not implemented.
 - Task statuses: `open`, `blocked`, `done` (no `in_progress`). Task texts are not masked for display (they are guarded
   at write time since the Lot 2).

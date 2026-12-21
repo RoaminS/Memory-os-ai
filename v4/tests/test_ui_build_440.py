@@ -205,7 +205,7 @@ def test_no_date_path_version_or_credential_material(name):
     html = page(name)
     assert set(re.findall(r"\b\d{4}-\d{2}-\d{2}\b", html)) == {mcp_app.APPS_PROTOCOL_VERSION}
     for pattern in (r"/Users/", r"/home/", r"(?i)\b[a-z]:\\", r"(?i)\bbearer\b", r"(?i)authorization", r"MEMORY_V4_",
-                    r"(?i)\btoken\b", r"(?i)api[_-]?key", r"(?i)password", r"4\.4\.[01]", r"__version__"):
+                    r"(?i)\btoken\b", r"(?i)api[_-]?key", r"(?i)password", r"4\.(?:4\.[01]|5\.0)", r"__version__"):
         assert not re.search(pattern, html), pattern
 
 

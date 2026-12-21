@@ -322,6 +322,7 @@ def test_capabilities_and_doctor_name_the_experimental_encoder(m):
     checks = {check.area: check for check in doctor._capabilities(info)}
     assert checks["capabilities"].status == "PASS"
     assert checks["encoder-runtime"].status == "WARN" and "experimental ONNX encoder" in checks["encoder-runtime"].detail
+    assert "every start encodes the whole store again (extrapolated" in checks["encoder-runtime"].detail      # Codex, Lot 6
     assert "torch" not in checks["server-runtime"].detail
 
 

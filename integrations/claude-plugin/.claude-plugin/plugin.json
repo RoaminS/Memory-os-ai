@@ -1,7 +1,7 @@
 {
   "name": "memory-os-ai",
   "displayName": "Memory OS ai",
-  "version": "4.4.1",
+  "version": "4.5.0",
   "description": "Local-only SQLite project memory: dated decisions, bi-temporal recall (at_time), compare-and-set tasks across sessions. No cloud, no internal LLM.",
   "author": {
     "name": "Romain Kocupyr",
@@ -17,9 +17,5 @@
     "local-first",
     "decisions",
     "tasks"
-  ],
-  "icon": "./assets/icon-512.png",
-  "documentationUrl": "https://memory-os-ai.dev/integrations/claude-code/",
-  "supportUrl": "https://github.com/RoaminS/Memory-os-ai/issues",
-  "privacyPolicyUrl": "https://memory-os-ai.dev/privacy/"
+  ]
 }

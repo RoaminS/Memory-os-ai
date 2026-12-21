@@ -165,7 +165,7 @@
     "port",
     "processus"
    ],
-   "motif": "joué sans ML dans l'environnement lexical nu de macOS : 4 cas verts (lexnu-lot0-v6-a.xml) ; Linux et Windows : à la CI"
+   "motif": "joué sans ML dans l'environnement lexical nu de macOS : 4 cas verts (lexnu-cls2-a.xml) ; Linux et Windows : à la CI"
   },
   "test_bridge_docs_440.py": {
    "besoins": [
@@ -301,7 +301,7 @@
    "besoins": [
     "moteur"
    ],
-   "motif": "joué sans ML dans l'environnement lexical nu de macOS : 55 cas verts (lexnu-lot0-v6-a.xml) ; Linux et Windows : à la CI"
+   "motif": "joué sans ML dans l'environnement lexical nu de macOS : 43 cas verts (lexnu-cls2-a.xml) ; Linux et Windows : à la CI"
   },
   "test_evaluation_manifest_retrospective_410.py": {
    "besoins": [],
@@ -412,7 +412,7 @@
   },
   "test_lexical_packaging_410.py": {
    "besoins": [],
-   "motif": "joué sans ML dans l'environnement lexical nu de macOS : 2 cas verts (lexnu-lot0-v9-a.xml) ; Linux et Windows : à la CI"
+   "motif": "joué sans ML dans l'environnement lexical nu de macOS : 2 cas verts (lexnu-base2-complet-1.xml, passe complète) ; Linux et Windows : à la CI"
   },
   "test_lexical_profile.py": {
    "besoins": [
@@ -426,8 +426,11 @@
    "motif": "joué sans ML dans l'environnement lexical nu de macOS : 33 cas verts (lexnu-lot0-v9-a.xml) ; Linux et Windows : à la CI"
   },
   "test_local_stacks_450.py": {
-   "besoins": [],
-   "motif": "joué sans ML dans l'environnement lexical nu de macOS : 71 cas verts (lexnu-lot0-v9-a.xml) ; Linux et Windows : à la CI"
+   "besoins": [
+    "inconnu",
+    "processus"
+   ],
+   "motif": "4.5.0 (Lot 9, v4) : importe « mcp.client.stdio » pour en remplacer les fonctions par des doublures, sans lancer de processus ; joué sans ML dans l'environnement lexical nu de macOS (lexnu-lot9-v4-a.xml) ; 4.5.0 (Lot 0, v7 de la garde) : charge un script d'exemple du dépôt dont le nom est un paramètre ; 71 cas verts dans l'environnement lexical nu de macOS (lexnu-lot0-v7-integ-a.xml)"
   },
   "test_locks_and_clients_411.py": {
    "besoins": [
@@ -446,12 +449,17 @@
    "motif": "processus enfants du même interpréteur, de Git ou de faux outils (ou seulement les types de subprocess), sans ML ; socket simulée ou port éphémère de la boucle locale ; profil lexical donné par une variable ou par la configuration, ou module chargé sans ouvrir de moteur sémantique ; joué sans échec par P1 de la 4.4.1 (55 cas sous Linux, 53 sous Windows)"
   },
   "test_logon_task_450.py": {
-   "besoins": [],
-   "motif": "joué sans ML dans l'environnement lexical nu de macOS : 112 cas verts (lexnu-lot0-v9-a.xml) ; Linux et Windows : à la CI"
+   "besoins": [
+    "processus"
+   ],
+   "motif": "joué sans ML dans l'environnement lexical nu de macOS : 102 cas verts (lexnu-cls2-a.xml) ; Linux et Windows : à la CI"
   },
   "test_logon_task_windows_450.py": {
-   "besoins": [],
-   "motif": "joué sans ML dans l'environnement lexical nu de macOS : 2 cas verts (lexnu-lot0-v9-a.xml) ; Linux et Windows : à la CI ; ses 13 cas natifs Windows ne sont joués que par windows-task.yml"
+   "besoins": [
+    "port",
+    "processus"
+   ],
+   "motif": "joué sans ML dans l'environnement lexical nu de macOS : 2 cas verts (lexnu-cls2-a.xml) ; Linux et Windows : à la CI ; ses 13 cas natifs Windows ne sont joués que par windows-task.yml"
   },
   "test_mab_acquisition_audit.py": {
    "besoins": [],
@@ -501,7 +509,7 @@
     "moteur",
     "port"
    ],
-   "motif": "joué sans ML dans l'environnement lexical nu de macOS : 100 cas verts (lexnu-lot0-v6-a.xml) ; Linux et Windows : à la CI ; 4.5.0 (Lot 0, v7 de la garde) : remplace sys.meta_path et sys.modules par de faux onnxruntime et tokenizers (onnx_fixture_450) ; 100 cas verts dans l'environnement lexical nu de macOS (lexnu-lot0-v7-a.xml)"
+   "motif": "joué sans ML dans l'environnement lexical nu de macOS : 99 cas verts (lexnu-cls2-a.xml) ; Linux et Windows : à la CI ; 4.5.0 (Lot 0, v7 de la garde) : remplace sys.meta_path et sys.modules par de faux onnxruntime et tokenizers (onnx_fixture_450) ; 100 cas verts dans l'environnement lexical nu de macOS (lexnu-lot0-v7-a.xml)"
   },
   "test_onnx_real_450.py": {
    "besoins": [
@@ -534,7 +542,7 @@
    "besoins": [
     "moteur"
    ],
-   "motif": "joué sans ML dans l'environnement lexical nu de macOS : 122 cas verts (lexnu-lot0-v6-a.xml) ; Linux et Windows : à la CI"
+   "motif": "joué sans ML dans l'environnement lexical nu de macOS : 122 cas verts (lexnu-cls2-a.xml) ; Linux et Windows : à la CI"
   },
   "test_owned_model_cache_450.py": {
    "besoins": [],
@@ -544,7 +552,7 @@
    "besoins": [
     "processus"
    ],
-   "motif": "joué sans ML dans l'environnement lexical nu de macOS : 58 cas verts (lexnu-lot0-v6-a.xml) ; Linux et Windows : à la CI"
+   "motif": "joué sans ML dans l'environnement lexical nu de macOS : 58 cas verts (lexnu-cls2-a.xml) ; Linux et Windows : à la CI"
   },
   "test_pilot_warning_recovery.py": {
    "besoins": [],
@@ -563,6 +571,12 @@
     "processus"
    ],
    "motif": "joué sans ML dans l'environnement lexical nu de macOS : 25 cas verts (lexnu-cls2-a.xml) ; Linux et Windows : à la CI"
+  },
+  "test_pure_reads_jsonl_450.py": {
+   "besoins": [
+    "faiss pour la plupart des cas"
+   ],
+   "motif": "joué sans ML dans l'environnement lexical nu de macOS : 9 cas verts sur 128 (audit du 2026-12-21) ; les 119 autres, sémantiques, sont désélectionnés dans les trois listes ; Linux et Windows : à la CI"
   },
   "test_purge_450.py": {
    "besoins": [
@@ -664,7 +678,7 @@
   },
   "test_relay_l4.py": {
    "besoins": [],
-   "motif": "joué sans ML dans l'environnement lexical nu de macOS : 9 cas verts (lexnu-lot0-v9-a.xml) ; Linux et Windows : à la CI"
+   "motif": "joué sans ML dans l'environnement lexical nu de macOS : 10 cas verts (lexnu-base2-complet-1.xml, passe complète) ; Linux et Windows : à la CI"
   },
   "test_relay_preflight_405.py": {
    "besoins": [],
@@ -783,7 +797,7 @@
    "besoins": [
     "moteur"
    ],
-   "motif": "joué sans ML dans l'environnement lexical nu de macOS : 3 cas verts (lexnu-lot0-v6-a.xml) ; Linux et Windows : à la CI"
+   "motif": "joué sans ML dans l'environnement lexical nu de macOS : 3 cas verts (lexnu-cls2-a.xml) ; Linux et Windows : à la CI"
   },
   "test_secret_guard_relay_440.py": {
    "besoins": [
@@ -985,11 +999,11 @@
   },
   "test_ui_build_440.py": {
    "besoins": [],
-   "motif": "joué sans ML dans l'environnement lexical nu de macOS : 55 cas verts (lexnu-lot0-v9-a.xml) ; Linux et Windows : à la CI"
+   "motif": "joué sans ML dans l'environnement lexical nu de macOS : 57 cas verts (lexnu-base2-complet-1.xml, passe complète) ; Linux et Windows : à la CI"
   },
   "test_version_430.py": {
    "besoins": [],
-   "motif": "joué sans ML dans l'environnement lexical nu de macOS : 2 cas verts (lexnu-lot0-v9-a.xml) ; Linux et Windows : à la CI"
+   "motif": "joué sans ML dans l'environnement lexical nu de macOS : 2 cas verts (lexnu-base2-complet-1.xml, passe complète) ; Linux et Windows : à la CI"
   },
   "test_w7fix2_windows_430.py": {
    "besoins": [
@@ -1028,6 +1042,10 @@
     "processus"
    ],
    "motif": "processus enfants du même interpréteur, de Git ou de faux outils (ou seulement les types de subprocess), sans ML ; profil lexical donné par une variable ou par la configuration, ou module chargé sans ouvrir de moteur sémantique ; joué sans échec par P1 de la 4.4.1 (25 cas sous Linux, 58 sous Windows)"
+  },
+  "test_writer_lock_reentry_450.py": {
+   "besoins": [],
+   "motif": "joué sans ML dans l'environnement lexical nu de macOS : 4 cas verts (wl_lex.xml) ; Linux et Windows : à la CI"
   }
  }
 }

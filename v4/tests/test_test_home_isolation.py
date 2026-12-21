@@ -191,7 +191,7 @@ PRESENT = {"test_present.py": "def test_present(request):\n    assert request.no
                                                        "@pytest.hookimpl(hookwrapper=True)\ndef pytest_fixture_setup(fixturedef):\n    yield\n",
                                                        "sub/test_below.py": PRESENT["test_present.py"]}, (), 0),
     ("the plugins that have a name", {}, ("-p", "no:memory-home-isolation", "-p", "no:memory-secret-guard", "-p", "no:conftest"), 0),
-    ("its path as a plugin", {}, ("-p", "no:{tree}/v4/tests/conftest.py"), 4),       # refused by pytest itself
+    ("its path as a plugin", {}, ("-p", "no:{tree}/v4/tests/conftest.py"), (1, 4)),      # refused by pytest itself since 9.2; before, seen
     ("files imported otherwise", {}, ("--import-mode=importlib",), 0),
     ("assertions left as they are", {}, ("--assert=plain",), 1),
     ("a body in a file that pytest does not rewrite", {"helper.py": "def test_far():\n    pass\n", "test_far.py": "from helper import test_far\n"}, (), 1),
@@ -203,7 +203,7 @@ PRESENT = {"test_present.py": "def test_present(request):\n    assert request.no
 def test_the_check_is_never_taken_away_in_silence(tmp_path, name, files, options, code):
     """What would disable it makes the test of its presence fail (one in each of ``v4/tests``, ``s4`` and ``tests``)."""
     got, output = suite(tmp_path, {**PRESENT, **files}, *options)
-    assert got == code, output
+    assert got in (code if isinstance(code, tuple) else (code,)), output
     assert code == 0 or any(said in output for said in ("begun_as_nobody", "cannot be disabled via -p", "was never seen to begin")), output
 
 
@@ -406,7 +406,9 @@ def test_no_status_of_pytest_lets_through_a_body_that_was_not_checked(tmp_path, 
         kept = {"fails", "xpassed_strict", "case_unexpected"} if unseen != "lent" else set()       # failures of their own already
         assert [name for name in SEEN if name not in kept and said not in why[name, "call"]] == [], why
     assert "RuntimeError came first (setup): setup" in why["setup_hidden", "setup"]
-    assert "SkipTest came first" in why["out_by_a_decorator", "call"] or "Skipped came first" in why["out_by_a_decorator", "call"]
+    for name in ("out_by_a_decorator", "out_by_a_decorator_of_ours", "out_of_a_case"):
+        assert "to skip it, say so before the call: pytest.mark.skip" in why[name, "call"], why[name, "call"]
+    assert "pytest.mark.skip" not in why["decorator_hidden", "call"]
 
 
 def test_a_skip_is_not_let_through_by_another_test_of_the_same_name(tmp_path):

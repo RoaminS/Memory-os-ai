@@ -64,6 +64,23 @@ of a verified copy, and what the services of 4.1 to 4.4.1 load from until they h
 - Other models chosen by the operator (`MEMORY_V4_RERANK_MODEL`…) stay in the Hugging Face cache.
 - `uninstall` keeps the model: remove `~/.local/share/memory-os/models` by hand if you no longer want it (about 210 MB).
 
+### Experimental: the ONNX encoder (4.5.0)
+`memory-os-ai[onnx]` computes the vectors of the semantic profile with onnxruntime on the CPU, without PyTorch. It is
+**experimental**: measured on one Mac only, no qualified package lock, vectors that differ from those of PyTorch. It is
+chosen only by its exact name in `MEMORY_V4_EMBED_MODEL`, never installed by `quickstart` nor started by `serve`, and
+its files (`provision --resources granite-onnx`) sit in their own folder of the model cache. onnxruntime sends telemetry
+by default: the product sets `ORT_DISABLE_TELEMETRY=1` before it loads and accepts onnxruntime 1.32.0 only; this was
+checked on macOS, not on Linux nor Windows. A store written with one encoder and opened with the other has its vectors
+computed again, never mixed. **Every start encodes the whole store again** (extrapolated from one Mac, not measured:
+about 50 s for 1,000 memories, 8 min for 10,000); `doctor` says it too (`encoder-runtime`). Everything else:
+`ONNX_ENCODER_v1.md`.
+
+### Windows: start at logon (4.5.0, experimental, not qualified)
+`memory-os-admin logon-task` creates, on request only, a scheduled task that starts the service at the logon of your account,
+with your own token, least privilege and no administrator right; the qualified mode on Windows stays the foreground `memory-os-admin serve`. None of its
+native tests has run on Windows yet. `backup` never falls back to launchd on Windows (`service_manager_unavailable`).
+Preview, creation, state, stop and removal: [`docs/WINDOWS_LOGON_TASK.md`](../../docs/WINDOWS_LOGON_TASK.md).
+
 ## 2. Installation (macOS)
 ```bash
 pip install 'memory-os-ai[ops]'
@@ -143,8 +160,8 @@ it is, and `/ready` answers 503 with a `reason` until everything is served:
   statements interrupted (its connections are then closed, and its lease released last). The same holds for the
   indexes that a loaded model installs. The JSONL store loads its model before it takes its lease: a stop during that
   load ends the process at once, with nothing of the store open. Declared limit, waited for: a single native call, that
-  is the reading of one derived file or record, a sort, the end of a SQLite connection, and the vectors that a JSONL
-  store has to compute again.
+  is the reading of one derived file or record, a sort, the gathering of the vectors in one array, the end of a SQLite
+  connection, and the vectors that a JSONL store has to compute again.
 - The JSONL store loads its model while it opens: it goes from `starting` to `ready`, and a model it cannot load is a
   start that fails. The direct stdio transport is unchanged: `initialize` and `tools/list` never waited for the engine,
   and its only client waits for the first call that opens it. A store that a purge forbids is refused there too for the
@@ -188,9 +205,9 @@ it is, and `/ready` answers 503 with a `reason` until everything is served:
 - **Another version of the server on the same store** is verified again entirely (name, then the store), then served.
   Another store, or another server name, still locks the session (`identity_changed`).
 - Only TRANSIENT failures are outlived: nobody listens, a lost connection, no answer within a bound, HTTP 429 and every
-  5xx however long it lasts, a server that is starting, a connection cut before its answer. Everything else is closed
-  as before, a malformed HTTP answer included, and an answer that is not the JSON-RPC one expected. A redirect is never
-  followed, not even to the same address: a mutation is posted once.
+  5xx however long it lasts, a server that is starting or does not serve its store, a connection cut before its
+  answer. Everything else is closed as before, a malformed HTTP answer included, and an answer that is not the
+  JSON-RPC one expected. A redirect is never followed, not even to the same address: a mutation is posted once.
   At the start: exit 1 (no token or an invalid one, whether somebody listens or not: the file is judged first, at every
   attempt; 401, 403, the Host check, an answer that does not attest a store, another service that answers on the port).
   The same holds for a session started without a server, as long as no server was verified in it: the first such failure
@@ -577,6 +594,15 @@ process can also hold the places with bodies that do not end. Through the relay,
 refused write says `refused_before_execution` or `not_sent`, is never repeated automatically, and can be sent again with
 the SAME `request_id`.
 
+**Refused by default.** Behind the token, every tool, MCP operation and HTTP route has a class (read, write,
+administration). What has none, or a call whose caller nobody established, is refused before anything runs:
+`tool_unclassified`, `operation_unclassified`, `route_unclassified` (HTTP 404), `caller_undefined`. The class belongs to
+the route and to the handler that the server registered, not to their path or name: a route added later on a known path
+has none. Nothing changes for the clients: the user of this machine is the one caller of 4.5.0 and holds every class.
+Python code that calls the tools inside the process goes through `server.local_call`, as `--selfcheck` does on its
+throwaway store; a direct `server.dispatch` is refused. A resource added later would share the class of
+`resources/read`: today there is one, the page of the dashboard.
+
 ### Measures under load (4.5.0)
 One Mac with an Apple M4 and 16 GB (macOS 15.3), lexical profile, a store of 1 000 items, agents over HTTP with one request in flight each,
 the server and the agents on the same machine, other work running. Measures, not thresholds (`v4/bench/load_450.py`):
@@ -727,6 +753,10 @@ memory-os-admin purge --resume                                       # an older 
   (`purge_registry_not_applied`, in `/ready` and in the server log) until that command, or `--resume`, has run; then
   restart the service, which does not try again by itself. A report
   `purge_not_finished` says the same of a disk error at that moment, with the exact command in `finish_with`.
+- **The report says what was done, not which step failed.** `store_modified` and `purge_ids` are the truth about the
+  store: a purge that was published and whose closing step then failed (the last inventory of the copies, the release of
+  the lease) is still `ok: true`, with that step in `warnings`. A process that is killed gives no report: the registry
+  and `--resume` tell.
 - **Receipts** are kept, emptied: an old `request_id` is refused with `request_purged`, it inserts nothing again.
   `memory_request_status` answers `purged` (applied, then its content was erased). Calls without a `request_id` have
   receipts without a result: those of the project, of the engine and of calls on every project lose their fingerprint. The

@@ -9,10 +9,11 @@ CI of J0 failed on them. So every file that P1 collects, and every ``conftest.py
 A file written nowhere fails here. So do an entry without a file, a file written twice, or in both, or in one or two lists only, and an
 empty reason. A cell may ignore, in its own section, a file of the registry (the others play it).
 
-This guard reads no code and proves nothing about a file: it only makes somebody decide. What proves the decision is P1 itself, the
-bare lexical suite, which plays the registry. The ``besoins`` of the registry (an engine, a port, a process, code that is loaded) are
-information for the reader, checked by nobody. NOT seen here: a file already written down whose needs change, itself or through a
-helper it imports (P1 sees it), and a file of the registry of which P1 plays no case (all deselected, or slow: its reason says so).
+This guard reads no code and proves nothing about a file: it only makes somebody decide. What shows a wrong decision is P1 itself,
+the bare lexical suite, which plays the registry: it reveals the incompatibilities that its cases exercise, not every new need. The
+``besoins`` of the registry (an engine, a port, a process, code that is loaded) are information for the reader, checked by nobody.
+NOT seen here: a file already written down whose needs change, itself or through a helper it imports (P1 sees it if a case exercises
+it), and a file of the registry of which P1 plays no case (all deselected, or slow: its reason says so).
 """
 from fnmatch import fnmatchcase
 import importlib.util
@@ -35,7 +36,9 @@ NEVER_ENTERED = ("*.egg", ".*", "_darcs", "build", "CVS", "dist", "node_modules"
 
 
 def collected(tests: Path) -> list:
-    """The files of ``tests`` that P1 collects or loads; whatever the case of their names, as pytest does on Windows."""
+    """The files of ``tests`` that P1 collects or loads, whatever the case of their names. That is what pytest does on Windows; on
+    POSIX, where it reads the case, this is a wider set, on the safe side: ``Test_New.PY`` must be written down too, and the
+    comparison with pytest below then fails even once it is (rename it)."""
     paths = [path.relative_to(tests) for path in tests.rglob("*") if path.is_file()]
     return sorted(path.as_posix() for path in paths if any(fnmatchcase(path.name.lower(), pattern) for pattern in COLLECTED)
                   and not any(fnmatchcase(part, pattern) for part in path.parts[:-1] for pattern in NEVER_ENTERED))

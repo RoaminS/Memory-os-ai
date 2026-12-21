@@ -341,7 +341,7 @@ def test_the_ci_job_proves_these_models_with_the_pinned_lean(load):
     step = steps[played[0]]
     assert "-m pytest -q -p no:cacheprovider -rs v4/tests/test_formal_450.py\n" in step + "\n"
     assert 'MEMORY_OS_FORMAL_FULL: "1"' in step and "continue-on-error" not in job and "|| true" not in job
-    assert "if: steps.changes.outputs.formal == 'true'" in step
+    assert not re.search(r"(?m)^ *(?:- )?if:", job)                                       # every step, at every run (Lot 10)
     assert "-r scripts/qualify_410_pytest_pins.txt" in "".join(steps[installed:played[0]])
     assert "upload-artifact" not in job and "secrets." not in job
     assert not (FORMAL / "ci").exists()

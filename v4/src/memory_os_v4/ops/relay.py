@@ -1599,7 +1599,7 @@ class SessionToolCatalog:
         # relay-local unresolved inventory, which has a different response shape.
         local = types.Tool(name="memory_request_status",
                            description="Local unresolved calls; no automatic replay. Available during upstream outages.",
-                           inputSchema=RequestStatusIn.model_json_schema(), icons=branding.tool_icons(),
+                           inputSchema=RequestStatusIn.model_json_schema(),
                            annotations=types.ToolAnnotations(**TOOL_ANNOTATIONS["memory_request_status"]))
         return mcp_app.present_tools([tool.model_copy(deep=True) for tool in self._tools], ui) + [local]
 

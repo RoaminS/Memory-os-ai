@@ -214,6 +214,35 @@ def test_lent_by_another_refusal_on_the_mcp_server():
     reached()
 
 
+def on_the_server(value):
+    """``value`` as the ``_refusal`` of the MCP server itself, taken away afterwards whatever the version of pytest."""
+    def decorate(function):
+        @functools.wraps(function)
+        def call():
+            vars(server.server)["_refusal"] = value
+            try:
+                return function()
+            finally:
+                vars(server.server).pop("_refusal", None)
+        return call
+    return decorate
+
+
+@on_the_server(types.MethodType(lambda self, handlers, message: None, server.server))
+def test_lent_by_another_function_bound_to_the_mcp_server():
+    reached()
+
+
+@on_the_server(types.MethodType(server._MemoryServer._refusal, object.__new__(server._MemoryServer)))
+def test_lent_by_the_refusal_of_another_mcp_server():
+    reached()
+
+
+@on_the_server(None)
+def test_lent_by_no_refusal_on_the_mcp_server():
+    reached()
+
+
 @patched(server, "_selfcheck", lambda entry=server._selfcheck: in_context(entry))
 def test_lent_by_an_entry_of_the_product_that_was_wrapped():
     reached()
@@ -540,6 +569,12 @@ async def test_fine_awaited(request):
 @plain
 @pytest.mark.parametrize("n", [1, 2])
 def test_fine_decorated(n):
+    assert server.dispatch("memory_status", {})["code"] == "caller_undefined"
+
+
+@on_the_server(server.server._refusal)
+def test_fine_with_the_refusal_of_the_mcp_server_put_back_where_it_was():
+    """What ``monkeypatch`` leaves with the pytest of the CI (9.0.2)."""
     assert server.dispatch("memory_status", {})["code"] == "caller_undefined"
 
 

@@ -31,8 +31,6 @@ EXCEPTIONS = {
     "v4/src/memory_os_v4/ops/service.py": 2,
     # The instructions of the server are sealed (``test_agents_md_snippet_440``).
     "v4/src/memory_os_v4/instructions.py": 3,
-    # The release note of the first plugin, published.
-    "integrations/codex-plugin/plugin.json": 1,
     # The validated drawings of the logo, pinned by their bytes: the accessible label of the drawing only.
     "integrations/antigravity-plugin/assets/logo.svg": 1, "integrations/claude-plugin/assets/logo.svg": 1,
     "integrations/codex-plugin/assets/logo.svg": 1, "docs/assets/memory-os-ai-cube-animated.svg": 2,

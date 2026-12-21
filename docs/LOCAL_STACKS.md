@@ -29,7 +29,7 @@ does not check these files and `uninstall` does not edit them. Run it on the mac
 
 The exact folders per system are in [CLIENTS.md](CLIENTS.md#clients-configured-by-hand-fragment-to-paste-440). Each
 printed entry was also started as it is, with the MCP SDK as the client: it opens the relay and finds a saved fact
-(`evidence/hosts.json`, which carries the SHA-256 of the code that prints the entries). That proves the entry, not the
+(`evidence/hosts.json`, made on 2026-12-21, which carries the SHA-256 of the code that prints the entries). That proves the entry, not the
 application.
 
 - **LibreChat** launches the command where its server runs. A LibreChat container has neither this Python nor the token

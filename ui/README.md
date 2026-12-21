@@ -62,7 +62,7 @@ Chrome 159, with a new empty profile and background networking off, still tried 
 `chrome.mjs` now refuses every name but ours. What Firefox and WebKit try has not been observed.
 
 Playwright and axe-core are development tools of that folder alone, locked with their integrity; nothing of `ui/` enters the
-wheel nor the sdist. The job `ui-browser` of the CI plays the second program when the pages or what serves them changed. A
+wheel nor the sdist. The job `ui-browser` of the CI plays the second program at every run. A
 screen reader is a check made by a person: `v4/docs/CONTROLE_VOICEOVER_450.md`.
 
 ## UIB1, the build (normative; mirrored byte for byte in `test_ui_build_440.py`)
@@ -137,6 +137,6 @@ Top bar: one row of 44 px from 720 px wide; narrower (an `aux_pane` of 380-460 p
 tabs and theme on the first; state, project and search on the second); below 360 px, three rows (4.5.0). This is an interpretation of the addendum
 ("compact 44px top bar"); a one-row narrow variant (search behind an icon, state as a dot) is a Point B decision. Three
 task statuses (`open`, `blocked`, `done`; `in_progress` of the addendum is a Point B decision, A14). The
-timeline is the change feed of one project, oldest first ("Load more"; newest first is for 4.5.0, A8); "As of"
+timeline is the change feed of one project, oldest first ("Load more"; a newest-first order is not implemented, A8); "As of"
 applies to facts. Copy is by selection (click, then Ctrl/Cmd+C; no clipboard permission, A28). Task texts are shown
 as stored (guarded at write time since Lot 2; display masking of tasks is a Point B decision, A15).

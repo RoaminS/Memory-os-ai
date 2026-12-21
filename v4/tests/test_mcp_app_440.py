@@ -34,7 +34,7 @@ from mcp.shared.exceptions import McpError
 from mcp.types import ClientCapabilities, ReadResourceRequestParams, Resource, TextResourceContents, Tool
 
 import ui_client_440 as ui
-from memory_os_v4 import branding, changes, maintenance, mcp_app, models, secret_guard, server
+from memory_os_v4 import changes, maintenance, mcp_app, models, secret_guard, server
 from memory_os_v4.ops import durable_relay
 from local_owner_450 import server_as_owner
 
@@ -101,8 +101,7 @@ def without_440_deltas(tools: list) -> list:
     """``tools`` (wire JSON) minus the expected differences, which must be exactly ``FORGET_DELTA`` (Lot 3, A5) and,
     in the two fact-writing tools, ``ANCHORS_DELTA`` with ``CODE_ANCHOR_DEFINITION`` (Lot 4, K5)."""
     tools = copy.deepcopy(tools)
-    icons = wire(branding.tool_icons())                                  # 4.5.0: the logo, on every tool
-    assert all(tool.pop("icons") == icons for tool in tools)
+    assert not any("icons" in tool for tool in tools)                    # 4.5.0: the logo is on the server only
     # 4.5.0 (Lot 3): the annotations of every tool (their values: test_tool_annotations_450), the project of a status.
     assert all(tool.pop("annotations")["openWorldHint"] is False for tool in tools)
     status = next(tool for tool in tools if tool["name"] == "memory_request_status")

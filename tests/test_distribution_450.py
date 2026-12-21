@@ -144,6 +144,11 @@ def test_the_windows_task_workflow_plays_the_exact_inventory_and_deposits_nothin
     for name in re.findall(r"MEMORY_OS_TASK_\w+", (ROOT / "v4/tests/test_logon_task_windows_450.py").read_text("utf-8")):
         assert name == "MEMORY_OS_TASK_" or f"$env:{name} = " in TASK, name
     assert "::add-mask::$password" in TASK and "if: always()" in TASK
+    # a run that stops half-way names the test in progress; the standard account's child says its exit code and its error
+    assert "-m pytest -c pyproject.toml -v " in TASK and " -q " not in code(TASK)
+    native = (ROOT / "v4/tests/test_logon_task_windows_450.py").read_text("utf-8")
+    assert "-RedirectStandardError" in native and "exit code: $($p.ExitCode)" in native
+    assert native.index('measure("standard_account_process"') < native.index("assert done.returncode == 0, (done.stdout[-4000:]")
     assert not re.search(r"-Local(User|Group)", TASK) and '.Delete("User", "l7std")' in TASK     # as windows-dev.yml
 
 

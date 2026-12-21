@@ -12,8 +12,8 @@ name: CI — lint and secrets
 # the SHA proposed by Dependabot PR #7 (main of trufflesecurity/trufflehog as of 2026-12-04).
 # 4.5.0 (Lot 4): ruff's security rules on the product; the locked dependencies audited and inventoried (``dependencies``,
 # every week too: an advisory can appear without any push); the Node tests and the build of the pages (``ui``, which replaces
-# the inactive ui/ci/ui-build.yml); the pages in three browsers (``ui-browser``), only when what it proves
-# has changed, and the Lean models (``formal``), always (tools/ci_changes.py says it, in the log of its second step). No job has a name, a matrix,
+# the inactive ui/ci/ui-build.yml); the pages in three browsers (``ui-browser``) and the Lean models (``formal``). Every job is
+# played whole at every run: no list of the files that matter to a job was ever complete. No job has a name, a matrix,
 # an artifact nor a cache: the qualification reads the jobs by their key, and the storage quota stays untouched.
 
 on:
@@ -111,21 +111,15 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0
           persist-credentials: false
-      - id: changes
-        run: python3 tools/ci_changes.py ui >> "$GITHUB_OUTPUT"
-      - if: steps.changes.outputs.ui == 'true'
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.11"
-      - if: steps.changes.outputs.ui == 'true'
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "26.13.1"
           package-manager-cache: false
       - name: Lexical runtime, with pytest (the throwaway server uses the helpers of the tests)
-        if: steps.changes.outputs.ui == 'true'
         run: |
           python -m pip install "uv==${UV_VERSION}"
           uv python install "${CPYTHON}"
@@ -134,16 +128,14 @@ jobs:
             -r v4/src/memory_os_v4/resources/qualified_runtime_constraints_lexical_ubuntu2404-x86_64-py311_v1.txt \
             -r scripts/qualify_410_pytest_pins.txt
       - name: Playwright and axe-core as locked, then the three engines
-        if: steps.changes.outputs.ui == 'true'
         working-directory: ui/browser
         run: |
           npm ci --ignore-scripts --no-audit --no-fund
           npx --no-install playwright install --with-deps chromium firefox webkit
-      - if: steps.changes.outputs.ui == 'true'
-        run: PYTHON="${RUNNER_TEMP}/lexical/bin/python" node ui/browser/playwright.mjs
+      - run: PYTHON="${RUNNER_TEMP}/lexical/bin/python" node ui/browser/playwright.mjs
 
   # 4.5.0 (Lot 8 wrote it, formal/README.md): the models of formal/ proved again, then the Python code compared with them,
-  # at every run (tools/ci_changes.py: always, as long as there is a formal/).
+  # at every run.
   # Lean is the official archive of the pinned version, checked against the SHA-256 published by the GitHub API for the
   # release asset (read on 2026-12-17): no elan. CPython from uv, as linux-cells.yml: the SQLite of a system Python may be
   # older than the store requires.
@@ -159,23 +151,18 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.11"
       # At every run, without Lean (seconds): no hole, every public theorem, and the modelled Python code still the one the
-      # models describe. 3 is "proofs not checked here"; anything else but 0 is a failure, and so is a tree without formal/:
-      # this job is RED until formal/ (Lot 8) is merged, which comes before this workflow.
+      # models describe. 3 is "proofs not checked here"; anything else but 0 is a failure, and so is a tree without formal/.
       - name: Models and code still match
         run: |
           test -f formal/model.json || { echo "formal/ is missing: nothing can be proved" >&2; exit 1; }
           rc=0; python formal/check_formal.py || rc=$?
           test "$rc" = 3 || test "$rc" = 0
-      - id: changes
-        run: python3 tools/ci_changes.py formal >> "$GITHUB_OUTPUT"
       - name: Lean (pinned archive, SHA-256 checked before extraction)
-        if: steps.changes.outputs.formal == 'true'
         run: |
           test "leanprover/lean4:v${LEAN_VERSION}" = "$(cat formal/lean-toolchain)"
           archive="lean-${LEAN_VERSION}-linux.tar.zst"
@@ -185,12 +172,10 @@ jobs:
           tar --zstd -xf "${RUNNER_TEMP}/${archive}" -C "${RUNNER_TEMP}"
           echo "LEAN=${RUNNER_TEMP}/lean-${LEAN_VERSION}-linux/bin/lean" >> "${GITHUB_ENV}"
       - name: Proofs, axioms, fingerprints
-        if: steps.changes.outputs.formal == 'true'
         env:
           MEMORY_OS_FORMAL_FULL: "1"   # the full archive can import Lean: implemented_by and extern are read by Lean too
         run: python formal/check_formal.py
       - name: Lexical runtime
-        if: steps.changes.outputs.formal == 'true'
         run: |
           python -m pip install "uv==${UV_VERSION}"
           uv python install "${CPYTHON}"
@@ -201,14 +186,12 @@ jobs:
       # The one job that has Lean: its cases, skipped everywhere else, are played here, and a skip is a failure
       # (MEMORY_OS_FORMAL_FULL, read by the tests too).
       - name: Tests of the models and of their checks, none skipped
-        if: steps.changes.outputs.formal == 'true'
         env:
           PYTHONPATH: v4/src
           MEMORY_OS_FORMAL_FULL: "1"
         run: |
           "${RUNNER_TEMP}/lexical/bin/python" -m pytest -q -p no:cacheprovider -rs v4/tests/test_formal_450.py
       - name: Python code compared with the models, mutants detected
-        if: steps.changes.outputs.formal == 'true'
         env:
           PYTHONPATH: v4/src
         run: |

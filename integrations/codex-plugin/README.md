@@ -23,7 +23,7 @@ Prerequisite: [`uv`](https://docs.astral.sh/uv/) on your `PATH`. `uvx` uses Pyth
 
 ## What it runs, stores and sends
 
-- **Runs:** `uvx --python 3.11 --from memory-os-ai[ops,brief]==4.4.1 memory-os-ai --transport stdio`, one local process per session, over standard input and output. It opens no network port.
+- **Runs:** `uvx --python 3.11 --from memory-os-ai[ops,brief]==4.5.0 memory-os-ai --transport stdio`, one local process per session, over standard input and output. It opens no network port.
 - **Fetches:** the first start downloads the pinned `memory-os-ai` package and its dependencies from PyPI, and Python 3.11 if it is missing. No model is downloaded.
 - **Stores:** only what the assistant saves by calling a tool of this plugin (decisions, summaries, tasks, and the messages passed with them), in a SQLite store in the plugin's data directory. Nothing reads your conversation history or your files on its own.
 - **Sends:** nothing. The server has no telemetry, makes no network call of its own and never calls an LLM. The assistant does the extraction, so tool calls use your normal tokens.
@@ -38,7 +38,7 @@ The server needs your computer: Codex CLI, and local threads in the ChatGPT desk
 
 ## Links
 
-- Status: alpha, `memory-os-ai 4.4.1` on [PyPI](https://pypi.org/project/memory-os-ai/)
+- Status: alpha, `memory-os-ai 4.5.0` on [PyPI](https://pypi.org/project/memory-os-ai/)
 - Documentation: [memory-os-ai.dev/integrations/codex](https://memory-os-ai.dev/integrations/codex/)
 - Source and issues: [github.com/RoaminS/Memory-os-ai](https://github.com/RoaminS/Memory-os-ai)
 - Support: support@memory-os-ai.dev

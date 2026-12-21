@@ -41,4 +41,4 @@ def __getattr__(name):
 
 __all__ = ["MemoryV4", "Config", "MemoryItem", "SearchHit"]
 
-__version__ = "4.4.1"
+__version__ = "4.5.0"

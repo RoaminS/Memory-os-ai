@@ -163,7 +163,7 @@ Statements about the current behaviour, each one proved on an example:
   strictly increase in any case; "creation dates strictly increase in the order of the writes", across calls, holds only
   without such a date, which the bench never makes.
 - The Python code outside the fingerprints of `model.json`: a change there does not ask for a review. The sealed vectors
-  of the test suite and the weekly run of the bench on `main` catch what changes the answers (`READ_OPERATIONS`, which
+  of the test suite and the bench, played at every run of the CI, catch what changes the answers (`READ_OPERATIONS`, which
   later statements extend, is fingerprinted with its whole module).
 - Ranking and search, beyond the filter that decides whether an item may be shown at a date.
 - The regular expressions of the secret guard. They are covered by the tests of the guard only.

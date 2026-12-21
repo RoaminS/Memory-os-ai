@@ -1,5 +1,68 @@
 # Changelog
 
+## 4.5.0 — redémarrage sans déconnexion, lectures pures et annotations, garde des secrets v2, garde HTTP, purge physique, encodeur ONNX expérimental, tâche Windows expérimentale, modèles Lean
+
+- Entrée figée au gel de la version, avant la qualification de l'artefact exact 4.5.0 : elle décrit un périmètre et
+  n'annonce aucun résultat. Aucun gain mesuré ; P-A et P-B non lancés (dérogation D17, motif dans
+  `docs/releases/v4.5.0.md`).
+- Redémarrage sans déconnexion (D4) : le serveur installé ouvre son port, puis son magasin, puis son modèle (états
+  `starting`, `store_ready`, `retrieval_loading`, `ready`, `failed` dans `/health` et `/ready`) ; un appel refusé
+  pendant le démarrage dit `engine_initializing`, rien n'est exécuté. Le relais garde sa session stdio sans serveur,
+  réessaie seul, annonce `tools/list_changed` au retour et reprend une nouvelle version du serveur sur le même magasin ;
+  P5 abrogé pour les seules pannes transitoires. Une mutation que le serveur dit non commencée est close au lieu de
+  rester incertaine ; en-tête `Memory-OS-Expected-Store` (412 sur un autre magasin). Le jeton ne part qu'après un
+  `GET /health` sans jeton auquel la garde répond, à chaque connexion ; une redirection n'est jamais suivie. `backup`
+  attend `/ready` et n'admet un service pas prêt en avertissement que si son magasin vient d'être vérifié
+  (`store_checked`).
+- Lectures pures : aucune lecture n'écrit plus (ni reçu, ni version) ; les accès sont comptés à part des versions, pour
+  `consolidate`. Annotations MCP sur les 25 outils (`destructiveHint: true` pour `memory_chat_save` et
+  `memory_add_facts`, D5). `memory_request_status` ne rend plus le résultat d'un reçu d'un autre projet.
+- Ordre des ex æquo (décisions de Romain du 2026-12-18 et du 2026-12-21) : départage fixe, déterministe et documenté,
+  stable au redémarrage, aux lectures, à `VACUUM` et à la purge. Classement inchangé dès que les scores bruts de chaque
+  canal diffèrent (exceptions dans les notes). Voisins d'un document (option `MEMORY_V4_NEIGHBOR_EXPANSION`, éteinte par
+  défaut) : à date égale, ordre de première écriture, celui de la 4.4.1 tant qu'aucune lecture n'avait réécrit un fragment. À score brut égal dans un canal, ordre par identifiant avant la
+  fusion (déjà en 4.4.1 pour BM25 et les entités, étendu au canal dense), qui peut donner des scores finaux différents en
+  RRF, ou en minmax et z-score quand tout un canal est à égalité ; aucun gain de rappel revendiqué. Les listes prises dans
+  l'ordre du magasin, sans score, suivent un autre ordre fixe : création, événement, identifiant (en 4.4.1, l'historique,
+  que chaque lecture changeait en SQLite) : procédures et éléments en attente du brief détaillé, ex æquo de date des occurrences, entre autres ; le brief
+  détaillé peut donc montrer d'autres procédures que la 4.4.1. À égalité, `consolidate` peut garder l'autre de deux doublons écrits
+  par la 4.4.1 en un seul appel.
+- Garde des secrets `secret-guard-v2` : secret dans la valeur d'une autre étiquette ou encodé en URL ou en JSON refusé,
+  masque de la vue sans NUL ; défaut de la 4.4.1 publiée corrigé sans 4.4.2. Règles v1 appliquées comme plancher. Un
+  fait dont la fin précède ou égale le début est refusé (`empty_validity_window`) ; une correction vérifiée garde
+  `invalid_correction_time` pour une date illisible.
+- Cache privé du modèle (`~/.local/share/memory-os/models/hf-cache`, `MEMORY_V4_MODEL_CACHE`) ; logo sur le
+  serveur, pas sur ses outils.
+- Garde HTTP : corps à 8 Mio, débit et places bornés avec attente puis 429, connexions sans jeton bornées et fermées
+  dès le refus ; défaut de la 4.4.1 publiée corrigé sans 4.4.2 (un programme local sans jeton pouvait ralentir une
+  recherche jusqu'à environ 4,6 s). Couture d'autorisation interne : outil, opération MCP ou route HTTP sans classe, et
+  appel sans appelant, refusés par défaut. Journal JSON, `/metrics` et
+  export OpenTelemetry local, éteints par défaut.
+- CI : `pip-audit` (exceptions datées jusqu'au 2027-03-31), ruff `S` sur `v4/src`, SBOM CycloneDX, tests Node des pages,
+  navigateurs avec axe-core, modèles Lean ; tous joués en entier à chaque passage. Interface : corrections WCAG 2.1 et
+  case pour couper les raccourcis à une touche ; marque « Memory OS ai » et Cube 3D dans l'en-tête.
+- `memory-os-admin purge --item | --project` : purge physique hors MCP, serveur arrêté, aperçu puis confirmation,
+  sauvegarde vérifiée d'abord, schéma 8 conservé, registre de purge hors du magasin appliqué à toute restauration. Le
+  rapport dit ce qui a été fait, même si une dernière étape échoue. Un magasin interdit par une purge le reste pour le
+  processus : redémarrer le service, ou le client en stdio.
+- Encodeur ONNX expérimental (`memory-os-ai[onnx]`, `onnxruntime==1.32.0`), jamais par défaut ; sa télémétrie est
+  coupée avant l'import. Chaque démarrage réencode tout le magasin (durées extrapolées : environ 50 s pour 1 000
+  mémoires). Mesuré sur un seul Mac.
+- Windows : `memory-os-admin logon-task`, tâche à l'ouverture de session sur demande, « experimental, not qualified » ;
+  `backup` ne retombe plus sur launchd. Préparés, non exécutés : image de conteneur signée, formule Homebrew,
+  spécifications d'installateurs.
+- `formal/` (dépôt Git seulement) : modèles Lean 4 de la garde, de l'idempotence et de la comparaison-échange, et du
+  temps ; modèle prouvé en Lean, code Python comparé au modèle.
+- `docs/LOCAL_STACKS.md` : hôtes locaux, cadriciels d'agents, n8n, Dify, Open WebUI ; « testé » seulement pour ce qui a
+  été lancé ; ce que chacun envoie par défaut.
+- Tests et CI : tests de durée rendus déterministes ; fichier de tests neuf non classé refusé ; branches
+  `feature/4.5.0`, `qualify/4.5.0` et essais `essai/4.5.0-r*` sans artefact ; P8-B-W sur le wheel 4.4.1 publié ;
+  artefacts gardés 7 jours.
+- Interblocage de la 4.4.1 publiée corrigé, sans 4.4.2 : un moteur abandonné sans `close()`, ramassé par Python pendant
+  que le même fil ouvrait ou fermait un autre magasin, pouvait bloquer le programme pour toujours.
+- Inchangés : schéma SQLite (v8), `mcp` 1.30.x, fermeture lexicale (36 paquets), sept verrous, `embed.py`, Granite du
+  profil PyTorch ; classement inchangé dès que les scores bruts de chaque canal diffèrent.
+
 ## 4.4.1 — code d'erreur JSON du tableau de bord identique sous chaque Python, plugin Antigravity sous Python 3.11, icône Cube 3D
 
 - Entrée figée au gel de la version, avant la qualification de l'artefact exact 4.4.1 : elle décrit un périmètre et
