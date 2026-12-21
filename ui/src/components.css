@@ -1,4 +1,4 @@
-.app{height:var(--mo-app-h);display:grid;grid-template-rows:auto minmax(0,1fr);overflow:hidden}
+.app{height:var(--mo-app-h);display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr);overflow:hidden}
 .bar{display:grid;grid-template-columns:auto auto minmax(0,1fr) auto auto;grid-template-areas:"brand state tools tabs theme";grid-template-rows:var(--mo-bar-h);align-items:center;column-gap:12px;padding:0 12px;border-bottom:1px solid var(--mo-border);background:var(--mo-surface)}
 .brand{grid-area:brand;display:flex;align-items:center;gap:8px;font-weight:600;white-space:nowrap}
 .logo{flex:none;color:var(--mo-text)}
@@ -8,7 +8,7 @@
 .state[data-tone="warn"]{color:var(--mo-warn)}
 .state[data-tone="warn"] .dot{background:var(--mo-warn)}
 .tools{grid-area:tools;display:flex;align-items:center;justify-content:flex-end;gap:8px;min-width:0}
-.field{height:28px;min-width:0;padding:0 8px;border:1px solid var(--mo-border-2);border-radius:var(--mo-radius-sm);background:var(--mo-bg);color:var(--mo-text)}
+.field{height:28px;min-width:0;padding:0 8px;border:1px solid var(--mo-field);border-radius:var(--mo-radius-sm);background:var(--mo-bg);color:var(--mo-text)}
 .field::placeholder{color:var(--mo-text-2);opacity:1}
 .field:focus-visible{border-color:var(--mo-accent);outline-offset:0}
 .project{width:150px;font-family:var(--mo-font-mono);font-size:12px}
@@ -28,6 +28,7 @@
 .panel{display:flex;flex-direction:column;min-width:0;min-height:0;overflow:hidden}
 .toolbar{flex:none;display:flex;flex-wrap:wrap;align-items:center;gap:8px;min-height:41px;padding:8px 12px;border-bottom:1px solid var(--mo-border);background:var(--mo-bg)}
 .toolbar:empty{display:none}
+.foot{flex:none;min-height:28px;padding:4px 12px;border-top:1px solid var(--mo-border)}
 .spacer{flex:1 1 auto}
 .scroll{flex:1 1 auto;min-height:0;overflow:auto;padding-bottom:16px}
 .group{display:inline-flex;gap:4px}
@@ -38,11 +39,12 @@
 .check input{margin:0;accent-color:var(--mo-accent-fill)}
 .asof{display:inline-flex;align-items:center;gap:6px;color:var(--mo-text-2);font-size:12px}
 .date{height:24px;font-family:var(--mo-font-mono);font-size:12px}
+.date:focus-within{outline:2px solid var(--mo-accent)}
 .count{color:var(--mo-text-2);font-size:12px;white-space:nowrap}
 .list{padding:4px 8px}
 .row{margin:2px 0;border:1px solid transparent;border-radius:var(--mo-radius)}
 .row[aria-current="true"]{border-color:var(--mo-border-2);background:var(--mo-surface)}
-.row.replaced .row-main,.row.replaced .row-extra{opacity:0.55}
+.row.replaced .text{color:var(--mo-text-2)}
 .row-main{display:block;width:100%;padding:10px 12px;border:0;border-radius:var(--mo-radius);background:transparent;color:var(--mo-text);text-align:left}
 .row-main:hover{background:var(--mo-hover)}
 .text{display:block;overflow-wrap:anywhere}
@@ -68,7 +70,7 @@
 .btn.primary{border-color:var(--mo-accent-fill);background:var(--mo-accent-fill);color:var(--mo-on-accent)}
 .btn.primary:hover{background:var(--mo-accent-fill);filter:brightness(1.08)}
 .btn.danger{color:var(--mo-err)}
-.btn.danger.primary{border-color:var(--mo-err);background:var(--mo-err);color:var(--mo-on-accent)}
+.btn.danger.primary{border-color:var(--mo-err);background:var(--mo-err);color:var(--mo-on-err)}
 .more{display:flex;justify-content:center;gap:8px;padding:12px}
 .section-head{display:flex;align-items:center;gap:8px;width:100%;margin:0;padding:12px 20px 4px;border:0;background:transparent;color:var(--mo-text-2);font-size:12px;font-weight:600;text-align:left}
 button.section-head:hover{color:var(--mo-text)}
@@ -117,3 +119,7 @@ button.section-head:hover{color:var(--mo-text)}
 .drawer{position:absolute;inset:0;z-index:5;width:auto;border-left:0}
 .row-main{padding:10px}
 }
+/* 320 px wide (WCAG 1.4.10): a third row for the bar, nothing left out. */
+@media (max-width:359px){.bar{grid-template-columns:auto minmax(0,1fr) auto;grid-template-areas:"brand state theme" "tabs tabs tabs" "tools tools tools";grid-template-rows:var(--mo-bar-h) var(--mo-sub-h) var(--mo-sub-h)}.seg{justify-self:start}}
+/* A window so low (zoom) that the bars would leave nothing to the list: the whole panel scrolls. */
+@media (max-height:419px){.panel{overflow:auto}.scroll{flex:none;overflow:visible}}

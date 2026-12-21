@@ -133,7 +133,7 @@ def test_known_schema6_copy_upgrades_lookup_without_changing_task_authority(tmp_
         from memory_os_v4 import server
         from unittest.mock import patch
         with patch.object(server, '_engine', value):
-            assert server.dispatch('memory_task_create', {'project': 'p', 'title': 'Survives upgrade', 'request_id': 'one'})['ok']
+            assert server.local_call('memory_task_create', {'project': 'p', 'title': 'Survives upgrade', 'request_id': 'one'})['ok']
         authority = value.store._connection.execute('SELECT * FROM task_versions').fetchall()
     con = sqlite3.connect(path / 'store.sqlite3')
     con.execute('DROP TRIGGER task_lookup_insert')

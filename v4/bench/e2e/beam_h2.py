@@ -760,7 +760,7 @@ class EngineClient:
         self.server = server
 
     async def call(self, name: str, payload: dict) -> dict:
-        out = self.server.dispatch(name, payload)
+        out = self.server.local_call(name, payload)
         if not isinstance(out, dict) or out.get('ok') is False:
             raise RuntimeError(f'Tool {name} returned an error')
         return out

@@ -909,11 +909,17 @@ def test_the_drill_servers_keep_their_whole_log_on_standard_error(tmp_path, monk
     root.mkdir()
     (root / "items.jsonl").write_bytes(b"")
     monkeypatch.setenv(MAX_ENV, "bogus")
+    dropped = ("MEMORY_V4_LOG_FORMAT", "MEMORY_V4_METRICS", "MEMORY_V4_OTLP_ENDPOINT")       # 4.5.0 (Lot 4)
+    for name in dropped:
+        monkeypatch.setenv(name, "bogus")
     monkeypatch.setattr(backup.subprocess, "Popen", popen)
     result = backup._serve_and_count(root, OpsSettings.from_env(), 9, 0)
     assert result == {"error": "temporary server exited (1)"}
     assert seen["env"][FILE_ENV] == "-" and seen["env"]["MEMORY_V4_DIR"] == str(root)
-    tree = ast.parse((SRC / "memory_os_v4" / "ops" / "sqlite_probe.py").read_text(encoding="utf-8"))
+    assert not set(dropped) & set(seen["env"])
+    probe = (SRC / "memory_os_v4" / "ops" / "sqlite_probe.py").read_text(encoding="utf-8")
+    assert "    for name in PRIVATE_SERVER_DROPS:\n        env.pop(name, None)\n" in probe
+    tree = ast.parse(probe)
     envs = [node for node in ast.walk(tree) if isinstance(node, ast.Dict)
             and {"MEMORY_V4_OPS_DIR", FILE_ENV} <= {key.value for key in node.keys if isinstance(key, ast.Constant)}]
     assert len(envs) == 1

@@ -68,6 +68,12 @@
    ],
    "motif": "profil lexical donné par une variable ou par la configuration, ou module chargé sans ouvrir de moteur sémantique ; joué sans échec par P1 de la 4.4.1 (27 cas sous Linux, 27 sous Windows)"
   },
+  "test_authorization_450.py": {
+   "besoins": [
+    "moteur"
+   ],
+   "motif": "joué sans ML dans l'environnement lexical nu de macOS : 36 cas verts (lexnu-cls2-a.xml) ; Linux et Windows : à la CI"
+  },
   "test_backup_key_420.py": {
    "besoins": [
     "moteur",
@@ -343,6 +349,14 @@
     "port"
    ],
    "motif": "socket simulée ou port éphémère de la boucle locale ; profil lexical donné par une variable ou par la configuration, ou module chargé sans ouvrir de moteur sémantique ; joué sans échec par P1 de la 4.4.1 (36 cas sous Linux, 36 sous Windows)"
+  },
+  "test_http_guard_450.py": {
+   "besoins": [
+    "moteur",
+    "port",
+    "processus"
+   ],
+   "motif": "joué sans ML dans l'environnement lexical nu de macOS : 78 cas verts (lexnu-cls2-a.xml) ; Linux et Windows : à la CI"
   },
   "test_increment1_qualification_gate.py": {
    "besoins": [],
@@ -900,6 +914,14 @@
   "test_tcp_case_gate.py": {
    "besoins": [],
    "motif": "joué sans ML dans l'environnement lexical nu de macOS : 9 cas verts (lexnu-lot0-v9-a.xml) ; Linux et Windows : à la CI"
+  },
+  "test_telemetry_450.py": {
+   "besoins": [
+    "moteur",
+    "port",
+    "processus"
+   ],
+   "motif": "joué sans ML dans l'environnement lexical nu de macOS : 17 cas verts (lexnu-cls2-a.xml) ; Linux et Windows : à la CI"
   },
   "test_test_home_isolation.py": {
    "besoins": [

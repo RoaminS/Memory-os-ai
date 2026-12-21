@@ -46,7 +46,8 @@ from mcp.types import (INTERNAL_ERROR, CallToolResult, ErrorData, Resource, Reso
                        ToolAnnotations)
 from pydantic import BaseModel, ValidationError
 
-from . import _winfs, branding, code_anchors, http_security, logfile, mcp_app, secret_guard, startup
+from . import (_winfs, authorization, branding, code_anchors, http_security, logfile, mcp_app, secret_guard, startup,
+               telemetry)
 from .config import Config
 from .brief_tokens import TokenizerUnavailable
 from .instructions import build_instructions
@@ -1213,6 +1214,8 @@ def _request_scope(name: str, payload: dict) -> str:
 
 
 _qualification = QualificationMetrics(TOOL_HANDLERS, enabled=enabled_from_env())
+# 4.5.0 (Lot 4): the counters of the HTTP server being run, only when ``telemetry`` is asked for; None otherwise.
+_metrics: telemetry.Metrics | None = None
 
 
 # 4.5.0 (Lot 2): the digest of ``Memory-OS-Expected-Store`` for the HTTP request being served (``call_tool`` sets it, the
@@ -1221,7 +1224,20 @@ _qualification = QualificationMetrics(TOOL_HANDLERS, enabled=enabled_from_env())
 _expected_store: ContextVar[str | None] = ContextVar("memory_os_v4_expected_store", default=None)
 
 
+def local_call(name: str, arguments: dict | None) -> dict:
+    """4.5.0 (Lot 4): one call by code of this very process (``--selfcheck``, scripts, benches, tests in a thread of their
+    own), which says here that it calls as the local owner, the caller the stdio transport names for its own process. The
+    one place of the server, with the two transports, that names the owner (``authorization``)."""
+    token = authorization.principal.set(authorization.LOCAL_OWNER)
+    try:
+        return dispatch(name, arguments)
+    finally:
+        authorization.principal.reset(token)
+
+
 def dispatch(name: str, arguments: dict | None) -> dict:
+    """One call, for the caller that an identified entry has named (a transport, :func:`local_call`): 4.5.0 (Lot 4, Codex
+    r1), a call that nobody named is refused (``caller_undefined``), never served as the owner's."""
     def normalize(result):
         if name == "memory_session_brief" and (arguments or {}).get("mode", "compact") != "detailed" and result.get("ok") is False:
             from .brief import compact_error
@@ -1231,11 +1247,19 @@ def dispatch(name: str, arguments: dict | None) -> dict:
             return compact_error(result, wire_format="compact_v2" if raw.get("wire_format") == "compact_v2" else "legacy",
                                  budget_tokens=budget)
         return result
-    if not _qualification.enabled:
-        return normalize(_dispatch(name, arguments))
+    tool = name if name in TOOL_MODELS else telemetry.OTHER
     started = perf_counter()
-    result = normalize(_dispatch(name, arguments))
-    elapsed_ms = (perf_counter() - started) * 1000
+    # 4.5.0 (Lot 4): the records made meanwhile carry the server's own identifier of the request, the tool, the client.
+    with telemetry.calling(tool, arguments):
+        result = normalize(_dispatch(name, arguments))
+        elapsed_ms = (perf_counter() - started) * 1000
+        outcome = telemetry.outcome_of(result)
+        if _log_setup is not None and _log_setup.format == "json":
+            logger.info("tool call", extra={"memory_os": {"outcome": outcome, "duration_ms": round(elapsed_ms, 3)}})
+    if _metrics is not None:
+        _metrics.call(tool, outcome, elapsed_ms / 1000)
+    if not _qualification.enabled:
+        return result
     try:
         _qualification.record(name, arguments, result, elapsed_ms)
     except Exception:  # Observation must never change an acknowledged mutation's result.
@@ -1287,6 +1311,9 @@ def _dispatch(name: str, arguments: dict | None) -> dict:
     handler = TOOL_HANDLERS.get(name)
     if model_cls is None or handler is None:
         return {"ok": False, "error": f"unknown tool: {name!r}"}
+    refused = authorization.refusal(name)           # 4.5.0 (Lot 4): an unclassified tool is refused by default
+    if refused is not None:
+        return refused
     handler = _with_time_notices(handler)
 
     try:
@@ -1465,6 +1492,46 @@ class _MemoryServer(Server):
     def get_capabilities(self, notification_options, experimental_capabilities):
         return mcp_app.with_ui_extension(super().get_capabilities(notification_options, experimental_capabilities))
 
+    # 4.5.0 (Lot 4, Codex r1): every MCP operation that has a handler passes the authorization seam, on stdio and HTTP
+    # alike, before its handler: refused when it is not classified (``authorization.OPERATION_ACCESS``) or when the
+    # caller lacks its class. ``tools/call`` is then decided tool by tool (``_dispatch``). A method without a handler is
+    # left to the SDK ("Method not found"), as before. Both overrides use the hooks of ``mcp`` 1.30: to check again at
+    # each upgrade of the SDK (``test_authorization_450`` drives them through a real session).
+    _classified: dict = {}
+
+    def classify_handlers(self) -> None:
+        """The handlers registered so far are those of the classes of ``OPERATION_ACCESS``. The SDK replaces a handler
+        without a word when another is registered for the same operation: that one has no class (Codex, r2)."""
+        self._classified = {**self.request_handlers, **self.notification_handlers}
+
+    def _refusal(self, handlers: dict, message) -> dict | None:
+        """None: no handler (the SDK's own answer), or the caller may have this one."""
+        handler = handlers.get(type(message))
+        if handler is None:
+            return None
+        ours = self._classified.get(type(message)) is handler
+        return authorization.operation_refusal(getattr(message, "method", None) if ours else None)
+
+    async def _handle_request(self, message, req, session, lifespan_context, raise_exceptions):
+        refused = self._refusal(self.request_handlers, req)
+        if refused is None:
+            return await super()._handle_request(message, req, session, lifespan_context, raise_exceptions)
+        logger.warning("MCP operation refused by the authorization seam: %s", refused["code"])
+        try:
+            await message.respond(ErrorData(code=OPERATION_REFUSED, message=refused["code"],
+                                            data={"outcome": "not_started"}))
+        except (anyio.BrokenResourceError, anyio.ClosedResourceError):
+            return
+
+    async def _handle_notification(self, notify):
+        if self._refusal(self.notification_handlers, notify) is not None:
+            return                      # a notification has no answer: refused, it is simply not handled
+        return await super()._handle_notification(notify)
+
+
+# 4.5.0 (Lot 4): the JSON-RPC error of an MCP operation refused by the seam (a code of the range left to servers).
+OPERATION_REFUSED = -32003
+
 
 # Instructions are resolved once at process start from the env-derived config
 # (same lazy-vs-eager tradeoff as everything else here: the engine itself is
@@ -1510,6 +1577,8 @@ async def call_tool(name: str, arguments: dict) -> list[TextContent] | CallToolR
     # server. The engine itself is thread-safe (single RLock).
     expecting = _expected_store.set(_request_expects())
     try:
+        if authorization.principal.get() is None:       # 4.5.0 (Lot 4): a transport that names nobody serves nobody
+            return [TextContent(type="text", text=result_text(authorization.refusal(name)))]
         result = await anyio.to_thread.run_sync(dispatch, name, arguments)
     finally:
         _expected_store.reset(expecting)
@@ -1545,7 +1614,11 @@ async def read_resource(uri) -> list[ReadResourceContents]:
     return [ReadResourceContents(content=html, mime_type=mcp_app.UI_MIME)]
 
 
+server.classify_handlers()          # 4.5.0 (Lot 4): those above, and no other registered later
+
+
 async def _run_stdio() -> None:
+    authorization.principal.set(authorization.LOCAL_OWNER)      # the process of one user, started by their own client
     async with stdio_server() as (read_stream, write_stream):
         await server.run(read_stream, write_stream, server.create_initialization_options())
 
@@ -1559,9 +1632,11 @@ def _build_http_app(host: str, port: int):
 
     from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
     from starlette.applications import Starlette
-    from starlette.responses import JSONResponse
+    from starlette.responses import JSONResponse, Response
+    from starlette.middleware import Middleware
     from starlette.routing import Mount, Route
-    from .http_security import LocalHTTPGuard, load_http_token, local_security_settings
+    from .http_security import (LIMITS, ClassifiedRoutes, LocalHTTPGuard, RouteClasses, load_http_token,
+                                local_security_settings)
     from .readiness import build_identity
     from .capabilities import readiness_snapshot
     from .readiness import STORE_PROVEN, store_snapshot
@@ -1569,7 +1644,14 @@ def _build_http_app(host: str, port: int):
     settings = local_security_settings(host, port)
     token = load_http_token(os.environ.get("MEMORY_V4_TOKEN_FILE"))
     identity = build_identity()
-    session_manager = StreamableHTTPSessionManager(app=server, stateless=True, security_settings=settings)
+    # 4.5.0 (Lot 4): one limit for the body, the guard's (the default of the SDK, 4 MiB, would apply first).
+    session_manager = StreamableHTTPSessionManager(app=server, stateless=True, security_settings=settings,
+                                                   max_request_body_size=LIMITS.body_bytes)
+    global _metrics
+    otlp, served = telemetry.otlp_endpoint(), telemetry.metrics_enabled()
+    counters = _metrics = None if not served and otlp is None else telemetry.Metrics(
+        TOOL_MODELS, version=__version__, states=startup.STATES, state=lambda: state())
+    exporter = None if otlp is None else telemetry.OtlpExporter(counters, otlp)
 
     async def handle_mcp(scope, receive, send):
         await session_manager.handle_request(scope, receive, send)
@@ -1625,19 +1707,32 @@ def _build_http_app(host: str, port: int):
                              "server": "memory-os-v4", "pid": os.getpid(), **current},
                             status_code=200 if ok else 503)
 
+    async def metrics(request):
+        return Response(counters.prometheus(), headers={"Content-Type": telemetry.CONTENT_TYPE})
+
     @contextlib.asynccontextmanager
     async def lifespan(app):
+        if exporter is not None:
+            exporter.start()
         try:
             async with session_manager.run():
                 yield
         finally:
+            if exporter is not None:
+                exporter.stop()
             if _startup is not None:
                 _startup.stop()
             set_engine(None)
 
-    app = Starlette(routes=[Route("/health", health), Route("/ready", ready),
-                           Mount("/mcp", app=handle_mcp)], lifespan=lifespan)
-    return LocalHTTPGuard(app, settings=settings, token=token, engine=lambda: _engine)
+    # 4.5.0 (Lot 4, Codex r1, r2): every route passes the authorization seam. The class belongs to the routes registered
+    # here, not to their paths: another route is never served.
+    classes = RouteClasses()
+    routes = [classes.register(Route("/health", health)), classes.register(Route("/ready", ready)),
+              classes.register(Mount("/mcp", app=handle_mcp))]
+    if served:
+        routes.append(classes.register(Route("/metrics", metrics)))
+    app = Starlette(routes=routes, lifespan=lifespan, middleware=[Middleware(ClassifiedRoutes, classes=classes)])
+    return LocalHTTPGuard(app, settings=settings, token=token, engine=lambda: _engine, metrics=counters)
 
 
 def _own_the_model() -> None:
@@ -1761,6 +1856,11 @@ def _serve_http(app, host: str, port: int, on_bound) -> None:
     uvicorn's ``STARTUP_FAILURE`` (3)."""
     import uvicorn
     from uvicorn.config import STARTUP_FAILURE
+    from .http_protocol import GuardedProtocol, prepare
+    descriptors = prepare()
+    if descriptors is not None and descriptors < 1024:
+        logger.warning("only %d file descriptors for this process: at most %d connections may wait for their head",
+                       descriptors, http_security.BUDGET["strangers"])
 
     class BoundServer(uvicorn.Server):
         async def startup(self, sockets=None):
@@ -1770,7 +1870,8 @@ def _serve_http(app, host: str, port: int, on_bound) -> None:
 
     global _http_server
     http = _http_server = BoundServer(uvicorn.Config(app, host=host, port=port, log_level="warning", log_config=None,
-                                                     access_log=False))
+                                                     access_log=False, http=GuardedProtocol,
+                                                     backlog=http_security.LIMITS.accept_batch))
     try:
         http.run()
     except KeyboardInterrupt:
@@ -1856,6 +1957,8 @@ def _selfcheck_architecture_doc(tmp_dir: str) -> str:
 
 
 def _selfcheck() -> int:
+    """``--selfcheck``: every tool once, on a throwaway store, no transport. The one entry of the package that calls the tools
+    itself: 4.5.0 (Lot 4, Codex r2), it says that it is the owner of this process (:func:`local_call`)."""
     import tempfile
 
     from .memory import MemoryV4
@@ -1871,7 +1974,7 @@ def _selfcheck() -> int:
 
     def call(name: str, payload: dict, *, accepted: str | None = None) -> dict:
         nonlocal any_error
-        result = dispatch(name, payload)
+        result = local_call(name, payload)
         if accepted is not None and isinstance(result, dict) and result.get("code") == accepted:
             rows.append((name, f"ok ({accepted})"))   # an expected refusal, not a failure of the tool
             return result
@@ -1890,7 +1993,7 @@ def _selfcheck() -> int:
         'memory_block_compare_and_set': {'scope': 'project', 'name': 'project_state', 'expected_etag': None,
                                         'text': 'disabled', 'reason': 'disabled', 'request_id': 'disabled'}}
     for name, payload in work_probes.items():
-        result = dispatch(name, {'project': 'selfcheck', **payload})
+        result = local_call(name, {'project': 'selfcheck', **payload})
         correct = result.get('code') == 'backend_unsupported'
         rows.append((name, 'ok (backend_unsupported)' if correct else 'error: disabled contract'))
         any_error |= not correct
@@ -1946,7 +2049,7 @@ def _selfcheck() -> int:
     call("memory_migrate_v3", {}, accepted="secret_detected")
     # 4.4.0 (D10): the write guard refuses a synthetic credential (built at run time, never a whole literal) before
     # any write.
-    probe = dispatch("memory_chat_save", {"messages": [{"role": "user", "content": "Selfcheck token " + "gh" + "p_"
+    probe = local_call("memory_chat_save", {"messages": [{"role": "user", "content": "Selfcheck token " + "gh" + "p_"
                                                          + "Selfcheck" + "0123456789" * 3}], "project_label": "selfcheck"})
     refused = probe.get("code") == "secret_detected" and probe.get("findings") == [
         {"field": "messages.0.content", "pattern": "github_token"}]

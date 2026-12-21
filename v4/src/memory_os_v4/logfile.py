@@ -33,6 +33,9 @@ prints itself (uncaught exceptions, warnings); a mirror of WARNING and above sta
   and the count is written once a rotation succeeds, or at ``close``: the disk stays bounded.
 - A log problem never stops the server (fallback to standard error with a code); an invalid ``MEMORY_V4_LOG_*`` value
   refuses the start (as an invalid ``MEMORY_V4_LOG_LEVEL`` always did), and the sizes are validated in file mode only.
+- 4.5.0 (Lot 4): ``MEMORY_V4_LOG_FORMAT=json`` (default ``text``, unchanged) writes each record as ONE line of JSON
+  (``JsonFormatter``), under exactly the same rules: same gate, same withheld messages, same file, lock and rotation.
+  It adds what ``telemetry`` knows of the call: the request identifier made by the server, the tool, the declared client.
 - The old, never rotated, ``server.err`` (or ``<MEMORY_V4_DIR>/server.log`` of ``setup``) is never touched (R4).
 """
 from __future__ import annotations
@@ -48,7 +51,7 @@ import stat
 import sys
 import time
 
-from . import _winfs
+from . import _winfs, telemetry
 from .logsafe import exception_summary
 from .ops.diagnostics import OTHER, exception_label
 
@@ -71,10 +74,12 @@ LEVEL_ENV = "MEMORY_V4_LOG_LEVEL"
 FILE_ENV = "MEMORY_V4_LOG_FILE"
 MAX_BYTES_ENV = "MEMORY_V4_LOG_MAX_BYTES"
 BACKUPS_ENV = "MEMORY_V4_LOG_BACKUPS"
+FORMAT_ENV = "MEMORY_V4_LOG_FORMAT"
+FORMATS = ("text", "json")
 STDERR_VALUE = "-"
 # The variables ``memory-os-admin serve`` hands to the server (arbitrage R5: a declared exception to its rule that
 # drops every inherited MEMORY_V4_* variable). None of them is secret.
-ENV_NAMES = (LEVEL_ENV, FILE_ENV, MAX_BYTES_ENV, BACKUPS_ENV)
+ENV_NAMES = (LEVEL_ENV, FILE_ENV, MAX_BYTES_ENV, BACKUPS_ENV, FORMAT_ENV)
 _MARK = "_memory_os"                     # our handlers: replaced by a new ``configure``, never a foreign one
 _DIGITS = re.compile(r"[0-9]{1,12}")
 
@@ -98,6 +103,12 @@ def parse_level(value) -> int:
     if not isinstance(value, str) or value not in levels:
         raise ValueError(f"{LEVEL_ENV} must be a logging level name (CRITICAL, ERROR, WARNING, INFO, DEBUG or NOTSET)")
     return levels[value]
+
+
+def parse_format(value) -> str:
+    if value not in FORMATS:
+        raise ValueError(f"{FORMAT_ENV} must be one of {', '.join(FORMATS)}")
+    return value
 
 
 def _bounded(environ, name: str, default: int, bounds: tuple) -> int:
@@ -174,6 +185,25 @@ class SafeFormatter(logging.Formatter):
         return text
 
 
+class JsonFormatter(SafeFormatter):
+    """4.5.0 (Lot 4): ``SafeFormatter``'s record as one JSON object on one line (ASCII: a line break or a separator in a
+    message is escaped). ``message`` follows the same rule; ``exception`` is the list of its type and frame lines; the
+    other keys come from ``telemetry.current`` (closed lists, and an identifier made by the server) and from the
+    ``memory_os`` fields that this package alone gives to its own records (``server.dispatch``)."""
+
+    def format(self, record):
+        kept = own(record.name) or record.name in MESSAGE_KEPT
+        entry = {"time": self.formatTime(record), "level": record.levelname, "logger": record.name,
+                 "pid": record.process, "message": record.getMessage() if kept else WITHHELD, **telemetry.current()}
+        if own(record.name):
+            entry.update(getattr(record, "memory_os", None) or {})
+        if record.exc_info and record.exc_info[1] is not None:
+            entry["exception"] = self.formatException(record.exc_info).split("\n")
+        if record.stack_info:
+            entry["stack"] = self.formatStack(record.stack_info).split("\n")
+        return json.dumps(entry)
+
+
 class LevelGate(logging.Filter):
     """``memory_os_v4*`` at the root's level; any other logger at ``WARNING`` at least, whatever
     ``MEMORY_V4_LOG_LEVEL`` says (a third-party DEBUG record never reaches a handler)."""
@@ -192,7 +222,7 @@ def _notice(stream, payload: dict) -> None:
     """One JSON line on standard error (``stream``, or ``sys.stderr`` at the time of the call); never raises."""
     try:
         print(json.dumps(payload, sort_keys=True), file=stream if stream is not None else sys.stderr, flush=True)
-    except Exception:  # noqa: BLE001 - a closed or broken standard error: nothing else to tell
+    except Exception:  # noqa: BLE001, S110 - a closed or broken standard error: nothing else to tell
         pass
 
 
@@ -200,11 +230,11 @@ class _ConsoleHandler(logging.StreamHandler):
     """The standard error handler: on a failure, one fixed JSON line per episode, never ``record.msg`` nor
     ``record.args`` (the standard ``handleError`` prints both)."""
 
-    def __init__(self, stream):
+    def __init__(self, stream, formatter=None):
         super().__init__(stream)
         self._failing = False
         setattr(self, _MARK, True)
-        self.setFormatter(SafeFormatter())
+        self.setFormatter(formatter or SafeFormatter())
         self.addFilter(LevelGate())
 
     def emit(self, record):
@@ -367,7 +397,7 @@ class PrivateRotatingFileHandler(logging.handlers.RotatingFileHandler):
     Windows, ``_winfs.replace`` retries a file held open by another program for about 0.5 s (10 x 50 ms) while that
     lock is held, then defers."""
 
-    def __init__(self, path, max_bytes: int, backups: int, *, replace=None, stderr=None, lock_fd=None):
+    def __init__(self, path, max_bytes: int, backups: int, *, replace=None, stderr=None, lock_fd=None, formatter=None):
         self._replace = replace or _winfs.replace
         self._stderr = stderr
         self._lock_fd = lock_fd
@@ -382,7 +412,7 @@ class PrivateRotatingFileHandler(logging.handlers.RotatingFileHandler):
         super().__init__(os.fspath(path), mode="a", maxBytes=max_bytes, backupCount=backups, encoding="utf-8",
                          delay=False, errors="backslashreplace")
         setattr(self, _MARK, True)
-        self.setFormatter(SafeFormatter())
+        self.setFormatter(formatter or SafeFormatter())
         self.addFilter(LevelGate())
 
     def _open(self):
@@ -529,7 +559,8 @@ class PrivateRotatingFileHandler(logging.handlers.RotatingFileHandler):
             self.release()
 
 
-def open_handler(target, max_bytes: int, backups: int, *, stderr=None, replace=None) -> PrivateRotatingFileHandler:
+def open_handler(target, max_bytes: int, backups: int, *, stderr=None, replace=None,
+                 formatter=None) -> PrivateRotatingFileHandler:
     """The rotated handler of ``target``: its directory checked (``check_directory``), never standard error's own file,
     the single-writer lock taken (``<target>.lock``), the file opened private. Raises ``LogFileUnavailable``,
     ``UnsupportedVolumeError`` or ``OSError``; the lock is released on any failure."""
@@ -539,7 +570,7 @@ def open_handler(target, max_bytes: int, backups: int, *, stderr=None, replace=N
     lock_fd = acquire_lock(target.with_name(target.name + LOCK_SUFFIX))
     try:
         return PrivateRotatingFileHandler(target, max_bytes, backups, replace=replace, stderr=stderr,
-                                          lock_fd=lock_fd)
+                                          lock_fd=lock_fd, formatter=formatter)
     except BaseException:
         release_lock(lock_fd)
         raise
@@ -567,9 +598,13 @@ class LogSetup:
     """What ``configure`` did (``mode``: ``preconfigured``, ``stderr``, then ``file`` after a successful
     ``after_bind``), and the file step still to come for an HTTP server."""
 
-    def __init__(self, transport: str, plan: dict, *, root, stderr):
+    def __init__(self, transport: str, plan: dict, *, root, stderr, format="text"):
+        self.format = format
         self.transport, self.plan, self.root, self.stderr = transport, plan, root, stderr
         self.mode, self.code, self.console, self.file, self.mirror, self._bound = None, None, None, None, False, False
+
+    def formatter(self) -> SafeFormatter:
+        return JsonFormatter() if self.format == "json" else SafeFormatter()
 
     def summary(self) -> dict:
         target = self.plan.get("target")
@@ -590,7 +625,8 @@ class LogSetup:
             _notice(self.stderr, {"log": "stderr", "code": self.code})
             return self.summary()
         try:
-            handler = open_handler(target, self.plan["max_bytes"], self.plan["backups"], stderr=self.stderr)
+            handler = open_handler(target, self.plan["max_bytes"], self.plan["backups"], stderr=self.stderr,
+                                   formatter=self.formatter())
         except Exception as exc:  # noqa: BLE001 - the log never stops the server: standard error stays the log
             self.code, error = failure_code(exc)
             _notice(self.stderr, {"log": "stderr", "code": self.code, "error": error})
@@ -611,7 +647,7 @@ def configure(transport: str, *, environ=None, root=None, stderr=None) -> LogSet
     """The logging of a server process of ``transport`` (``stdio``, ``http`` or ``selfcheck``); replaces
     ``logging.basicConfig(level=MEMORY_V4_LOG_LEVEL)``.
 
-    ``MEMORY_V4_LOG_LEVEL`` and, for HTTP, the file variables are validated first (ValueError: the server refuses to
+    ``MEMORY_V4_LOG_LEVEL``, ``MEMORY_V4_LOG_FORMAT`` and, for HTTP, the file variables are validated first (ValueError: the server refuses to
     start). If the root logger has a handler that is not ours (pytest, an embedding application), NOTHING changes:
     ``mode`` ``preconfigured``. Otherwise our previous handlers are closed and replaced (idempotent), the root level
     set, and ONE standard error handler installed with ``SafeFormatter`` and ``LevelGate``; an HTTP server then calls
@@ -620,7 +656,8 @@ def configure(transport: str, *, environ=None, root=None, stderr=None) -> LogSet
     root = logging.getLogger() if root is None else root
     stderr = sys.stderr if stderr is None else stderr
     level = parse_level(environ.get(LEVEL_ENV, "WARNING"))
-    setup = LogSetup(transport, resolve(transport, environ), root=root, stderr=stderr)
+    setup = LogSetup(transport, resolve(transport, environ), root=root, stderr=stderr,
+                     format=parse_format(environ.get(FORMAT_ENV, "text")))
     if any(not getattr(handler, _MARK, False) for handler in root.handlers):
         setup.mode = "preconfigured"
         return setup
@@ -628,7 +665,7 @@ def configure(transport: str, *, environ=None, root=None, stderr=None) -> LogSet
         root.removeHandler(handler)
         handler.close()
     root.setLevel(level)
-    setup.console = _ConsoleHandler(stderr)
+    setup.console = _ConsoleHandler(stderr, setup.formatter())
     root.addHandler(setup.console)
     setup.mode = "stderr"
     return setup

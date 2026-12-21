@@ -13,6 +13,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "v4/src"))
+sys.path.insert(0, str(ROOT / "scripts"))
 
 
 def main():
@@ -30,6 +31,7 @@ def main():
               "tcp_qualified": False, "release_qualified": False, "cases": []}
     try:
         import anyio
+        from qualify_brief_v5_performance import local_call
         from memory_os_v4 import Config, MemoryV4, server
         from memory_os_v4.brief_tokens import counter, status
         from memory_os_v4.ops.durable_relay import DurableRelay
@@ -57,7 +59,7 @@ def main():
             async def submit(self, operation, *, replay):
                 class Session:
                     async def call_tool(self, name, args):
-                        return await server.call_tool(name, args)
+                        return await local_call(server, name, args)
                 return await operation(Session())
         with tempfile.TemporaryDirectory(prefix="a1-private-", dir=output) as temporary:
             with MemoryV4(config=Config(data_dir=temporary, store_backend="sqlite_s1",
@@ -77,7 +79,7 @@ def main():
                             for path in ("direct", "relay"):
                                 arguments = {"project": "a1-private", "wire_format": fmt, "budget_tokens": budget}
                                 if path == "direct":
-                                    result = anyio.run(server.call_tool, "memory_session_brief", arguments)
+                                    result = anyio.run(local_call, server, "memory_session_brief", arguments)
                                 else:
                                     result = anyio.run(relay.call, "memory_session_brief", arguments)
                                 data = json.loads(result.content[0].text)

@@ -229,7 +229,7 @@ def test_normal_migration_keeps_modern_l3_status_and_original_export(tmp_path, a
         server._engine = engine
         try:
             assert engine.store.meta['store_instance_id'] == identity
-            r = server.dispatch('memory_request_status', {'request_id': 'modern-ack', 'scope': 'p',
+            r = server.local_call('memory_request_status', {'request_id': 'modern-ack', 'scope': 'p',
                  'operation': 'memory_add_episode', 'raw_args_sha256': 'b' * 64, 'store_instance_id': identity})
             assert r['status'] == 'completed', r
         finally:

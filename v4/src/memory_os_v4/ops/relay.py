@@ -1578,7 +1578,7 @@ class SessionToolCatalog:
                 verify = {"verify": False} if getattr(relay, "verifies_store", False) is True else {}
                 result = await relay.submit(lambda session: session.list_tools(), replay=True, **verify)
                 self.use(result.tools)
-        except Exception:
+        except Exception:  # noqa: S110 - the previous catalog stays
             # Preserve a previous valid snapshot if a refresh ever fails. Never
             # catch cancellation or advertise invented upstream capabilities.
             pass

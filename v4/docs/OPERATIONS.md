@@ -21,6 +21,9 @@ Install the ops extra: `pip install 'memory-os-ai[ops]'` (adds `cryptography` fo
 | `MEMORY_V4_LOG_FILE` | `$OPS/logs/server.log` (HTTP server with `MEMORY_V4_OPS_DIR` set) | 4.4.0: the shared HTTP server's own log, rotated by size; `-` keeps it on standard error; an explicit value must be absolute. Without `MEMORY_V4_OPS_DIR` (a manual `--transport http`), standard error (code `no_ops_dir`). stdio servers always log to standard error |
 | `MEMORY_V4_LOG_MAX_BYTES` | `10485760` (10 MiB) | 4.4.0: size that triggers a rotation, 65536 to 1073741824 |
 | `MEMORY_V4_LOG_BACKUPS` | `5` | 4.4.0: archives kept (`server.log.1` … `.N`), 1 to 20 |
+| `MEMORY_V4_LOG_FORMAT` | `text` | 4.5.0: `json` writes one JSON object per line, under the same rules |
+| `MEMORY_V4_METRICS` | `0` | 4.5.0: `1` adds `GET /metrics` (Prometheus), with the token; otherwise the route does not exist (404) |
+| `MEMORY_V4_OTLP_ENDPOINT` | unset | 4.5.0: `http://127.0.0.1:<port>` of an OpenTelemetry collector of THIS machine (OTLP/HTTP, JSON); any other address refuses the start |
 | `MEMORY_V4_SERVICE_LABEL` | unset | launchd label; required for consistent (server-stopped) backups |
 | `MEMORY_V4_SUPERSEDE_COS` | `0.80` | Set to `1.01` to confine automatic fact supersession (INC-001) |
 | `MEMORY_V4_DEDUP_COS` | `0.92` | Set to `1.01` to confine similarity deduplication on 4.0.0 servers (INC-002) |
@@ -432,6 +435,73 @@ and is never touched by the product; when it is large, stop the service, move it
 container, `MEMORY_V4_LOG_FILE=-` keeps the log in `docker logs` (`serve` passes the `MEMORY_V4_LOG_*` variables to
 the server); the image of the repository's `Dockerfile` sets it, and `-e MEMORY_V4_LOG_FILE=<absolute path>` at
 `docker run` writes the rotated file there instead.
+
+### JSON log, metrics and OpenTelemetry (4.5.0, off by default)
+`MEMORY_V4_LOG_FORMAT=json` keeps the file, its rights, its rotation and what is withheld; each line is one object: `time`,
+`level`, `logger`, `pid`, `message`, and during a call `request_id` (made by the server: the caller's own `request_id` is
+never written), `tool`, `client` with `client_declared: true` (one of the known clients, else `other`: what the caller says,
+never an authentication). At `MEMORY_V4_LOG_LEVEL=INFO`, each call adds one line `tool call` with `outcome` (`ok`, `refused`:
+nothing was executed, `error`) and `duration_ms`.
+
+`/metrics` and the export give the same counters since the start of the process: calls and durations per tool, HTTP answers per
+route and status, refusals of the guard per reason, requests being served, state of the start. Every label comes from a closed
+list. No query, project, request id, client name, unknown tool name nor error text is ever a label. The export goes every 60 s
+to a collector of this machine, which decides what leaves it; a collector that is away costs one log line.
+`memory-os-admin serve` hands these three variables to the server; the installed service definitions do not set them.
+
+### Limits of the HTTP server (4.5.0)
+Constants of the product (`http_security.Limits`), above what several clients of one person do. Every refusal is decided
+before the tool: nothing was executed.
+
+| Bound | Value | Beyond | Why this value |
+|---|---|---|---|
+| Body of a request | 8 MiB | 413 `payload_too_large` | the transport library stopped at 4 MiB until 4.4.1; a save of 7.9 MiB was served in 3.7 to 4.8 s (lexical profile, one Mac); the dashboard never sends more than 1 MiB |
+| All the bodies being received | 128 MiB | 429 | 64 bodies of 8 MiB would hold 512 MiB |
+| Time for a body to arrive | 120 s | 408, connection closed | a client that stalls would keep a place |
+| Requests, all clients | 200 per second, reserve of 1000 | the request WAITS its turn, up to 1 s; then 429 `rate_limited`, itself sent after 1 s | measured with real relays: 5 requests to start, 2 per call. Ten clients at one call per second: 20 per second |
+| Requests, one connection | 100 per second, reserve of 200 | the same | a client in a loop slows itself down before it meets the others; one relay in a loop: about 80 |
+| Requests served at once | 64; 128 standing `GET /mcp` streams | a place is waited for, up to 1 s, first come first served; then 429 | a relay has one request in flight; tool calls run on 40 threads |
+| Callers without the token | 20 answers per second, reserve of 50 | the answer (401, 400, 403, 421) waits up to 1 s; never a 429 | an old token is told that it is refused |
+| Connections without a whole head | a quarter of the file descriptors, 8 to 1 024; 5 s each | the oldest that sent nothing is closed, else the oldest | the server raises its soft limit of descriptors at start, up to the hard one (never a service file); 256 descriptors leave 64 |
+| Fragments of one body | 16 384 | 400 | parsing 1 MiB in fragments of one byte took 4.5 s of the whole server in 4.4.1 |
+
+`/health` and `/ready` are never limited. A connection carries one request at a time: every connection has the same share,
+and one that asks again at once gets nothing earlier. Measured on one Mac (`v4/bench/hostile_450.py`): a process with the token that asks again at once over
+1, 4 or 64 connections, kept or made anew: ten real relays next to it, one call per second each, 120 calls served out of 120
+in every case (median 0.03 s, 0.11 s with 4 connections, 0.74 s with 64); with 4.5.0 before this correction, 0 out of 32.
+Processes WITHOUT the token sending endless bodies in fragments of one byte: a search kept its median of 12 to 19 ms
+(4.4.1: 4.6 s with one such process).
+One process WITHOUT the token keeping 1 100 connections open and silent, and opening again every one that is closed (about
+6 000 connections a second): with 256 or 1 024 descriptors, `/health` 15 times out of 15; ten relays 113 calls of 118 and
+110 of 120, the others refused by the full listen queue of the system ("unreachable", "nothing was sent"). Such a flood
+fills what the system queues before any program sees a connection: no setting of the server removes that.
+**Limit, measured**: with 256 descriptors (soft limit equal to the hard one, so that nothing could be raised), the same flood
+still exhausted the descriptors for an instant, once in each run of about 22 s (30 000 to 190 000 connections): one
+"Too many open files" in the log of the server, whatever the listen backlog (64 to 2 048); `/health` 10 times out of 10 and
+the relays 100 calls of 100 meanwhile, with the backlog of 64. With 1 024 descriptors: never seen.
+**Limit, measured**: a process that HAS the token and keeps about 200 connections asking again at once leaves the other clients
+nothing (0 calls of 30 served; 100 connections are still shared). Every client shows the same token from the same address:
+nothing tells them apart, and whoever holds the token can erase the memory anyway. A token per client (5.0.0) will. Such a
+process can also hold the places with bodies that do not end. Through the relay, a
+refused write says `refused_before_execution` or `not_sent`, is never repeated automatically, and can be sent again with
+the SAME `request_id`.
+
+### Measures under load (4.5.0)
+One Mac with an Apple M4 and 16 GB (macOS 15.3), lexical profile, a store of 1 000 items, agents over HTTP with one request in flight each,
+the server and the agents on the same machine, other work running. Measures, not thresholds (`v4/bench/load_450.py`):
+
+| 2026-12-18, load average 2.5 | 50 agents | 200 agents |
+|---|---|---|
+| Writes acknowledged / lost / executed twice / left uncertain | 300 / 0 / 0 / 0 | 1 200 / 0 / 0 / 0 |
+| "database is locked" (answers and exception types) | 0 | 0 |
+| Answers 429, all asked again with the same `request_id` | 0 | 77 |
+| Write P50 / P95 / P99 | 0.20 / 0.81 / 1.41 s | 1.29 / 3.39 / 4.24 s |
+| Search P50 / P95 / P99 | 0.26 / 0.61 / 0.86 s | 1.31 / 2.54 / 3.55 s |
+| Including the waits of the 429, P50 / P95 / P99 | 0.23 / 0.70 / 1.33 s | 1.29 / 3.49 / 5.99 s |
+
+Before the run, two witnesses: a server that executes some writes twice and one that meets a locked database once; the bench
+saw both. The largest accepted save (7.9 MiB) took 3.0 s; 1 GiB in fragments was refused after 9.6 MiB, 6.6 MiB of memory
+gained.
 
 ### Local dashboard (4.4.0): `memory-os-admin ui`
 `memory-os-admin ui [--no-open] [--project P]` shows the local dashboard (the MCP App `ui://memory-os/dashboard.html`:

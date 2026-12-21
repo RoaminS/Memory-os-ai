@@ -153,7 +153,7 @@ def served(tmp_path, monkeypatch):
 
 
 def call(tool, /, **arguments):
-    result = server.dispatch(tool, arguments)
+    result = server.local_call(tool, arguments)
     assert result.get("ok") is not False, result
     return result
 

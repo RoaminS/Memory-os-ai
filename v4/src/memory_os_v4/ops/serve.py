@@ -165,7 +165,9 @@ def plan(settings, *, profile=None, allow_unqualified=False, home=None, environ=
     env = {key: value for key, value in environ.items() if not key.startswith("MEMORY_V4_")}
     env.update(service["env"])
     from ..logfile import ENV_NAMES as LOG_ENV_NAMES
-    log_env = {key: environ[key] for key in LOG_ENV_NAMES if key in environ}   # 4.4.0 (I9, R5): declared exception
+    from ..telemetry import ENV_NAMES as TELEMETRY_ENV_NAMES        # 4.5.0 (Lot 4)
+    log_env = {key: environ[key] for key in (*LOG_ENV_NAMES, *TELEMETRY_ENV_NAMES)
+               if key in environ}   # 4.4.0 (I9, R5): declared exception
     env.update(log_env)
     argv = list(service["argv"])
     if unqualified:
@@ -175,7 +177,7 @@ def plan(settings, *, profile=None, allow_unqualified=False, home=None, environ=
         # 127.0.0.1:<same port>, Host/Origin stay restricted to loopback authorities, the token file stays 0600.
         from ..http_security import CONTAINER_LISTEN_ENV
         env[CONTAINER_LISTEN_ENV] = "1"
-        argv[argv.index("--host") + 1] = "0.0.0.0"
+        argv[argv.index("--host") + 1] = "0.0.0.0"  # noqa: S104 - inside a container only, explicit option
         notices.append("container: listening on 0.0.0.0 inside the container only; publish it on the host as "
                        f"127.0.0.1:{settings.port}:{settings.port} (Host/Origin stay restricted to loopback)")
     return {"ok": True, "profile": effective, "cell": detected.get("cell_id"), "cell_label": detected.get("label"),
@@ -229,7 +231,7 @@ def main(args, settings) -> int:
     sys.stderr.flush()
     if _winfs.WINDOWS:
         return run_foreground_windows(result["argv"], result["env"])
-    os.execve(result["argv"][0], result["argv"], result["env"])   # never returns
+    os.execve(result["argv"][0], result["argv"], result["env"])   # noqa: S606 - the argv of our own plan, no shell; never returns
     return 1  # pragma: no cover
 
 

@@ -6455,6 +6455,12 @@
    "raison": "SIGKILL",
    "motif": "saut conditionnel écrit dans le test, skipif(os.name == \"nt\") : le cas emploie un mécanisme POSIX et tourne sous Linux et macOS",
    "origine": "4.5.0 (Lots 1 à 7)"
+  },
+  {
+   "fichier": "test_http_guard_450.py",
+   "raison": "POSIX: the descriptors of a process are limited by setrlimit",
+   "motif": "saut conditionnel écrit dans le test, skipif(sys.platform == \"win32\") : le cas borne les descripteurs du processus par setrlimit, absent de Windows ; il tourne sous Linux et macOS",
+   "origine": "4.5.0 (Lots 1 à 7)"
   }
  ],
  "familles_marqueurs": {
@@ -6774,7 +6780,7 @@
    "w": 47,
    "x": 19
   },
-  "sauts_prevus": 28,
+  "sauts_prevus": 29,
   "marqueurs_posix_only": 1250,
   "fonctions_marquees_w7p1b": 428,
   "marqueurs_posix_only_avant_w7p1b": 121,

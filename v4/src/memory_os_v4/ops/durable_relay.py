@@ -492,7 +492,7 @@ class DurableRelay:
                         resolved = await self._status(session, row)
                         if resolved.get('status') == 'completed':
                             return response(resolved['result'])
-                    except Exception:
+                    except Exception:  # noqa: S110 - the outcome stays uncertain, as it was
                         pass  # preserve uncertainty if the receipt is unavailable
                 proved, receipt = await self._refusal(session, row, result)
                 if receipt is not None:

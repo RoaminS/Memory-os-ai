@@ -54,22 +54,22 @@ def test_purged_request_ids_are_refused_and_status_is_honest(store, monkeypatch)
     monkeypatch.setattr(server, "_engine", engine)
     try:
         rows = engine.store._connection.execute("SELECT count(*) FROM item_versions").fetchone()
-        refused = server.dispatch("memory_chat_save", arguments)
+        refused = server.local_call("memory_chat_save", arguments)
         assert (refused["ok"], refused["code"], refused["outcome"]) == (False, "request_purged", "not_started")
-        other = server.dispatch("memory_chat_save", {**arguments, "summary": "another payload"})
+        other = server.local_call("memory_chat_save", {**arguments, "summary": "another payload"})
         assert other["code"] == "request_purged"
         assert engine.store._connection.execute("SELECT count(*) FROM item_versions").fetchone() == rows
-        before = server.dispatch("memory_request_status", {"operation": "memory_chat_save", "arguments": arguments})
-        status = server.dispatch("memory_request_status", {"request_id": "save", **{
+        before = server.local_call("memory_request_status", {"operation": "memory_chat_save", "arguments": arguments})
+        status = server.local_call("memory_request_status", {"request_id": "save", **{
             k: before[k] for k in ("scope", "operation", "raw_args_sha256", "store_instance_id")}})
         assert (status["status"], status["replay_permitted"]) == ("purged", False) and "result" not in status
         # The other project still replays its own receipt, and the store works: its indexes follow.
-        replay = server.dispatch("memory_chat_save", fx.save_arguments(OTHER, "kept", "save"))
+        replay = server.local_call("memory_chat_save", fx.save_arguments(OTHER, "kept", "save"))
         assert replay == ids[OTHER]["save"]
         assert engine.search("message kept", project=OTHER) and not engine.search("message", project=TARGET)
         assert fx.call("memory_chat_save", {**arguments, "request_id": "new", "summary": "new", "facts": [],
                                             "messages": [{"role": "user", "content": "new"}]})["episodes"] == 1
-        changes = server.dispatch("memory_timeline", {"project": OTHER, "view": "changes", "entity": "x"})
+        changes = server.local_call("memory_timeline", {"project": OTHER, "view": "changes", "entity": "x"})
         assert changes.get("ok") is False or "purged_changes_removed" in changes["notices"]
     finally:
         engine.close()
@@ -405,14 +405,14 @@ def test_a_refused_store_is_not_opened_again_by_the_next_calls(small, tmp_path, 
     monkeypatch.setattr(registry_mod, "gate", lambda store: (opened.append(1), gate(store))[1])
     server.set_engine(None)
     try:
-        answers = [server.dispatch("memory_status", {"project": "*"}) for _ in range(3)]
+        answers = [server.local_call("memory_status", {"project": "*"}) for _ in range(3)]
         assert [(a["code"], a["outcome"]) for a in answers] == [("purge_registry_not_applied", "not_started")] * 3
         assert len({a["error"] for a in answers}) == 1 and "ERASE" in answers[0]["error"] and len(opened) == 1
         assert fx.apply(small, resume=True)["ok"]               # the server holds nothing: the purge is finished
-        assert server.dispatch("memory_status", {"project": "*"})["code"] == "purge_registry_not_applied"
+        assert server.local_call("memory_status", {"project": "*"})["code"] == "purge_registry_not_applied"
         assert len(opened) == 1
         server.set_engine(None)                                 # what a restart of the process gives
-        assert server.dispatch("memory_status", {"project": "*"})["total"] == 1 and len(opened) == 2
+        assert server.local_call("memory_status", {"project": "*"})["total"] == 1 and len(opened) == 2
     finally:
         server.set_engine(None)
 

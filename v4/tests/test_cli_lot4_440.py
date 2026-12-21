@@ -477,7 +477,7 @@ def test_export_md_refusals_without_a_store_are_reports_with_exit_1(isolated, tm
 
 
 def call(tool, /, **arguments):
-    result = server.dispatch(tool, arguments)
+    result = server.local_call(tool, arguments)
     assert result.get("ok") is not False, result
     return result
 

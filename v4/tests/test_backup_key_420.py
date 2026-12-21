@@ -481,15 +481,15 @@ def test_validation_errors_and_forget_reasons_are_not_logged(tmp_path, monkeypat
     caplog.set_level(logging.DEBUG)
     with MemoryV4(config=Config.lexical(data_dir=str(tmp_path / "store"))) as engine:
         monkeypatch.setattr(server, "get_engine", lambda: engine)
-        assert server.dispatch("memory_search", {"query": marker, "top_k": "not-a-number-" + marker})["ok"] is False
-        assert server.dispatch("memory_add_facts", {"facts": [{"text": "x"}], marker: 1})["ok"] is False
-        assert server.dispatch("memory_block_set", {"name": marker, "text": "y" * 5000}) is not None
+        assert server.local_call("memory_search", {"query": marker, "top_k": "not-a-number-" + marker})["ok"] is False
+        assert server.local_call("memory_add_facts", {"facts": [{"text": "x"}], marker: 1})["ok"] is False
+        assert server.local_call("memory_block_set", {"name": marker, "text": "y" * 5000}) is not None
         item = engine.add_episode("a memory to forget", item_id=marker + "-id")     # caller-chosen id (Codex r2)
-        assert server.dispatch("memory_forget", {"item_id": item.id, "reason": marker})["forgotten"] == [item.id]
+        assert server.local_call("memory_forget", {"item_id": item.id, "reason": marker})["forgotten"] == [item.id]
         missing_log = Path(os.environ["HOME"]) / marker / "log.jsonl"        # under HOME, absent: the not-found path
-        assert server.dispatch("memory_migrate_v3", {"log_path": str(missing_log)}) is not None
+        assert server.local_call("memory_migrate_v3", {"log_path": str(missing_log)}) is not None
         monkeypatch.setattr(engine, "status", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("boom " + marker)))
-        assert server.dispatch("memory_status", {})["ok"] is False
+        assert server.local_call("memory_status", {})["ok"] is False
     logged = "\n".join(record.getMessage() for record in caplog.records)
     assert "validation error for tool memory_search" in logged and "top_k" in logged
     assert "<undeclared field>" in logged and "reason: 18 characters" in logged

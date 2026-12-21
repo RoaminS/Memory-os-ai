@@ -40,25 +40,25 @@ def snapshot(engine):
 ])
 def test_a_refusal_leaves_no_pending_receipt_and_the_request_id_stays_usable(engine, tool, refused_args, corrected,
                                                                               field):
-    seed = server.dispatch("memory_add_facts", {"facts": [{"text": "Seed fact."}], "project": "p", "request_id": "s"})
+    seed = server.local_call("memory_add_facts", {"facts": [{"text": "Seed fact."}], "project": "p", "request_id": "s"})
     assert seed["added"]
     before = snapshot(engine)
-    result = server.dispatch(tool, refused_args)
+    result = server.local_call(tool, refused_args)
     assert result["code"] == "secret_detected" and result["outcome"] == "not_started"
     assert result["findings"] == [{"field": field, "pattern": "github_token"}]
-    assert server.dispatch("memory_request_status", {"operation": tool, "arguments": refused_args}) == result
+    assert server.local_call("memory_request_status", {"operation": tool, "arguments": refused_args}) == result
     assert snapshot(engine) == before
     # requests.jsonl is byte-identical (above): no pending nor complete record of the refused request_id.
     records = [json.loads(line) for line in (engine.data_dir / "requests.jsonl").read_text().splitlines()]
     assert records and refused_args["request_id"] not in {record["request_id"] for record in records}
     good = {**refused_args, **corrected}
-    attested = server.dispatch("memory_request_status", {"operation": tool, "arguments": good})
+    attested = server.local_call("memory_request_status", {"operation": tool, "arguments": good})
     query = {"request_id": refused_args["request_id"], "scope": attested["scope"], "operation": tool,
              "store_instance_id": attested["store_instance_id"]}
-    status = server.dispatch("memory_request_status", {**query, "raw_args_sha256": raw_args_sha256(refused_args)})
+    status = server.local_call("memory_request_status", {**query, "raw_args_sha256": raw_args_sha256(refused_args)})
     assert status["status"] == "not_found"
-    done = server.dispatch(tool, good)
+    done = server.local_call(tool, good)
     assert done.get("ok") is not False
-    assert server.dispatch("memory_request_status", {**query, "raw_args_sha256": raw_args_sha256(good)})[
+    assert server.local_call("memory_request_status", {**query, "raw_args_sha256": raw_args_sha256(good)})[
         "status"] == "completed"
     assert secret_guard.CATALOG_ID == result["catalog"]

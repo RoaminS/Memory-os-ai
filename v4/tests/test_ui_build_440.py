@@ -532,8 +532,9 @@ def test_ui_sources_never_enter_the_wheel_or_the_sdist(monkeypatch):
     assert not any(name.startswith("ui/") for name in memory_os_build.source_inventory(ROOT))
 
 
-def test_ui_toolchain_has_no_dependency_is_pinned_and_its_ci_is_prepared_read_only():
-    """A26: no npm package, Node pinned exactly; A13: the workflow waits in ui/ci/ for the setup-node pin (Point B)."""
+def test_ui_toolchain_has_no_dependency_is_pinned_and_its_ci_is_read_only():
+    """A26: no npm package, Node pinned exactly; A13, 4.5.0 (Lot 4): the job ``ui`` of ``ci.yml``, active, setup-node
+    pinned; it replaces the workflow that waited in ``ui/ci/``."""
     root = ui_sources()
     if root is None:
         return
@@ -556,11 +557,13 @@ def test_ui_toolchain_has_no_dependency_is_pinned_and_its_ci_is_prepared_read_on
     assert not re.search(r"\bDate\b|process\.env|process\.cwd|Math\.random|node:os|\bfetch\b", build)
     imports = sorted(set(re.findall(r'from "(node:[a-z]+)"', build)))
     assert imports == ["node:crypto", "node:fs", "node:path", "node:url"]
-    workflow = (root / "ci" / "ui-build.yml").read_text(encoding="ascii")
-    assert not list((ROOT / ".github" / "workflows").glob("ui*"))                  # not active before Point B
-    for needle in ("permissions:\n  contents: read", 'node-version: "26.13.1"', "npm ci --ignore-scripts",
-                   "node build.mjs --check", 'node --test "tests/*.test.mjs"', "retention-days: 7",
-                   "persist-credentials: false", "if-no-files-found: error",
+    assert not (root / "ci").exists() and not list((ROOT / ".github" / "workflows").glob("ui*"))      # one place only
+    ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    assert "permissions:\n  contents: read" in ci
+    workflow = re.search(r"(?ms)^  ui:\n(.*?)(?=^  \S)", ci).group(1)
+    assert "if:" not in workflow                                                   # played at every push
+    for needle in ('node-version: "26.13.1"', "npm ci --ignore-scripts",
+                   "node build.mjs --check", 'node --test "tests/*.test.mjs"', "persist-credentials: false",
                    # correction of the Lot 3 review: the check must have checked BOTH pages, and the built bytes
                    # must be the ones pinned in mcp_app.UI_FILES (not merely printed)
                    """test "$(grep -c ' up to date$' "$RUNNER_TEMP/ui-check.out")" = 2""",
@@ -569,12 +572,35 @@ def test_ui_toolchain_has_no_dependency_is_pinned_and_its_ci_is_prepared_read_on
         assert needle in workflow, needle
     for needle in ("secrets.", "contents: write", "npm publish", "git push", "pull_request_target"):
         assert needle not in workflow, needle
-    workflows = "".join(p.read_text(encoding="utf-8") for p in (ROOT / ".github" / "workflows").glob("*.yml"))
-    pinned = set(re.findall(r"uses: (actions/[a-z-]+@[0-9a-f]{40})", workflows))
     uses = re.findall(r"uses: (\S+)", workflow)
-    assert "actions/setup-node@PIN-AU-POINT-B" in uses                # refused at the freeze (qualkit delta)
-    assert all(use in pinned for use in uses if not use.startswith("actions/setup-node@")), uses
-    assert {use.split("@")[0] for use in uses} == {"actions/checkout", "actions/setup-node", "actions/upload-artifact"}
+    assert {use.split("@")[0] for use in uses} == {"actions/checkout", "actions/setup-node"}
+    assert all(re.fullmatch(r"[0-9a-f]{40}", use.split("@")[1]) for use in uses)     # which ones: test_ci_retention_440
+
+
+def test_the_browser_checks_are_isolated_locked_and_cover_both_pages_and_the_three_engines():
+    """4.5.0 (Lot 4): Playwright and axe-core live in ``ui/browser/`` only, exact versions with their integrity; the
+    checks themselves need no package. That they PASS is proved by a browser, not here (``ui-browser``, ``chrome.mjs``)."""
+    root = ui_sources()
+    if root is None:
+        return
+    browser = root / "browser"
+    package = json.loads((browser / "package.json").read_text(encoding="ascii"))
+    assert package["private"] is True and "dependencies" not in package and "version" in package
+    assert all(re.fullmatch(r"\d+\.\d+\.\d+", version) for version in package["devDependencies"].values())
+    assert set(package["devDependencies"]) == {"axe-core", "playwright"}
+    locked = json.loads((browser / "package-lock.json").read_text(encoding="ascii"))["packages"]
+    assert locked.pop("")["devDependencies"] == package["devDependencies"]
+    assert set(locked) == {"node_modules/axe-core", "node_modules/playwright", "node_modules/playwright-core"}
+    assert all(entry["dev"] and entry["integrity"].startswith("sha512-") for entry in locked.values())
+    assert not (browser / "node_modules").exists()
+    checks, runner = ((browser / name).read_text(encoding="ascii") for name in ("checks.mjs", "playwright.mjs"))
+    for text in (checks, (browser / "chrome.mjs").read_text(encoding="ascii"), (browser / "start.mjs").read_text(encoding="ascii")):
+        assert all(name.startswith(("node:", "./")) for name in re.findall(r'(?m)^import .* from "([^"]+)"', text))
+    assert '["chromium", "firefox", "webkit"]' in runner and '["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]' in runner
+    for page_of_it in ("page.axe(\"view\")", "page.axe(\"host\")"):
+        assert page_of_it in checks
+    ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    assert "node ui/browser/playwright.mjs\n" in ci and "playwright install --with-deps chromium firefox webkit" in ci
 
 
 def test_ui_tree_is_ascii_lf_and_only_known_kinds_of_files():
@@ -583,7 +609,7 @@ def test_ui_tree_is_ascii_lf_and_only_known_kinds_of_files():
         return
     for path in root.rglob("*"):
         if path.is_file():
-            known = {".json", ".mjs", ".js", ".css", ".html", ".md", ".yml"}
+            known = {".json", ".mjs", ".js", ".css", ".html", ".md", ".py"}
             assert path.suffix in known or path.name == ".npmrc", path
             data = path.read_bytes()
             assert all(byte == 0x0A or 0x20 <= byte <= 0x7E for byte in data), path

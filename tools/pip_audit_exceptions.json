@@ -1,0 +1,112 @@
+{
+ "format": "memory-os-pip-audit-exceptions-v1",
+ "purpose": "Advisories of the locked packages that tools/supply_chain_450.py accepts, until a date, for a written reason. Anything else fails the CI. Evidence: 4.5.0, Lot 4, the calls counted while the product loads its pinned model offline and encodes.",
+ "lock": "v4/src/memory_os_v4/resources/qualified_runtime_constraints_v1.txt",
+ "exceptions": [
+  {
+   "package": "filelock",
+   "version": "3.25.0",
+   "advisories": [
+    "CVE-2026-112907",
+    "CVE-2026-112909",
+    "CVE-2026-112910",
+    "CVE-2026-112913",
+    "CVE-2026-112915",
+    "CVE-2026-112935",
+    "CVE-2026-112936",
+    "CVE-2026-112939",
+    "CVE-2026-112940",
+    "CVE-2026-144333",
+    "CVE-2026-144334",
+    "CVE-2026-144335",
+    "CVE-2026-144336",
+    "CVE-2026-144338",
+    "CVE-2026-144339",
+    "CVE-2026-144340",
+    "CVE-2026-144342",
+    "CVE-2026-144352",
+    "CVE-2026-144353",
+    "CVE-2026-144381",
+    "CVE-2026-144382",
+    "CVE-2026-144383",
+    "CVE-2026-144384",
+    "CVE-2026-144385",
+    "CVE-2026-144386",
+    "CVE-2026-144387",
+    "CVE-2026-144388",
+    "CVE-2026-144389",
+    "CVE-2026-144391",
+    "CVE-2026-144392",
+    "CVE-2026-144393",
+    "CVE-2026-144394",
+    "CVE-2026-144395",
+    "CVE-2026-144403",
+    "CVE-2026-144404",
+    "CVE-2026-144405"
+   ],
+   "verdict": "not-reached",
+   "reason": "Every advisory needs a lock file in a place another account can write; some (CVE-2026-112909, CVE-2026-144405) concern the ordinary FileLock too. The product creates no filelock lock: its model cache, log and store have their own locks (_winfs.lock). filelock is only imported by torch, transformers and huggingface_hub, for downloads and compilation caches that the server never uses (offline, no torch.compile).",
+   "decided": "2026-12-17",
+   "expires": "2027-03-31"
+  },
+  {
+   "package": "fsspec",
+   "version": "2026.2.0",
+   "advisories": [
+    "CVE-2026-104851"
+   ],
+   "verdict": "not-reached",
+   "reason": "ReferenceFileSystem renders a Kerchunk document through jinja2. fsspec is not even imported when the product loads its model and encodes; no URL nor reference document is ever opened.",
+   "decided": "2026-12-17",
+   "expires": "2027-03-31"
+  },
+  {
+   "package": "pygments",
+   "version": "2.19.2",
+   "advisories": [
+    "CVE-2026-4539"
+   ],
+   "verdict": "not-reached",
+   "reason": "Slow regular expression of AdlLexer. The product highlights nothing; the module pygments.lexers.archetype is not imported.",
+   "decided": "2026-12-17",
+   "expires": "2027-03-31"
+  },
+  {
+   "package": "sentence-transformers",
+   "version": "5.2.3",
+   "advisories": [
+    "CVE-2026-68770"
+   ],
+   "verdict": "mitigated",
+   "reason": "A model folder on disk can run its own code in spite of trust_remote_code=False. Since 4.3.1 model_loading.py only hands over an absolute path: the catalogue model with its 10 SHA-256, or another local model whose modules.json names allow-listed leaf classes. Left to the operator, as documented: an explicit absolute path is used unverified.",
+   "decided": "2026-12-17",
+   "expires": "2027-03-31"
+  },
+  {
+   "package": "torch",
+   "version": "2.10.0",
+   "advisories": [
+    "CVE-2025-3000",
+    "CVE-2026-4538"
+   ],
+   "verdict": "not-reached",
+   "reason": "CVE-2026-4538: loading of a .pt2 archive (torch.export.load); CVE-2025-3000: torch.jit.script. Neither is called, nor torch.load: the weights are safetensors only.",
+   "decided": "2026-12-17",
+   "expires": "2027-03-31"
+  },
+  {
+   "package": "transformers",
+   "version": "5.2.0",
+   "advisories": [
+    "CVE-2026-4372",
+    "CVE-2026-5241",
+    "CVE-2026-80047",
+    "CVE-2026-9856"
+   ],
+   "verdict": "not-reached",
+   "reason": "CVE-2026-4372: config.json naming a remote attention kernel; the config.json of the catalogue model is pinned by SHA-256, has no such field, and the service runs offline. CVE-2026-5241: LightGlue models; not imported. CVE-2026-9856: save_pretrained; never called. CVE-2026-80047: load_custom_generate; no text generation. Left to the operator, as documented, for CVE-2026-4372 and CVE-2026-5241 alike: a model folder of their own choice.",
+   "decided": "2026-12-17",
+   "expires": "2027-03-31"
+  }
+ ]
+}

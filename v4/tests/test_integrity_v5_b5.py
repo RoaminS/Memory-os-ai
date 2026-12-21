@@ -18,17 +18,17 @@ def count(m): return m.store._connection.execute('SELECT count(*) FROM change_ev
 def test_feed_transaction_receipt_replay_read_and_noop(memory):
     m=memory
     args={'project':'P','facts':[{'item_id':'one','text':'Synthetic assertion.'}],'request_id':'add'}
-    r=server.dispatch('memory_add_facts',args)
+    r=server.local_call('memory_add_facts',args)
     assert r['change_event']['sequence']>0
     assert count(m)==1
-    assert server.dispatch('memory_add_facts',args)==r and count(m)==1
+    assert server.local_call('memory_add_facts',args)==r and count(m)==1
     before=m.store._connection.execute('SELECT * FROM store_metadata').fetchall()
     first=listing(m,'P',limit=1)
     assert len(first['events'])==1 and not first['has_more']
     assert first['coverage']=='prospective' and first['next_cursor']
     assert listing(m,'P',first['next_cursor'])['events']==[]
     assert before==m.store._connection.execute('SELECT * FROM store_metadata').fetchall()
-    dup=server.dispatch('memory_add_facts',{'project':'P','facts':[{'text':'Synthetic assertion.'}],'request_id':'dup'})
+    dup=server.local_call('memory_add_facts',{'project':'P','facts':[{'text':'Synthetic assertion.'}],'request_id':'dup'})
     assert dup['deduped'] and count(m)==2
     assert listing(m,'P',first['next_cursor'])['events'][0]['no_op']
     assert 'Synthetic assertion.' not in json.dumps(listing(m,'P'))
@@ -94,9 +94,9 @@ def test_preview_refusal_and_atomic_rollback_have_no_events(memory):
     m=memory
     m.add_facts([{'item_id':'old','text':'Original assertion.','event_time':time.time()-20}],project='P')
     before=count(m)
-    result=server.dispatch('memory_add_facts',{'project':'P','mode':'preview','reason':'Inspect.','facts':[{'text':'Changed assertion.','replaces':['old']}]})
+    result=server.local_call('memory_add_facts',{'project':'P','mode':'preview','reason':'Inspect.','facts':[{'text':'Changed assertion.','replaces':['old']}]})
     assert result['ok'] and count(m)==before
-    bad=server.dispatch('memory_add_facts',{'project':'P','mode':'apply','reason':'Inspect.','request_id':'bad','facts':result['prepared_facts']})
+    bad=server.local_call('memory_add_facts',{'project':'P','mode':'apply','reason':'Inspect.','request_id':'bad','facts':result['prepared_facts']})
     assert bad['ok'] is False and count(m)==before
     def fail(point):
         if point=='after_change_event': raise OSError('synthetic failure before receipt')
@@ -109,9 +109,9 @@ def test_preview_refusal_and_atomic_rollback_have_no_events(memory):
 
 def test_task_block_forget_journal_and_secret_reason(memory):
     m=memory
-    t=server.dispatch('memory_task_create',{'project':'P','title':'Synthetic task','request_id':'task'})
+    t=server.local_call('memory_task_create',{'project':'P','title':'Synthetic task','request_id':'task'})
     assert t['change_event'] and listing(m,'P')['events'][-1]['refs'][0]['kind']=='task'
-    server.dispatch('memory_block_set',{'project':'P','name':'rules','text':'Synthetic rules','request_id':'block'})
+    server.local_call('memory_block_set',{'project':'P','name':'rules','text':'Synthetic rules','request_id':'block'})
     assert listing(m,'P')['events'][-1]['refs'][0]['kind']=='block'
     m.add_facts([{'item_id':'forget-me','text':'Synthetic fact.'}],project='P')
     assert m.forget('forget-me',reason='password=synthetic-secret-value',project='P')
@@ -145,7 +145,7 @@ def test_history_validation_and_jsonl_refusal(tmp_path,monkeypatch):
         with pytest.raises(ValidationError): TimelineIn(**args)
     with MemoryV4(config=Config(data_dir=str(tmp_path),embed_model='hash')) as m:
         monkeypatch.setattr(server,'_engine',m)
-        r=server.dispatch('memory_timeline',{'view':'changes','project':'P'})
+        r=server.local_call('memory_timeline',{'view':'changes','project':'P'})
         assert r['code']=='backend_unsupported'
 
 
@@ -177,7 +177,7 @@ def test_changes_cold_without_work_state_and_read_only(tmp_path,monkeypatch):
         monkeypatch.setattr(m,'_write_policy',WritePolicy('read_only'))
         monkeypatch.setattr(m,'ensure_retrieval',lambda:(_ for _ in ()).throw(AssertionError('No model for feed')))
         before=m.store._connection.execute('SELECT * FROM store_metadata').fetchall()
-        r=server.dispatch('memory_timeline',{'view':'changes','project':'P'})
+        r=server.local_call('memory_timeline',{'view':'changes','project':'P'})
         assert r['ok'] and r['events']==[]
         assert m.store._connection.execute('SELECT * FROM store_metadata').fetchall()==before
         assert not m._retrieval_ready

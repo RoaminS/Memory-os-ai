@@ -42,7 +42,7 @@ def engine_at(settings):
 def tool(monkeypatch, engine, name, arguments):
     with monkeypatch.context() as context:
         context.setattr(server, "_engine", engine)
-        result = server.dispatch(name, arguments)
+        result = server.local_call(name, arguments)
     assert "error" not in result and result.get("ok") is not False, (name, result)
     return result
 

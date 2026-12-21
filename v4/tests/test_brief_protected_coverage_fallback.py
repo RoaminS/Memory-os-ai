@@ -14,6 +14,7 @@ from memory_os_v4.brief_selection import Unit, read_units, select
 from memory_os_v4.brief_tokens import counter
 from memory_os_v4.ops.durable_relay import DurableRelay
 from memory_os_v4.store import MemoryItem
+from local_owner_450 import call_tool_as_owner
 
 ROOT=Path(__file__).resolve().parents[2]
 spec=importlib.util.spec_from_file_location('feasibility',ROOT/'scripts/brief_v5_feasibility_oracle.py')
@@ -91,7 +92,7 @@ def test_real_model_free_server_and_relay_include_disclosed_critical_fact(tmp_pa
             async def submit(self,operation,*,replay):
                 class Session:
                     async def call_tool(self,name,args):
-                        return await server.call_tool(name,args)
+                        return await call_tool_as_owner(name,args)
                 return await operation(Session())
         relay=DurableRelay(Transport(),None)
         relay.journal=Ledger()
@@ -100,7 +101,7 @@ def test_real_model_free_server_and_relay_include_disclosed_critical_fact(tmp_pa
         request={'project':'acme-api','wire_format':'compact_v2','budget_tokens':200}
         outputs=[]
         for _ in range(2):
-            direct=anyio.run(server.call_tool,'memory_session_brief',request)
+            direct=anyio.run(call_tool_as_owner,'memory_session_brief',request)
             relayed=anyio.run(relay.call,'memory_session_brief',request)
             outputs.append((direct.model_dump_json(),relayed.model_dump_json()))
             for result in (direct,relayed):

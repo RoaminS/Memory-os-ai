@@ -19,7 +19,7 @@ def engine(request, tmp_path, monkeypatch):
 
 
 def preflight(args, name="memory_block_set"):
-    return server.dispatch("memory_request_status", {"operation": name, "arguments": args})
+    return server.local_call("memory_request_status", {"operation": name, "arguments": args})
 
 
 def lookup(args, before):
@@ -28,7 +28,7 @@ def lookup(args, before):
 
 
 def status(query):
-    value = server.dispatch("memory_request_status", query)
+    value = server.local_call("memory_request_status", query)
     assert value["replay_permitted"] is False
     return value
 
@@ -36,7 +36,7 @@ def status(query):
 def test_C03_C11_raw_canonical_scope_and_readonly(engine):
     args = {"request_id": "logical", "name": "working_rules", "text": "Synthetic", "project": "p"}
     before = preflight(args)
-    result = server.dispatch("memory_block_set", args)
+    result = server.local_call("memory_block_set", args)
     q = lookup(args, before)
     value = status(q)
     assert value["status"] == "completed" and value["result"] == result
@@ -50,11 +50,11 @@ def test_C03_C11_raw_canonical_scope_and_readonly(engine):
     assert "result" not in status({**q, "raw_args_sha256": "f" * 64})
     assert status({**q, "scope": '["project", "other"]'})["status"] == "not_found"
     assert status({**q, "store_instance_id": "another"})["status"] == "unknown"
-    assert server.dispatch("memory_block_set", args) == result
-    assert server.dispatch("memory_block_set", {**args, "text": "Different"})["ok"] is False
+    assert server.local_call("memory_block_set", args) == result
+    assert server.local_call("memory_block_set", {**args, "text": "Different"})["ok"] is False
     assert len(engine.blocks.history("working_rules", project="p")) == 1
     different_scope = {**args, "project": "q"}
-    assert "error" not in server.dispatch("memory_block_set", different_scope)
+    assert "error" not in server.local_call("memory_block_set", different_scope)
     assert status(lookup(different_scope, preflight(different_scope)))["status"] == "completed"
 
 
@@ -62,10 +62,10 @@ def test_C03_alias_default_scope_resolution_server_only(engine, monkeypatch):
     monkeypatch.setenv("MEMORY_V4_PROJECT", "first")
     args = {"request_id": "alias", "dry_run": False}
     p = preflight(args, "memory_compact")
-    result = server.dispatch("memory_compact", args)
+    result = server.local_call("memory_compact", args)
     assert p["operation"] == "memory_consolidate"
     assert status(lookup(args, p))["result"] == result
-    assert server.dispatch("memory_consolidate", args) == result
+    assert server.local_call("memory_consolidate", args) == result
     monkeypatch.setenv("MEMORY_V4_PROJECT", "second")
     assert preflight(args, "memory_compact")["scope"] != p["scope"]
 
@@ -78,7 +78,7 @@ def test_C04_C05_partial_or_rollback_after_restart(engine, monkeypatch):
         original(e, parsed)
         raise OSError("injected after source write")
     monkeypatch.setitem(server.TOOL_HANDLERS, "memory_block_set", partial)
-    assert server.dispatch("memory_block_set", args)["ok"] is False
+    assert server.local_call("memory_block_set", args)["ok"] is False
     expected = "not_found" if engine.config.store_backend == "sqlite_s1" else "pending"
     assert status(lookup(args, before))["status"] == expected
     engine.close()
@@ -88,7 +88,7 @@ def test_C04_C05_partial_or_rollback_after_restart(engine, monkeypatch):
         assert status(lookup(args, before))["status"] == expected
         if expected == "pending":
             monkeypatch.setitem(server.TOOL_HANDLERS, "memory_block_set", original)
-            assert server.dispatch("memory_block_set", args)["ok"] is False
+            assert server.local_call("memory_block_set", args)["ok"] is False
             assert len(reopened.blocks.history("working_rules", project="p")) == 1
         else:
             assert reopened.blocks.get("working_rules", project="p") == ""
@@ -104,7 +104,7 @@ def test_C06_old_copy_never_authorizes_replay(engine, tmp_path, monkeypatch):
     shutil.copytree(engine.data_dir, snapshot)
     live = MemoryV4(config=engine.config)
     monkeypatch.setattr(server, "get_engine", lambda: live)
-    server.dispatch("memory_block_set", args)
+    server.local_call("memory_block_set", args)
     assert status(lookup(args, p))["status"] == "completed"
     live.close()
     old = MemoryV4(config=Config(data_dir=str(snapshot), embed_model="hash", hash_dim=16,
@@ -161,7 +161,7 @@ def test_runtime_contract_v2_matches_schema(engine):
     validate(p)
     q = lookup(args, p)
     validate(status(q))
-    server.dispatch("memory_block_set", args)
+    server.local_call("memory_block_set", args)
     validate(status(q))
     validate(status({**q, "raw_args_sha256": "f" * 64}))
     validate(status({**q, "store_instance_id": "different"}))

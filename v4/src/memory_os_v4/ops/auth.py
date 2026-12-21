@@ -186,7 +186,7 @@ def http_get(url: str, settings: OpsSettings | None = None, timeout: float = 3.0
     """GET on the local server with auth; returns (status, body), status -1 when unreachable. 4.5.0 (Lot 2): the body of
     a refusal too (``/ready`` says why it answers 503), b"" when it cannot be read."""
     settings = settings or OpsSettings.from_env()
-    req = urllib.request.Request(url, headers=auth_headers(settings))
+    req = urllib.request.Request(url, headers=auth_headers(settings))  # noqa: S310 - the server URL of the settings, no proxy, no redirect
     try:
         with _OPENER.open(req, timeout=timeout) as resp:
             return resp.status, resp.read(65536)

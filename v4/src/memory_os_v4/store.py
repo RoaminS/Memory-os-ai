@@ -33,7 +33,7 @@ def text_hash(text: str) -> str:
     normalized = unicodedata.normalize("NFKD", text.strip().lower())
     normalized = "".join(c for c in normalized if not unicodedata.combining(c))
     normalized = " ".join(normalized.split())
-    return hashlib.sha1(normalized.encode("utf-8")).hexdigest()
+    return hashlib.sha1(normalized.encode("utf-8"), usedforsecurity=False).hexdigest()
 
 
 @dataclass

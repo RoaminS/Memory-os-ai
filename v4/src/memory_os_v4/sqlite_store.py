@@ -914,7 +914,7 @@ class SQLiteStore(Store):
                         return False
                 for table in ("block_versions", "request_receipts", "legacy_request_log", "legacy_pending_requests", "change_events"):
                     for record, checksum in each(self._connection.execute(
-                        f"SELECT record_json,record_sha256 FROM {table}"
+                        f"SELECT record_json,record_sha256 FROM {table}"  # noqa: S608 - table names of the tuple above
                     )):
                         if hashlib.sha256(record.encode()).hexdigest() != checksum:
                             return False

@@ -25,9 +25,9 @@ def main():
             engine.add_episode(f"Synthetic task {i}: decision and evidence " + "synthetic context " * 30,
                                project="synthetic", event_time=100 + i)
         for _ in range(5):
-            server.dispatch("memory_session_brief", {"project": "synthetic", "max_tokens": 1000})
-            server.dispatch("memory_search", {"project": "synthetic", "query": "task decision", "top_k": 3})
-        server.dispatch("memory_compact", {"request_id": "synthetic-refused"})
+            getattr(server, "local_call", server.dispatch)("memory_session_brief", {"project": "synthetic", "max_tokens": 1000})
+            getattr(server, "local_call", server.dispatch)("memory_search", {"project": "synthetic", "query": "task decision", "top_k": 3})
+        getattr(server, "local_call", server.dispatch)("memory_compact", {"request_id": "synthetic-refused"})
         snapshot = metrics.snapshot()
         assert snapshot["tools"]["memory_session_brief"]["calls"] == 5
         assert snapshot["tools"]["memory_compact"]["maintenance_denied"] == 1

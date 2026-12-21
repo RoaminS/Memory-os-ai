@@ -115,14 +115,14 @@ def test_a_refusal_found_by_the_first_opening_is_kept_and_the_store_is_not_opene
     judge): the first call opens the store and is refused; the next ones get the same refusal without any opening."""
     opened = opening_count(monkeypatch)
     try:
-        answers = [server.dispatch("memory_status", {"project": "*"}) for _ in range(3)]
+        answers = [server.local_call("memory_status", {"project": "*"}) for _ in range(3)]
         assert [a["code"] for a in answers] == [REFUSED] * 3 and len({a["error"] for a in answers}) == 1
         assert all(a["retryable"] is False and a["outcome"] == "not_started" for a in answers)
         assert "ERASE" in answers[0]["error"] and len(opened) == 1 and server._store_refusal.code == REFUSED
         assert fx.apply(forbidden, resume=True)["ok"]
-        assert server.dispatch("memory_status", {"project": "*"})["code"] == REFUSED and len(opened) == 1
+        assert server.local_call("memory_status", {"project": "*"})["code"] == REFUSED and len(opened) == 1
         server.set_engine(None)                     # what a restart of the process gives
-        assert server.dispatch("memory_status", {"project": "*"})["total"] == 1 and len(opened) == 2
+        assert server.local_call("memory_status", {"project": "*"})["total"] == 1 and len(opened) == 2
     finally:
         server.set_engine(None)
 
@@ -247,7 +247,7 @@ def test_the_compact_brief_of_a_store_not_served_says_retryable_false_in_both_fo
 @pytest.mark.parametrize("wire", WIRES)
 def test_the_brief_of_a_forbidden_store_says_retryable_false_from_the_server(forbidden, wire):
     try:
-        answer = server.dispatch("memory_session_brief", {"project": "*", "wire_format": wire})
+        answer = server.local_call("memory_session_brief", {"project": "*", "wire_format": wire})
         assert (answer["code"], answer["retryable"], answer["mode"]) == (REFUSED, False, "compact")
         assert answer["text"] == f"Brief unavailable: {store_remedy(REFUSED)}."
     finally:
@@ -337,7 +337,7 @@ def test_a_store_that_failed_to_open_is_never_called_starting(monkeypatch):
     assert start.refuses(False) == start.refuses(True) == start.not_ready() == "store_failed" and not start.store_open()
     assert ended == [1] and isinstance(start.error, RuntimeError)            # the process still ends with its own error
     monkeypatch.setattr(server, "_startup", start)
-    read, write = server.dispatch("memory_status", {}), server.dispatch("memory_add_facts", MUTATION)
+    read, write = server.local_call("memory_status", {}), server.local_call("memory_add_facts", MUTATION)
     assert (read["code"], read["outcome"], read["retryable"]) == ("store_failed", "not_started", False)
     assert (write["code"], write["outcome"]) == ("store_failed", "unknown")
     assert "private path" not in str((read, write)) and "server log" in read["error"]

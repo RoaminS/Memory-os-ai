@@ -150,7 +150,7 @@ def reference(scratch, *, with_values: bool = False) -> dict:
         outputs = {}
         for name, arguments in (("memory_add_facts", ADD_FACTS), ("memory_chat_save", CHAT_SAVE),
                                 ("memory_search", SEARCH)):
-            result = server.dispatch(name, copy.deepcopy(arguments))
+            result = getattr(server, "local_call", server.dispatch)(name, copy.deepcopy(arguments))
             assert result.get("ok") is not False, result
             outputs[name] = result_text(_normalized(result, engine.store))
         fingerprints = {}

@@ -36,7 +36,7 @@ function eventRow(ev, index) {
 function renderTimeline() {
   var t = A.timeline;
   function reload() {
-    return button([icon("refresh"), "Reload"], function () { loadTimeline(true); }, {class: "btn small"});
+    return button([icon("refresh"), "Reload"], function () { loadTimeline(true); }, {class: "btn small", id: "mo-refresh"});
   }
   fill(A.el.toolbar, timelineReady() ? [h("span", {class: "count"}, "Oldest first" + (t.coverage
     ? " \u00b7 recorded since " + fmtEpoch(t.coverage) : "")), h("span", {class: "spacer"}),

@@ -2,16 +2,16 @@
 <html lang="en" data-theme="auto">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src 'none'; script-src 'sha256-cLUJvgaY21gcwuT0e8ceN8tkjNXpALX40ai/ATyp5B4='; style-src 'sha256-aFQRQMnz+ZKerd9zWdlXWLaozaYXGn8qqIYUHUEInKU='; base-uri 'none'; form-action 'none'; require-trusted-types-for 'script'; trusted-types 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src 'none'; script-src 'sha256-+nc1lwB8cvTDBRk9snMspnpU2AO4u4bdiPDDTl/y6i0='; style-src 'sha256-wdn64F4JaEeTqzmIKFRrGoRu96cG+nbmDhIOnIwr2v8='; base-uri 'none'; form-action 'none'; require-trusted-types-for 'script'; trusted-types 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
 <meta name="referrer" content="no-referrer">
 <title>Memory OS</title>
 <style>
 /* Design variables (contract addendum): one cobalt accent, semantic ok/warn/err, system fonts only. */
-:root,:root[data-theme="light"]{color-scheme:light;--mo-bg:#FAF9F6;--mo-surface:#FFFFFF;--mo-hover:#F2F1ED;--mo-border:rgba(0,0,0,0.08);--mo-border-2:rgba(0,0,0,0.16);--mo-text:#1A1A18;--mo-text-2:#66655F;--mo-accent:#2563EB;--mo-accent-fill:#2563EB;--mo-on-accent:#FFFFFF;--mo-ok:#15803D;--mo-warn:#B45309;--mo-err:#B91C1C;--mo-skeleton:rgba(0,0,0,0.06);--mo-shadow:0 12px 32px rgba(0,0,0,0.10)}
-:root[data-theme="dark"]{color-scheme:dark;--mo-bg:#0D0E11;--mo-surface:#15171C;--mo-hover:#1D2028;--mo-border:rgba(255,255,255,0.08);--mo-border-2:rgba(255,255,255,0.16);--mo-text:#F3F4F6;--mo-text-2:#9CA3AF;--mo-accent:#3B82F6;--mo-accent-fill:#2563EB;--mo-on-accent:#FFFFFF;--mo-ok:#4ADE80;--mo-warn:#FBBF24;--mo-err:#F87171;--mo-skeleton:rgba(255,255,255,0.06);--mo-shadow:0 12px 32px rgba(0,0,0,0.45)}
-@media (prefers-color-scheme:dark){:root[data-theme="auto"]{color-scheme:dark;--mo-bg:#0D0E11;--mo-surface:#15171C;--mo-hover:#1D2028;--mo-border:rgba(255,255,255,0.08);--mo-border-2:rgba(255,255,255,0.16);--mo-text:#F3F4F6;--mo-text-2:#9CA3AF;--mo-accent:#3B82F6;--mo-accent-fill:#2563EB;--mo-on-accent:#FFFFFF;--mo-ok:#4ADE80;--mo-warn:#FBBF24;--mo-err:#F87171;--mo-skeleton:rgba(255,255,255,0.06);--mo-shadow:0 12px 32px rgba(0,0,0,0.45)}}
+:root,:root[data-theme="light"]{color-scheme:light;--mo-bg:#FAF9F6;--mo-surface:#FFFFFF;--mo-hover:#F2F1ED;--mo-border:rgba(0,0,0,0.08);--mo-border-2:rgba(0,0,0,0.16);--mo-field:rgba(0,0,0,0.46);--mo-text:#1A1A18;--mo-text-2:#66655F;--mo-accent:#2563EB;--mo-accent-fill:#2563EB;--mo-on-accent:#FFFFFF;--mo-ok:#15803D;--mo-warn:#B45309;--mo-err:#B91C1C;--mo-on-err:#FFFFFF;--mo-skeleton:rgba(0,0,0,0.06);--mo-shadow:0 12px 32px rgba(0,0,0,0.10)}
+:root[data-theme="dark"]{color-scheme:dark;--mo-bg:#0D0E11;--mo-surface:#15171C;--mo-hover:#1D2028;--mo-border:rgba(255,255,255,0.08);--mo-border-2:rgba(255,255,255,0.16);--mo-field:rgba(255,255,255,0.42);--mo-text:#F3F4F6;--mo-text-2:#9CA3AF;--mo-accent:#3B82F6;--mo-accent-fill:#2563EB;--mo-on-accent:#FFFFFF;--mo-ok:#4ADE80;--mo-warn:#FBBF24;--mo-err:#F87171;--mo-on-err:#0D0E11;--mo-skeleton:rgba(255,255,255,0.06);--mo-shadow:0 12px 32px rgba(0,0,0,0.45)}
+@media (prefers-color-scheme:dark){:root[data-theme="auto"]{color-scheme:dark;--mo-bg:#0D0E11;--mo-surface:#15171C;--mo-hover:#1D2028;--mo-border:rgba(255,255,255,0.08);--mo-border-2:rgba(255,255,255,0.16);--mo-field:rgba(255,255,255,0.42);--mo-text:#F3F4F6;--mo-text-2:#9CA3AF;--mo-accent:#3B82F6;--mo-accent-fill:#2563EB;--mo-on-accent:#FFFFFF;--mo-ok:#4ADE80;--mo-warn:#FBBF24;--mo-err:#F87171;--mo-on-err:#0D0E11;--mo-skeleton:rgba(255,255,255,0.06);--mo-shadow:0 12px 32px rgba(0,0,0,0.45)}}
 :root{--mo-font-sans:system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;--mo-font-mono:ui-monospace,"SF Mono",SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace;--mo-radius:8px;--mo-radius-sm:6px;--mo-app-h:100vh;--mo-bar-h:44px;--mo-sub-h:36px}
 *,*::before,*::after{box-sizing:border-box}
 html,body{margin:0;padding:0;background:var(--mo-bg);color:var(--mo-text);font-family:var(--mo-font-sans);font-size:13px;line-height:1.45;-webkit-font-smoothing:antialiased;-webkit-text-size-adjust:100%}
@@ -30,7 +30,7 @@ ul{list-style:none}
 .noscript{padding:16px;color:var(--mo-text-2)}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none !important;transition:none !important;scroll-behavior:auto !important}}
 @media (forced-colors:active){.pill,.chip,.btn,.chip-btn,.seg button,.field{border:1px solid CanvasText}.row[aria-current="true"] .row-main{outline:2px solid Highlight}.skeleton{background:GrayText}}
-.app{height:var(--mo-app-h);display:grid;grid-template-rows:auto minmax(0,1fr);overflow:hidden}
+.app{height:var(--mo-app-h);display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr);overflow:hidden}
 .bar{display:grid;grid-template-columns:auto auto minmax(0,1fr) auto auto;grid-template-areas:"brand state tools tabs theme";grid-template-rows:var(--mo-bar-h);align-items:center;column-gap:12px;padding:0 12px;border-bottom:1px solid var(--mo-border);background:var(--mo-surface)}
 .brand{grid-area:brand;display:flex;align-items:center;gap:8px;font-weight:600;white-space:nowrap}
 .logo{flex:none;color:var(--mo-text)}
@@ -40,7 +40,7 @@ ul{list-style:none}
 .state[data-tone="warn"]{color:var(--mo-warn)}
 .state[data-tone="warn"] .dot{background:var(--mo-warn)}
 .tools{grid-area:tools;display:flex;align-items:center;justify-content:flex-end;gap:8px;min-width:0}
-.field{height:28px;min-width:0;padding:0 8px;border:1px solid var(--mo-border-2);border-radius:var(--mo-radius-sm);background:var(--mo-bg);color:var(--mo-text)}
+.field{height:28px;min-width:0;padding:0 8px;border:1px solid var(--mo-field);border-radius:var(--mo-radius-sm);background:var(--mo-bg);color:var(--mo-text)}
 .field::placeholder{color:var(--mo-text-2);opacity:1}
 .field:focus-visible{border-color:var(--mo-accent);outline-offset:0}
 .project{width:150px;font-family:var(--mo-font-mono);font-size:12px}
@@ -60,6 +60,7 @@ ul{list-style:none}
 .panel{display:flex;flex-direction:column;min-width:0;min-height:0;overflow:hidden}
 .toolbar{flex:none;display:flex;flex-wrap:wrap;align-items:center;gap:8px;min-height:41px;padding:8px 12px;border-bottom:1px solid var(--mo-border);background:var(--mo-bg)}
 .toolbar:empty{display:none}
+.foot{flex:none;min-height:28px;padding:4px 12px;border-top:1px solid var(--mo-border)}
 .spacer{flex:1 1 auto}
 .scroll{flex:1 1 auto;min-height:0;overflow:auto;padding-bottom:16px}
 .group{display:inline-flex;gap:4px}
@@ -70,11 +71,12 @@ ul{list-style:none}
 .check input{margin:0;accent-color:var(--mo-accent-fill)}
 .asof{display:inline-flex;align-items:center;gap:6px;color:var(--mo-text-2);font-size:12px}
 .date{height:24px;font-family:var(--mo-font-mono);font-size:12px}
+.date:focus-within{outline:2px solid var(--mo-accent)}
 .count{color:var(--mo-text-2);font-size:12px;white-space:nowrap}
 .list{padding:4px 8px}
 .row{margin:2px 0;border:1px solid transparent;border-radius:var(--mo-radius)}
 .row[aria-current="true"]{border-color:var(--mo-border-2);background:var(--mo-surface)}
-.row.replaced .row-main,.row.replaced .row-extra{opacity:0.55}
+.row.replaced .text{color:var(--mo-text-2)}
 .row-main{display:block;width:100%;padding:10px 12px;border:0;border-radius:var(--mo-radius);background:transparent;color:var(--mo-text);text-align:left}
 .row-main:hover{background:var(--mo-hover)}
 .text{display:block;overflow-wrap:anywhere}
@@ -100,7 +102,7 @@ ul{list-style:none}
 .btn.primary{border-color:var(--mo-accent-fill);background:var(--mo-accent-fill);color:var(--mo-on-accent)}
 .btn.primary:hover{background:var(--mo-accent-fill);filter:brightness(1.08)}
 .btn.danger{color:var(--mo-err)}
-.btn.danger.primary{border-color:var(--mo-err);background:var(--mo-err);color:var(--mo-on-accent)}
+.btn.danger.primary{border-color:var(--mo-err);background:var(--mo-err);color:var(--mo-on-err)}
 .more{display:flex;justify-content:center;gap:8px;padding:12px}
 .section-head{display:flex;align-items:center;gap:8px;width:100%;margin:0;padding:12px 20px 4px;border:0;background:transparent;color:var(--mo-text-2);font-size:12px;font-weight:600;text-align:left}
 button.section-head:hover{color:var(--mo-text)}
@@ -149,6 +151,10 @@ button.section-head:hover{color:var(--mo-text)}
 .drawer{position:absolute;inset:0;z-index:5;width:auto;border-left:0}
 .row-main{padding:10px}
 }
+/* 320 px wide (WCAG 1.4.10): a third row for the bar, nothing left out. */
+@media (max-width:359px){.bar{grid-template-columns:auto minmax(0,1fr) auto;grid-template-areas:"brand state theme" "tabs tabs tabs" "tools tools tools";grid-template-rows:var(--mo-bar-h) var(--mo-sub-h) var(--mo-sub-h)}.seg{justify-self:start}}
+/* A window so low (zoom) that the bars would leave nothing to the list: the whole panel scrolls. */
+@media (max-height:419px){.panel{overflow:auto}.scroll{flex:none;overflow:visible}}
 </style>
 </head>
 <body>
@@ -991,8 +997,10 @@ function factsToolbar() {
     return [h("span", {class: "count"}, "Search: \u201c" + A.search.query + "\u201d"), h("span", {class: "count"}, found),
       h("span", {class: "spacer"}), button([icon("x"), "Clear search"], clearSearch, {class: "btn small"})];
   }
-  var all = h("button", {type: "button", class: "chip-btn", "aria-pressed": f.tag ? "false" : "true"}, "All");
-  var decisions = h("button", {type: "button", class: "chip-btn", "aria-pressed": f.tag === "decision" ? "true" : "false",
+  var all = h("button", {type: "button", class: "chip-btn", id: "mo-filter-all",
+    "aria-pressed": f.tag ? "false" : "true"}, "All");
+  var decisions = h("button", {type: "button", class: "chip-btn", id: "mo-filter-decisions",
+    "aria-pressed": f.tag === "decision" ? "true" : "false",
     title: "Facts tagged decision"}, "Decisions");
   all.addEventListener("click", function () {
     if (f.tag) {
@@ -1059,9 +1067,9 @@ function factRow(item, index) {
   var replaced = isReplaced(item, Date.now());
   var main = h("button", {type: "button", class: "row-main", id: "mo-row-" + index},
     h("span", {class: "text clamp2"}, item.text || ""),
-    replaced ? h("span", {class: "sr-only"}, " (replaced)") : null,
     h("span", {class: "meta"},
       h("span", {class: "pill"}, item.kind || "item"),
+      replaced ? h("span", {class: "pill"}, "replaced") : null,
       item.project ? h("span", {class: "badge", title: "Project " + item.project}, item.project) : null,
       item.event_time ? h("time", {class: "mono", datetime: item.event_time}, fmtIso(item.event_time)) : null,
       chipsOf(item.tags, 3)));
@@ -1072,7 +1080,7 @@ function factRow(item, index) {
   var extra = [];
   if (Array.isArray(item.code_anchors) && item.code_anchors.length) extra = extra.concat(anchorsOf(item, 2));
   if (typeof item.invalidated_by === "string" && item.invalidated_by) {
-    var link = h("button", {type: "button", class: "link", title: "Show the replacing item"},
+    var link = h("button", {type: "button", class: "link", id: "mo-by-" + index, title: "Show the replacing item"},
       "Replaced by " + id8(item.invalidated_by), icon("arrowRight"));
     link.addEventListener("click", function () { showItem(item.invalidated_by); });
     extra.push(link);
@@ -1142,9 +1150,18 @@ function replaceTask(task) {
   }
 }
 
+// The row of a task becomes the selected one; with `focus`, it also gets the focus.
+function selectTask(taskId, focus) {
+  A.rowData.forEach(function (entry, i) {
+    if (entry.type === "task" && entry.value.task_id === taskId) select(i, focus);
+  });
+}
+
 function cancelForm() {
+  var taskId = A.tasks.form.task_id;
   A.tasks.form = null;
   renderPanel();
+  selectTask(taskId, true);
 }
 
 function reloadTask(taskId) {
@@ -1165,6 +1182,7 @@ function reloadTask(taskId) {
 }
 
 function startTransition(task, transition) {
+  if (A.view === "tasks") selectTask(task.task_id, false);
   if (!transition.form) {
     submitTransition(task, transition.to, {});
     return;
@@ -1316,7 +1334,7 @@ function taskRow(task, index) {
 
 function renderTasks() {
   var t = A.tasks;
-  var refresh = button([icon("refresh"), "Refresh"], function () { loadTasks(true); }, {class: "btn small"});
+  var refresh = button([icon("refresh"), "Refresh"], function () { loadTasks(true); }, {class: "btn small", id: "mo-refresh"});
   fill(A.el.toolbar, tasksReady() ? [h("span", {class: "count"}, t.status === "ready" ? plural(t.items.length, "task", "tasks")
     + (t.more ? "+" : "") : ""), h("span", {class: "spacer"}), refresh] : null);
   A.rowData = [];
@@ -1347,7 +1365,8 @@ function renderTasks() {
   function section(label, tasks, collapsible) {
     if (!tasks.length) return;
     if (collapsible) {
-      var toggle = h("button", {type: "button", class: "section-head", "aria-expanded": t.showDone ? "true" : "false"},
+      var toggle = h("button", {type: "button", class: "section-head", id: "mo-done",
+        "aria-expanded": t.showDone ? "true" : "false"},
         icon(t.showDone ? "chevronDown" : "chevronRight"), label + " \u00b7 " + tasks.length);
       toggle.addEventListener("click", function () {
         t.showDone = !t.showDone;
@@ -1410,7 +1429,7 @@ function eventRow(ev, index) {
 function renderTimeline() {
   var t = A.timeline;
   function reload() {
-    return button([icon("refresh"), "Reload"], function () { loadTimeline(true); }, {class: "btn small"});
+    return button([icon("refresh"), "Reload"], function () { loadTimeline(true); }, {class: "btn small", id: "mo-refresh"});
   }
   fill(A.el.toolbar, timelineReady() ? [h("span", {class: "count"}, "Oldest first" + (t.coverage
     ? " \u00b7 recorded since " + fmtEpoch(t.coverage) : "")), h("span", {class: "spacer"}),
@@ -1470,13 +1489,13 @@ function openDrawer(type, value) {
   var wasOpen = !!A.drawer;
   A.drawer = {type: type, value: value, id: value && (value.id || value.task_id || value.event_id), status: "ready",
     error: null, history: null, confirm: false, pending: false, note: null};
+  if (!wasOpen) rememberOrigin();
   renderDrawer();
-  if (!wasOpen && A.narrow && A.narrow.matches) focusDrawer();
+  if (!wasOpen) announce("Inspector open. Escape closes it.");
 }
 
-function focusDrawer() {
-  var close = document.getElementById("mo-drawer-close");
-  if (close) close.focus();
+function rememberOrigin() {
+  A.cameFrom = document.activeElement ? document.activeElement.id : "";
 }
 
 function closeDrawer(returnFocus) {
@@ -1485,12 +1504,12 @@ function closeDrawer(returnFocus) {
   clear(A.el.drawer);
   setModal(false);
   if (returnFocus) {
-    var target = rowButtons()[A.sel[A.view]];
-    if (target) target.focus();
+    (rowButtons()[A.sel[A.view]] || document.getElementById(A.cameFrom) || A.el.scroll).focus();
   }
 }
 
 function openById(type, id) {
+  if (!A.drawer) rememberOrigin();
   var d = A.drawer = {type: type, value: null, id: id, status: "loading", error: null, history: null, confirm: false,
     pending: false, note: null};
   renderDrawer();
@@ -1586,7 +1605,7 @@ function forgetSection(d) {
       renderDrawer();
       var confirm = document.getElementById("mo-forget-confirm");
       if (confirm) confirm.focus();
-    }, {class: "btn danger", title: "Soft-delete this item (compare-and-set on its revision)"}));
+    }, {class: "btn danger", id: "mo-forget", title: "Soft-delete this item (compare-and-set on its revision)"}));
   } else {
     parts.push(h("p", {class: "note"}, "Forget this item? It is soft-deleted: it leaves every listing and search and stays "
       + "in the store's history. Only this revision is forgotten; if it changed meanwhile, nothing happens."));
@@ -1595,7 +1614,8 @@ function forgetSection(d) {
     parts.push(button("Cancel", function () {
       d.confirm = false;
       renderDrawer();
-    }, {class: "btn", disabled: d.pending}));
+      document.getElementById("mo-forget").focus();
+    }, {class: "btn", id: "mo-forget-cancel", disabled: d.pending}));
   }
   return h("div", {class: "drawer-actions"}, parts);
 }
@@ -1734,15 +1754,18 @@ function renderDrawer() {
   else if (d.type === "task") body = taskDetails(d);
   else if (d.type === "event") body = eventDetails(d);
   else body = itemDetails(d);
-  var keep = document.activeElement && A.el.drawer.contains(document.activeElement) ? document.activeElement.id : null;
+  var inside = A.el.drawer.contains(document.activeElement);
+  var keep = inside ? document.activeElement.id : "";
   fill(A.el.drawer, h("div", {class: "drawer-head"}, h("h2", {id: "mo-drawer-title"}, title), close),
     h("div", {class: "drawer-body"}, body));
   A.el.drawer.setAttribute("aria-labelledby", "mo-drawer-title");
   A.el.drawer.hidden = false;
-  setModal(!!(A.narrow && A.narrow.matches));
-  if (keep) {
-    var again = document.getElementById(keep);
-    if (again) again.focus();
+  var modal = !!(A.narrow && A.narrow.matches);
+  setModal(modal);
+  // The focus stays where it was; on a control that is gone, or behind the dialog, it goes to the Close button.
+  if (inside || modal) {
+    var again = keep ? document.getElementById(keep) : null;
+    (again && !again.disabled ? again : close).focus();
   }
 }
 // app.js: boot, the shell (bar, tabs, theme, project, search, keyboard, height) and the loading of each view.
@@ -1750,7 +1773,7 @@ function renderDrawer() {
 var A = {
   bridge: null, boot: null, context: {}, theme: "auto", view: "facts", project: "", known: [], atDay: "", atTime: null,
   dark: null, narrow: null, random: null, el: {}, gens: createGenerations(), rowData: [], drawer: null, connected: false,
-  facts: null, search: null, tasks: null, timeline: null,
+  facts: null, search: null, tasks: null, timeline: null, cameFrom: "", away: null, shortcuts: true,
   sel: {facts: -1, tasks: -1, timeline: -1}, scrollTops: {facts: 0, tasks: 0, timeline: 0}
 };
 
@@ -1818,7 +1841,7 @@ function emptyBox(title, text, actions) {
 
 function moreButton(label, loading, onClick) {
   if (loading) return h("div", {class: "more"}, h("span", {class: "count", role: "status"}, "Loading\u2026"));
-  return h("div", {class: "more"}, button(label, onClick));
+  return h("div", {class: "more"}, button(label, onClick, {id: "mo-more"}));
 }
 
 function inlineError(error, retry) {
@@ -1863,18 +1886,25 @@ function ensureLoaded(view) {
   if (view === "timeline" && A.timeline.status === "idle" && timelineReady()) loadTimeline(true);
 }
 
+// The control that had the focus keeps it (by id). When it is gone, the focus goes to the selected row, else to the list,
+// never to the top of the page; a control that is only away while loading (Load more) gets it back when it returns.
 function renderPanel() {
   if (!A.boot) return;
   var active = document.activeElement;
-  var focusId = active && active.id && A.el.panel.contains(active) ? active.id : null;
+  var inside = A.el.panel.contains(active);
+  var wanted = !inside ? "" : A.away && A.away.at === active.id ? A.away.id : active.id;
   if (A.view === "facts") renderFacts();
   else if (A.view === "tasks") renderTasks();
   else renderTimeline();
   markSelection();
-  if (focusId) {
-    var again = document.getElementById(focusId);
-    if (again) again.focus();
+  A.away = null;
+  if (!inside) return;
+  var again = wanted ? document.getElementById(wanted) : null;
+  if (!again || again.disabled) {
+    again = rowButtons()[A.sel[A.view]] || A.el.scroll;
+    A.away = {id: wanted, at: again.id};
   }
+  again.focus();
 }
 
 function rowButtons() {
@@ -2178,6 +2208,7 @@ function onKeyDown(ev) {
     return;
   }
   if (!A.boot || ev.defaultPrevented || ev.metaKey || ev.ctrlKey || ev.altKey || isEditable(target)) return;
+  if (!A.shortcuts && ev.key.length === 1) return;
   if (ev.key === "/") {
     ev.preventDefault();
     A.el.search.focus();
@@ -2202,6 +2233,20 @@ function onTabKey(ev) {
   if (next < 0) return;
   ev.preventDefault();
   setView(VIEWS[next], true);
+}
+
+// WCAG 2.1.4: a shortcut made of one character can be turned off (speech input would trigger it).
+function shortcutsControl() {
+  var box = h("input", {type: "checkbox", id: "mo-shortcuts"});
+  box.checked = true;
+  box.addEventListener("change", function () {
+    A.shortcuts = box.checked;
+    [[A.el.search, "/"], [A.el.tabs.facts, "1"], [A.el.tabs.tasks, "2"], [A.el.tabs.timeline, "3"]].forEach(function (pair) {
+      if (box.checked) pair[0].setAttribute("aria-keyshortcuts", pair[1]);
+      else pair[0].removeAttribute("aria-keyshortcuts");
+    });
+  });
+  return h("label", {class: "check foot", for: "mo-shortcuts"}, box, "Single-key shortcuts (/ 1 2 3)");
 }
 
 // --------------------------------------------------------------------------------------------------- the boot
@@ -2285,6 +2330,8 @@ function boot(win, doc) {
     tabs: {facts: get("mo-tab-facts"), tasks: get("mo-tab-tasks"), timeline: get("mo-tab-timeline")}};
   var searchBox = get("mo-search-box");
   searchBox.insertBefore(icon("search"), searchBox.firstChild);
+  A.el.scroll.tabIndex = -1;
+  A.el.panel.appendChild(shortcutsControl());
   resetData();
   A.dark = win.matchMedia ? win.matchMedia("(prefers-color-scheme: dark)") : null;
   A.narrow = win.matchMedia ? win.matchMedia("(max-width: 719px)") : null;

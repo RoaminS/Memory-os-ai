@@ -593,7 +593,7 @@ def server_engine(engine, monkeypatch):
 
 
 def _call(name: str, payload: dict) -> dict:
-    return server.dispatch(name, payload)
+    return server.local_call(name, payload)
 
 
 def test_chat_save_handler_stores_facets_on_message_and_fact(server_engine):

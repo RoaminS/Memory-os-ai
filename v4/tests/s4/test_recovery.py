@@ -69,7 +69,7 @@ def test_reconcile_forgets_identity_history_and_no_source_writes(restored, monke
         assert engine.requests.records[('operator:s4', result['recovery_request_id'])]['result'] == result
         assert not engine.store.get('later')
         monkeypatch.setattr(server, '_engine', engine)
-        status = server.dispatch('memory_request_status', {'request_id': 'old-explicit',
+        status = server.local_call('memory_request_status', {'request_id': 'old-explicit',
                                   'store_instance_id': source.store.meta['store_instance_id']})
         assert status['reason'] == 'store_identity_missing_or_changed'
         assert 'erase' not in {h.item.id for h in engine.search('confidential erased', project='p')}

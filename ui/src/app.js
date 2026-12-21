@@ -3,7 +3,7 @@
 var A = {
   bridge: null, boot: null, context: {}, theme: "auto", view: "facts", project: "", known: [], atDay: "", atTime: null,
   dark: null, narrow: null, random: null, el: {}, gens: createGenerations(), rowData: [], drawer: null, connected: false,
-  facts: null, search: null, tasks: null, timeline: null,
+  facts: null, search: null, tasks: null, timeline: null, cameFrom: "", away: null, shortcuts: true,
   sel: {facts: -1, tasks: -1, timeline: -1}, scrollTops: {facts: 0, tasks: 0, timeline: 0}
 };
 
@@ -71,7 +71,7 @@ function emptyBox(title, text, actions) {
 
 function moreButton(label, loading, onClick) {
   if (loading) return h("div", {class: "more"}, h("span", {class: "count", role: "status"}, "Loading\u2026"));
-  return h("div", {class: "more"}, button(label, onClick));
+  return h("div", {class: "more"}, button(label, onClick, {id: "mo-more"}));
 }
 
 function inlineError(error, retry) {
@@ -116,18 +116,25 @@ function ensureLoaded(view) {
   if (view === "timeline" && A.timeline.status === "idle" && timelineReady()) loadTimeline(true);
 }
 
+// The control that had the focus keeps it (by id). When it is gone, the focus goes to the selected row, else to the list,
+// never to the top of the page; a control that is only away while loading (Load more) gets it back when it returns.
 function renderPanel() {
   if (!A.boot) return;
   var active = document.activeElement;
-  var focusId = active && active.id && A.el.panel.contains(active) ? active.id : null;
+  var inside = A.el.panel.contains(active);
+  var wanted = !inside ? "" : A.away && A.away.at === active.id ? A.away.id : active.id;
   if (A.view === "facts") renderFacts();
   else if (A.view === "tasks") renderTasks();
   else renderTimeline();
   markSelection();
-  if (focusId) {
-    var again = document.getElementById(focusId);
-    if (again) again.focus();
+  A.away = null;
+  if (!inside) return;
+  var again = wanted ? document.getElementById(wanted) : null;
+  if (!again || again.disabled) {
+    again = rowButtons()[A.sel[A.view]] || A.el.scroll;
+    A.away = {id: wanted, at: again.id};
   }
+  again.focus();
 }
 
 function rowButtons() {
@@ -431,6 +438,7 @@ function onKeyDown(ev) {
     return;
   }
   if (!A.boot || ev.defaultPrevented || ev.metaKey || ev.ctrlKey || ev.altKey || isEditable(target)) return;
+  if (!A.shortcuts && ev.key.length === 1) return;
   if (ev.key === "/") {
     ev.preventDefault();
     A.el.search.focus();
@@ -455,6 +463,20 @@ function onTabKey(ev) {
   if (next < 0) return;
   ev.preventDefault();
   setView(VIEWS[next], true);
+}
+
+// WCAG 2.1.4: a shortcut made of one character can be turned off (speech input would trigger it).
+function shortcutsControl() {
+  var box = h("input", {type: "checkbox", id: "mo-shortcuts"});
+  box.checked = true;
+  box.addEventListener("change", function () {
+    A.shortcuts = box.checked;
+    [[A.el.search, "/"], [A.el.tabs.facts, "1"], [A.el.tabs.tasks, "2"], [A.el.tabs.timeline, "3"]].forEach(function (pair) {
+      if (box.checked) pair[0].setAttribute("aria-keyshortcuts", pair[1]);
+      else pair[0].removeAttribute("aria-keyshortcuts");
+    });
+  });
+  return h("label", {class: "check foot", for: "mo-shortcuts"}, box, "Single-key shortcuts (/ 1 2 3)");
 }
 
 // --------------------------------------------------------------------------------------------------- the boot
@@ -538,6 +560,8 @@ function boot(win, doc) {
     tabs: {facts: get("mo-tab-facts"), tasks: get("mo-tab-tasks"), timeline: get("mo-tab-timeline")}};
   var searchBox = get("mo-search-box");
   searchBox.insertBefore(icon("search"), searchBox.firstChild);
+  A.el.scroll.tabIndex = -1;
+  A.el.panel.appendChild(shortcutsControl());
   resetData();
   A.dark = win.matchMedia ? win.matchMedia("(prefers-color-scheme: dark)") : null;
   A.narrow = win.matchMedia ? win.matchMedia("(max-width: 719px)") : null;

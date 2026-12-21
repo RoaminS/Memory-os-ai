@@ -84,7 +84,7 @@ def all_tasks(engine, project):
     labels = getattr(project, 'labels', (project,))
     where = '' if project is None else ' WHERE v.project IN (' + ','.join('?' for _ in labels) + ')'
     return [json.loads(row[0]) for row in engine.store._connection.execute(
-        'SELECT v.record_json FROM task_current c JOIN task_versions v '
+        'SELECT v.record_json FROM task_current c JOIN task_versions v '  # noqa: S608 - only ``?`` marks are built
         'ON c.task_id=v.task_id AND c.revision=v.revision' + where, () if project is None else labels)]
 
 
@@ -236,7 +236,7 @@ def listing(engine, args, project):
                 if after is not None and tier == after[0]:
                     where += ' AND (l.updated_epoch<? OR (l.updated_epoch=? AND l.task_id>?))'
                     params.extend([-after[1], -after[1], after[2]])
-                sql = ('SELECT l.updated_epoch,l.task_id,v.record_json FROM task_lookup l '
+                sql = ('SELECT l.updated_epoch,l.task_id,v.record_json FROM task_lookup l '  # noqa: S608 - fixed conditions, every value bound
                        'JOIN task_versions v ON v.task_id=l.task_id AND v.revision=l.revision WHERE ' + where +
                        ' ORDER BY l.updated_epoch DESC,l.task_id LIMIT ?')
                 for epoch, task_id, record in con.execute(sql, [*params, args.limit + 1]):
@@ -322,5 +322,5 @@ def check_integrity(store):
     if store._connection.execute("SELECT 1 FROM sqlite_master WHERE name='task_lookup'").fetchone():
         current = 'SELECT task_id,revision,project,status,updated_epoch,owner_id FROM task_lookup'
         for left, right in ((current, TASK_LOOKUP_SELECT), (TASK_LOOKUP_SELECT, current)):
-            if store._connection.execute('SELECT 1 FROM (' + left + ' EXCEPT ' + right + ') LIMIT 1').fetchone():
+            if store._connection.execute('SELECT 1 FROM (' + left + ' EXCEPT ' + right + ') LIMIT 1').fetchone():  # noqa: S608 - two constants of this package
                 raise WorkError('task_integrity_failed')

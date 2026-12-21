@@ -40,7 +40,7 @@ def state(store):
 
 def cut(store):
     con = store._connection
-    return {table: con.execute(f'SELECT COALESCE(MAX(rowid),0) FROM {table}').fetchone()[0]
+    return {table: con.execute(f'SELECT COALESCE(MAX(rowid),0) FROM {table}').fetchone()[0]  # noqa: S608 - table names of the tuple below
             for table in ('item_versions', 'block_versions', 'task_versions')}
 
 
@@ -49,7 +49,7 @@ def record(engine, operation, payload, result, before):
         return None
     groups = {}
     for table, kind in [('item_versions',None),('block_versions','block'),('task_versions','task')]:
-        for (raw,) in engine.store._connection.execute(f'SELECT record_json FROM {table} WHERE rowid>? ORDER BY rowid', (before[table],)):
+        for (raw,) in engine.store._connection.execute(f'SELECT record_json FROM {table} WHERE rowid>? ORDER BY rowid', (before[table],)):  # noqa: S608 - table names of the list above
             row = json.loads(raw)
             if kind is None:
                 previous = engine.store._connection.execute('SELECT record_json FROM item_versions WHERE item_id=? AND rowid<=? ORDER BY revision DESC LIMIT 1', (row['id'], before[table])).fetchone()
@@ -166,7 +166,7 @@ def listing(engine, project, cursor=None, limit=30):
                 raise CorrectionError('cursor_invalid') from None
         placeholders = ','.join('?' for _ in labels)
         rows = engine.store._connection.execute(
-            f'SELECT record_json FROM change_events WHERE project IN ({placeholders}) AND sequence>? ORDER BY sequence LIMIT ?',
+            f'SELECT record_json FROM change_events WHERE project IN ({placeholders}) AND sequence>? ORDER BY sequence LIMIT ?',  # noqa: S608 - only ``?`` marks are built
             (*('project:'+label for label in labels),after,limit+1)).fetchall()
         events = [_shown(json.loads(row[0])) for row in rows[:limit]]
         next_seq = events[-1]['sequence'] if events else after

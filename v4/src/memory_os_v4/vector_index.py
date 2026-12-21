@@ -23,7 +23,7 @@ from .opening import each
 
 
 def _assign_int_id(sid: str, taken: dict[int, str]) -> int:
-    digest = hashlib.sha1(sid.encode("utf-8")).digest()[:8]
+    digest = hashlib.sha1(sid.encode("utf-8"), usedforsecurity=False).digest()[:8]
     iid = int.from_bytes(digest, "big") & 0x7FFFFFFFFFFFFFFF
     while iid in taken and taken[iid] != sid:
         iid = (iid + 1) & 0x7FFFFFFFFFFFFFFF

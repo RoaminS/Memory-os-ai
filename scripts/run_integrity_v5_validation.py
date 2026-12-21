@@ -28,7 +28,7 @@ from run_brief_v5_validation import (  # noqa: E402
     unique_object,
     no_gold,
 )
-from qualify_brief_v5_performance import export_arm, guarded, run_guarded  # noqa: E402
+from qualify_brief_v5_performance import export_arm, guarded, local_call, run_guarded  # noqa: E402
 
 
 def sha(raw):
@@ -334,7 +334,7 @@ def collect_case(case, directory, path):
     async def tool_result(name, args):
         from mcp.types import CallToolResult
 
-        result = await server.call_tool(name, args)
+        result = await local_call(server, name, args)
         return CallToolResult(content=result) if isinstance(result, list) else result
 
     class Session:
@@ -386,11 +386,11 @@ def collect_case(case, directory, path):
                     k: v for k, v in t.items() if k not in {"dated_fixture", "update"}
                 }
                 with wall_clock(timestamp(t.get("dated_fixture", case["now"]))):
-                    made = server.dispatch("memory_task_create", args)
+                    made = getattr(server, "local_call", server.dispatch)("memory_task_create", args)
                     if made.get("ok") is not True:
                         raise ValueError("Task seed refused")
                     if "update" in t:
-                        updated = server.dispatch(
+                        updated = getattr(server, "local_call", server.dispatch)(
                             "memory_task_update",
                             {
                                 **t["update"],

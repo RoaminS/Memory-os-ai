@@ -772,7 +772,8 @@ def apply(preview: dict, *, download_approved: bool = False, startup: bool = Fal
                     raise ProvisionError("Resource size/SHA-256 mismatch; staging preserved")
                 blob = item.get("upstream_blob", "")
                 if len(blob) == 40:
-                    git_hash = hashlib.sha1(f"blob {count}\0".encode() + partial.read_bytes()).hexdigest()
+                    git_hash = hashlib.sha1(f"blob {count}\0".encode() + partial.read_bytes(),
+                                            usedforsecurity=False).hexdigest()
                     if git_hash != blob:
                         raise ProvisionError("Upstream Git blob mismatch")
                 staged.append((partial, item))

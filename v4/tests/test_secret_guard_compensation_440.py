@@ -50,13 +50,13 @@ def test_the_catalog_only_adds_verdicts():
 def test_secret_record_stays_clean_on_real_items_and_corrections(tmp_path, monkeypatch):
     with MemoryV4(config=Config.lexical(data_dir=str(tmp_path / "store"))) as m:
         monkeypatch.setattr(server, "_engine", m)
-        seeded = server.dispatch("memory_add_facts", {"project": "P", "request_id": "seed", "facts": [
+        seeded = server.local_call("memory_add_facts", {"project": "P", "request_id": "seed", "facts": [
             {"item_id": "old", "text": "Service uses port 8000.", "keywords": ["port", "service"],
              "identity": {"subject_id": "service:a", "predicate": "listens_on_port", "cardinality": "single"},
              "event_time": iso(120)}]})
         assert seeded["added"] == ["old"]
         rev = revision(m.store.get("old"), m.store)
-        fixed = server.dispatch("memory_add_facts", {"project": "P", "request_id": "fix", "reason": "Mistake.",
+        fixed = server.local_call("memory_add_facts", {"project": "P", "request_id": "fix", "reason": "Mistake.",
                                                      "expected_revisions": {"old": rev}, "facts": [
             {"item_id": "new", "text": "Service uses port 9000.", "event_time": iso(60), "replaces": ["old"]}]})
         assert fixed["audits"]
@@ -74,8 +74,8 @@ def test_secret_record_stays_clean_on_real_items_and_corrections(tmp_path, monke
 def test_a_forget_reason_with_a_catalog_secret_is_redacted_in_the_change_journal(tmp_path, monkeypatch):
     with MemoryV4(config=Config.lexical(data_dir=str(tmp_path / "store"))) as m:
         monkeypatch.setattr(server, "_engine", m)
-        item_id = server.dispatch("memory_add_facts", {"facts": [{"text": "Synthetic fact."}], "project": "P"})["added"][0]
-        forgotten = server.dispatch("memory_forget", {"item_id": item_id, "reason": "Leaked " + GOOGLE, "project": "P"})
+        item_id = server.local_call("memory_add_facts", {"facts": [{"text": "Synthetic fact."}], "project": "P"})["added"][0]
+        forgotten = server.local_call("memory_forget", {"item_id": item_id, "reason": "Leaked " + GOOGLE, "project": "P"})
         assert forgotten["forgotten"] == [item_id]  # memory_forget stays outside the guard (S5)
         events = [json.loads(row[0]) for row in
                   m.store._connection.execute("SELECT record_json FROM change_events ORDER BY sequence")]
@@ -86,7 +86,7 @@ def test_a_forget_reason_with_a_catalog_secret_is_redacted_in_the_change_journal
 def _corrected_store(m, old_fact):
     m.add_facts([{"item_id": "old", "event_time": time.time() - 120, **old_fact}], project="P")  # planted by the engine
     rev = revision(m.store.get("old"), m.store)
-    fixed = server.dispatch("memory_add_facts", {"project": "P", "request_id": "first", "reason": "Mistake.",
+    fixed = server.local_call("memory_add_facts", {"project": "P", "request_id": "first", "reason": "Mistake.",
                                                  "expected_revisions": {"old": rev}, "facts": [
         {"item_id": "new", "text": "Service uses port 9000.", "event_time": iso(60), "replaces": ["old"]}]})
     return {"audit_id": fixed["audits"][0]["audit_id"], "restore_id": "old", "restore_revision": rev}
@@ -96,7 +96,7 @@ def test_restoring_a_source_with_a_catalog_secret_is_refused(tmp_path, monkeypat
     with MemoryV4(config=Config.lexical(data_dir=str(tmp_path / "control"))) as m:
         monkeypatch.setattr(server, "_engine", m)
         mark = _corrected_store(m, {"text": "Service uses port 8000.", "keywords": ["deploy"]})
-        control = server.dispatch("memory_add_facts", {"project": "P", "mode": "preview", "reason": "Restore.",
+        control = server.local_call("memory_add_facts", {"project": "P", "mode": "preview", "reason": "Restore.",
                                                        "facts": [{"text": "Service uses port 8000.", "compensates": mark,
                                                                   "replaces": ["new"]}]})
         assert control["ok"] is True, control  # the same restoration of a clean source is possible
@@ -105,7 +105,7 @@ def test_restoring_a_source_with_a_catalog_secret_is_refused(tmp_path, monkeypat
         mark = _corrected_store(m, {"text": "Service uses port 8000.", "keywords": ["deploy " + GOOGLE]})
         assert not _b4_secret_like("deploy " + GOOGLE)  # the b4 heuristic alone would have restored it
         before = m.store._connection.execute("SELECT count(*) FROM item_versions").fetchone()[0]
-        result = server.dispatch("memory_add_facts", {"project": "P", "mode": "preview", "reason": "Restore.", "facts": [
+        result = server.local_call("memory_add_facts", {"project": "P", "mode": "preview", "reason": "Restore.", "facts": [
             {"text": "Service uses port 8000.", "compensates": mark, "replaces": ["new"]}]})
         assert result["ok"] is False and result["code"] == "source_not_restorable"
         assert m.store._connection.execute("SELECT count(*) FROM item_versions").fetchone()[0] == before
@@ -115,7 +115,7 @@ def test_restoring_a_source_with_a_catalog_secret_is_refused(tmp_path, monkeypat
         mark = _corrected_store(m, {"text": text})
         # The restoring call must repeat the source text: the guard refuses it before compensation is consulted
         # (critique 1.i: secret_detected where 4.3.1 answered source_not_restorable).
-        result = server.dispatch("memory_add_facts", {"project": "P", "mode": "preview", "reason": "Restore.", "facts": [
+        result = server.local_call("memory_add_facts", {"project": "P", "mode": "preview", "reason": "Restore.", "facts": [
             {"text": text, "compensates": mark, "replaces": ["new"]}]})
         assert result["code"] == "secret_detected"
         assert result["findings"] == [{"field": "facts.0.text", "pattern": "google_api_key"}]

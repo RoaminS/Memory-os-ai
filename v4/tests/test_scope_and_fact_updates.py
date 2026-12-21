@@ -163,17 +163,17 @@ def test_server_scope_defaults_and_explicit_all_projects(tmp_path, monkeypatch):
     monkeypatch.setenv("MEMORY_V4_PROJECT", "A")
     b = m.add_episode("B private searchable", project="B")
     m.add_episode("A private searchable", project="A")
-    assert server.dispatch("memory_status", {})["total"] == 1
-    assert server.dispatch("memory_status", {"project": "*"})["total"] == 2
-    assert not server.dispatch("memory_forget", {"item_id": b.id, "reason": "test"})["ok"]
+    assert server.local_call("memory_status", {})["total"] == 1
+    assert server.local_call("memory_status", {"project": "*"})["total"] == 2
+    assert not server.local_call("memory_forget", {"item_id": b.id, "reason": "test"})["ok"]
     assert not b.deleted
-    assert server.dispatch("memory_forget", {"query": "searchable", "confirm": True, "reason": "test"})["forgotten"]
+    assert server.local_call("memory_forget", {"query": "searchable", "confirm": True, "reason": "test"})["forgotten"]
     assert not b.deleted
-    server.dispatch("memory_block_set", {"name": "project_state", "text": "A state"})
-    assert server.dispatch("memory_block_get", {"project": "B"})["blocks"]["project_state"] == ""
-    server.dispatch("memory_block_set", {"name": "working_rules", "text": "Shared", "scope": "global"})
-    assert server.dispatch("memory_block_get", {"project": "B"})["blocks"]["working_rules"] == "Shared"
-    assert server.dispatch("memory_forget", {"item_id": b.id, "reason": "test", "project": "*"})["forgotten"] == [b.id]
+    server.local_call("memory_block_set", {"name": "project_state", "text": "A state"})
+    assert server.local_call("memory_block_get", {"project": "B"})["blocks"]["project_state"] == ""
+    server.local_call("memory_block_set", {"name": "working_rules", "text": "Shared", "scope": "global"})
+    assert server.local_call("memory_block_get", {"project": "B"})["blocks"]["working_rules"] == "Shared"
+    assert server.local_call("memory_forget", {"item_id": b.id, "reason": "test", "project": "*"})["forgotten"] == [b.id]
 
 
 def test_equal_identity_start_never_creates_zero_length_windows(tmp_path):
@@ -218,10 +218,10 @@ def test_replacement_metadata_roundtrip_through_mcp_model(tmp_path, monkeypatch)
     m = mem(tmp_path)
     monkeypatch.setattr(server, "get_engine", lambda: m)
     args = {"project": "A", "facts": [{"text": "Alice lives in Paris.", "identity": identity(), "event_time": "2020-01-01"}]}
-    r = server.dispatch("memory_add_facts", args)
+    r = server.local_call("memory_add_facts", args)
     old_id = r["added"][0]
     update = {"text": "Alice lives in Lyon.", "replaces": [old_id], "event_time": "2021-01-01"}
-    r = server.dispatch("memory_add_facts", {"project": "A", "facts": [update]})
+    r = server.local_call("memory_add_facts", {"project": "A", "facts": [update]})
     assert r["superseded"] == [[old_id, r["added"][0]]]
     assert m.store.get(r["added"][0]).replaces == [old_id]
 

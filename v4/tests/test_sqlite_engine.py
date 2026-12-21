@@ -180,7 +180,7 @@ def test_real_chat_save_handler_rolls_back_episodes_on_late_fact_failure(engine,
     monkeypatch.setattr(server, "_engine", engine)
     trace = []
     engine.store._connection.set_trace_callback(trace.append)
-    result = server.dispatch(
+    result = server.local_call(
         "memory_chat_save",
         {
             "project_label": "A",

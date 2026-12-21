@@ -38,8 +38,30 @@ cd ui && node --test "tests/*.test.mjs"
 ```
 
 After a change of a source: build, copy the two printed sha256 into `mcp_app.UI_FILES` in the same change, then run
-`v4/tests/test_ui_build_440.py` (and the server tests that read `UI_FILES`). `ci/ui-build.yml` is the prepared CI job
-(not active until `actions/setup-node` is pinned by SHA at Point B; marker `PIN-AU-POINT-B`).
+`v4/tests/test_ui_build_440.py` (and the server tests that read `UI_FILES`). The job `ui` of `.github/workflows/ci.yml`
+plays the three commands at every push (4.5.0).
+
+## Browser checks (4.5.0, `browser/`)
+
+`browser/checks.mjs` is what the two pages must do in a real browser: every control reached by the keyboard in both
+directions with a name and a visible focus, the focus never lost and returned after the inspector, single-key shortcuts
+that can be turned off, 200% zoom and 320 px without loss, contrast in every theme and state, reduced motion, forced
+colors, no CSP violation (and the proof that one would be seen). Two programs play the same checks against a throwaway server
+(`browser/host.py`: ephemeral ports, synthetic data; `PYTHON` names an interpreter with the lexical packages and pytest):
+
+```
+CHROME=<path of a Chromium> node ui/browser/chrome.mjs     # no package: one engine, no axe-core
+cd ui/browser && npm ci && npx playwright install && cd ../.. && node ui/browser/playwright.mjs   # 3 engines, axe-core
+```
+
+On your own machine, launch either of them inside a sandbox without any network but the loopback: a browser talks to its maker.
+Chrome 159, with a new empty profile and background networking off, still tried `clients2.google.com` (time),
+`accounts.google.com`, `www.google.com`, `www.gstatic.com` and `content-autofill.googleapis.com` (signatures of the form fields of the page);
+`chrome.mjs` now refuses every name but ours. What Firefox and WebKit try has not been observed.
+
+Playwright and axe-core are development tools of that folder alone, locked with their integrity; nothing of `ui/` enters the
+wheel nor the sdist. The job `ui-browser` of the CI plays the second program when the pages or what serves them changed. A
+screen reader is a check made by a person: `v4/docs/CONTROLE_VOICEOVER_450.md`.
 
 ## UIB1, the build (normative; mirrored byte for byte in `test_ui_build_440.py`)
 
@@ -110,7 +132,7 @@ browser console free of CSP or Trusted Types violations.
 ## Known limits (4.4.0)
 
 Top bar: one row of 44 px from 720 px wide; narrower (an `aux_pane` of 380-460 px), two rows of 44 px + 36 px (brand,
-tabs and theme on the first; state, project and search on the second). This is an interpretation of the addendum
+tabs and theme on the first; state, project and search on the second); below 360 px, three rows (4.5.0). This is an interpretation of the addendum
 ("compact 44px top bar"); a one-row narrow variant (search behind an icon, state as a dot) is a Point B decision. Three
 task statuses (`open`, `blocked`, `done`; `in_progress` of the addendum is a Point B decision, A14). The
 timeline is the change feed of one project, oldest first ("Load more"; newest first is for 4.5.0, A8); "As of"

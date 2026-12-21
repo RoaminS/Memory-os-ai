@@ -497,7 +497,7 @@ def _read(connection, database, project, registry) -> Snapshot:
         task = task_from_record(loads(raw, "task_versions"))
         if task.status in TASK_ORDER:
             tasks.append(task)
-    cut = {table: connection.execute(f"SELECT COALESCE(MAX(rowid),0) FROM {table}").fetchone()[0]
+    cut = {table: connection.execute(f"SELECT COALESCE(MAX(rowid),0) FROM {table}").fetchone()[0]  # noqa: S608 - table names of the tuple below
            for table in ("item_versions", "block_versions", "task_versions")}
 
     views = []

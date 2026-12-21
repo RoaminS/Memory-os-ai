@@ -22,6 +22,7 @@ import ui_client_440 as ui
 from memory_os_v4 import Config, MemoryV4, __version__, capabilities, models, secret_guard, server
 from memory_os_v4.ops.auth import create_token
 from memory_os_v4.ops.relay import task_owner_arguments, valid_store_id
+from local_owner_450 import server_as_owner
 
 PROBE_KEYS = {"ok", "contract", "store_instance_id", "replay_permitted", "status", "local_journals", "notice"}
 
@@ -51,7 +52,7 @@ def call(name, args):
     if name in {"memory_task_create", "memory_task_update", "memory_block_compare_and_set"}:
         args = task_owner_arguments(args, Implementation(name="identity-test", version="synthetic-v1"),
                                     creation=name == "memory_task_create")
-    value = server.dispatch(name, args)
+    value = server.local_call(name, args)
     assert "error" not in value and value.get("ok") is not False, (name, value)
     return value
 
@@ -124,7 +125,7 @@ def test_identity_probe_has_no_path_and_writes_nothing(tmp_path, monkeypatch):
             tables = ("request_receipts", "change_events", "store_metadata")
             before = {table: rows(store, table) for table in tables}
             for _ in range(3):
-                probe = server.dispatch("memory_request_status", {})
+                probe = server.local_call("memory_request_status", {})
                 assert set(probe) == PROBE_KEYS
                 assert probe["store_instance_id"] == engine.store.meta["store_instance_id"]
                 assert (probe["ok"], probe["contract"], probe["replay_permitted"]) == (True, "l3-v2", False)
@@ -149,7 +150,7 @@ def test_initialize_carries_no_store_identity_and_opens_no_store(tmp_path, monke
     monkeypatch.setattr(server, "_engine", None)
 
     async def main():
-        async with ui.memory_session(server.server, ui=False) as (session, initialized):
+        async with ui.memory_session(server_as_owner, ui=False) as (session, initialized):
             return initialized
 
     initialized = anyio.run(main)

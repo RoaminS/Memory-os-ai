@@ -106,16 +106,16 @@ def test_real_task_reference_expands_without_encoding_or_cross_project(tmp_path,
     with MemoryV4(config=Config(data_dir=str(tmp_path),embed_model='hash',store_backend='sqlite_s1',work_state=True)) as e:
         monkeypatch.setattr(server,'_engine',e)
         monkeypatch.setattr(server,'get_engine',lambda:e)
-        task=server.dispatch('memory_task_create',{'project':'P','request_id':'seed','title':'Complete whole title','next_action':'Read https://example.org/a.b'})
+        task=server.local_call('memory_task_create',{'project':'P','request_id':'seed','title':'Complete whole title','next_action':'Read https://example.org/a.b'})
         assert task['ok']
         ref='task:'+task['task_id']
         monkeypatch.setattr(e.embedder,'encode',lambda *a:pytest.fail('brief/expand encoded'))
-        compact=server.dispatch('memory_session_brief',{'project':'P','wire_format':'compact_v2','expand':[ref]})
+        compact=server.local_call('memory_session_brief',{'project':'P','wire_format':'compact_v2','expand':[ref]})
         assert 'reference_not_found' not in compact['notices']
         assert ref in {u.id for u in read_units(compact)}
-        detail=server.dispatch('memory_session_brief',{'project':'P','mode':'detailed','expand':[ref]})
+        detail=server.local_call('memory_session_brief',{'project':'P','mode':'detailed','expand':[ref]})
         assert detail['tasks'][0]['next_action']=='Read https://example.org/a.b'
-        outside=server.dispatch('memory_session_brief',{'project':'Q','mode':'detailed','expand':[ref]})
+        outside=server.local_call('memory_session_brief',{'project':'Q','mode':'detailed','expand':[ref]})
         assert outside['tasks']==[] and outside['notices']==['reference_not_found']
 
 

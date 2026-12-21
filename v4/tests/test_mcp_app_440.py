@@ -36,6 +36,7 @@ from mcp.types import ClientCapabilities, ReadResourceRequestParams, Resource, T
 import ui_client_440 as ui
 from memory_os_v4 import branding, changes, maintenance, mcp_app, models, secret_guard, server
 from memory_os_v4.ops import durable_relay
+from local_owner_450 import server_as_owner
 
 ROOT = Path(__file__).resolve().parents[2]
 UI_DIR = ROOT / "v4" / "src" / "memory_os_v4" / "resources" / "ui"
@@ -348,7 +349,7 @@ def test_in_process_ui_client_sees_the_whole_catalog_the_resource_and_the_bootst
     monkeypatch.setattr(server, "_engine", None)
 
     async def main():
-        async with ui.memory_session(server.server, ui=True) as (session, initialized):
+        async with ui.memory_session(server_as_owner, ui=True) as (session, initialized):
             caps = initialized.capabilities.model_dump(mode="json", by_alias=True, exclude_none=True)
             assert caps["extensions"] == {mcp_app.UI_EXTENSION: {}}
             tools = (await session.list_tools()).tools
@@ -377,7 +378,7 @@ def test_in_process_client_without_the_exact_capability_keeps_the_431_catalog(mo
     monkeypatch.setattr(server, "_engine", None)
 
     async def main():
-        async with ui.memory_session(server.server, ui=announcement) as (session, initialized):
+        async with ui.memory_session(server_as_owner, ui=announcement) as (session, initialized):
             tools = (await session.list_tools()).tools
             resources = (await session.list_resources()).resources
             templates = (await session.list_resource_templates()).resourceTemplates

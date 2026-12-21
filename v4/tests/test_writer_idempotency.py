@@ -114,42 +114,43 @@ def test_concurrent_chat_retries_and_restart_replay_exact_result(bound_engine, t
     payload = {"request_id": "turn-1", "messages": [{"role": "user", "content": "Saved turn"}],
                "facts": [{"text": "Alice uses Python."}]}
     with ThreadPoolExecutor(max_workers=2) as pool:
-        responses = list(pool.map(lambda _: server.dispatch("memory_chat_save", payload), range(2)))
+        # A worker thread has no caller of its own (4.5.0, Lot 4): it says that it calls as the local owner.
+        responses = list(pool.map(lambda _: server.local_call("memory_chat_save", payload), range(2)))
     assert "error" not in responses[0], responses
     assert responses[0] == responses[1]
     assert len(bound_engine.store.all()) == 2
     bound_engine.close()
     with _engine(tmp_path) as reloaded:
         monkeypatch.setattr(server, "get_engine", lambda: reloaded)
-        assert server.dispatch("memory_chat_save", payload) == responses[0]
+        assert server.local_call("memory_chat_save", payload) == responses[0]
         assert len(reloaded.store.all()) == 2
         changed = {**payload, "summary": "Different payload"}
-        assert "different operation or payload" in server.dispatch("memory_chat_save", changed)["error"]
+        assert "different operation or payload" in server.local_call("memory_chat_save", changed)["error"]
 
 
 def test_request_id_is_scoped_and_implicit_project_matches_explicit(bound_engine):
     payload = {"request_id": "same", "facts": [{"text": "Alice likes tea."}]}
-    first = server.dispatch("memory_add_facts", payload)
-    assert server.dispatch("memory_add_facts", {**payload, "project": "alpha"}) == first
-    other = server.dispatch("memory_add_facts", {**payload, "project": "beta",
+    first = server.local_call("memory_add_facts", payload)
+    assert server.local_call("memory_add_facts", {**payload, "project": "alpha"}) == first
+    other = server.local_call("memory_add_facts", {**payload, "project": "beta",
                                                 "facts": [{"text": "Bob repairs bicycles."}]})
     assert other["added"] != first["added"]
     assert bound_engine.store.get(other["added"][0]).project == "beta"
-    conflict = server.dispatch("memory_chat_save", {"request_id": "same", "project_label": "alpha",
+    conflict = server.local_call("memory_chat_save", {"request_id": "same", "project_label": "alpha",
                                                     "messages": [{"role": "user", "content": "new"}]})
     assert "different operation or payload" in conflict["error"]
 
 
 def test_block_append_and_forget_replay_original_result(bound_engine):
     payload = {"request_id": "append", "name": "project_state", "text": "one", "mode": "append"}
-    first = server.dispatch("memory_block_set", payload)
-    assert server.dispatch("memory_block_set", payload) == first
+    first = server.local_call("memory_block_set", payload)
+    assert server.local_call("memory_block_set", payload) == first
     assert bound_engine.blocks.get("project_state", project="alpha") == "one"
     item = bound_engine.add_episode("Please forget me", project="alpha")
     forget = {"request_id": "forget", "item_id": item.id, "reason": "test"}
-    first = server.dispatch("memory_forget", forget)
+    first = server.local_call("memory_forget", forget)
     assert first["forgotten"] == [item.id]
-    assert server.dispatch("memory_forget", forget) == first
+    assert server.local_call("memory_forget", forget) == first
 
 
 def test_pending_partial_mutation_is_explicit_and_never_automatically_retried(bound_engine, tmp_path, monkeypatch):
@@ -158,13 +159,13 @@ def test_pending_partial_mutation_is_explicit_and_never_automatically_retried(bo
         raise OSError("injected failure after mutation")
     monkeypatch.setitem(server.TOOL_HANDLERS, "memory_chat_save", fail)
     payload = {"request_id": "partial", "messages": [{"role": "user", "content": "partial"}]}
-    assert "injected failure" in server.dispatch("memory_chat_save", payload)["error"]
-    assert "incomplete outcome" in server.dispatch("memory_chat_save", payload)["error"]
+    assert "injected failure" in server.local_call("memory_chat_save", payload)["error"]
+    assert "incomplete outcome" in server.local_call("memory_chat_save", payload)["error"]
     assert len(bound_engine.store.all()) == 1
     bound_engine.close()
     with _engine(tmp_path) as reloaded:
         monkeypatch.setattr(server, "get_engine", lambda: reloaded)
-        assert "incomplete outcome" in server.dispatch("memory_chat_save", payload)["error"]
+        assert "incomplete outcome" in server.local_call("memory_chat_save", payload)["error"]
         assert len(reloaded.store.all()) == 1
 
 
@@ -207,10 +208,10 @@ def test_global_block_scope_does_not_depend_on_server_default(bound_engine, monk
 
 def test_response_mutation_cannot_change_cached_receipt(bound_engine):
     payload = {"request_id": "receipt-copy", "facts": [{"text": "Dana paints."}]}
-    result = server.dispatch("memory_add_facts", payload)
+    result = server.local_call("memory_add_facts", payload)
     ids = list(result["added"])
     result["added"].clear()
-    assert server.dispatch("memory_add_facts", payload)["added"] == ids
+    assert server.local_call("memory_add_facts", payload)["added"] == ids
 
 
 def test_failed_journal_sync_prevents_mutation_and_further_requests(bound_engine, monkeypatch):
@@ -218,44 +219,44 @@ def test_failed_journal_sync_prevents_mutation_and_further_requests(bound_engine
         raise OSError("injected journal sync error")
     monkeypatch.setattr(bound_engine.requests, "_sync_directory", fail_sync)
     payload = {"request_id": "unsynced", "messages": [{"role": "user", "content": "not applied"}]}
-    assert "injected journal sync error" in server.dispatch("memory_chat_save", payload)["error"]
+    assert "injected journal sync error" in server.local_call("memory_chat_save", payload)["error"]
     assert bound_engine.store.all() == []
-    assert "journal write failed" in server.dispatch("memory_chat_save", {**payload, "request_id": "other"})["error"]
+    assert "journal write failed" in server.local_call("memory_chat_save", {**payload, "request_id": "other"})["error"]
 
 
 def test_dispatch_consolidate_wildcard_does_not_replay_default_scope(bound_engine):
     bound_engine.add_episode("Old alpha episode", project="alpha", event_time=0)
     bound_engine.add_episode("Old beta episode", project="beta", event_time=0)
     payload = {"request_id": "consolidate-scopes", "dry_run": True}
-    concrete = server.dispatch("memory_consolidate", payload)
-    wildcard = server.dispatch("memory_consolidate", {**payload, "project": "*"})
+    concrete = server.local_call("memory_consolidate", payload)
+    wildcard = server.local_call("memory_consolidate", {**payload, "project": "*"})
     assert "error" not in concrete, concrete
     assert "error" not in wildcard, wildcard
     assert concrete["decayed"] == 1
     assert wildcard["decayed"] == 2
-    assert server.dispatch("memory_consolidate", {**payload, "project": "alpha"}) == concrete
-    assert server.dispatch("memory_consolidate", {**payload, "project": "*"}) == wildcard
+    assert server.local_call("memory_consolidate", {**payload, "project": "alpha"}) == concrete
+    assert server.local_call("memory_consolidate", {**payload, "project": "*"}) == wildcard
 
 
 def test_dispatch_forget_wildcard_does_not_replay_default_scope(bound_engine):
     item = bound_engine.add_episode("Alpha deletion", project="alpha")
     payload = {"request_id": "forget-scopes", "item_id": item.id, "reason": "scope regression"}
-    concrete = server.dispatch("memory_forget", payload)
-    wildcard = server.dispatch("memory_forget", {**payload, "project": "*"})
+    concrete = server.local_call("memory_forget", payload)
+    wildcard = server.local_call("memory_forget", {**payload, "project": "*"})
     assert concrete == {"forgotten": [item.id]}
     # The all-project request is independently executed against the tombstone.
     assert wildcard == {"forgotten": []}
-    assert server.dispatch("memory_forget", {**payload, "project": "alpha"}) == concrete
-    assert server.dispatch("memory_forget", {**payload, "project": "*"}) == wildcard
+    assert server.local_call("memory_forget", {**payload, "project": "alpha"}) == concrete
+    assert server.local_call("memory_forget", {**payload, "project": "*"}) == wildcard
 
 
 def test_dispatch_global_block_retry_survives_default_project_change(bound_engine, monkeypatch):
     payload = {"request_id": "global-append", "scope": "global", "name": "user_profile",
                "text": "one", "mode": "append"}
-    first = server.dispatch("memory_block_set", payload)
+    first = server.local_call("memory_block_set", payload)
     assert "error" not in first, first
     monkeypatch.setenv("MEMORY_V4_PROJECT", "beta")
-    assert server.dispatch("memory_block_set", payload) == first
-    assert server.dispatch("memory_block_set", {**payload, "project": "beta"}) == first
+    assert server.local_call("memory_block_set", payload) == first
+    assert server.local_call("memory_block_set", {**payload, "project": "beta"}) == first
     assert bound_engine.blocks.get("user_profile", scope="global") == "one"
     assert len(bound_engine.blocks.history("user_profile", scope="global")) == 1

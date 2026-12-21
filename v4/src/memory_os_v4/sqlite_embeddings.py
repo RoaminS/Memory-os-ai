@@ -26,7 +26,7 @@ class SQLiteEmbeddings:
         for start in each(range(0, len(keys), 500)):
             batch = keys[start : start + 500]
             rows = self.store._connection.execute(
-                f"SELECT cache_key,dim,vector,vector_sha256 FROM embedding_cache WHERE cache_key IN ({','.join('?' * len(batch))})",
+                f"SELECT cache_key,dim,vector,vector_sha256 FROM embedding_cache WHERE cache_key IN ({','.join('?' * len(batch))})",  # noqa: S608 - only ``?`` marks are built
                 batch,
             )
             for key, saved_dim, blob, checksum in each(rows):

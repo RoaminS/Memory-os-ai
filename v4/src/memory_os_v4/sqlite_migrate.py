@@ -181,7 +181,7 @@ def _authority_digest(connection):
         "task_versions",
         "task_current",
     )
-    rows = {table: connection.execute(f"SELECT * FROM {table} ORDER BY rowid").fetchall() for table in tables}
+    rows = {table: connection.execute(f"SELECT * FROM {table} ORDER BY rowid").fetchall() for table in tables}  # noqa: S608 - table names of the tuple above
     rows["legacy_files"] = connection.execute("SELECT path,sha256 FROM legacy_files ORDER BY path").fetchall()
     return _sha(_json(rows).encode())
 

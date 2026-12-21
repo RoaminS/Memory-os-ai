@@ -44,12 +44,12 @@ class LLMClient:
         """True if a base URL is configured and ``/models`` answers within 1s."""
         if self._available_cache is not None:
             return self._available_cache
-        if not self.base_url:
+        if not self.base_url or not self.base_url.lower().startswith(("http://", "https://")):     # 4.5.0: never file:
             self._available_cache = False
             return False
         try:
-            req = urllib.request.Request(self.base_url.rstrip("/") + "/models")
-            with urllib.request.urlopen(req, timeout=1.0) as resp:  # noqa: S310
+            req = urllib.request.Request(self.base_url.rstrip("/") + "/models")  # noqa: S310 - http(s) only, checked above
+            with urllib.request.urlopen(req, timeout=1.0) as resp:  # noqa: S310 - http(s) only, checked by ``available``
                 self._available_cache = 200 <= resp.status < 300
         except Exception:  # noqa: BLE001 - any failure means "unavailable"
             self._available_cache = False
@@ -76,13 +76,13 @@ class LLMClient:
         }
         try:
             data = json.dumps(payload).encode("utf-8")
-            req = urllib.request.Request(
+            req = urllib.request.Request(  # noqa: S310 - http(s) only, checked by ``available``
                 self.base_url.rstrip("/") + "/chat/completions",  # type: ignore[union-attr]
                 data=data,
                 headers={"Content-Type": "application/json"},
                 method="POST",
             )
-            with urllib.request.urlopen(req, timeout=10.0) as resp:  # noqa: S310
+            with urllib.request.urlopen(req, timeout=10.0) as resp:  # noqa: S310 - http(s) only, checked by ``available``
                 body = json.loads(resp.read().decode("utf-8"))
             content = body["choices"][0]["message"]["content"]
             facts = json.loads(content)

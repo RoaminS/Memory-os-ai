@@ -1,11 +1,12 @@
 """4.4.0, Lot 6 (G6; MA4, K7): every ``actions/upload-artifact`` step of ``.github/workflows`` keeps its artifact
-7 days, by ``retention-days: 7`` written EXACTLY ONCE in the ``with:`` of that step (its place in ``with:`` is free:
-``ui/ci/ui-build.yml`` of Lot 3 writes it before ``if-no-files-found``), and nowhere else; the actions of the workflows
+7 days, by ``retention-days: 7`` written EXACTLY ONCE in the ``with:`` of that step (its place in ``with:`` is free),
+and nowhere else; the actions of the workflows
 stay pinned as at 6383fe1 (the 4.3.1 pins): same actions, same commit SHA, same comment, same order, file by file.
 4.4.1: trufflehog (``ci.yml`` only, no part in the qualification of an artifact) follows its Dependabot pull requests:
 its pin must be a full commit SHA with its dated comment, whatever the SHA (``TRUFFLEHOG``).
 4.5.0 (Lot 7): two more files, ``windows-task.yml`` (the same pins) and ``container-image.yml`` (prepared, not executed; its own
 actions, keys X L B I S A below; it deposits no artifact).
+4.5.0 (Lot 4): ``ci.yml`` gains four jobs and one action, ``actions/setup-node`` (N); it still deposits nothing.
 
 Why 7 days: GitHub keeps an artifact 90 days by default and every byte counts against the storage quota; the evidence
 of a release is downloaded and sealed locally the day of its runs (P9). B-6 of ``tools/qualify413/windows_cell.py``
@@ -24,7 +25,7 @@ ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github" / "workflows"
 
 # The pins of 6383fe1 (= the release 4.3.1), and per file the actions of its steps in order (one group per job):
-# C checkout, P setup-python, U upload-artifact, D download-artifact, T trufflehog.
+# C checkout, P setup-python, U upload-artifact, D download-artifact, N setup-node (4.5.0), T trufflehog.
 PINS = {
     "C": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1",
     "P": "actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0",
@@ -37,10 +38,11 @@ PINS = {
     "I": "sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4",
     "S": "anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4",
     "A": "actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2",
+    "N": "actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0",
 }
 TRUFFLEHOG = re.compile(r"trufflesecurity/trufflehog@[0-9a-f]{40} # main as of \d{4}-\d{2}-\d{2}")       # key T
 STEPS_6383FE1 = {
-    "ci.yml": "CP CT",
+    "ci.yml": "CP CT CP CN CPN CP",      # lint, secrets-scan, then 4.5.0: dependencies, ui, ui-browser, formal
     "linux-cells.yml": "CPU CPU CDPU CDPU CDPU CDPU CDU CDU",
     "windows-cell.yml": "CPU CPU CPDDU CPDU",
     "windows-dev.yml": "CPDUU CPUU CPU",
@@ -159,7 +161,7 @@ def test_trufflehog_may_move_to_another_commit_but_never_to_a_tag_or_a_branch():
 @pytest.mark.parametrize("change, expected", [
     (lambda t: t, None),                                                              # the rule as written
     (lambda t: t.replace("          if-no-files-found: error\n          retention-days: 7\n",
-                         "          retention-days: 7\n          if-no-files-found: error\n"), None),   # ui-build.yml
+                         "          retention-days: 7\n          if-no-files-found: error\n"), None),   # any place in with:
     (lambda t: t.replace("          retention-days: 7\n", "", 1), "0 retention-days"),
     (lambda t: t.replace("          retention-days: 7\n", "          retention-days: 7\n" * 2, 1), "2 retention-days"),
     (lambda t: t.replace("          retention-days: 7\n", "          retention-days: 30\n", 1), "not 'retention-days: 7'"),

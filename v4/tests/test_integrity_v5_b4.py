@@ -17,16 +17,16 @@ def test_compensation(tmp_path,monkeypatch):
         m.add_facts([{'item_id':'old','text':'Service uses port 8000.','tags':['critical','constraint'],'importance':0.9,'entities':['service:a'],'event_time':time.time()-120}],project='P')
         rev=revision(m.store.get('old'),m.store)
         f={'item_id':'new','text':'Service uses port 9000.','event_time':datetime.fromtimestamp(time.time()-60,timezone.utc).isoformat(),'replaces':['old']}
-        r=server.dispatch('memory_add_facts',{'project':'P','facts':[f],'reason':'Mistake.','expected_revisions':{'old':rev},'request_id':'first'})
+        r=server.local_call('memory_add_facts',{'project':'P','facts':[f],'reason':'Mistake.','expected_revisions':{'old':rev},'request_id':'first'})
         audit=r['audits'][0]['audit_id']
         comp={'text':'Service uses port 8000.','compensates':{'audit_id':audit,'restore_id':'old','restore_revision':rev},'replaces':['new']}
-        p=server.dispatch('memory_add_facts',{'project':'P','facts':[comp],'mode':'preview','reason':'Restore correct port.'})
+        p=server.local_call('memory_add_facts',{'project':'P','facts':[comp],'mode':'preview','reason':'Restore correct port.'})
         assert p['ok'],p
         assert p['prepared_facts'][0]['compensates']==comp['compensates']
         assert p['prepared_facts'][0]['tags']==['critical','constraint']
         assert p['prepared_facts'][0]['importance']==0.9
         assert p['prepared_facts'][0]['entities']==['service:a']
-        a=server.dispatch('memory_add_facts',{'project':'P','facts':p['prepared_facts'],'mode':'apply','reason':'Restore correct port.','expected_revisions':p['expected_revisions'],'preview_digest':p['preview_digest'],'confirmed_impacts':['new'],'request_id':'comp'})
+        a=server.local_call('memory_add_facts',{'project':'P','facts':p['prepared_facts'],'mode':'apply','reason':'Restore correct port.','expected_revisions':p['expected_revisions'],'preview_digest':p['preview_digest'],'confirmed_impacts':['new'],'request_id':'comp'})
         assert 'error' not in a,a
         assert a['audits'][0]['compensates']==comp['compensates']
         assert m.store.get('old').invalidated_by=='new'
@@ -39,7 +39,7 @@ def test_compensation_refusal_without_mutation(tmp_path,monkeypatch,alter):
         monkeypatch.setattr(server,'_engine',m)
         m.add_facts([{'item_id':'old','text':'Synthetic original assertion.','event_time':time.time()-120}],project='P')
         rev=revision(m.store.get('old'),m.store)
-        r=server.dispatch('memory_add_facts',{'project':'P','facts':[{'item_id':'new','text':'Synthetic wrong assertion.','event_time':datetime.fromtimestamp(time.time()-60,timezone.utc).isoformat(),'replaces':['old']}],'reason':'Synthetic change.','expected_revisions':{'old':rev},'request_id':'seed-change'})
+        r=server.local_call('memory_add_facts',{'project':'P','facts':[{'item_id':'new','text':'Synthetic wrong assertion.','event_time':datetime.fromtimestamp(time.time()-60,timezone.utc).isoformat(),'replaces':['old']}],'reason':'Synthetic change.','expected_revisions':{'old':rev},'request_id':'seed-change'})
         mark={'audit_id':r['audits'][0]['audit_id'],'restore_id':'old','restore_revision':rev}
         f={'text':'Synthetic original assertion.','replaces':['new'],'compensates':mark}
         project='P'
@@ -55,7 +55,7 @@ def test_compensation_refusal_without_mutation(tmp_path,monkeypatch,alter):
         args={'project':project,'facts':[f],'reason':'Restore.'}
         if alter!='no_preview': args['mode']='preview'
         before=m.store._connection.execute('SELECT * FROM item_versions').fetchall()
-        result=server.dispatch('memory_add_facts',args)
+        result=server.local_call('memory_add_facts',args)
         assert result.get('ok') is False,result
         assert result['code'] in {'source_not_restorable','invalid_correction_time','compensation_preview_required'},result
         assert m.store._connection.execute('SELECT * FROM item_versions').fetchall()==before
@@ -68,7 +68,7 @@ def test_compensation_not_accepted_in_chat_and_jsonl(tmp_path,monkeypatch):
     with pytest.raises(ValidationError): ChatSaveIn(messages=[{'role':'user','content':'Synthetic'}],facts=[comp])
     with MemoryV4(config=Config(data_dir=str(tmp_path),embed_model='hash',hash_dim=16)) as m:
         monkeypatch.setattr(server,'_engine',m)
-        result=server.dispatch('memory_add_facts',{'project':'P','facts':[comp],'mode':'preview'})
+        result=server.local_call('memory_add_facts',{'project':'P','facts':[comp],'mode':'preview'})
         assert result['code']=='backend_unsupported'
         assert m.store.all()==[]
 

@@ -45,7 +45,7 @@ def correction(old='old', new='new', *, text='Service uses port 9000.'):
 
 
 def call(facts=None, **kwargs):
-    return server.dispatch('memory_add_facts', {'project': 'P', 'facts': facts or [correction()], **kwargs})
+    return server.local_call('memory_add_facts', {'project': 'P', 'facts': facts or [correction()], **kwargs})
 
 
 def test_logical_revision_excludes_access_and_includes_unknown_authority():
@@ -77,9 +77,9 @@ def test_single_explicit_fast_path_and_durable_audit(mem):
 
 def test_read_revisions_and_access_do_not_break_cas(mem):
     rev = seed(mem)
-    hit = server.dispatch('memory_search', {'project': 'P', 'query': 'Service port'})['hits'][0]
+    hit = server.local_call('memory_search', {'project': 'P', 'query': 'Service port'})['hits'][0]
     assert hit['revision'] == rev
-    result = server.dispatch('memory_get_context', {'project': 'P', 'query': 'Service port'})
+    result = server.local_call('memory_get_context', {'project': 'P', 'query': 'Service port'})
     ref = result['references'][0]
     assert ref['id'] == 'old' and ref['revision'] == rev
     assert result['context'][ref['span'][0]:ref['span'][1]].endswith('Service uses port 8000.')
@@ -217,7 +217,7 @@ def test_cold_jsonl_refusal_does_not_construct_engine(monkeypatch, tool):
         args.update(project_label='P', messages=[{'role':'assistant','content':'Synthetic.'}])
     else:
         args['project'] = 'P'
-    assert server.dispatch(tool, args)['code'] == 'backend_unsupported'
+    assert server.local_call(tool, args)['code'] == 'backend_unsupported'
 
 
 def test_chat_preview_and_apply_share_controls_before_any_episode(mem):
@@ -225,13 +225,13 @@ def test_chat_preview_and_apply_share_controls_before_any_episode(mem):
     args = {'project_label':'P','messages':[{'role':'assistant','content':'Context.'}], 'summary':'Summary.',
             'facts':[correction()],'reason':'Change.','mode':'preview'}
     before = snapshot(mem)
-    p = server.dispatch('memory_chat_save', args)
+    p = server.local_call('memory_chat_save', args)
     assert p['ok'] and snapshot(mem) == before
     apply = args | {'mode':'apply','facts':p['prepared_facts'],'expected_revisions':p['expected_revisions'],
                     'preview_digest':p['preview_digest'],'confirmed_impacts':['old'],'request_id':'chat'}
-    bad = server.dispatch('memory_chat_save', apply | {'messages':[{'role':'assistant','content':'Tampered.'}]})
+    bad = server.local_call('memory_chat_save', apply | {'messages':[{'role':'assistant','content':'Tampered.'}]})
     assert bad['code'] == 'impact_mismatch' and snapshot(mem) == before
-    r = server.dispatch('memory_chat_save', apply)
+    r = server.local_call('memory_chat_save', apply)
     assert r['episodes']==1 and len(r['facts']['impacts'])==1 and r['impacts']==r['facts']['impacts']
 
 
@@ -313,7 +313,7 @@ def test_controlled_equal_or_earlier_time_refused_without_writes(mem, when):
 def test_absent_audit_is_not_injected_into_plain_authority(mem):
     seed(mem)
     assert 'correction' not in mem.store.raw_history('old')[-1]
-    server.dispatch('memory_search',{'project':'P','query':'port'})
+    server.local_call('memory_search',{'project':'P','query':'port'})
     mem.flush()
     assert 'correction' not in mem.store.raw_history('old')[-1]
 

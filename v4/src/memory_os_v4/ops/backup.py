@@ -28,6 +28,7 @@ import time
 from pathlib import Path, PurePosixPath
 
 from .. import _winfs
+from ..telemetry import PRIVATE_SERVER_DROPS
 from .auth import SecretFileError, make_private_parents, read_secret_file, write_secret_file
 from .settings import OpsSettings
 from .storecheck import StoreCheckError, check_dir, check_files
@@ -427,7 +428,7 @@ def verify_manifest(root: Path) -> tuple[dict, list[str]]:
 # ---------------------------------------------------------------------------------------------- service control
 def _launchctl(*args: str) -> int:
     try:
-        return subprocess.run(["launchctl", *args], capture_output=True, check=False, timeout=120).returncode
+        return subprocess.run(["launchctl", *args], capture_output=True, check=False, timeout=120).returncode  # noqa: S603, S607 - fixed command, no shell; system tool, from the PATH of the user
     except (OSError, subprocess.SubprocessError):
         return -1  # a command that did not answer is a failure, never a success
 
@@ -453,7 +454,7 @@ def _command(argv: list) -> int:
     if argv[0] == "launchctl":
         return _launchctl(*argv[1:])
     try:
-        return subprocess.run(argv, capture_output=True, check=False, timeout=120).returncode
+        return subprocess.run(argv, capture_output=True, check=False, timeout=120).returncode  # noqa: S603 - argv of our service manager, no shell
     except (OSError, subprocess.SubprocessError):
         return -1
 
@@ -630,7 +631,7 @@ def _restoration(settings: OpsSettings, manager, before: dict, digest_before) ->
         attested = None
         try:
             attested = _attested_state(settings, manager)
-        except Exception:
+        except Exception:  # noqa: S110 - not attested: said by the None returned
             pass
         return attested, False
     try:
@@ -686,7 +687,7 @@ def _writer_processes(*, timeout: float = 10.0) -> list[str] | None:
         from . import winproc
         return winproc.writer_processes(timeout=timeout)
     try:
-        result = subprocess.run(["pgrep", "-fl", WRITER_PATTERN], capture_output=True, text=True, check=False,
+        result = subprocess.run(["pgrep", "-fl", WRITER_PATTERN], capture_output=True, text=True, check=False,  # noqa: S603, S607 - fixed command, no shell; system tool, from the PATH of the user
                                 timeout=timeout)
     except (OSError, subprocess.SubprocessError, ValueError):
         return None
@@ -1126,7 +1127,9 @@ def _serve_and_count(root: Path, settings: OpsSettings, port: int, expected: int
     # inherited MEMORY_V4_OPS_DIR (its standard error is discarded, as before).
     env = dict(os.environ, MEMORY_V4_DIR=str(root), MEMORY_V4_PROJECT="*",
                MEMORY_V4_TOKEN_FILE=str(settings.token_file), MEMORY_V4_LOG_FILE="-")
-    proc = subprocess.Popen([sys.executable, "-m", "memory_os_v4.server", "--transport", "http", "--host",
+    for name in PRIVATE_SERVER_DROPS:
+        env.pop(name, None)
+    proc = subprocess.Popen([sys.executable, "-m", "memory_os_v4.server", "--transport", "http", "--host",  # noqa: S603 - this interpreter, no shell
                              "127.0.0.1", "--port", str(port)], env=env,
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     tmp_settings = OpsSettings(**{**settings.__dict__, "url": f"http://127.0.0.1:{port}/mcp/"})

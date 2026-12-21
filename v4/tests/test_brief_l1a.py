@@ -15,6 +15,7 @@ from memory_os_v4 import brief, brief_tokens
 from memory_os_v4.blocks import Block
 from memory_os_v4.store import MemoryItem
 from memory_os_v4.ops.durable_relay import DurableRelay
+from local_owner_450 import call_tool_as_owner, server_as_owner
 
 FIXTURES = Path(__file__).parent / "fixtures/brief_l1a"
 CASES = [json.loads(line) for line in (FIXTURES / "scenarios_v1.jsonl").read_text().splitlines()]
@@ -73,14 +74,14 @@ class Transport:
     async def submit(self, op, *, replay):
         class Session:
             async def call_tool(self, name, args):
-                return brief.envelope(server.dispatch(name, args))
+                return brief.envelope(server.local_call(name, args))
 
         return await op(Session())
 
 
 def run_path(case, path):
     if path == "server":
-        return server.dispatch("memory_session_brief", case["request"])
+        return server.local_call("memory_session_brief", case["request"])
 
     class Down:
         async def submit(self, op, *, replay):
@@ -162,10 +163,10 @@ def test_sealed_case_structural(case, backend, tmp_path, monkeypatch):
             if case["expect"].get("compare_paths"):
                 assert run_path(case, "server") == run_path(case, "relay")
             if case["expect"].get("compare_modes"):
-                other = server.dispatch("memory_session_brief", {**case["request"], "mode": "compact"})
+                other = server.local_call("memory_session_brief", {**case["request"], "mode": "compact"})
                 assert set(case["expect"]["required_ids"]) <= ids_of(other)
             if case["expect"]["expand_ids"]:
-                detail = server.dispatch(
+                detail = server.local_call(
                     "memory_session_brief",
                     {
                         "project": case["request"]["project"],
@@ -227,7 +228,7 @@ async def test_real_mcp_serialization_matches_counted_envelope(tmp_path, monkeyp
         server_send, client_read = anyio.create_memory_object_stream[SessionMessage](16)
         async with anyio.create_task_group() as tg:
             tg.start_soon(
-                server.server.run, server_read, server_send, server.server.create_initialization_options()
+                server_as_owner.run, server_read, server_send, server.server.create_initialization_options()
             )
             async with ClientSession(client_read, client_send) as session:
                 await session.initialize()
@@ -248,7 +249,7 @@ async def test_real_mcp_serialization_matches_counted_envelope(tmp_path, monkeyp
 @pytest.mark.asyncio
 async def test_large_invalid_brief_arguments_get_small_error_before_engine(monkeypatch):
     monkeypatch.setattr(server, "get_engine", lambda: pytest.fail("invalid brief opened engine"))
-    result = await server.call_tool("memory_session_brief", {"expand": ["x" * 100000]})
+    result = await call_tool_as_owner("memory_session_brief", {"expand": ["x" * 100000]})
     assert result.structuredContent["ok"] is False
     assert len(json.dumps(result.model_dump(mode="json", exclude_none=True)).encode()) < 1000
 
@@ -260,9 +261,9 @@ def test_default_compact_missing_counter_is_explicit(tmp_path, monkeypatch):
     e = load_case(CASES[4], tmp_path, "jsonl")
     monkeypatch.setattr(server, "_engine", e)
     try:
-        result = server.dispatch("memory_session_brief", {"project": "prj_a"})
+        result = server.local_call("memory_session_brief", {"project": "prj_a"})
         assert result["code"] == "tokenizer_unavailable"
-        detailed = server.dispatch("memory_session_brief", {"project": "prj_a", "mode": "detailed"})
+        detailed = server.local_call("memory_session_brief", {"project": "prj_a", "mode": "detailed"})
         assert detailed["mode"] == "detailed" and detailed["key_facts"]
     finally:
         e.close()

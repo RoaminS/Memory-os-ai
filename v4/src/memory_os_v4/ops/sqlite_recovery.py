@@ -29,7 +29,7 @@ def digest(value):
 def rows(con, table):
     if table in {'task_versions', 'task_current'} and not con.execute(f'PRAGMA table_info("{table}")').fetchall():
         return []  # attested schema5 predates these tables
-    return con.execute(f'SELECT * FROM "{table}" ORDER BY 1,2').fetchall()
+    return con.execute(f'SELECT * FROM "{table}" ORDER BY 1,2').fetchall()  # noqa: S608 - table names of this module
 
 
 def purges_to_apply(source, original, registry_dir, source_dir):
@@ -91,9 +91,9 @@ def prefix(source, original, guard, purged=None):
             continue
         positions = [columns.index(k) for k in keys]
         where = ' AND '.join('"' + key + '"=?' for key in keys)
-        for row in original.execute(f'SELECT * FROM "{table}"'):
+        for row in original.execute(f'SELECT * FROM "{table}"'):  # noqa: S608 - table names of the tuple above
             guard()
-            current = source.execute(f'SELECT * FROM "{table}" WHERE {where}', tuple(row[i] for i in positions)).fetchone()
+            current = source.execute(f'SELECT * FROM "{table}" WHERE {where}', tuple(row[i] for i in positions)).fetchone()  # noqa: S608 - table and key names of the tuple above
             if current != row and not (purged and purged.admits(table, row, current)):
                 raise BackupError('Authority does not contain the immutable snapshot history')
     # Implicit receipts can be purged. Explicit completed receipts cannot.

@@ -43,7 +43,7 @@ def lexical(tmp_path, monkeypatch):
 
 
 def call(name, **arguments):
-    return server.dispatch(name, arguments)
+    return server.local_call(name, arguments)
 
 
 def ok(name, **arguments):

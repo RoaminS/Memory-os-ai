@@ -44,7 +44,7 @@ def served(tmp_path, monkeypatch):
 
 
 def ok(name, **arguments):
-    result = server.dispatch(name, arguments)
+    result = server.local_call(name, arguments)
     assert result.get("ok") is not False, result
     return result
 
@@ -91,16 +91,16 @@ def test_the_journal_replays_the_same_anchors_and_refuses_other_ones(served):
     engine = served()
     arguments = {"project": "P", "request_id": "r1", "facts": [fact("Replayed statement.", "r1", code_anchors=ANCHORS)]}
     first = ok("memory_add_facts", **copy.deepcopy(arguments))
-    assert server.dispatch("memory_add_facts", copy.deepcopy(arguments)) == first
+    assert server.local_call("memory_add_facts", copy.deepcopy(arguments)) == first
     changed = copy.deepcopy(arguments)
     changed["facts"][0]["code_anchors"] = OTHER
-    assert "different operation or payload" in server.dispatch("memory_add_facts", changed)["error"]
+    assert "different operation or payload" in server.local_call("memory_add_facts", changed)["error"]
     plain = {"project_label": "P", "request_id": "r2", "messages": [{"role": "user", "content": "Plain."}],
              "facts": [fact("Plain replayed statement.", "r2")]}
     done = ok("memory_chat_save", **copy.deepcopy(plain))
     empty = copy.deepcopy(plain)
     empty["facts"][0]["code_anchors"] = []
-    assert server.dispatch("memory_chat_save", empty) == done                      # [] is absent
+    assert server.local_call("memory_chat_save", empty) == done                      # [] is absent
     assert engine.store.get("r1").code_anchors == ANCHORS and engine.store.get("r2").code_anchors == []
     assert len(lines(engine, "r1")) == 1
 
@@ -111,7 +111,7 @@ def test_a_secret_in_an_anchor_leaves_no_pending_receipt(served):
     before = ((engine.data_dir / "items.jsonl").read_bytes(), (engine.data_dir / "requests.jsonl").read_bytes())
     arguments = {"project": "P", "request_id": "s1",
                  "facts": [fact("Clean statement.", "s1", code_anchors=[{"path": "src/" + GH + ".py"}])]}
-    result = server.dispatch("memory_add_facts", arguments)
+    result = server.local_call("memory_add_facts", arguments)
     assert result["code"] == "secret_detected" and result["outcome"] == "not_started"
     assert result["findings"] == [{"field": "facts.0.code_anchors.0.path", "pattern": "github_token"}]
     assert ((engine.data_dir / "items.jsonl").read_bytes(), (engine.data_dir / "requests.jsonl").read_bytes()) == before

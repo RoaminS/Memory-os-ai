@@ -160,7 +160,7 @@ def _inventory_rows(con, name, columns, guard):
     if name != "legacy_files":
         quoted = '"' + name.replace('"', '""') + '"'
         return con.execute(
-            "SELECT * FROM " + quoted + " ORDER BY " + ",".join(str(i + 1) for i in range(len(columns)))
+            "SELECT * FROM " + quoted + " ORDER BY " + ",".join(str(i + 1) for i in range(len(columns)))  # noqa: S608 - a table name of sqlite_master, quoted above
         )
 
     def blobs():

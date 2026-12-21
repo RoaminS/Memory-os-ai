@@ -61,7 +61,7 @@ def add(fact, request_id=None, tool="memory_add_facts", **extra):
         args = {"messages": [{"role": "user", "content": "Hello."}], "project_label": "p", "facts": [fact], **extra}
     else:
         args = {"facts": [fact], "project": "p", **extra}
-    return server.dispatch(tool, {**args, **({"request_id": request_id} if request_id else {})})
+    return server.local_call(tool, {**args, **({"request_id": request_id} if request_id else {})})
 
 
 def refusal(*indexes):
@@ -197,7 +197,7 @@ def test_every_empty_window_of_a_batch_is_named_and_nothing_of_it_is_stored(m):
     good = {"text": "Valid in March.", "valid_from": "2026-03-01", "valid_until": "2026-04-01"}
     bad = {"text": "Never valid.", **EMPTY["same-day"]}
     before = state(m)
-    result = server.dispatch("memory_add_facts", {"facts": [good, bad, good, bad], "project": "p", "request_id": "b"})
+    result = server.local_call("memory_add_facts", {"facts": [good, bad, good, bad], "project": "p", "request_id": "b"})
     assert result == refusal(1, 3) and state(m) == before
 
 

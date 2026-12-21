@@ -16,7 +16,7 @@ def cold_config(path, **kw):
 
 
 def call(operation, **args):
-    return server.dispatch(operation, {'project': 'p', **args})
+    return server.local_call(operation, {'project': 'p', **args})
 
 
 def forbid_model(*_a, **_k):

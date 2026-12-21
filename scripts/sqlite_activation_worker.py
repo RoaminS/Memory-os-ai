@@ -180,7 +180,7 @@ def run_copy(root, queries, at_time, guard, *, private_drill=True):
                 engine.blocks.set('project_state', 'Synthetic post-migration block', project=project)
                 return {'ok': True, 'witness': 'activation-new'}
             engine.execute_request('activation_dry_run', project, {}, 'activation-ack', batch)
-            task = server.dispatch('memory_task_create', {'project': project,
+            task = getattr(server, 'local_call', server.dispatch)('memory_task_create', {'project': project,
                 'title': 'Synthetic rollback task', 'next_action': 'Inspect semantic export',
                 'request_id': 'activation-task'})
             if not task.get('ok') or not work_state.all_tasks(engine, project):

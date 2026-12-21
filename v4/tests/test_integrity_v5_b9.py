@@ -21,8 +21,8 @@ def seed(directory):
         server._engine=m
         m.add_facts([{'item_id':'old','text':'Synthetic correct state.','event_time':time.time()-120}],project='P')
         rev=revision(m.store.get('old'),m.store)
-        r=server.dispatch('memory_add_facts',{'project':'P','facts':[{'item_id':'new','text':'Synthetic incorrect state.','replaces':['old'],'event_time':datetime.fromtimestamp(time.time()-60,timezone.utc).isoformat()}],'expected_revisions':{'old':rev},'reason':'Synthetic incorrect update.','request_id':'correction'})
-        p=server.dispatch('memory_add_facts',{'project':'P','facts':[{'item_id':'restored','text':'Synthetic correct state.','replaces':['new'],'compensates':{'audit_id':r['audits'][0]['audit_id'],'restore_id':'old','restore_revision':rev}}],'mode':'preview','reason':'Synthetic compensation.'})
+        r=server.local_call('memory_add_facts',{'project':'P','facts':[{'item_id':'new','text':'Synthetic incorrect state.','replaces':['old'],'event_time':datetime.fromtimestamp(time.time()-60,timezone.utc).isoformat()}],'expected_revisions':{'old':rev},'reason':'Synthetic incorrect update.','request_id':'correction'})
+        p=server.local_call('memory_add_facts',{'project':'P','facts':[{'item_id':'restored','text':'Synthetic correct state.','replaces':['new'],'compensates':{'audit_id':r['audits'][0]['audit_id'],'restore_id':'old','restore_revision':rev}}],'mode':'preview','reason':'Synthetic compensation.'})
         args={'project':'P','facts':p['prepared_facts'],'reason':'Synthetic compensation.','expected_revisions':p['expected_revisions'],'preview_digest':p['preview_digest'],'confirmed_impacts':['new'],'request_id':'compensation','mode':'apply'}
         return args,m.store.get('old').to_dict()
 
@@ -35,7 +35,7 @@ def test_every_compensation_frontier_survives_physical_exit(tmp_path,monkeypatch
     with engine(probe) as m:
         monkeypatch.setattr(server,'_engine',m)
         m.store.fault_hook=points.append
-        result=server.dispatch('memory_add_facts',args)
+        result=server.local_call('memory_add_facts',args)
         m.store.fault_hook=None
         assert result['added']==['restored']
     assert {'before_change_event','after_change_event','before_receipt','after_receipt','before_commit','after_commit'}<=set(points)
@@ -52,7 +52,7 @@ def fault(p):
   calls+=1
   if calls==occurrence: os._exit(91)
 m.store.fault_hook=fault
-r=server.dispatch('memory_add_facts',args)
+r=server.local_call('memory_add_facts',args)
 print('ACK',json.dumps(r),flush=True)
 os._exit(92)
 '''

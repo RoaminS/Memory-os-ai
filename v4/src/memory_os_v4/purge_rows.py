@@ -186,10 +186,10 @@ def for_project(con, labels) -> Selection:
     labels = set(labels)
     marks, args = ",".join("?" for _ in labels), sorted(labels)
     selection = Selection(
-        items={r[0] for r in con.execute(f"SELECT id FROM items WHERE project IN ({marks})", args)},
-        tasks={r[0] for r in con.execute(f"SELECT DISTINCT task_id FROM task_versions WHERE project IN ({marks})", args)},
+        items={r[0] for r in con.execute(f"SELECT id FROM items WHERE project IN ({marks})", args)},  # noqa: S608 - only ``?`` marks are built
+        tasks={r[0] for r in con.execute(f"SELECT DISTINCT task_id FROM task_versions WHERE project IN ({marks})", args)},  # noqa: S608 - only ``?`` marks are built
         blocks={s for s, key in con.execute("SELECT sequence,block_key FROM block_versions") if json.loads(key)[0] in labels},
-        events={r[0] for r in con.execute(f"SELECT sequence FROM change_events WHERE project IN ({marks})",
+        events={r[0] for r in con.execute(f"SELECT sequence FROM change_events WHERE project IN ({marks})",  # noqa: S608 - only ``?`` marks are built
                                           ["project:" + label for label in args])},
         projects=labels, owners=labels, scopes=set().union(*(project_scopes(label) for label in labels)))
     _select_receipts(con, selection)
@@ -354,14 +354,14 @@ def _still_to_redact(con, entry, sequences) -> set:
 def without_kept(selection: Selection, archive, authority) -> Selection:
     """For the recovery: the rows a purge names that the authority STILL holds, unchanged since the archive (they had been
     changed when ``--resume`` ran there, so they were kept). The authority decides: they stay in the copy too."""
-    present = {table: set(authority.execute(f"SELECT {columns} FROM {table}")) for table, columns in (
+    present = {table: set(authority.execute(f"SELECT {columns} FROM {table}")) for table, columns in (  # noqa: S608 - table and column names of the tuple below
         ("item_versions", "item_id,revision,record_sha256"), ("task_versions", "task_id,revision,record_sha256"),
         ("block_versions", "sequence,block_key,record_sha256"), ("change_events", "sequence,event_id,record_sha256"),
         ("request_receipts", "sequence,request_id,record_sha256"))}
 
     def kept(table, columns):
         try:
-            return {r[0] for r in archive.execute(f"SELECT {columns} FROM {table}") if r in present[table]}
+            return {r[0] for r in archive.execute(f"SELECT {columns} FROM {table}") if r in present[table]}  # noqa: S608 - table and column names of the tuple above
         except sqlite3.OperationalError:         # an archive older than this table
             return set()
     selection.items -= kept("item_versions", "item_id,revision,record_sha256")
@@ -549,7 +549,7 @@ def execute(store, selection: Selection, changes: Changes) -> None:
         store.write("purge_item_versions", "DELETE FROM item_versions WHERE item_id=?", (item_id,))
     for task_id in sorted(selection.tasks):
         for table in ("task_lookup", "task_current", "task_versions"):
-            store.write("purge_task", f"DELETE FROM {table} WHERE task_id=?", (task_id,))
+            store.write("purge_task", f"DELETE FROM {table} WHERE task_id=?", (task_id,))  # noqa: S608 - table names of the tuple above
     for sequence in sorted(selection.blocks):
         store.write("purge_block", "DELETE FROM block_versions WHERE sequence=?", (sequence,))
     for sequence in sorted(selection.events):
@@ -616,8 +616,8 @@ def verify(before, after, selection: Selection, changes: Changes, *, receipts_ad
     """Table by table, what is left is EXACTLY the previous rows minus the selection, with the planned rewrites and
     nothing else. Raises before anything is published."""
     for table in _TABLES:
-        wanted, found = Counter(), Counter(_digest(row) for row in after.execute(f'SELECT * FROM "{table}"'))
-        for row in before.execute(f'SELECT * FROM "{table}"'):
+        wanted, found = Counter(), Counter(_digest(row) for row in after.execute(f'SELECT * FROM "{table}"'))  # noqa: S608 - table names of ``_TABLES``
+        for row in before.execute(f'SELECT * FROM "{table}"'):  # noqa: S608 - table names of ``_TABLES``
             key, record = row[0], None
             if ((table in {"items", "item_versions"} and key in selection.items)
                     or (table.startswith("task_") and key in selection.tasks)

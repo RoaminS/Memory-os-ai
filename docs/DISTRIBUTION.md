@@ -5,13 +5,22 @@ Earlier versions of this page described a GitHub CI matrix and a PyPI workflow; 
 
 ## What GitHub CI runs
 
-`.github/workflows/ci.yml` runs two jobs on every push and pull request, with tools and actions pinned:
+`.github/workflows/ci.yml` runs six jobs on every push and pull request, and once a week, with tools and actions
+pinned:
 
-- `lint`: `ruff check tests v4/src v4/tests v4/bench scripts --select E9,F`, then `ruff check tests scripts`;
+- `lint`: `ruff check tests v4/src v4/tests v4/bench scripts --select E9,F`, then `ruff check tests scripts`,
+  then, since 4.5.0, the security rules on the product, `ruff check v4/src --select S` (each exception on its line);
 - `secrets-scan`: trufflehog with `--only-verified`. An empty result does not prove that no secret exists; on a push,
-  only the pushed commits are scanned.
+  only the pushed commits are scanned;
+- `dependencies` (4.5.0): `pip-audit` on the seven locks, with the dated exceptions of `tools/pip_audit_exceptions.json`
+  (what PyPI knows that day, not a proof), and one CycloneDX inventory per lock, compared with it
+  (`tools/supply_chain_450.py`). The inventories are reproducible and not deposited; they carry no artifact hash;
+- `ui` (4.5.0): the Node tests of the two pages, and the built pages identical to their sources;
+- `ui-browser` (4.5.0): the pages in Chromium, Firefox and WebKit with axe-core, when they or what serves them changed;
+- `formal` (4.5.0): the Lean models and their comparison with the Python code, when `formal/` or a modelled source changed.
 
-`ci.yml` runs no test suite, builds nothing and publishes nothing.
+The last two say in the log of their second step whether they were played: a green job may have had nothing to prove.
+`ci.yml` runs no Python test suite, builds no distribution, deposits no artifact and publishes nothing.
 
 Since 4.1.3, `.github/workflows/linux-cells.yml` qualifies the two Ubuntu 24.04 cells on GitHub-hosted runners
 (maintainer decision D6), with actions pinned by commit SHA and tools by exact version:

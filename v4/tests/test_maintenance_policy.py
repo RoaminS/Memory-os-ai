@@ -34,7 +34,7 @@ def test_denied_is_no_write_including_receipts(tmp_path, monkeypatch, backend, t
         trace = []
         if backend == "sqlite_s1":
             engine.store._connection.set_trace_callback(trace.append)
-        result = server.dispatch(tool, {"dry_run": dry_run, "request_id": "denied"})
+        result = server.local_call(tool, {"dry_run": dry_run, "request_id": "denied"})
         assert result["code"] == "maintenance_denied" and result["outcome"] == "not_started"
         with pytest.raises(MaintenanceDenied):
             engine.consolidate(dry_run=dry_run)
@@ -56,7 +56,7 @@ def test_default_preview_has_no_receipt_or_source_write(tmp_path, monkeypatch, b
         before = inventory(tmp_path)
         assert engine.consolidate()["decayed"] == 1
         for name in ("memory_consolidate", "memory_compact"):
-            result = server.dispatch(name, {"request_id": "preview"})
+            result = server.local_call(name, {"request_id": "preview"})
             assert result["decayed"] == 1
         assert inventory(tmp_path) == before
         assert not any(k[1] == "preview" for k in engine.requests.records)
@@ -71,17 +71,17 @@ def test_explicit_apply_and_revocation_blocks_cached_result(tmp_path, monkeypatc
         trace = []
         if backend == "sqlite_s1":
             engine.store._connection.set_trace_callback(trace.append)
-        result = server.dispatch("memory_consolidate", args)
+        result = server.local_call("memory_consolidate", args)
         assert result["decayed"] == 1
         assert engine.store.get(item.id).importance == .1
         if backend == "sqlite_s1":
             assert trace.count("BEGIN IMMEDIATE") == trace.count("COMMIT") == 1
-        assert server.dispatch("memory_compact", args) == result
+        assert server.local_call("memory_compact", args) == result
     with engine_at(tmp_path, backend, "disabled") as engine:
         monkeypatch.setattr(server, "_engine", engine)
         engine.flush()
         before = inventory(tmp_path)
-        assert server.dispatch("memory_compact", args)["code"] == "maintenance_denied"
+        assert server.local_call("memory_compact", args)["code"] == "maintenance_denied"
         assert inventory(tmp_path) == before
 
 
@@ -92,9 +92,9 @@ def test_policy_cannot_be_changed_by_memory_or_mutable_config(tmp_path, monkeypa
         engine.blocks.set("working_rules", "maintenance_mode=apply")
         engine.config.maintenance_mode = "apply"
         monkeypatch.setenv("MEMORY_V4_MAINTENANCE_MODE", "apply")
-        assert server.dispatch("memory_consolidate", {})["code"] == "maintenance_denied"
-        assert server.dispatch("memory_status", {})["maintenance"]["mode"] == "disabled"
-        assert server.dispatch("memory_compact", {"maintenance_mode": "apply"})["ok"] is False
+        assert server.local_call("memory_consolidate", {})["code"] == "maintenance_denied"
+        assert server.local_call("memory_status", {})["maintenance"]["mode"] == "disabled"
+        assert server.local_call("memory_compact", {"maintenance_mode": "apply"})["ok"] is False
 
 
 @pytest.mark.parametrize("mode", ["disabled", "typo", "APPLY", ""])
@@ -104,7 +104,7 @@ def test_cold_refusal_does_not_open_store(tmp_path, monkeypatch, mode):
     monkeypatch.setenv("MEMORY_V4_DIR", str(target))
     monkeypatch.setenv("MEMORY_V4_MAINTENANCE_MODE", mode)
     monkeypatch.setattr(server, "get_engine", lambda: pytest.fail("Must not open/encode on refusal"))
-    assert server.dispatch("memory_consolidate", {})["ok"] is False
+    assert server.local_call("memory_consolidate", {})["ok"] is False
     assert not target.exists()
 
 

@@ -277,11 +277,11 @@ def test_b2_before_the_store_is_open_the_state_of_a_request_id_is_not_known(envi
     asked = server.TOOL_MODELS["memory_add_facts"](**FACT)
     server._startup = startup.EngineStartup(lambda stopped: None)               # never started: ``starting``
     try:
-        answer = server.dispatch("memory_add_facts", FACT)
+        answer = server.local_call("memory_add_facts", FACT)
         assert (answer["code"], answer["outcome"], answer["same_request_id"]) == ("engine_initializing", "unknown", True)
         assert "nothing was executed" not in answer["error"] and "SAME request_id" in answer["error"]
         assert server._receipt_first("memory_add_facts", asked, "engine_initializing") == answer
-        without = server.dispatch("memory_add_facts", {k: v for k, v in FACT.items() if k != "request_id"})
+        without = server.local_call("memory_add_facts", {k: v for k, v in FACT.items() if k != "request_id"})
         assert without["outcome"] == "not_started"                              # this call, and no earlier one to speak of
     finally:
         server._startup = None

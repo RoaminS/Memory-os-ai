@@ -414,7 +414,7 @@ def preview(*, home: Path, python: str, env: dict[str, str], clients: tuple[str,
                               code="client_consent_unselected")
     journal_root = journal_root or home / JOURNAL_SUBDIR
     token_file = token_file or home / ".config/memory-os/http.token"
-    token_state = "absent"
+    token_state = "absent"  # noqa: S105 - a state, not a credential
     if _winfs.WINDOWS:   # 4.3.0 W7-FIX: no mode bits on Windows; the token is judged by its private DACL
         token_state = windows_token_state(token_file)
     elif token_file.exists():

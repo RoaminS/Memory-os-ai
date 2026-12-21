@@ -55,7 +55,7 @@ def _parse_v3_timestamp(ts: str) -> float:
 
 
 def _deterministic_id(prefix: str, *parts: str) -> str:
-    digest = hashlib.sha1("|".join(parts).encode("utf-8")).hexdigest()[:24]
+    digest = hashlib.sha1("|".join(parts).encode("utf-8"), usedforsecurity=False).hexdigest()[:24]
     return f"{prefix}-{digest}"
 
 

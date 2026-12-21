@@ -13,6 +13,7 @@ import time
 
 from .. import __version__
 from ..store import MemoryItem
+from ..telemetry import PRIVATE_SERVER_DROPS
 from ..temporal import is_valid_at
 from .auth import create_token, http_get, call_tool
 from .. import _winfs
@@ -65,12 +66,14 @@ def probe(root: Path, settings, recovery, *, guard=lambda: None):
            # 4.4.0 (I9): its whole log stays in private-server.log below (no private-ops/logs, no rotated file, and
            # inherited MEMORY_V4_LOG_MAX_BYTES/BACKUPS are never validated in this mode).
            'MEMORY_V4_LOG_FILE': '-'}
+    for name in PRIVATE_SERVER_DROPS:
+        env.pop(name, None)
     env.pop('MEMORY_V4_PROJECT_REGISTRY', None)  # Current production registry is inactive; no external alias rewrite.
     start = time.monotonic()
     log_path = root.parent / 'private-server.log'
     fd = _winfs.open(log_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(fd, 'wb') as log:
-        proc = subprocess.Popen([sys.executable, '-B', '-m', 'memory_os_v4.server', '--transport', 'http',
+        proc = subprocess.Popen([sys.executable, '-B', '-m', 'memory_os_v4.server', '--transport', 'http',  # noqa: S603 - this interpreter, no shell
                                  '--host', '127.0.0.1', '--port', str(port), '--warm', '--read-only'],
                                 env=env, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
     try:

@@ -60,7 +60,7 @@ class Direct:
 
     async def call_tool(self, name, args):
         self.calls.append(name)
-        return types.CallToolResult(content=[types.TextContent(type="text", text=result_text(server.dispatch(name, args)))])
+        return types.CallToolResult(content=[types.TextContent(type="text", text=result_text(server.local_call(name, args)))])
 
 
 def call(relay, name, args):
@@ -119,16 +119,16 @@ def test_the_real_server_behind_the_relay_refuses_stores_nothing_and_keeps_the_i
         assert relay.journal.path.read_bytes() == b"" and engine.store.all(include_deleted=True) == []
         assert GH not in json.dumps(data)
         corrected = {**refused_args, "messages": [{"role": "user", "content": "Token rotated, see the vault."}]}
-        attested = server.dispatch("memory_request_status", {"operation": "memory_chat_save", "arguments": corrected})
+        attested = server.local_call("memory_request_status", {"operation": "memory_chat_save", "arguments": corrected})
         query = {"request_id": "chat-1", "scope": attested["scope"], "operation": "memory_chat_save",
                  "store_instance_id": attested["store_instance_id"]}
-        status = server.dispatch("memory_request_status", {**query, "raw_args_sha256": raw_args_sha256(refused_args)})
+        status = server.local_call("memory_request_status", {**query, "raw_args_sha256": raw_args_sha256(refused_args)})
         assert status["status"] == "not_found" and status["replay_permitted"] is False
         done = call(relay, "memory_chat_save", corrected)
         assert json.loads(done.content[0].text)["episodes"] == 1
         assert relay.journal.status()["unresolved_count"] == 0
         assert [r["state"] for r in relay.journal.records.values()] == ["completed"]
-        assert server.dispatch("memory_request_status", {**query, "raw_args_sha256": raw_args_sha256(corrected)})[
+        assert server.local_call("memory_request_status", {**query, "raw_args_sha256": raw_args_sha256(corrected)})[
             "status"] == "completed"
     finally:
         relay.close()

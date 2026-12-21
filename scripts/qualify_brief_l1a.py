@@ -114,7 +114,7 @@ def main():
                                             case, "relay"
                                         )
                                     if case["expect"].get("compare_modes"):
-                                        other = server.dispatch(
+                                        other = getattr(server, 'local_call', server.dispatch)(
                                             "memory_session_brief",
                                             {**case["request"], "mode": "compact"},
                                         )
@@ -122,7 +122,7 @@ def main():
                                             case["expect"]["required_ids"]
                                         ) <= ids_of(other)
                                     if case["expect"]["expand_ids"]:
-                                        detail = server.dispatch(
+                                        detail = getattr(server, 'local_call', server.dispatch)(
                                             "memory_session_brief",
                                             {
                                                 "project": case["request"]["project"],

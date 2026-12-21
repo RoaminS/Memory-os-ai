@@ -388,7 +388,7 @@ def test_the_tools_said_to_need_no_model_really_need_none_and_the_others_do(envi
     server.set_engine(engine)
     try:
         for name in sorted(server.MODEL_FREE):
-            answer = server.dispatch(name, arguments.get(name, {}))
+            answer = server.local_call(name, arguments.get(name, {}))
             assert answer.get("code") != "retrieval_unavailable" and "encoder" not in str(answer.get("error")), (name, answer)
         assert not engine._retrieval_ready
         engine._retrieval_loading = True
@@ -398,7 +398,7 @@ def test_the_tools_said_to_need_no_model_really_need_none_and_the_others_do(envi
         for name, given in needing.items():
             assert server._needs_model(name, server.TOOL_MODELS[name](**given))
         assert {"memory_search", "memory_get_context", "memory_chat_save", "memory_add_facts"} <= {
-            name for name, given in needing.items() if server.dispatch(name, given).get("code") == "engine_initializing"}
+            name for name, given in needing.items() if server.local_call(name, given).get("code") == "engine_initializing"}
         engine._retrieval_loading = False
     finally:
         server.set_engine(None)
@@ -544,7 +544,7 @@ def test_the_store_is_compared_again_by_the_engine_that_executes(environment, mo
     lexical(monkeypatch)
     token = server._expected_store.set(http_security.store_digest("another store"))
     try:
-        answer = server.dispatch("memory_block_set", {"name": "n", "text": "t", "project": "p"})
+        answer = server.local_call("memory_block_set", {"name": "n", "text": "t", "project": "p"})
         assert answer["code"] == "store_mismatch" and answer["outcome"] == "not_started"
         assert not any(server._engine.blocks.all(project="p").values())
     finally:

@@ -70,10 +70,10 @@ def worker(site, root, items, repeats):
         m.flush()
         server._engine = m
         for n in range(20):
-            result = server.dispatch('memory_block_set', {'project':'synthetic', 'name':f'b{n}', 'text':'Synthetic rules.', 'request_id':f'b{n}'})
+            result = getattr(server, 'local_call', server.dispatch)('memory_block_set', {'project':'synthetic', 'name':f'b{n}', 'text':'Synthetic rules.', 'request_id':f'b{n}'})
             assert result.get('ok') is not False, result
         for n in range(30):
-            result = server.dispatch('memory_task_create', {'project':'synthetic', 'title':f'Synthetic task {n}', 'request_id':f't{n}'})
+            result = getattr(server, 'local_call', server.dispatch)('memory_task_create', {'project':'synthetic', 'title':f'Synthetic task {n}', 'request_id':f't{n}'})
             assert result.get('ok') is True, result
         # Detailed component timings before a full envelope warms any cache.
         components = {}

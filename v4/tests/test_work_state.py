@@ -35,11 +35,11 @@ def engine(tmp_path, monkeypatch):
     value.close()
 
 
-def call(name, args, client='codex'):
+def call(name, args, client='codex', *, run=None):
     if name in {'memory_task_create', 'memory_task_update', 'memory_block_compare_and_set'}:
         from mcp.types import Implementation
         args = task_owner_arguments(args, Implementation(name=client, version='synthetic-v1'), creation=name == 'memory_task_create')
-    return server.dispatch(name, args)
+    return (run or server.local_call)(name, args)
 
 
 def test_scenarios_unchanged_and_sealed():
@@ -114,7 +114,7 @@ def test_sealed_l7b_contract(engine, scenario, monkeypatch, tmp_path):
             if 'possible_duplicates_contains' in expect:
                 assert refs['task'] in [t['task_id'] for t in result['possible_duplicates']]
             if 'history_contains' in expect:
-                current = server.dispatch('memory_task_get', {'project': scenario['project'],
+                current = server.local_call('memory_task_get', {'project': scenario['project'],
                                           'task_id': refs['task'], 'include_history': True})
                 assert any(t['provenance'].get('reopen') for t in current['history'])
             if expect.get('no_write'):
@@ -147,7 +147,7 @@ def test_W01_100_actual_two_thread_cas_races_and_append_only_history(engine):
                 barrier.wait(timeout=60)
                 return call('memory_task_update', {'project': 'p', 'task_id': task, 'expected_etag': tag,
                             'patch': {'next_action': f'cycle {i} actor {j}'}, 'reason': 'race',
-                            'request_id': f'race-{i}-{j}'})
+                            'request_id': f'race-{i}-{j}'}, run=server.local_call)      # a worker thread names its caller
             results = list(pool.map(update, (0, 1)))
             assert sum(r['ok'] for r in results) == 1
             assert next(r for r in results if not r['ok'])['code'] == 'revision_conflict'
@@ -216,7 +216,7 @@ def kill(point):
     if count==int(ordinal): os.kill(os.getpid(),signal.SIGKILL)
     count+=1
 engine.store.fault_hook=kill
-result=server.dispatch('memory_task_update',json.loads(args))
+result=server.local_call('memory_task_update',json.loads(args))
 assert result['ok'],result
 with open(root+'/ack.json','x') as stream:
     stream.write(json.dumps(result));stream.flush();os.fsync(stream.fileno())

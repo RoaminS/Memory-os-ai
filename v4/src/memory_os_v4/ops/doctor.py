@@ -185,7 +185,7 @@ def _get_without_token(url: str) -> int:
     from .auth import _OPENER
 
     try:
-        with _OPENER.open(urllib.request.Request(url), timeout=3) as resp:
+        with _OPENER.open(urllib.request.Request(url), timeout=3) as resp:  # noqa: S310 - the server URL of the settings, no proxy, no redirect
             return resp.status
     except urllib.error.HTTPError as exc:
         return exc.code

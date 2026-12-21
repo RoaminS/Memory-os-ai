@@ -134,7 +134,7 @@ def legacy_source(directory):
 
 
 def call(name, arguments):
-    result = server.dispatch(name, arguments)
+    result = server.local_call(name, arguments)
     assert "error" not in result and result.get("ok") is not False, result
     return result
 

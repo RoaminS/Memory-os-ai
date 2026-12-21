@@ -17,13 +17,13 @@ function openDrawer(type, value) {
   var wasOpen = !!A.drawer;
   A.drawer = {type: type, value: value, id: value && (value.id || value.task_id || value.event_id), status: "ready",
     error: null, history: null, confirm: false, pending: false, note: null};
+  if (!wasOpen) rememberOrigin();
   renderDrawer();
-  if (!wasOpen && A.narrow && A.narrow.matches) focusDrawer();
+  if (!wasOpen) announce("Inspector open. Escape closes it.");
 }
 
-function focusDrawer() {
-  var close = document.getElementById("mo-drawer-close");
-  if (close) close.focus();
+function rememberOrigin() {
+  A.cameFrom = document.activeElement ? document.activeElement.id : "";
 }
 
 function closeDrawer(returnFocus) {
@@ -32,12 +32,12 @@ function closeDrawer(returnFocus) {
   clear(A.el.drawer);
   setModal(false);
   if (returnFocus) {
-    var target = rowButtons()[A.sel[A.view]];
-    if (target) target.focus();
+    (rowButtons()[A.sel[A.view]] || document.getElementById(A.cameFrom) || A.el.scroll).focus();
   }
 }
 
 function openById(type, id) {
+  if (!A.drawer) rememberOrigin();
   var d = A.drawer = {type: type, value: null, id: id, status: "loading", error: null, history: null, confirm: false,
     pending: false, note: null};
   renderDrawer();
@@ -133,7 +133,7 @@ function forgetSection(d) {
       renderDrawer();
       var confirm = document.getElementById("mo-forget-confirm");
       if (confirm) confirm.focus();
-    }, {class: "btn danger", title: "Soft-delete this item (compare-and-set on its revision)"}));
+    }, {class: "btn danger", id: "mo-forget", title: "Soft-delete this item (compare-and-set on its revision)"}));
   } else {
     parts.push(h("p", {class: "note"}, "Forget this item? It is soft-deleted: it leaves every listing and search and stays "
       + "in the store's history. Only this revision is forgotten; if it changed meanwhile, nothing happens."));
@@ -142,7 +142,8 @@ function forgetSection(d) {
     parts.push(button("Cancel", function () {
       d.confirm = false;
       renderDrawer();
-    }, {class: "btn", disabled: d.pending}));
+      document.getElementById("mo-forget").focus();
+    }, {class: "btn", id: "mo-forget-cancel", disabled: d.pending}));
   }
   return h("div", {class: "drawer-actions"}, parts);
 }
@@ -281,14 +282,17 @@ function renderDrawer() {
   else if (d.type === "task") body = taskDetails(d);
   else if (d.type === "event") body = eventDetails(d);
   else body = itemDetails(d);
-  var keep = document.activeElement && A.el.drawer.contains(document.activeElement) ? document.activeElement.id : null;
+  var inside = A.el.drawer.contains(document.activeElement);
+  var keep = inside ? document.activeElement.id : "";
   fill(A.el.drawer, h("div", {class: "drawer-head"}, h("h2", {id: "mo-drawer-title"}, title), close),
     h("div", {class: "drawer-body"}, body));
   A.el.drawer.setAttribute("aria-labelledby", "mo-drawer-title");
   A.el.drawer.hidden = false;
-  setModal(!!(A.narrow && A.narrow.matches));
-  if (keep) {
-    var again = document.getElementById(keep);
-    if (again) again.focus();
+  var modal = !!(A.narrow && A.narrow.matches);
+  setModal(modal);
+  // The focus stays where it was; on a control that is gone, or behind the dialog, it goes to the Close button.
+  if (inside || modal) {
+    var again = keep ? document.getElementById(keep) : null;
+    (again && !again.disabled ? again : close).focus();
   }
 }

@@ -76,18 +76,18 @@ def main():
             for i, task in enumerate(rows):
                 guard()
                 start = time.perf_counter()
-                reply = server.dispatch('memory_task_update', {'project': task['project'], 'task_id': task['task_id'],
+                reply = getattr(server, 'local_call', server.dispatch)('memory_task_update', {'project': task['project'], 'task_id': task['task_id'],
                      'expected_etag': task['etag'], 'patch': {'next_action': 'Measured update'},
                      'reason': 'Synthetic timing', 'request_id': 'measure-' + str(i)})
                 cas.append((time.perf_counter() - start) * 1000)
                 if not reply.get('ok'):
                     raise RuntimeError('CAS failed; no performance verdict')
                 start = time.perf_counter()
-                reply = server.dispatch('memory_task_list', {'project': task['project'], 'limit': 50})
+                reply = getattr(server, 'local_call', server.dispatch)('memory_task_list', {'project': task['project'], 'limit': 50})
                 listing.append((time.perf_counter() - start) * 1000)
                 if len(reply.get('tasks', [])) != 50:
                     raise RuntimeError('List failed; no performance verdict')
-            brief = server.dispatch('memory_session_brief', {'project': 'l7b-synthetic'})
+            brief = getattr(server, 'local_call', server.dispatch)('memory_session_brief', {'project': 'l7b-synthetic'})
             size, tokens = measures(brief)
             count = len(work.all_tasks(engine, 'l7b-synthetic'))
             result.update(cas_ms=cas, list50_ms=listing, cas_p95_ms=p95(cas), list50_p95_ms=p95(listing),

@@ -42,7 +42,7 @@ def test_committed_events_all_authors_and_idempotence(tmp_path, monkeypatch, pat
                 args = mutation_client_arguments(name, args, SimpleNamespace(name='claude-code', version='1'), c)
             elif path == 'direct':
                 args['client_provenance'] = {'client_id': 'direct-client', 'client_version': '2'}
-            result = server.dispatch(name, args)
+            result = server.local_call(name, args)
             assert result.get('ok') is not False, result
             events = listing(m, 'P')['events']
             event = events[-1]
@@ -56,7 +56,7 @@ def test_committed_events_all_authors_and_idempotence(tmp_path, monkeypatch, pat
                     expected['actor_label'] = None
                 assert event['changed_by'] == expected
             count = len(events)
-            assert server.dispatch(name, args) == result
+            assert server.local_call(name, args) == result
             assert len(listing(m, 'P')['events']) == count
             return result
         # Chat WITHOUT facts must carry its author as well.
@@ -93,5 +93,5 @@ def test_unannotated_legacy_request_fingerprint_replays_after_upgrade(tmp_path, 
         # Emulate an explicit receipt made by the pre-field model. No authority
         # modification or replayed action is necessary to verify compatibility.
         old = m.execute_request('memory_block_set', scope, payload, args['request_id'], lambda:{'legacy':True})
-        assert server.dispatch('memory_block_set', args) == old
+        assert server.local_call('memory_block_set', args) == old
         assert m.blocks.get('legacy', project='P') == ''

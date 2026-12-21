@@ -36,9 +36,9 @@ def build_identity(*, cache_for=0.0) -> dict:
     if not (root / ".git").exists():
         return result
     try:
-        commit = subprocess.check_output(["git", "-C", str(root), "rev-parse", "HEAD"],
+        commit = subprocess.check_output(["git", "-C", str(root), "rev-parse", "HEAD"],  # noqa: S603, S607 - fixed command, no shell; git of the user, from the PATH of the user
                                          stderr=subprocess.DEVNULL, text=True, timeout=2).strip()
-        dirty = subprocess.run(["git", "-C", str(root), "diff", "--quiet", "HEAD", "--",
+        dirty = subprocess.run(["git", "-C", str(root), "diff", "--quiet", "HEAD", "--",  # noqa: S603, S607 - fixed command, no shell; git of the user, from the PATH of the user
                                 "v4/src", "src", "pyproject.toml"], timeout=2,
                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode
         if re.fullmatch(r"[0-9a-f]{40}", commit) and dirty in {0, 1}:

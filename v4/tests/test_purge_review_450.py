@@ -50,7 +50,7 @@ def seed(settings):
 def tool(monkeypatch, engine, name, arguments):
     with monkeypatch.context() as context:
         context.setattr(server, "_engine", engine)
-        return server.dispatch(name, arguments)
+        return server.local_call(name, arguments)
 
 
 def items(settings):

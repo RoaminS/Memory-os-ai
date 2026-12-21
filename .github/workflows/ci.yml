@@ -10,11 +10,18 @@ name: CI — lint and secrets
 # 4.3.0 (Lot 0.1) the pins are the Dependabot proposals of 2026-11-30 (#2 to #6), to be qualified by a linux-cells
 # run on feature/4.3.0 (the run is recorded in the 4.3.0 release notes once green). 4.3.1 (Lot 0.2): trufflehog pinned to
 # the SHA proposed by Dependabot PR #7 (main of trufflesecurity/trufflehog as of 2026-12-04).
+# 4.5.0 (Lot 4): ruff's security rules on the product; the locked dependencies audited and inventoried (``dependencies``,
+# every week too: an advisory can appear without any push); the Node tests and the build of the pages (``ui``, which replaces
+# the inactive ui/ci/ui-build.yml); the pages in three browsers (``ui-browser``) and the Lean models (``formal``), each only
+# when what it proves has changed (tools/ci_changes.py says it, in the log of its second step). No job has a name, a matrix,
+# an artifact nor a cache: the qualification reads the jobs by their key, and the storage quota stays untouched.
 
 on:
   push:
   pull_request:
   workflow_dispatch:
+  schedule:
+    - cron: "23 5 * * 1"
 
 permissions:
   contents: read
@@ -33,6 +40,8 @@ jobs:
       # debt in research notebooks is intentionally outside the shipping gate.
       - run: ruff check tests v4/src v4/tests v4/bench scripts --select E9,F --output-format=github
       - run: ruff check tests scripts --output-format=github
+      # 4.5.0 (Lot 4): every exception is written on its line, with its reason.
+      - run: ruff check v4/src --select S --output-format=github
 
   secrets-scan:
     runs-on: ubuntu-24.04   # 4.2.0 (D8): a fixed image, not ubuntu-latest
@@ -44,3 +53,151 @@ jobs:
       - uses: trufflesecurity/trufflehog@9a53ef55949e119aa8a644c91fb22374fb26cffc # main as of 2026-12-14
         with:
           extra_args: --only-verified
+
+  dependencies:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11"
+      # The two tools and everything they need, versions fixed (tools/audit-requirements.txt), nothing resolved here.
+      - run: python -m pip install --no-deps -r tools/audit-requirements.txt
+      - run: python tools/supply_chain_450.py sbom --output "$RUNNER_TEMP/sbom"
+      - run: python tools/supply_chain_450.py audit
+
+  ui:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: ui
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26.13.1"
+          package-manager-cache: false
+      - name: Node is exactly the pinned version
+        run: test "$(node --version)" = "v26.13.1"
+      - name: Install (no dependency; the lock has the root package only)
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Unit tests of the pages (node --test, no dependency)
+        run: node --test "tests/*.test.mjs"
+      - name: The versioned pages are exactly the build of the sources (both pages reported up to date)
+        run: |
+          node build.mjs --check > "$RUNNER_TEMP/ui-check.out"
+          cat "$RUNNER_TEMP/ui-check.out"
+          test "$(grep -c ' up to date$' "$RUNNER_TEMP/ui-check.out")" = 2
+      - name: The built pages are exactly the sha256 pinned in mcp_app.UI_FILES
+        run: |
+          for page in dashboard.html admin_host.html; do
+            sum="$(sha256sum "../v4/src/memory_os_v4/resources/ui/$page" | cut -d ' ' -f 1)"
+            grep -F "\"$page\": \"$sum\"" ../v4/src/memory_os_v4/mcp_app.py
+          done
+
+  ui-browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      UV_VERSION: "0.13.9"
+      CPYTHON: "3.11.18"
+      UV_NO_CONFIG: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: changes
+        run: python3 tools/ci_changes.py ui >> "$GITHUB_OUTPUT"
+      - if: steps.changes.outputs.ui == 'true'
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11"
+      - if: steps.changes.outputs.ui == 'true'
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26.13.1"
+          package-manager-cache: false
+      - name: Lexical runtime, with pytest (the throwaway server uses the helpers of the tests)
+        if: steps.changes.outputs.ui == 'true'
+        run: |
+          python -m pip install "uv==${UV_VERSION}"
+          uv python install "${CPYTHON}"
+          uv venv --python "${CPYTHON}" "${RUNNER_TEMP}/lexical"
+          uv pip install --python "${RUNNER_TEMP}/lexical/bin/python" --no-deps --only-binary :all: \
+            -r v4/src/memory_os_v4/resources/qualified_runtime_constraints_lexical_ubuntu2404-x86_64-py311_v1.txt \
+            -r scripts/qualify_410_pytest_pins.txt
+      - name: Playwright and axe-core as locked, then the three engines
+        if: steps.changes.outputs.ui == 'true'
+        working-directory: ui/browser
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npx --no-install playwright install --with-deps chromium firefox webkit
+      - if: steps.changes.outputs.ui == 'true'
+        run: PYTHON="${RUNNER_TEMP}/lexical/bin/python" node ui/browser/playwright.mjs
+
+  # 4.5.0 (Lot 8 wrote it, formal/README.md): the models of formal/ proved again, then the Python code compared with them,
+  # when formal/ or a modelled source differs from main (tools/ci_changes.py).
+  # Lean is the official archive of the pinned version, checked against the SHA-256 published by the GitHub API for the
+  # release asset (read on 2026-12-17): no elan. CPython from uv, as linux-cells.yml: the SQLite of a system Python may be
+  # older than the store requires.
+  formal:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      UV_VERSION: "0.13.9"
+      CPYTHON: "3.11.18"
+      UV_NO_CONFIG: "1"
+      LEAN_VERSION: "4.35.0"
+      LEAN_SHA256: "7289597a44543246c9227b8cae501767e095ce17f6d448b95fc4a8dc97268f6d"   # lean-4.35.0-linux.tar.zst
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11"
+      # At every run, without Lean (seconds): no hole, every public theorem, and the modelled Python code still the one the
+      # models describe. 3 is "proofs not checked here"; anything else but 0 is a failure, and so is a tree without formal/:
+      # this job is RED until formal/ (Lot 8) is merged, which comes before this workflow.
+      - name: Models and code still match
+        run: |
+          test -f formal/model.json || { echo "formal/ is missing: nothing can be proved" >&2; exit 1; }
+          rc=0; python formal/check_formal.py || rc=$?
+          test "$rc" = 3 || test "$rc" = 0
+      - id: changes
+        run: python3 tools/ci_changes.py formal >> "$GITHUB_OUTPUT"
+      - name: Lean (pinned archive, SHA-256 checked before extraction)
+        if: steps.changes.outputs.formal == 'true'
+        run: |
+          test "leanprover/lean4:v${LEAN_VERSION}" = "$(cat formal/lean-toolchain)"
+          archive="lean-${LEAN_VERSION}-linux.tar.zst"
+          curl -fsSL --retry 3 -o "${RUNNER_TEMP}/${archive}" \
+            "https://github.com/leanprover/lean4/releases/download/v${LEAN_VERSION}/${archive}"
+          echo "${LEAN_SHA256}  ${RUNNER_TEMP}/${archive}" | sha256sum --check --strict
+          tar --zstd -xf "${RUNNER_TEMP}/${archive}" -C "${RUNNER_TEMP}"
+          echo "LEAN=${RUNNER_TEMP}/lean-${LEAN_VERSION}-linux/bin/lean" >> "${GITHUB_ENV}"
+      - name: Proofs, axioms, fingerprints
+        if: steps.changes.outputs.formal == 'true'
+        run: python formal/check_formal.py
+      - name: Lexical runtime
+        if: steps.changes.outputs.formal == 'true'
+        run: |
+          python -m pip install "uv==${UV_VERSION}"
+          uv python install "${CPYTHON}"
+          uv venv --python "${CPYTHON}" "${RUNNER_TEMP}/lexical"
+          uv pip install --python "${RUNNER_TEMP}/lexical/bin/python" --no-deps --only-binary :all: \
+            -r v4/src/memory_os_v4/resources/qualified_runtime_constraints_lexical_ubuntu2404-x86_64-py311_v1.txt
+      - name: Python code compared with the models, mutants detected
+        if: steps.changes.outputs.formal == 'true'
+        env:
+          PYTHONPATH: v4/src
+        run: |
+          "${RUNNER_TEMP}/lexical/bin/python" formal/conformance/run.py --traces 100000 --seed "${GITHUB_RUN_NUMBER}" --mutants

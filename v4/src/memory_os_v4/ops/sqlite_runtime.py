@@ -182,7 +182,7 @@ def inspect(*, module=None) -> dict:
     finally:
         try:
             connection.close()
-        except Exception:
+        except Exception:  # noqa: S110 - closing only
             pass
     report["ok"] = report["code"] is None
     return report
@@ -207,13 +207,13 @@ def wal_probe(directory, *, module=None) -> dict:
         report["journal_mode"] = mode
         if mode == "wal":
             report.update(ok=True, code=None)
-    except Exception:
+    except Exception:  # noqa: S110 - said by the report (ok: False)
         pass
     finally:
         if connection is not None:
             try:
                 connection.close()
-            except Exception:
+            except Exception:  # noqa: S110 - closing only
                 pass
         for suffix in ("", "-wal", "-shm", "-journal"):
             try:

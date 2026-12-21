@@ -11,6 +11,7 @@ from memory_os_v4 import Config, MemoryV4, brief, server
 from memory_os_v4.models import SessionBriefIn
 from memory_os_v4.ops.durable_relay import DurableRelay
 from memory_os_v4.ops.relay import SessionToolCatalog
+from local_owner_450 import server_as_owner
 
 
 @pytest.fixture
@@ -28,8 +29,8 @@ def data(result):
 
 
 def test_direct_single_body_and_legacy_json_parsers(engine):
-    legacy = server.dispatch("memory_session_brief", {"project": "P"})
-    v2 = server.dispatch("memory_session_brief", {"project": "P", "wire_format": "compact_v2"})
+    legacy = server.local_call("memory_session_brief", {"project": "P"})
+    v2 = server.local_call("memory_session_brief", {"project": "P", "wire_format": "compact_v2"})
     assert brief.envelope(legacy).structuredContent == legacy
     assert brief.envelope(v2).structuredContent is None
     assert brief.serialized(legacy).count("UNIQUE_BODY_MARKER") == 2
@@ -43,7 +44,7 @@ def test_sdk_initialize_list_validate_and_parse_both_formats(engine):
         to_server, server_read = anyio.create_memory_object_stream(10)
         server_write, from_server = anyio.create_memory_object_stream(10)
         async with anyio.create_task_group() as group:
-            group.start_soon(server.server.run, server_read, server_write,
+            group.start_soon(server_as_owner.run, server_read, server_write,
                              server.server.create_initialization_options())
             async with ClientSession(from_server, to_server) as session:
                 await session.initialize()
@@ -73,7 +74,7 @@ class Transport:
         class Session:
             async def call_tool(self, name, args):
                 owner.arguments.append(args)
-                return brief.envelope(server.dispatch(name, args))
+                return brief.envelope(server.local_call(name, args))
         return await operation(Session())
 
 
@@ -110,7 +111,7 @@ def test_explicit_v2_on_unsupported_server_refuses_without_sending(engine):
 
 def test_old_relay_default_keeps_legacy_format(engine):
     # Frozen 4.0.6 behavior: no wire_format sent, and duplicated envelope rebuilt.
-    old_upstream = server.dispatch("memory_session_brief", {"project": "P"})
+    old_upstream = server.local_call("memory_session_brief", {"project": "P"})
     rebuilt = brief.envelope(brief.rebudget(old_upstream, ["unresolved_requests"]), structured=True)
     assert rebuilt.structuredContent is not None
     assert json.loads(rebuilt.content[0].text) == rebuilt.structuredContent
@@ -129,12 +130,12 @@ def test_catalog_never_advertises_single_body_with_required_output_schema():
 @pytest.mark.parametrize("wire", ["legacy", "compact_v2"])
 @pytest.mark.parametrize("budget", [200, 600, 1500])
 def test_large_and_error_envelopes_respect_requested_whole_budget(engine, wire, budget):
-    value = server.dispatch("memory_session_brief", {"project": "P", "wire_format": wire, "budget_tokens": budget})
+    value = server.local_call("memory_session_brief", {"project": "P", "wire_format": wire, "budget_tokens": budget})
     size, tokens = brief.measures(value)
     assert size <= 6000 and tokens <= budget
-    value = server.dispatch("memory_session_brief", {"project": "x" * 10000, "wire_format": wire, "budget_tokens": budget})
+    value = server.local_call("memory_session_brief", {"project": "x" * 10000, "wire_format": wire, "budget_tokens": budget})
     assert brief.measures(value)[1] <= budget
-    error = server.dispatch("memory_session_brief", {"wire_format": wire, "budget_tokens": budget, "invalid": True})
+    error = server.local_call("memory_session_brief", {"wire_format": wire, "budget_tokens": budget, "invalid": True})
     assert error["ok"] is False and brief.measures(error)[1] <= budget
 
 
