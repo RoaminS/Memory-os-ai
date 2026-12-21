@@ -8,7 +8,7 @@ or refuses BEFORE any import of the ML stack (torch, transformers, sentence-tran
 falling back to another location:
 
 (i)   the catalogue model (``resources/provision_v1.json``, Granite), under its EXACT catalogue spelling only: its
-      pinned snapshot in the model cache that provision uses (``provision.model_cache_setting``: owned by Memory OS AI
+      pinned snapshot in the model cache that provision uses (``provision.model_cache_setting``: owned by Memory OS ai
       by default; ``HF_HUB_CACHE`` and the Hugging Face default are read by the installations up to 4.4.1, same checks:
       ``_catalogue_cache``), ``refs/main`` equal to the pinned revision
       (``provision.checked_ref``), every catalogue file with its size and sha256 (``provision.matches``), every link
@@ -166,7 +166,7 @@ def _catalogue_cache(record: dict) -> Path:
         raise ModelPathRefused(str(exc)) from None
     if other is not None:
         logger.warning("Model %s is loaded from a Hugging Face cache that other projects may empty or change at any "
-                       "time; give Memory OS AI its own copy: %s", record["model_id"], provision.PROVISION_COMMAND)
+                       "time; give Memory OS ai its own copy: %s", record["model_id"], provision.PROVISION_COMMAND)
     return other or cache
 
 

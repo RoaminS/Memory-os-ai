@@ -1,4 +1,4 @@
-"""Memory OS v4: a local-first long-term memory engine for LLM agents."""
+"""Memory OS ai: a local-first long-term memory engine for LLM agents."""
 
 
 def _single_threaded_blas() -> None:

@@ -175,6 +175,7 @@ CLIENTS_OF_A_SERVER = {
     ("ops/hooks.py", "<module>", "from .auth import call_tool, health_ok"): 1, ("ops/hooks.py", "session_start", "call_tool"): 1,
     ("ops/sqlite_probe.py", "<module>", "from .auth import create_token, http_get, call_tool"): 1,
     ("ops/sqlite_probe.py", "probe", "call_tool"): 4, ("ops/quickstart.py", "_relay_probe", "session.call_tool"): 4,
+    ("ops/durable_relay.py", "_resolved", "s.call_tool"): 1,
     ("ops/durable_relay.py", "_status", "session.call_tool"): 1, ("ops/durable_relay.py", "call", "s.call_tool"): 2,
     ("ops/durable_relay.py", "call", "session.call_tool"): 2, ("ops/relay.py", "probe_store_identity", "session.call_tool"): 1,
     ("ops/relay.py", "_serve_stdio", "server.call_tool"): 1,        # the relay's own MCP server: the registration of its handler

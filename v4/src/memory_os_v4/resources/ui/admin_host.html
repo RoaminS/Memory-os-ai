@@ -2,11 +2,11 @@
 <html lang="en" data-theme="auto">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src 'self'; frame-src 'self'; script-src 'sha256-6tCZBfiat5AWkPh4amfmH7ZTlEjTRwEz21XrUtzhejk='; style-src 'sha256-O0ihiBmVrEXpR6zgF32+iSjzlB/WB8sQitaN6uKvW74='; base-uri 'none'; form-action 'none'; require-trusted-types-for 'script'; trusted-types 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src 'self'; frame-src 'self'; script-src 'sha256-D5P+JWJ6ehj8eVIduaKCgbCawWhpNtDF/NsWaEgbzx0='; style-src 'sha256-O0ihiBmVrEXpR6zgF32+iSjzlB/WB8sQitaN6uKvW74='; base-uri 'none'; form-action 'none'; require-trusted-types-for 'script'; trusted-types 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
 <meta name="referrer" content="no-referrer">
-<title>Memory OS</title>
+<title>Memory OS ai</title>
 <style>
 /* Design variables (contract addendum): one cobalt accent, semantic ok/warn/err, system fonts only. */
 :root,:root[data-theme="light"]{color-scheme:light;--mo-bg:#FAF9F6;--mo-surface:#FFFFFF;--mo-hover:#F2F1ED;--mo-border:rgba(0,0,0,0.08);--mo-border-2:rgba(0,0,0,0.16);--mo-field:rgba(0,0,0,0.46);--mo-text:#1A1A18;--mo-text-2:#66655F;--mo-accent:#2563EB;--mo-accent-fill:#2563EB;--mo-on-accent:#FFFFFF;--mo-ok:#15803D;--mo-warn:#B45309;--mo-err:#B91C1C;--mo-on-err:#FFFFFF;--mo-skeleton:rgba(0,0,0,0.06);--mo-shadow:0 12px 32px rgba(0,0,0,0.10)}
@@ -26,9 +26,9 @@ body{overflow:hidden}
 </head>
 <body>
 <main class="host" id="host">
-<h1 class="host-status" id="host-status" role="status" aria-live="polite">Starting the local Memory OS dashboard&hellip;</h1>
+<h1 class="host-status" id="host-status" role="status" aria-live="polite">Starting the local Memory OS ai dashboard&hellip;</h1>
 </main>
-<noscript><p class="host-status">The Memory OS dashboard needs JavaScript.</p></noscript>
+<noscript><p class="host-status">The Memory OS ai dashboard needs JavaScript.</p></noscript>
 <script>
 (function () {
 "use strict";
@@ -208,7 +208,7 @@ function hostMain(win, doc) {
     frame = doc.createElement("iframe");
     frame.setAttribute("sandbox", "allow-scripts");
     frame.setAttribute("referrerpolicy", "no-referrer");
-    frame.setAttribute("title", "Memory OS dashboard");
+    frame.setAttribute("title", "Memory OS ai dashboard");
     frame.className = "view";
     frame.addEventListener("load", function () {
       loads += 1;

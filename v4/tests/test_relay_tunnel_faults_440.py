@@ -746,7 +746,8 @@ def test_posix_nominal_mutation_and_read_cross_the_tunnel_written_once(case):
     assert case.proxy.fired("mutation") == 1 and case.proxy.rule("mutation").seen[0]["status"] == 200
     assert case.proxy.forwarded(kind="call", tool="memory_add_facts", request_id=rid) == 1
     assert {event["upstream"] for event in case.proxy.select("forward")} == {"A"}
-    assert case.states(rid) == ["prepared", "sending", "completed", "completed"]
+    # 4.5.0 (Lot 3): the status read of a call already journaled completed, with the same result, writes no line.
+    assert case.states(rid) == ["prepared", "sending", "completed"]
     assert (case.counts("A", rid)["receipts"], case.counts("A", rid)["items"]) == (1, 1)
     assert (case.counts("B", rid)["receipts"], case.counts("B", rid)["items"]) == (0, 0)
 
@@ -810,7 +811,8 @@ def test_posix_a_cut_during_a_mutation_is_uncertain_and_never_replayed(case, cut
                 assert first["status"] == "completed"
                 again = payload(await up.durable.call("memory_add_facts", add_args(case, rid, "mutation")))
                 assert again == first["result"]                       # the receipt answers, nothing is sent
-                assert case.states(rid) == ["prepared", "sending", "completed", "completed"]
+                # 4.5.0 (Lot 3): a status read again, with the same result, writes no line.
+                assert case.states(rid) == ["prepared", "sending", "completed"]
             else:
                 assert (first["status"], first["reason"]) == ("not_found", "absence_is_not_nonexecution")
                 with pytest.raises(RuntimeError, match="code=unresolved_request; mutation not sent on this attempt"):

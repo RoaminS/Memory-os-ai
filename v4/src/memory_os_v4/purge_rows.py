@@ -26,7 +26,7 @@ import unicodedata
 
 from .opening import each
 from .purge_registry import METADATA_KEY, NAMED, key_digest
-from .sqlite_store import _json
+from .sqlite_store import ACCESS_KEY, _json
 
 ENGINE_SCOPE = "__engine_internal__"
 ALL_SCOPES = ("*", json.dumps(["project", "*"]))
@@ -452,6 +452,7 @@ class Changes:
     shared_receipts: list = field(default_factory=list)        # explicit receipts of no single project, blanked
     pending: dict = field(default_factory=dict)                # (scope, request_id) -> blanked record
     metadata: dict = field(default_factory=dict)               # key -> new value
+    metadata_deleted: set = field(default_factory=set)         # 4.5.0 (Lot 3): access counts of the purged items
     vectors: int = 0
     legacy_files: int = 0
     legacy_requests: int = 0
@@ -465,7 +466,7 @@ class Changes:
                 "receipts_blanked_of_no_single_project": len(self.shared_receipts),
                 "legacy_uncertain_receipts_blanked": len(self.pending), "embedding_cache_vectors": self.vectors,
                 "legacy_files": self.legacy_files, "legacy_request_log": self.legacy_requests,
-                "metadata_records": len(self.metadata)}
+                "metadata_records": len(self.metadata), "access_counts_deleted": len(self.metadata_deleted)}
 
 
 def _redacted_event(event: dict, items: set, purge_id: str) -> dict:
@@ -512,6 +513,10 @@ def plan(con, selection: Selection, purge_id: str) -> Changes:
     kept = {k: v for k, v in chunks.items() if k not in selection.items and v not in selection.items}
     if kept != chunks:
         changes.metadata["chunk_map"] = kept
+    # 4.5.0 (Lot 3): the access count of an item goes with it (its id is in the key), as does a count left by an item that
+    # no longer exists: an item created again under that id starts from nothing.
+    left = {i for (i,) in con.execute("SELECT id FROM items")} - selection.items
+    changes.metadata_deleted = {key for key in metadata if key.startswith(ACCESS_KEY) and key[len(ACCESS_KEY):] not in left}
     changes.vectors = con.execute("SELECT count(*) FROM embedding_cache").fetchone()[0]
     if selection.legacy:
         changes.legacy_files = con.execute("SELECT count(*) FROM legacy_files").fetchone()[0]
@@ -565,6 +570,8 @@ def execute(store, selection: Selection, changes: Changes) -> None:
                     "WHERE scope=? AND request_id=?", (record, _sha(record), scope, request_id))
     for key, value in changes.metadata.items():
         store.write("purge_metadata", "UPDATE store_metadata SET value_json=? WHERE key=?", (_json(value), key))
+    for key in sorted(changes.metadata_deleted):
+        store.write("purge_metadata", "DELETE FROM store_metadata WHERE key=?", (key,))
     store.write("purge_vectors", "DELETE FROM embedding_cache")
     if selection.legacy:
         store.write("purge_legacy", "DELETE FROM legacy_files")
@@ -642,7 +649,7 @@ def verify(before, after, selection: Selection, changes: Changes, *, receipts_ad
         raise RuntimeError("Purge verification failed: the vector cache is not empty; nothing published")
     old, new = ({k: json.loads(v) for k, v in con.execute("SELECT key,value_json FROM store_metadata")
                  if k != METADATA_KEY} for con in (before, after))
-    if {**old, **changes.metadata} != new:
+    if {**{k: v for k, v in old.items() if k not in changes.metadata_deleted}, **changes.metadata} != new:
         raise RuntimeError("Purge verification failed on store_metadata: other records would change; nothing published")
     verify_others(before, after, selection.owners, changes.shared_receipts)
 

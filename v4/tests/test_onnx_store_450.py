@@ -205,6 +205,36 @@ def test_equal_witnesses_never_vouch_for_a_stored_vector(m, backend):
         assert len(ENCODED["onnx"]) == len(FACTS) and (backend == "jsonl" or cache(engine) == (len(FACTS) - 1, 1))
 
 
+def test_the_background_load_checks_the_stored_vectors_without_holding_the_lock(m):
+    """4.5.0, Lots 2 and 6: the stored ONNX vectors are set aside as missing, encoded ahead, then compared."""
+    import threading
+
+    with m.engine(work_state=True) as engine:
+        fill(engine)
+        engine.ensure_retrieval()
+        before = vectors(engine)
+    free, encode = [], onnx_embed.OnnxEmbedder.encode
+
+    def watched(self, texts):
+        def probe():
+            taken = engine._lock.acquire(timeout=5)
+            free.append(taken)
+            if taken:
+                engine._lock.release()
+        thread = threading.Thread(target=probe)
+        thread.start()
+        thread.join()
+        return encode(self, texts)
+    m.patch.setattr(onnx_embed.OnnxEmbedder, "encode", watched)
+    ENCODED["onnx"].clear()
+    fx.use_runtime(m.patch)
+    with m.engine(work_state=True) as engine:
+        engine.load_retrieval()
+        assert engine._retrieval_ready and sorted(ENCODED["onnx"]) == index_texts(engine)
+        assert free and all(free) and cache(engine) == (len(FACTS), 0)
+        assert all(np.array_equal(vectors(engine)[text], before[text]) for text in FACTS)
+
+
 def test_within_one_process_a_checked_row_is_reused_and_a_changed_one_is_not(m):
     with m.engine() as engine:
         fill(engine)
@@ -218,6 +248,31 @@ def test_within_one_process_a_checked_row_is_reused_and_a_changed_one_is_not(m):
                                (blob, hashlib.sha256(blob).hexdigest(), key))
         engine._rebuild_sql_indexes()
         assert len(ENCODED["onnx"]) == 1 and all(not np.array_equal(row, np.full(fx.DIM, 0.5)) for row in vectors(engine).values())
+
+
+def test_a_read_that_corrects_a_stored_vector_writes_nothing_and_serves_its_own(m):
+    """4.5.0, Lots 3 and 6 together: the first search finds a row that differs. Its own vector is served, the older row is
+    neither served nor replaced by the read, nor asked again; the next mutation writes it."""
+    def rows(engine):
+        return dict(engine.store._connection.execute("SELECT cache_key, vector_sha256 FROM embedding_cache"))
+
+    with m.engine() as engine:
+        fill(engine)
+        before = vectors(engine)
+        moved = next(memory.index_text(item, engine.config) for item in engine.store.all(False) if item.text == FACTS[1])
+    ENCODED["onnx"].clear()
+    fx.use_runtime(m.patch, fx.FakeRuntime(moved=(moved,)))
+    with m.engine(work_state=True) as engine:
+        kept, changes = rows(engine), engine.store._connection.total_changes
+        assert engine.execute_request("memory_search", "p", {"query": FACTS[0]}, None, lambda: engine.search(FACTS[0]))
+        assert not np.array_equal(vectors(engine)[FACTS[1]], before[FACTS[1]])
+        assert (rows(engine), engine.store._connection.total_changes) == (kept, changes)
+        ENCODED["onnx"].clear()
+        with engine._pure_read():
+            engine._rebuild_sql_indexes()
+        assert ENCODED["onnx"] == [] and rows(engine) == kept
+        engine.add_facts([{"text": "one more fact"}])
+        assert sum(rows(engine)[key] != value for key, value in kept.items()) == 1
 
 
 def test_an_altered_file_never_serves_the_stored_vectors(m):

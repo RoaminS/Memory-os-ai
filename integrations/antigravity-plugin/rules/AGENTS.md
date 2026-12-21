@@ -1,4 +1,4 @@
-# Memory OS AI (Antigravity plugin)
+# Memory OS ai (Antigravity plugin)
 
 This plugin starts its own local memory-os-ai server (stdio, SQLite, lexical search) with a store
 private to Antigravity. Until the user connects Antigravity to a shared service (see the

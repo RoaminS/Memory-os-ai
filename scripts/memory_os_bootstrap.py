@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Memory OS AI bootstrap (4.1.1, contract section 4): ONE script, standard library only.
+"""Memory OS ai bootstrap (4.1.1, contract section 4): ONE script, standard library only.
 
 A pinned copy never travels inside the wheel (it pins the SHA-256 of that wheel) and is identified
 by its own SHA-256, which every report states. It never imports ``memory_os_ai`` or
@@ -299,7 +299,7 @@ NEW_STORE_SUBPATH = ".local/share/memory-os/store"
 JOURNAL_SUBPATH = ".local/state/memory-os/quickstart"
 # Actions of the quickstart preview that write a client entry as announced ("unchanged" writes nothing).
 WRITING_ACTIONS = ("create", "replace", "unchanged")
-CONFIRM_PROMPT = "Install Memory OS AI with exactly this plan? [y/N] "
+CONFIRM_PROMPT = "Install Memory OS ai with exactly this plan? [y/N] "
 # Same digest as ``ops/quickstart.plan_digest`` (a test compares them on a real plan).
 PLAN_DIGEST_VERSION = 4   # 4 (4.2.0, D4): the backup key is part of the plan, as in ops/quickstart.py
 PLAN_DIGEST_CLIENT_KEYS = ("client", "path", "file_sha256", "action", "desired_sha256", "current_class", "ownership")
@@ -3442,7 +3442,7 @@ def interactive(options, *, pin=None, run=subprocess.run, environ=None, host=Non
                       next={"serve": serve, "doctor": doctor, "undo": undo,
                             "uninstall": follow_up(announced, [admin, "uninstall"])})
         say("")
-        say(f"Memory OS AI is installed (profile {profile}); quickstart --apply proved it with a temporary foreground "
+        say(f"Memory OS ai is installed (profile {profile}); quickstart --apply proved it with a temporary foreground "
             "server, now stopped. Start the service yourself, in the foreground (Ctrl+C stops it):")
         say(serve)
         say("  configured clients (restart them, then check that the memory-os-ai tools appear): "
@@ -3482,7 +3482,7 @@ def interactive(options, *, pin=None, run=subprocess.run, environ=None, host=Non
                         "uninstall": follow_up(announced, [admin, "uninstall"]) + " (preview), then the same with "
                                      "--apply"})
     say("")
-    say(f"Memory OS AI is installed and ready ({READY_URL}, profile {profile}).")
+    say(f"Memory OS ai is installed and ready ({READY_URL}, profile {profile}).")
     say("  configured clients (restart them, then check that the memory-os-ai tools appear): "
         + ", ".join(item["client"] for item in extras["announced"]["clients"]))
     say("  next: " + report["next"]["doctor"])
@@ -3506,7 +3506,7 @@ def render(report: dict) -> str:
     interpreter, attested, release = report["interpreter"] or {}, report["sqlite_attestation"], report["release"]
     distribution = system["distribution"] or {}
     lines = [
-        f"Memory OS AI bootstrap - {report['stage']} - writes: {report['writes'] if isinstance(report['writes'], str) else len(report['writes'])}"
+        f"Memory OS ai bootstrap - {report['stage']} - writes: {report['writes'] if isinstance(report['writes'], str) else len(report['writes'])}"
         f" - network: {report['network']}",
         f"  bootstrap sha256 : {report['bootstrap']['sha256']}",
         f"  system           : {system['os']} {system['arch']}"
@@ -3552,7 +3552,7 @@ def render(report: dict) -> str:
 
 
 def parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="memory_os_bootstrap.py", description="Memory OS AI bootstrap: preview by default "
+    p = argparse.ArgumentParser(prog="memory_os_bootstrap.py", description="Memory OS ai bootstrap: preview by default "
                                 "(no write, no network); --apply creates a durable venv through uv (never uvx).")
     p.add_argument("--uv", help="explicit path of the uv binary (>= 0.13.9); never looked up on PATH")
     p.add_argument("--profile", choices=PROFILES, help="install profile; no default")

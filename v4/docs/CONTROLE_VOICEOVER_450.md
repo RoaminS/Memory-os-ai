@@ -18,8 +18,8 @@
 
 | # | Action | Attendu | Entendu | OK |
 |---|---|---|---|---|
-| 1 | Ouvrir la page | « Memory OS », puis le cadre « Memory OS dashboard » | | ☐ |
-| 2 | Rotor (VO+U), titres | « Memory OS dashboard » comme titre de niveau 1 du cadre | | ☐ |
+| 1 | Ouvrir la page | « Memory OS ai », puis le cadre « Memory OS ai dashboard » | | ☐ |
+| 2 | Rotor (VO+U), titres | « Memory OS ai dashboard » comme titre de niveau 1 du cadre | | ☐ |
 | 3 | Tab jusqu'au champ projet | « Project », champ de texte avec liste | | ☐ |
 | 4 | Tab | « Search facts », champ de recherche | | ☐ |
 | 5 | Tab, puis flèche droite | « Facts », onglet sélectionné, 1 sur 3 ; puis « Tasks », sélectionné | | ☐ |

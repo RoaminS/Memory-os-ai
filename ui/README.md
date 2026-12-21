@@ -20,6 +20,8 @@ Python build never runs Node (D6): it ships the two built files, pinned by sha25
 - DOM only through `dom.js` (`h()`, closed lists of tags and attributes); text only through text nodes. No
   `innerHTML` or any other HTML sink, no `eval`, no inline handler, no `style` attribute (CSSOM `style.setProperty`
   only), no URL attribute, no external URL (the `SVG_NS` literal is the one exception), no font file.
+- The logo of the dashboard's header is the 3D cube of the plugins' `assets/logo.svg`, redrawn for 28 px (three faces of
+  nine square facets, no plate, no animation), with presentation attributes only: the CSP refuses a `style` attribute.
 - `bridge.js` is the only dashboard file that talks to another window; `host_bridge.js` the only one of the host page.
 - The dashboard calls exactly `mcp_app.APP_TOOLS` (D8/D24) and never shows the text of a fact that does not come from
   `memory_list_items` (A15): search and timeline only identify items, their texts are read back by ids. The timeline

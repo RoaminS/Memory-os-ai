@@ -349,7 +349,8 @@ def test_C02_completed_before_stdio_delivery_remains_discoverable(settings):
         assert report["unresolved_count"] == 0
         entries = report["recent_completed"]
         assert len(entries) == 1
-        value = call(next_relay, "memory_request_status", {"request_id": entries[0]["request_id"]}).structuredContent
+        value = call(next_relay, "memory_request_status",
+                     {"request_id": entries[0]["request_id"], "project": "p"}).structuredContent       # 4.5.0 (Lot 3)
         assert value["status"] == "completed" and value["result"] == {"effect": 1}
         assert session.effects == 1
     finally:

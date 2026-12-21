@@ -14,6 +14,7 @@ from typing import Callable
 
 from . import _winfs
 from .opening import each
+from .projects import matches
 
 
 class RequestConflictError(ValueError):
@@ -41,6 +42,20 @@ def _json(value: object) -> str:
 def raw_args_sha256(arguments: dict) -> str:
     """Transport arguments, no defaults/scope resolution and no logical request ID."""
     return hashlib.sha256(_json({k: v for k, v in arguments.items() if k != "request_id"}).encode()).hexdigest()
+
+
+def receipt_of_project(scope: str | None, project: str | None) -> bool:
+    """4.5.0 (Lot 3): may a caller working in ``project`` (None: all projects; a ``ProjectScope`` reads its aliases too)
+    read a receipt of ``scope`` (``server._request_scope``)? Its own project, or the global blocks, which every project
+    reads. A receipt of ALL projects (``"*"``, the label of none: a migration, a global maintenance) names the items of
+    the others: no."""
+    if project is None:
+        return True
+    try:
+        kind, target = json.loads(scope)
+    except (ValueError, TypeError):
+        return False
+    return kind == "global" or (kind == "project" and matches(target, project))
 
 
 def lines(path: Path):
@@ -131,7 +146,7 @@ def sync_sources(data_dir: Path) -> None:
 
     Embedding/BM25/entity files are disposable caches reconciled on startup.
     """
-    for name in ("items.jsonl", "blocks.jsonl", "meta.json"):
+    for name in ("items.jsonl", "blocks.jsonl", "meta.json", "access.json"):
         path = data_dir / name
         if path.exists():
             _winfs.fsync_file(path)                     # POSIX: open("rb") + fsync, as before (4.3.0, W2)

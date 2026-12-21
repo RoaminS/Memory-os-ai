@@ -74,7 +74,7 @@ SRC = Path(export_md.__file__).resolve().parents[2]          # the v4/src of the
 ROOT = SRC.parents[1]
 FIXTURE = golden.FIXTURE
 # sha256 of the fixture's bytes (export_md_fixture_440.py write), sealed with this module.
-FIXTURE_SHA256 = "faa2039a815c3abbed61462c80c0dc84eca5b91ec78bac9ebb5638c393d44722"
+FIXTURE_SHA256 = "03fef6256caf3b605a41916cc76c0e63019b400a998606435ae4ffd3aa9cfbfa"
 # The fixture of 4.4.x, never rewritten: the same snapshot, the same text but for the name of the mask's catalog.
 FIXTURE_V1_SHA256 = "b186c99c05852b75493c728c5d439f4a6e95636ed6e892cc5849ecf32ada076c"
 MARK = "MEMTEXT-" + "export440-" + "beef"                     # planted in memory texts and labels
@@ -227,12 +227,14 @@ def temporaries(directory: Path) -> list[str]:
 
 
 # ------------------------------------------------------------------------------------------- the sealed rendering
-def test_render_golden_v2_is_v1_but_for_the_catalog_of_the_mask():
+def test_render_golden_v2_is_v1_but_for_the_catalog_of_the_mask_and_the_name():
     data = FIXTURE.with_name("render_v1.json").read_bytes()
     assert hashlib.sha256(data).hexdigest() == FIXTURE_V1_SHA256
     old, new = json.loads(data), json.loads(FIXTURE.read_bytes())
     assert old["snapshot"] == new["snapshot"] and old["expected_text"].count("secret-guard-v1") == 1
-    assert old["expected_text"].replace("secret-guard-v1", secret_guard.CATALOG_ID) == new["expected_text"]
+    assert old["expected_text"].count("Memory OS " + "AI") == 1                       # 4.5.0 (Lot 3): the title
+    assert old["expected_text"].replace("secret-guard-v1", secret_guard.CATALOG_ID).replace(
+        "# Memory OS " + "AI export", export_md.TITLE) == new["expected_text"]
 
 
 def test_render_golden_bytes():
@@ -441,7 +443,7 @@ def test_document_structure_cannot_be_forged():
     text, stats = rendered(projects, scope="project")
     renderer = export_md._Renderer()
     assert [line for line in outside_fences(text) if HEADING.match(line)] == [
-        "# Memory OS AI export", "## Project: " + renderer.inline(label), "### Project state",
+        "# Memory OS ai export", "## Project: " + renderer.inline(label), "### Project state",
         "#### " + renderer.inline(PAYLOAD), "### Decisions", "### Active facts", "### Tasks"]
     grammar = re.compile("|".join([
         re.escape(export_md.MARKER), re.escape(export_md.TITLE), re.escape(export_md.PREAMBLE),
@@ -965,7 +967,7 @@ def test_cli_arguments_are_checked_before_anything(isolated, tmp_path):
 
 
 # ---------------------------------------------------------------------------------------------------- the writer
-DATA = (export_md.MARKER + "\n# Memory OS AI export\n\nbody " + MARK + "\n").encode("utf-8")
+DATA = (export_md.MARKER + "\n# Memory OS ai export\n\nbody " + MARK + "\n").encode("utf-8")
 
 
 def write(output, data=DATA, *, forbidden=(), replace=False) -> bool:
@@ -1293,7 +1295,10 @@ def test_posix_export_is_byte_stable_across_reads_and_access_flush(served, monke
     engine.flush()
     engine.close()
     second = export(isolated, all_projects=True, output=str(tmp_path / "B.md"), at=AT_TEXT, apply=True)
-    assert second["store_cut"]["item_versions"] > first["store_cut"]["item_versions"]     # the access flush wrote
+    # 4.5.0 (Lot 3): the access flush wrote its counts, and no version of an item any more.
+    with contextlib.closing(sqlite3.connect(isolated.store_dir / "store.sqlite3")) as db:
+        assert db.execute("SELECT count(*) FROM store_metadata WHERE key LIKE 'access:%'").fetchone()[0] > 0
+    assert second["store_cut"]["item_versions"] == first["store_cut"]["item_versions"]
     assert (tmp_path / "A.md").read_bytes() == (tmp_path / "B.md").read_bytes()
 
 

@@ -94,6 +94,18 @@ unknown. Un appel direct au serveur doit fournir ID, scope, opération,
 raw_args_sha256 et store_instance_id. Le serveur seul ne voit jamais les journaux
 locaux : sans ID ni arguments de prévalidation, il expose seulement ses capacités.
 
+**Amendement 4.5.0 (Lot 3).** Argument facultatif `project` : un reçu d'un autre
+projet, ou de tout le magasin, reçoit la réponse d'un reçu absent (serveur :
+`not_found` ; relais : `unknown`), quel que soit son état. Sans lui, rien ne change
+pour un appel direct, dont le `scope` nomme le projet, donc pour un relais 4.4.x. Via un relais
+4.5.0, l'ID seul d'un appel d'une autre session donne son statut sans son
+résultat (`project_required_for_result`) ; `project` ou `scope` le donne. Le relais
+compare `project` à la valeur inscrite au journal ; sinon (un alias) il la fait
+résoudre par le serveur (prévalidation d'un `memory_forget` jamais envoyé) et ne
+l'envoie jamais telle quelle en amont. Non résolue : `project_unresolved` et son code.
+Les appels de la session restent les siens, quel que soit `project`. Un reçu implicite dont les arguments concordent : `unknown`,
+`implicit_receipt_without_result` (une erreur interne jusqu'à la 4.4.1).
+
 | Statut | Preuve / action |
 | --- | --- |
 | completed | Reçu final durable correspondant ; résultat original, sans nouvel effet. |

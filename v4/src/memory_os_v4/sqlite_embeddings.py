@@ -1,4 +1,10 @@
-"""Disposable, fingerprinted float32 corpus-vector cache; queries stay uncached."""
+"""Disposable, fingerprinted float32 corpus-vector cache; queries stay uncached.
+
+4.5.0 (Lot 3, Codex r1 B6): a read writes nothing. The vectors encoded during a read (an engine whose encoder is
+loaded by its first search, over an incomplete cache) wait in memory (``deferred``) and are written by the next
+mutation, in its own transaction (``save_deferred``), like the access counts; a sudden stop only costs encoding them
+again.
+"""
 
 from __future__ import annotations
 
@@ -20,6 +26,8 @@ class SQLiteEmbeddings:
         # Snapshot before a cold task mutation updates meta.version. Adopt only
         # the store's declared release; never pick another release's vectors.
         self.legacy_release = store.meta.get("version")
+        self.deferred: dict[str, np.ndarray] = {}   # 4.5.0 (Lot 3): cache key -> vector, encoded during a read
+        self._saving: dict[str, np.ndarray] = {}    # written by the mutation under way, until it commits
 
     def _read_vectors(self, keys, dim):
         vectors = {}
@@ -65,6 +73,11 @@ class SQLiteEmbeddings:
         unique = list(dict.fromkeys(keys))
         vectors = self._read_vectors(unique, dim)
         stored = {key: vectors.pop(key) for key in each(list(vectors)) if reverify and self._unchecked(key, vectors[key])}
+        for key in each(unique):
+            vec = vectors.get(key)
+            if vec is None and (vec := self._saving.get(key, self.deferred.get(key))) is not None:
+                vectors[key] = vec
+                stored.pop(key, None)           # encoded by this process during a read: the older row is not asked again
         adopted = {}
         legacy_profile = None if reverify else self._legacy_profile(profile)
         if legacy_profile is not None:
@@ -82,10 +95,12 @@ class SQLiteEmbeddings:
             keys, vectors, _, _ = self._known(texts, dim, profile, reverify)
         return list({key: text for key, text in each(zip(keys, texts)) if key not in vectors}.values())
 
-    def encode(self, texts, encoder, dim, profile, *, reverify=False):
-        """``reverify`` (4.5.0, Lot 6, the experimental ONNX encoder): a stored vector that this cache did not encode or
-        check itself is encoded again, kept when the bytes are the same (a hit) and replaced otherwise (a miss). Nothing
-        written by another process is served, whatever its key says; no older key is adopted."""
+    def encode(self, texts, encoder, dim, profile, *, reverify=False, persist=True):
+        """The vectors of ``texts``, from the cache or ``encoder``. ``persist=False`` (a read): what was not in the
+        cache is kept in ``deferred``, never written here. ``reverify`` (4.5.0, Lot 6, the experimental ONNX encoder): a
+        stored vector that this cache did not encode or check itself is encoded again, kept when the bytes are the same
+        (a hit) and replaced otherwise (a miss). Nothing written by another process is served, whatever its key says; no
+        older key is adopted."""
         if not texts:
             return np.empty((0, dim), dtype=np.float32)
         with self.store._sql_lock:
@@ -106,22 +121,47 @@ class SQLiteEmbeddings:
                     vectors[key] = pending.pop(key)
                 self.hits += sum(key in same for key in each(keys))
                 self.misses -= len(same)
-            if pending:
+            if pending and not persist:
+                self.deferred.update(pending)
+                vectors.update(pending)
+            elif pending:
                 # If an engine transaction exists, cache inserts join it. Otherwise
                 # warming derived state commits separately without a business receipt.
                 # Keep all legacy rows byte-identical for rollback. Alias copies
                 # and newly encoded vectors commit together, or neither does.
                 with self.store.transaction():
                     for key, vec in each(pending.items()):
-                        blob = vec.tobytes()
-                        self.store.write(
-                            "embedding_cache",
-                            "INSERT INTO embedding_cache VALUES(?,?,?,?) "
-                            "ON CONFLICT(cache_key) DO UPDATE SET dim=excluded.dim,vector=excluded.vector,"
-                            "vector_sha256=excluded.vector_sha256",
-                            (key, dim, blob, hashlib.sha256(blob).hexdigest()),
-                        )
+                        self._insert(key, dim, vec)
                         vectors[key] = vec
             if reverify:
                 self.established.update((key, hashlib.sha256(vectors[key].tobytes()).hexdigest()) for key in each(set(keys)))
             return np.stack([vectors[key] for key in each(keys)]).astype(np.float32, copy=False)
+
+    def _insert(self, key, dim, vec):
+        blob = vec.tobytes()
+        self.store.write(
+            "embedding_cache",
+            "INSERT INTO embedding_cache VALUES(?,?,?,?) "
+            "ON CONFLICT(cache_key) DO UPDATE SET dim=excluded.dim,vector=excluded.vector,"
+            "vector_sha256=excluded.vector_sha256",
+            (key, dim, blob, hashlib.sha256(blob).hexdigest()),
+        )
+
+    def save_deferred(self):
+        """In the transaction of a mutation (``MemoryV4._flush_sql_sources``): the vectors encoded during reads. They
+        stay readable until that mutation commits (:meth:`committed`), and wait again if it rolls back
+        (:meth:`rolled_back`)."""
+        if not self.deferred:
+            return
+        with self.store.transaction():
+            for key, vec in self.deferred.items():
+                self._insert(key, len(vec), vec)
+        self._saving.update(self.deferred)
+        self.deferred.clear()
+
+    def committed(self):
+        self._saving.clear()
+
+    def rolled_back(self):
+        self.deferred = {**self._saving, **self.deferred}
+        self._saving.clear()

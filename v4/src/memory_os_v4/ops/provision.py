@@ -3,7 +3,7 @@
 No Hugging Face/model import, inference, user credential or client config access.
 Missing resources need BOTH apply and download approval. Failed staging is kept.
 
-The model cache is OWNED by Memory OS AI by default (``private_cache``), never the Hugging Face cache shared with the
+The model cache is OWNED by Memory OS ai by default (``private_cache``), never the Hugging Face cache shared with the
 other projects of the machine: another project, or a cleaner of ``~/.cache``, may empty that one or move its
 ``refs/main`` at any time (two incidents on 2026-11-04 and 2026-12-16). ``model_cache_setting`` is the one priority
 rule of where the model GOES. ``HF_HUB_CACHE`` and the Hugging Face defaults are only ever READ: source of a verified
@@ -121,7 +121,7 @@ PROVISION_COMMAND = "memory-os-admin provision --resources granite --apply"
 
 
 def private_cache(home=None) -> Path:
-    """The model cache owned by Memory OS AI (catalogue model only), in the Hugging Face layout."""
+    """The model cache owned by Memory OS ai (catalogue model only), in the Hugging Face layout."""
     return Path(home or Path.home()) / PRIVATE_CACHE_SUBPATH
 
 
@@ -662,7 +662,7 @@ def _room(cache: Path, needed: int) -> None:
 
 
 def own_local_model(*, wait_s: float = 15.0) -> str:
-    """Called by the server before it loads the model: give Memory OS AI its own copy, WITHOUT any network.
+    """Called by the server before it loads the model: give Memory OS ai its own copy, WITHOUT any network.
 
     ``configured`` (a cache was chosen: nothing to do), ``owned`` (already in place), ``copied``, or ``unavailable`` (no
     verified local copy: the pinned ``refs/main`` and the 10 files with their SHA-256). The shared cache is never

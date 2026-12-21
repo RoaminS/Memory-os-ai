@@ -1,4 +1,4 @@
-# Memory OS AI for Claude
+# Memory OS ai for Claude
 
 **Local project memory for Claude Code and Cowork: dated decisions, what was true on a given date (`at_time`), and tracked tasks.**
 
@@ -62,4 +62,4 @@ The dashboard (facts, tasks, timeline) appears only in a host that supports MCP 
 - Privacy: [memory-os-ai.dev/privacy](https://memory-os-ai.dev/privacy/)
 - License: LGPL-3.0-or-later AND MIT
 
-Memory OS AI is an independent open-source project. It is not made or endorsed by Anthropic.
+Memory OS ai is an independent open-source project. It is not made or endorsed by Anthropic.

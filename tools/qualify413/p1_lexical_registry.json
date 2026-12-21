@@ -155,6 +155,10 @@
    ],
    "motif": "4.5.0 (Lot 0, v7 de la garde) : nomme winproc.subprocess.TimeoutExpired pour le lever, sans lancer de processus ; 22 cas verts dans l'environnement lexical nu de macOS (lexnu-lot0-v7-a.xml)"
   },
+  "test_brand_450.py": {
+   "besoins": [],
+   "motif": "joué sans ML dans l'environnement lexical nu de macOS : 12 cas verts (lexnu-base2-complet-1.xml, passe complète) ; Linux et Windows : à la CI"
+  },
   "test_branding_450.py": {
    "besoins": [
     "moteur",
@@ -545,6 +549,14 @@
    ],
    "motif": "socket simulée ou port éphémère de la boucle locale ; joué sans échec par P1 de la 4.4.1 (7 cas sous Linux, 7 sous Windows)"
   },
+  "test_pure_reads_450.py": {
+   "besoins": [
+    "moteur",
+    "port",
+    "processus"
+   ],
+   "motif": "joué sans ML dans l'environnement lexical nu de macOS : 25 cas verts (lexnu-cls2-a.xml) ; Linux et Windows : à la CI"
+  },
   "test_purge_450.py": {
    "besoins": [
     "moteur",
@@ -699,6 +711,13 @@
     "processus"
    ],
    "motif": "processus enfants du même interpréteur, de Git ou de faux outils (ou seulement les types de subprocess), sans ML ; socket simulée ou port éphémère de la boucle locale ; joué sans échec par P1 de la 4.4.1 (12 cas sous Linux, 12 sous Windows) ; 4.5.0 (Lot 0, v5 de la garde) : exécute un texte de code calculé (exec), lui-même ou par un module de v4/tests qu'il charge, d'où « inconnu » ; 12 cas verts dans l'environnement lexical nu du Lot 0 (dev450/harnais/lexnu-lot0-v2.xml)"
+  },
+  "test_request_status_scope_450.py": {
+   "besoins": [
+    "moteur",
+    "processus"
+   ],
+   "motif": "joué sans ML dans l'environnement lexical nu de macOS : 12 cas verts (lexnu-cls2-a.xml) ; Linux et Windows : à la CI"
   },
   "test_restart_review_450.py": {
    "besoins": [
@@ -942,6 +961,14 @@
     "moteur"
    ],
    "motif": "profil lexical donné par une variable ou par la configuration, ou module chargé sans ouvrir de moteur sémantique ; joué sans échec par P1 de la 4.4.1 (16 cas sous Linux, 1 sous Windows) ; ses cas sémantiques sont désélectionnés nœud par nœud dans les trois listes"
+  },
+  "test_tool_annotations_450.py": {
+   "besoins": [
+    "moteur",
+    "port",
+    "processus"
+   ],
+   "motif": "joué sans ML dans l'environnement lexical nu de macOS : 6 cas verts (lexnu-cls2-a.xml) ; Linux et Windows : à la CI"
   },
   "test_tz_independence_430.py": {
    "besoins": [

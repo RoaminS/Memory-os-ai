@@ -1,4 +1,4 @@
-# Memory OS v4 — Architecture & interface spec
+# Memory OS ai, engine v4 — Architecture & interface spec
 
 Package: `memory_os_v4` (under `v4/src`). Python 3.11. Runtime deps = those already in `../.venv`
 (numpy, faiss-cpu, sentence-transformers, torch, mcp, pydantic). No new heavy deps: BM25, RRF,
@@ -26,6 +26,7 @@ entity extraction, date parsing are implemented in-house.
 | `server.py` | MCP stdio server: v3 tool names kept (`memory_session_brief`, `memory_chat_save`, `memory_search`, `memory_get_context`, `memory_status`, `memory_compact`→consolidate, `memory_ingest`, `memory_list_documents`) + new (`memory_add_facts`, `memory_block_get`, `memory_block_set`, `memory_consolidate`, `memory_timeline`, `memory_forget`) |
 | `code_anchors.py` | 4.4.0 (chantier 5, D11): `CodeAnchorIn` (the input model of an anchor, fail-closed), `normalize` (the stored form, strict) and `render` (THE reading for display and export: known keys, validated again, then `secret_guard.mask`; tolerant, counts what it hides); pure, no I/O |
 | `mcp_app.py` | 4.4.0 (MCP App, SEP-1865): the one contract of the local dashboard, pure (no I/O at import): `ui://memory-os/dashboard.html` (`text/html;profile=mcp-app`), the packaged HTML served only as its pinned sha256 bytes (`UI_FILES`), the gate by client capability (`client_supports_ui`, `present_tools`, `present_resources`), the bootstrap, `APP_TOOLS`; imported by the server, the relay and `memory-os-admin ui` (see `MCP_APP_v1.md`) |
+| `tool_annotations.py` | 4.5.0: the MCP annotations of every tool, one table for the server and the relay; a tool without one cannot be listed |
 | `instructions.py` | MCP server instructions: recall at start, **extract atomic ADD-only facts at save**, temporal phrasing, agent facts first-class |
 | `migrate.py` | read v3 `_conversation_log.jsonl` → episodes (+summary items) |
 
@@ -66,7 +67,10 @@ reopened by 4.3.1, a SQLite store keeps the anchors of the existing items throug
 but a statement that 4.3.1 creates has none (the restoration of an anchored fact by a compensation included); on
 JSONL the revision of an anchored item differs between the two versions and 4.3.1 loses the anchors at the first
 rewrite of the item (even the access flush after a search). Idea and name credited to dosaygo.
-Log semantics: every mutation appends a full record; `load()` keeps the last record per id.
+Log semantics: every mutation appends a full record; `load()` keeps the last record per id. A read appends nothing
+(4.5.0): `access_count` and `last_accessed` in memory are those of the last record plus what was counted since, which the
+next mutation stores apart (`access:<id>` rows of `store_metadata`, or `access.json`); a new record repeats the counts of
+the previous one. See "Pure reads" in `OPERATIONS.md`.
 
 ## Retrieval scoring (default config)
 ```

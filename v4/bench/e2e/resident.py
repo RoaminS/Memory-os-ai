@@ -49,6 +49,9 @@ class ResidentPool:
             model_config = ConfigDict(extra='forbid')
             conversation_id: str = Field(pattern=r'^[0-9a-f]{24}$')
         self.server.TOOL_MODELS['eval_open_conversation'] = OpenConversation
+        # 4.5.0: a tool without annotations cannot be listed. This one replaces the private store.
+        self.server.TOOL_ANNOTATIONS['eval_open_conversation'] = {
+            'readOnlyHint': False, 'destructiveHint': True, 'idempotentHint': False, 'openWorldHint': False}
         self.server.set_engine(self.memory.MemoryV4(config=self.config))
         if self.config.rerank_model:
             from memory_os_v4.rerank import CrossEncoderReranker

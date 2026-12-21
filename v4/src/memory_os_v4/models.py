@@ -452,6 +452,10 @@ class RequestStatusIn(BaseModel):
     raw_args_sha256: str | None = Field(None, pattern=r"^[0-9a-f]{64}$")
     store_instance_id: str | None = Field(None, min_length=1, max_length=200)
     arguments: dict | None = None
+    project: str | None = Field(
+        None, min_length=1, max_length=512,
+        description="The project you work in (its id or an alias): a receipt of another project is then answered as if "
+                    "it did not exist.")
 
 
 class WorkEvidenceIn(BaseModel):

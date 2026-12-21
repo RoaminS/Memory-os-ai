@@ -1,4 +1,4 @@
-"""Runtime configuration for Memory OS v4.
+"""Runtime configuration for Memory OS ai.
 
 All fields can be overridden via environment variables prefixed ``MEMORY_V4_``
 (see :meth:`Config.from_env`). Defaults follow ``docs/ARCHITECTURE.md``.
@@ -223,7 +223,7 @@ class Config:
 
     # E3 neighbor_expansion: after fusion+scoring, pull in the +-window items
     # adjacent in time within the same doc_ref (episodes ordered by
-    # event_time then insertion order), scored at hit.score * neighbor_decay.
+    # event_time then first write), scored at hit.score * neighbor_decay.
     neighbor_expansion: bool = False
     neighbor_seed: int = 20
     neighbor_decay: float = 0.6

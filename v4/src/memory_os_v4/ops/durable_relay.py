@@ -12,7 +12,7 @@ import mcp.types as types
 
 from .. import __version__
 from ..engine_errors import STORE_FAILURES, store_remedy
-from ..idempotency import _json, raw_args_sha256
+from ..idempotency import _json, raw_args_sha256, receipt_of_project
 from .request_journal import NOT_EXECUTED, RelayJournal, directory, key, not_executed
 
 READS = {"memory_status", "memory_request_status", "memory_session_brief", "memory_search",
@@ -115,6 +115,7 @@ class DurableRelay:
         # request meant for another store (``http_security``)? None: no preflight yet.
         self.expected_store = None      # "enforced" | "not_offered_upstream"
         self._refused = set()           # attempts refused by a server that could not read its store yet (``_refusal``)
+        self._sent = set()              # 4.5.0 (Lot 3): the mutations of THIS session (journal keys)
 
     def label(self):
         return self.client_label or os.environ.get("MEMORY_V4_CLIENT_ID", "unknown")
@@ -144,6 +145,24 @@ class DurableRelay:
             return await self.transport.control(op)
         return await self.transport.submit(op, replay=True)
 
+    async def _resolved(self, project):
+        """4.5.0 (Lot 3): the project id the server gives ``project`` (an alias...), read by the preflight of a soft-delete
+        that is never sent; ``(None, code)`` when it cannot be read now (unknown project, read-only window, no server)."""
+        arguments = {"project": project, "item_id": "-", "reason": "-"}
+        try:
+            checked = await self.control(lambda s: s.call_tool(
+                "memory_request_status", {"operation": "memory_forget", "arguments": arguments}))
+            data = checked.structuredContent
+            if data is None:
+                data = json.loads("".join(c.text for c in checked.content if isinstance(c, types.TextContent)))
+            kind, target = json.loads(data["scope"]) if isinstance(data, dict) and data.get("ok") is not False else (
+                None, None)
+        except Exception:  # noqa: BLE001 - no server, no contract: unresolved
+            return None, "upstream_unavailable"
+        if kind != "project" or not isinstance(target, str):
+            return None, data.get("code") if isinstance(data, dict) and isinstance(data.get("code"), str) else "unresolved"
+        return target, None
+
     async def _status(self, session, row):
         arguments = {k: row[k] for k in ("request_id", "scope", "operation", "raw_args_sha256", "store_instance_id")}
         data = body(await session.call_tool("memory_request_status", arguments))
@@ -153,11 +172,19 @@ class DurableRelay:
             raise RuntimeError("Receipt contract unavailable; no replay")
         if data.get("status") == "purged":
             # 4.5.0 (Lot 5): the mutation WAS applied, then its content was purged: no uncertainty is left, no result.
-            self.ledger().append(row, "completed")
+            known = self.ledger().records.get(self._key(row))
+            if not (known and known["state"] == "completed"
+                    and (not not_executed(known) or known.get("result_sha256") == row.get("result_sha256"))):
+                # 4.5.0 (Lot 3): journaled once, as a ``completed`` status below; nothing new to write afterwards.
+                self.ledger().append(row, "completed")
         if data.get("status") == "completed":
             if "result" not in data:
                 raise RuntimeError("Invalid completed receipt; no replay")
-            self.ledger().append({**row, "result_sha256": hashlib.sha256(_json(data["result"]).encode()).hexdigest()}, "completed")
+            digest = hashlib.sha256(_json(data["result"]).encode()).hexdigest()
+            known = self.ledger().records.get(self._key(row))
+            if not (known and known["state"] == "completed" and known.get("result_sha256") == digest):
+                # 4.5.0 (Lot 3): a status read again is journaled once (each line is an fsync).
+                self.ledger().append({**row, "result_sha256": digest}, "completed")
         elif data.get("status") == "not_found" and self._key(row) in self._refused:
             self._close_unexecuted(row)
         return data
@@ -261,13 +288,35 @@ class DurableRelay:
             # Includes resolved local entries so an explicit retry is a status read, never a replay.
             from .request_journal import scan
             records = scan(journal.path.parent, exclude=journal.path)["entries"] + list(journal.records.values())
-            matches = {key(r): r for r in records if r["request_id"] == args["request_id"]
-                       and r["endpoint_sha256"] == journal.endpoint
-                       and all(args.get(k) in (None, r[k]) for k in ("scope", "raw_args_sha256", "store_instance_id"))}
+            # 4.5.0 (Lot 3): the journals of every client and project are here. A call of another project than ``project``
+            # is answered as an unknown one, a call of this session too (Codex r1 B1). The journal holds the project id
+            # the server resolved: an alias, or a label that the journal does not hold, is resolved by the server
+            # (``_resolved``), never sent as such (a 4.4.x server refuses the argument). Among the calls that remain,
+            # those of this session come first.
+            project = None if args.get("project") == "*" else args.get("project")
+            candidates = {key(r): r for r in records if r["request_id"] == args["request_id"]
+                          and r["endpoint_sha256"] == journal.endpoint
+                          and all(args.get(k) in (None, r[k]) for k in ("scope", "raw_args_sha256", "store_instance_id"))}
+            visible = {k: r for k, r in candidates.items() if receipt_of_project(r["scope"], project)}
+            if not visible and project is not None:
+                # Asked whatever the journal holds, so that the answer tells nothing of the other projects.
+                resolved, why = await self._resolved(project)
+                if resolved is None:
+                    return response({"status": "unknown", "reason": "project_unresolved", "code": why,
+                                     "replay_permitted": False, "notice": (
+                                         "The server could not resolve this project now; give the project id written "
+                                         "in scope, or the scope itself.")})
+                visible = {k: r for k, r in candidates.items() if receipt_of_project(r["scope"], resolved)}
+            matches = {k: r for k, r in visible.items() if k in self._sent} or visible
             if len(matches) != 1:
                 return response({"status": "unknown", "reason": "local_identity_missing_or_ambiguous", "replay_permitted": False})
             row = next(iter(matches.values()))
-            return response(await self.control(lambda s: self._status(s, row)))
+            data = await self.control(lambda s: self._status(s, row))
+            if "result" in data and not (args.get("project") or args.get("scope") or key(row) in self._sent):
+                # An identifier alone settles what became of a call of another session; its result, which belongs to a
+                # project, goes to who names that project.
+                data = {**{k: v for k, v in data.items() if k != "result"}, "reason": "project_required_for_result"}
+            return response(data)
         mutation = name in MUTATIONS and not (name in {'memory_add_facts', 'memory_chat_save'} and args.get('mode') == 'preview')
         compact_brief = name == "memory_session_brief" and args.get("mode", "compact") == "compact"
         brief_wire = args.get("wire_format", "compact_v2" if "compact_v2" in self.brief_wire_formats else "legacy")
@@ -455,6 +504,7 @@ class DurableRelay:
                     captured["code"] = "request_conflict"
                     raise RuntimeError("Logical request identity conflict; mutation not sent")
                 captured["code"] = "preflight_unavailable"  # 4.4.0 (Lot 5, E4): a failed status read sent nothing
+                self._sent.add(self._key(row))              # the same arguments: the call is this session's too
                 status = await self._status(session, row)
                 if status["status"] == "completed":
                     return response(status["result"])
@@ -467,6 +517,7 @@ class DurableRelay:
                 captured["code"] = "unresolved_request"
                 raise RuntimeError("Unresolved logical request; mutation not sent, no replay")
             captured["code"] = "journal_not_durable"
+            self._sent.add(self._key(row))
             journal.append(row, "prepared")
             journal.append(row, "sending")  # fsync must succeed BEFORE entering call_tool.
             captured["code"] = "outcome_uncertain"

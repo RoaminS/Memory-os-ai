@@ -20,10 +20,11 @@ import weakref
 from . import _winfs
 from .config import LEXICAL_MARKER, PROFILE_LEXICAL, PROFILE_SEMANTIC
 from .opening import each, watch
-from .store import MemoryItem, Store, VALID_KINDS
+from .store import MemoryItem, Store, VALID_KINDS, access_counts
 
 MIN_SQLITE = (3, 51, 3)
 APPLICATION_ID = 0x4D4F5334
+ACCESS_KEY = "access:"                  # 4.5.0 (Lot 3): the prefix of the access counts' keys in store_metadata
 SCHEMA_VERSION = 8
 
 SCHEMA = (
@@ -129,6 +130,12 @@ def schema_checksums():
 
 def _json(value) -> str:
     return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
+
+
+def read_access(connection) -> dict:
+    """The access counts stored in ``store_metadata`` (``store.access_counts``); ValueError if one is not valid."""
+    return access_counts({key[len(ACCESS_KEY):]: json.loads(value) for key, value in each(connection.execute(
+        "SELECT key,value_json FROM store_metadata WHERE substr(key,1,?)=?", (len(ACCESS_KEY), ACCESS_KEY)))})
 
 
 def validate_sqlite_target(directory: Path) -> None:
@@ -729,6 +736,7 @@ class SQLiteStore(Store):
                 raise RuntimeError("SQLite commit outcome uncertain; inspect/reopen before further writes")
             level = self._depth
             savepoint = f"store_{level}"
+            counted = dict(self._dirty_access)      # 4.5.0 (Lot 3): earlier reads outlive the failure of this mutation
             if level == 0:
                 # Invalidate even when BEGIN/action/COMMIT later fails or rolls back.
                 self._readiness_generation += 1
@@ -761,9 +769,9 @@ class SQLiteStore(Store):
                         else:
                             self._connection.execute(f"ROLLBACK TO SAVEPOINT {savepoint}")
                             self._connection.execute(f"RELEASE SAVEPOINT {savepoint}")
+                    self._dirty_access = counted
                     self.load()
                     self.load_chunk_map()
-                    self._dirty_access.clear()
                 except BaseException:
                     self._poisoned = True  # Recovery failure cannot expose uncommitted state as ready.
                     raise
@@ -806,8 +814,22 @@ class SQLiteStore(Store):
                 if (item.id, item.project, item.kind) != (item_id, project, kind):
                     raise RuntimeError("SQLite head fields disagree with their record")
                 self.items[item.id] = item
+            # 4.5.0 (Lot 3): the rank of the first write. A new row goes after all the others; ``item_versions`` has no
+            # INTEGER PRIMARY KEY, so ``VACUUM`` may renumber its rows: they keep their relative order (tested, SQLite does
+            # not promise it). Were it lost, neighbours of one date would follow the new order of the rows.
+            self.written = {item_id: rank for rank, (item_id,) in enumerate(self._connection.execute(
+                "SELECT item_id FROM item_versions GROUP BY item_id ORDER BY min(rowid)"))}
+            self._order_items()             # 4.5.0 (Lot 3): never the order of the rows (``store.item_order``)
             row = self._connection.execute("SELECT value_json FROM store_metadata WHERE key='metadata'").fetchone()
             self.meta = json.loads(row[0]) if row else {}
+            stored = self._stored_access()
+            # 4.5.0 (Lot 3): counts of items that no longer exist (a purge older than this rule): dropped by the next
+            # flush, never inherited by an item created again under the same id.
+            self._gone_access = {item_id for item_id in stored if item_id not in self.items}
+            self._apply_access(stored)
+
+    def _stored_access(self):
+        return read_access(self._connection)
 
     def append_many(self, items: list[MemoryItem]) -> None:
         if not items:
@@ -825,14 +847,14 @@ class SQLiteStore(Store):
                 previous = self._connection.execute(
                     "SELECT record_json FROM item_versions WHERE item_id=? AND revision=?",
                     (item.id, old[2])).fetchone() if old else None
-                # Preserve unknown legacy fields through later corrections/forget/access flush.
-                record = _json({**(json.loads(previous[0]) if previous else {}), **item.to_dict()})
+                # Preserve unknown legacy fields through later corrections/forget.
+                record = _json({**(json.loads(previous[0]) if previous else {}), **self._version(item)})
                 self.write("item_version", "INSERT INTO item_versions VALUES(?,?,?,?,?)",
                                          (item.id, revision, record, hashlib.sha256(record.encode()).hexdigest(), time.time()))
                 self.write("item_head", "INSERT INTO items VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE "
                                          "SET current_revision=excluded.current_revision",
                                          (item.id, item.project, item.kind, revision))
-                self.items[item.id] = item
+            self._place_all(items)
 
     def save_meta(self, meta: dict) -> None:
         with self.transaction():
@@ -853,8 +875,22 @@ class SQLiteStore(Store):
             self.chunk_owner = dict(value)
 
     def flush_access(self) -> None:
+        """4.5.0 (Lot 3): one small row per item read since the last mutation, in the mutation's own transaction."""
+        gone = getattr(self, "_gone_access", set()) | {item_id for item_id in self._dirty_access
+                                                       if item_id not in self._access}
+        if not self._dirty_access and not gone:
+            return
         with self.transaction():
-            super().flush_access()
+            for item_id in sorted(gone):                 # an item read, then gone (no count is kept for it)
+                self.write("access_gone", "DELETE FROM store_metadata WHERE key=?", (ACCESS_KEY + item_id,))
+            for item_id in self._dirty_access:
+                if item_id in self._access:
+                    count, last = self._access[item_id]
+                    self.write("access", "INSERT INTO store_metadata VALUES(?,?) "
+                                         "ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json",
+                                         (ACCESS_KEY + item_id, _json({"count": count, "last": last})))
+            self._dirty_access.clear()
+            self._gone_access = set()
 
     def history(self, item_id: str) -> list[MemoryItem]:
         with self._sql_lock:
@@ -912,6 +948,7 @@ class SQLiteStore(Store):
                 for row in each(self._connection.execute("SELECT value_json FROM store_metadata")):
                     if not isinstance(json.loads(row[0]), dict):
                         return False
+                read_access(self._connection)           # 4.5.0 (Lot 3): a damaged count is a damaged store
                 for table in ("block_versions", "request_receipts", "legacy_request_log", "legacy_pending_requests", "change_events"):
                     for record, checksum in each(self._connection.execute(
                         f"SELECT record_json,record_sha256 FROM {table}"  # noqa: S608 - table names of the tuple above

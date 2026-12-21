@@ -2040,7 +2040,7 @@ def prepare(settings, *, clients=DEFAULT_CLIENTS, home=None, python=None, backen
 
     def planned(name):
         """``(resource plan, service, adopted cache)``. The definition is recognised whatever the state of any cache. The
-        model goes into the cache of Memory OS AI, also for an installation that declares another one (read, never
+        model goes into the cache of Memory OS ai, also for an installation that declares another one (read, never
         written; its definition is not changed). When that cache is damaged, an installation whose own cache is intact
         goes on with it."""
         refusal = None
@@ -2233,7 +2233,7 @@ def prepare(settings, *, clients=DEFAULT_CLIENTS, home=None, python=None, backen
     notices = []
     if adopted is not None and not provision.same_path(adopted, provision.private_cache()):
         notices.append('model_cache_shared: the service definition names a cache that other projects may empty; it is '
-                       'only read and the definition is kept, and the model is loaded from the cache of Memory OS AI')
+                       'only read and the definition is kept, and the model is loaded from the cache of Memory OS ai')
     if backend == 'sqlite' and key_plan['state'] == 'absent' and key_plan['action'] == 'none':
         notices.append(f'backup_key_missing: {settings.backup_key} is absent on this existing installation; a '
                        'reconfiguration never creates it: restore your copy, or run memory-os-admin backup-key create')

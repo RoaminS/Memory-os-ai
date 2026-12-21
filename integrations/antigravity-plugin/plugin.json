@@ -1,6 +1,6 @@
 {
   "name": "memory-os-ai",
-  "displayName": "Memory OS AI",
+  "displayName": "Memory OS ai",
   "version": "4.4.1",
   "description": "Local-only SQLite project memory: dated decisions, bi-temporal recall (at_time), compare-and-set tasks across sessions. No cloud, no internal LLM.",
   "logo": "assets/logo.svg",

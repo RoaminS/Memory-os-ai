@@ -487,7 +487,7 @@ function showFatal(error) {
   busy(false);
   var retry = error.code === "no_host" ? null : retryBoot;
   fill(A.el.scroll, error.code === "no_host"
-    ? emptyBox("Memory OS dashboard", error.message)
+    ? emptyBox("Memory OS ai dashboard", error.message)
     : errorBox(error, retry, "Dashboard unavailable"));
 }
 

@@ -50,7 +50,7 @@ def _secret(path: Path, label: str, *, required: bool, key: bool = False) -> Che
             _check_key_directories(path)
         except SecretFileError as exc:
             return Check(label, "FAIL", str(exc), "inspect the directory named above with icacls (read only); "
-                         "Memory OS AI never changes an ACL")
+                         "Memory OS ai never changes an ACL")
         except OSError as exc:
             return Check(label, "FAIL", f"{path}: the directories of the backup key path cannot be read "
                          f"({type(exc).__name__}); nothing created or changed")

@@ -1,5 +1,5 @@
 """Files of the EXPERIMENTAL ONNX encoder (``onnx_embed``): their own pinned set, in a folder of their own below the
-model cache of Memory OS AI (``provision.model_cache_setting``: ``MEMORY_V4_MODEL_CACHE``, else the owned cache).
+model cache of Memory OS ai (``provision.model_cache_setting``: ``MEMORY_V4_MODEL_CACHE``, else the owned cache).
 
 Separate from the PyTorch files on purpose: neither set is part of the other, completes it or damages it, going back to
 PyTorch needs no file operation, and each set stays below ``provision.CAP``. The 25 MB tokenizer is therefore stored

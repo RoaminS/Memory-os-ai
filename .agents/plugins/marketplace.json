@@ -1,7 +1,7 @@
 {
   "name": "memory-os-ai",
   "interface": {
-    "displayName": "Memory OS AI"
+    "displayName": "Memory OS ai"
   },
   "plugins": [
     {

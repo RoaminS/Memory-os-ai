@@ -1163,7 +1163,7 @@ def test_windows_install_ps1_truncated_never_runs_and_never_exits_zero(tmp_path)
             rows.append({"cut": cut, "rc": done.returncode, "requests": len(server.log),
                          "stderr": done.stderr.strip().splitlines()[:1]})
             assert done.returncode != 0 and server.log == [] and leftovers(profile["temp"]) == [], rows[-1]
-            assert not (case / "probe.json").exists() and "Memory OS AI" not in done.stdout, rows[-1]
+            assert not (case / "probe.json").exists() and "Memory OS ai" not in done.stdout, rows[-1]
         results[shell_name(shell)] = rows
     measure("install_ps1_truncated", size=INSTALL_PS1.stat().st_size, **results)
 
@@ -4284,7 +4284,7 @@ def test_windows_f7_install_ps1_after_y_applies_exactly_the_announced_plan_and_a
     del secrets
     said = first["output"][-4000:]
     assert first["prompt_seen_s"] is not None and first["returncode"] == 0, said
-    assert "Memory OS AI is installed" in _p1b_flat(first["output"]), said
+    assert "Memory OS ai is installed" in _p1b_flat(first["output"]), said
     # ---- every step in order, exactly the announced clients, the apply bound to the preview's own digest
     assert all(event["argv"][0] in (uv, python) for event in children), [e["argv"][0] for e in children]
     assert verbs == [["--version"], ["--version"], ["python", "install"], ["venv", "--no-config"],

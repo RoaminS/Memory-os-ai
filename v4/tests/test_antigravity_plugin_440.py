@@ -55,12 +55,12 @@ TEXTS = ("README.md", "rules/AGENTS.md", "skills/memory-os-workflow/SKILL.md")
 # Each file, with the package version written as SOURCE_VERSION. A change of a text is reviewed, then pinned here.
 BUNDLE_SHA256 = {
     **{name: SOURCE_SHA256[name] for name in VERBATIM},
-    "README.md": "060f3b69ba6d4e9669efa579245c16658228ad343652c44202228e25f1bc2642",
+    "README.md": "144accc4771191e5c2159ca0adea14b02d95d2f46af6cda06d801f8459e433ac",
     "assets/logo.svg": "5d75d6930999bf3cc5b4129b6531d9a4ac021afe2715d7623136ce782e701d07",
     "mcp_config.json": "68748070b566b0259d540c44668a2b6ff7431e75c189e4da7cb31e33bca774ac",
-    "plugin.json": "93d1b648233228041433c37d817e3d2749d653a9a51ee62ac1038c779854dfc0",
-    "rules/AGENTS.md": "69c2a584950316e67426b27b9c7eef5ab54dce466f76d87fe82dd1f1cab61cce",
-    "skills/memory-os-workflow/SKILL.md": "7daf5bf8eb1b7373c3411bc053889d7109da4fd9fa54ba3e69b69d9e7c412c1d",
+    "plugin.json": "c42447a13316307f8b3d264ab3c99da3b788ef80fc719ee3a1466ba7a2c1edbc",
+    "rules/AGENTS.md": "26a6e0fc379585c00ea80ecf4e293e90c1291b1388e44040f71b14717a88f897",
+    "skills/memory-os-workflow/SKILL.md": "50d0621b39dba2ca32219aaa02c58b84374bbf55e027e7aca9f784365b67034e",
 }
 # G2: the only places that name a version, and how many times.
 VERSION_LINES = {"plugin.json": 1, "mcp_config.json": 1, "README.md": 2}
@@ -253,7 +253,7 @@ def test_the_rules_carry_the_agents_md_block_byte_for_byte():
     assert AGENTS_MD.startswith(BEGIN) and AGENTS_MD.endswith(END)
     assert rules.count(AGENTS_MD) == 1 and rules.count(BEGIN) == 1 and rules.count(END) == 1
     before, after = rules.split(AGENTS_MD)
-    assert before.startswith("# Memory OS AI (Antigravity plugin)\n") and after.strip()
+    assert before.startswith("# Memory OS ai (Antigravity plugin)\n") and after.strip()
     assert "memory-os-ai agents-md v" not in before + after and "<!--" not in before + after
     outside = " ".join((before + after).split())
     assert "store private to Antigravity" in outside and "`memory_open_dashboard` only when the user asks" in outside

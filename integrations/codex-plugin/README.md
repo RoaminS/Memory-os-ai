@@ -1,4 +1,4 @@
-# Memory OS AI for Codex
+# Memory OS ai for Codex
 
 **Local project memory for Codex and the ChatGPT desktop app: dated decisions, what was true on a given date (`at_time`), and tracked tasks.**
 
@@ -11,7 +11,7 @@ codex plugin marketplace add RoaminS/Memory-os-ai
 codex plugin add memory-os-ai@memory-os-ai
 ```
 
-In Codex, `/plugins` then shows the plugin. In the ChatGPT desktop app, restart the app and choose the "Memory OS AI" source in the Plugins Directory.
+In Codex, `/plugins` then shows the plugin. In the ChatGPT desktop app, restart the app and choose the "Memory OS ai" source in the Plugins Directory.
 
 Prerequisite: [`uv`](https://docs.astral.sh/uv/) on your `PATH`. `uvx` uses Python 3.11 and downloads it if it is missing.
 
@@ -45,4 +45,4 @@ The server needs your computer: Codex CLI, and local threads in the ChatGPT desk
 - Privacy: [memory-os-ai.dev/privacy](https://memory-os-ai.dev/privacy/)
 - License: LGPL-3.0-or-later AND MIT
 
-Memory OS AI is an independent open-source project. It is not made or endorsed by OpenAI.
+Memory OS ai is an independent open-source project. It is not made or endorsed by OpenAI.

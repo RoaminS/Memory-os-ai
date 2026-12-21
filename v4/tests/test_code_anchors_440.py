@@ -412,7 +412,9 @@ def test_the_jsonl_store_keeps_the_anchors_and_a_431_rewrite_loses_them(tmp_path
     store = Store(root)
     assert store.get("j1").code_anchors == ANCHORS and store.get("j1").access_count == 1
     assert store.get("j2").code_anchors == [] and store.check_integrity()
-    record = json.loads((root / "items.jsonl").read_text(encoding="utf-8").splitlines()[-1])
+    # 4.5.0 (Lot 3): the access flush writes no version any more, so the version of j1 is still the first line.
+    [record] = [row for row in map(json.loads, (root / "items.jsonl").read_text(encoding="utf-8").splitlines())
+                if row["id"] == "j1"]
     legacy = MemoryItem.from_dict({key: value for key, value in record.items() if key != "code_anchors"})
     store.append(legacy)                                                            # 4.3.1 on JSONL: last record wins
     assert Store(root).get("j1").code_anchors == [] and Store(root).check_integrity()

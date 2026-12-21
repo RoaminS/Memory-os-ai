@@ -3,7 +3,7 @@
 # this script never runs anything and never exits 0).
 trap 'printf "%s\n" "memory-os-ai install: this script is incomplete (truncated download); nothing was run" >&2; exit 1' EXIT
 #
-# Memory OS AI: one-command install (since 4.1.3; this copy pins v4.4.1), published as a Release asset next to memory_os_bootstrap.py and
+# Memory OS ai: one-command install (since 4.1.3; this copy pins v4.4.1), published as a Release asset next to memory_os_bootstrap.py and
 # SHA256SUMS. Run it so that a failed download is a failure (pipefail), with curl ignoring any curlrc (-q) and
 # speaking HTTPS only, redirects included:
 #
@@ -70,7 +70,7 @@ main() {
   say() { printf '%s\n' "$*"; }
   refuse() { printf 'memory-os-ai install: %s\n' "$*" >&2; exit 1; }
 
-  say "Memory OS AI $RELEASE_TAG: one-command install. Nothing is written in your home, store or client configuration,"
+  say "Memory OS ai $RELEASE_TAG: one-command install. Nothing is written in your home, store or client configuration,"
   say "and no service is installed, before your answer to its single question; the only writes before it are the"
   say "verified bootstrap and SHA256SUMS of this release, and the xcrun cache Apple's python3 launcher may create, all"
   say "in a private temporary directory (the only thing created in TMPDIR), removed at exit."

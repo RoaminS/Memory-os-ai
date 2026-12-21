@@ -303,7 +303,7 @@ without tasks. Existing installations are never migrated implicitly: back up and
 
 The semantic profile keeps its model in a folder of its own, `~/.local/share/memory-os/models/hf-cache` (same place on
 every system), never in the Hugging Face cache that your other projects share: emptying or updating that one does not
-affect Memory OS AI. A model already there is copied after its revision, sizes and SHA-256 are checked, without any
+affect Memory OS ai. A model already there is copied after its revision, sizes and SHA-256 are checked, without any
 download. Choose another folder with `MEMORY_V4_MODEL_CACHE`; `HF_HUB_CACHE` and `HF_HOME` are only read. The next
 start of an older installation gives it its own verified copy; `memory-os-admin doctor` (`model-cache`) says where the
 model is loaded from ([details](v4/docs/OPERATIONS.md#model-cache)).

@@ -19,7 +19,7 @@ import tempfile
 import time
 import uuid
 
-from ..sqlite_store import APPLICATION_ID, MIN_SQLITE, MIGRATIONS, SCHEMA_VERSION, schema_checksums, _json
+from ..sqlite_store import APPLICATION_ID, MIN_SQLITE, MIGRATIONS, SCHEMA_VERSION, read_access, schema_checksums, _json
 from ..store import MemoryItem, VALID_KINDS
 from .. import _winfs
 from .backup import BackupError, load_key, sha256, _log
@@ -257,6 +257,10 @@ def inventory(con, guard=lambda: None):
     identity = meta.get("store_instance_id")
     if not isinstance(identity, str) or not identity:
         raise BackupError("Store identity missing")
+    try:
+        read_access(con)                    # 4.5.0 (Lot 3): the access counts, refused damaged as at reopening
+    except ValueError as exc:
+        raise BackupError("Access count damaged") from exc
     counter = con.execute("SELECT value FROM receipt_counter WHERE id=1").fetchone()[0]
     maximum = con.execute("SELECT COALESCE(max(sequence),0) FROM request_receipts").fetchone()[0]
     if counter < maximum:

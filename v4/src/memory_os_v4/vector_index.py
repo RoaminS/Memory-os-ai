@@ -98,11 +98,23 @@ class VectorIndex:
         if int_ids:
             self._index.remove_ids(np.array(int_ids, dtype=np.int64))
 
-    def search(self, vec: np.ndarray, top_k: int) -> list[tuple[str, float]]:
+    def search(self, vec: np.ndarray, top_k: int, owner: dict[str, str] | None = None) -> list[tuple[str, float]]:
+        """The ``top_k`` best vectors, best first. 4.5.0 (Lot 3, Codex r1 B4): equal scores come in id order, and that
+        order is applied BEFORE the cut at ``top_k``: FAISS keeps an arbitrary part of the vectors tied at its cut,
+        which follows the order of the index (rebuilt in the order of the store at each restart). The search is widened
+        until it passes the tie (to the whole index at worst, the cost of this flat index anyway); with different
+        scores, the result is FAISS's own. ``owner`` (chunk id -> item id, multi_vector) orders a tie by item, then
+        id."""
         if self.ntotal == 0 or top_k <= 0:
             return []
         query = np.ascontiguousarray(vec.reshape(1, -1).astype(np.float32))
-        scores, ids = self._index.search(query, min(top_k, self.ntotal))
+        total = self.ntotal
+        k = min(top_k + 1, total)                       # one more than wanted: is the last one kept tied with the next?
+        while True:
+            scores, ids = self._index.search(query, k)
+            if k >= total or scores[0][-1] < scores[0][top_k - 1]:
+                break
+            k = min(2 * k, total)
         out: list[tuple[str, float]] = []
         for score, iid in zip(scores[0], ids[0]):
             if iid == -1:
@@ -110,7 +122,9 @@ class VectorIndex:
             sid = self._int_to_str.get(int(iid))
             if sid is not None:
                 out.append((sid, float(score)))
-        return out
+        owner = owner or {}
+        out.sort(key=lambda hit: (-hit[1], owner.get(hit[0], hit[0]), hit[0]))
+        return out[:top_k]
 
     def get_one(self, sid: str) -> np.ndarray | None:
         return self._vecs.get(sid)

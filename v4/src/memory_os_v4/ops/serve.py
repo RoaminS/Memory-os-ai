@@ -66,7 +66,7 @@ STOP_MARGIN_SECONDS = 3.0         # E5: the stop ends within WAL_WAIT_SECONDS + 
 CREATE_NEW_PROCESS_GROUP = 0x0000_0200   # Win32 process creation flag (subprocess.CREATE_NEW_PROCESS_GROUP)
 
 UNQUALIFIED_ENV = "MEMORY_V4_PLATFORM_UNQUALIFIED"
-UNQUALIFIED_WARNING = ("WARNING: unqualified platform ({label}): Memory OS AI makes no qualification claim here; "
+UNQUALIFIED_WARNING = ("WARNING: unqualified platform ({label}): Memory OS ai makes no qualification claim here; "
                        "lexical profile, foreground `serve` only, no service installed. Report problems with the "
                        "platform named.")
 

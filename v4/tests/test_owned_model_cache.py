@@ -1,4 +1,4 @@
-"""The model cache owned by Memory OS AI: where the catalogue model goes, what is copied, what is loaded.
+"""The model cache owned by Memory OS ai: where the catalogue model goes, what is copied, what is loaded.
 
 One rule for WRITING: ``--cache-dir`` > ``MEMORY_V4_MODEL_CACHE`` > the owned cache. ``HF_HUB_CACHE`` is only read.
 

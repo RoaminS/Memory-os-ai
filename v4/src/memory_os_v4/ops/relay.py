@@ -1594,11 +1594,13 @@ class SessionToolCatalog:
         """The catalog as THIS downstream client may see it (4.4.0, A2): ``mcp_app.present_tools`` of the snapshot,
         the very gate of the stdio server; closed by default (no UI tool, no UI ``_meta``)."""
         from ..models import RequestStatusIn
+        from ..tool_annotations import TOOL_ANNOTATIONS
         # Always own this descriptor: an upstream outputSchema could reject the
         # relay-local unresolved inventory, which has a different response shape.
         local = types.Tool(name="memory_request_status",
                            description="Local unresolved calls; no automatic replay. Available during upstream outages.",
-                           inputSchema=RequestStatusIn.model_json_schema(), icons=branding.tool_icons())
+                           inputSchema=RequestStatusIn.model_json_schema(), icons=branding.tool_icons(),
+                           annotations=types.ToolAnnotations(**TOOL_ANNOTATIONS["memory_request_status"]))
         return mcp_app.present_tools([tool.model_copy(deep=True) for tool in self._tools], ui) + [local]
 
     def names(self) -> frozenset[str]:

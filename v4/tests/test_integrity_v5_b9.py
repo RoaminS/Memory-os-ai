@@ -16,9 +16,9 @@ def engine(path):
     return MemoryV4(config=Config(data_dir=str(path),store_backend='sqlite_s1',embed_model='hash',hash_dim=16))
 
 
-def seed(directory):
-    with engine(directory) as m:
-        server._engine=m
+def seed(directory,monkeypatch):
+    with engine(directory) as m,monkeypatch.context() as patched:
+        patched.setattr(server,'_engine',m)       # left there, monkeypatch would give this closed engine to the next test
         m.add_facts([{'item_id':'old','text':'Synthetic correct state.','event_time':time.time()-120}],project='P')
         rev=revision(m.store.get('old'),m.store)
         r=server.local_call('memory_add_facts',{'project':'P','facts':[{'item_id':'new','text':'Synthetic incorrect state.','replaces':['old'],'event_time':datetime.fromtimestamp(time.time()-60,timezone.utc).isoformat()}],'expected_revisions':{'old':rev},'reason':'Synthetic incorrect update.','request_id':'correction'})
@@ -28,7 +28,7 @@ def seed(directory):
 
 
 def test_every_compensation_frontier_survives_physical_exit(tmp_path,monkeypatch):
-    original=tmp_path/'base';args,old=seed(original)
+    original=tmp_path/'base';args,old=seed(original,monkeypatch)
     args_file=tmp_path/'arguments.json';args_file.write_text(json.dumps(args))
     probe=tmp_path/'probe';shutil.copytree(original,probe)
     points=[]
@@ -79,4 +79,3 @@ os._exit(92)
                 assert reopened.store._connection.execute('SELECT count(*) FROM change_events').fetchone()[0]==2
         shutil.rmtree(target)
     (tmp_path/'matrix.json').write_text(json.dumps({'frontiers':len(points),'points':dict(occurrences),'acknowledged_lost':0,'partial_success':0,'replay_count':0},indent=2))
-    server._engine=None

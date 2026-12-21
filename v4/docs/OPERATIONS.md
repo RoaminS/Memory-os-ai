@@ -31,7 +31,7 @@ Install the ops extra: `pip install 'memory-os-ai[ops]'` (adds `cryptography` fo
 
 ### Model cache
 
-Semantic profile only. The catalogue model (Granite, pinned revision) lives in a cache owned by Memory OS AI, on every
+Semantic profile only. The catalogue model (Granite, pinned revision) lives in a cache owned by Memory OS ai, on every
 system: `~/.local/share/memory-os/models/hf-cache`. It is never the Hugging Face cache of your other projects, which
 any of them, or a cleaner of `~/.cache`, may empty or move to another revision.
 
@@ -418,6 +418,97 @@ The health report flags: `/health` or `/ready` not OK (404 on a 4.0.0 server is 
 truncated log, **new** fact supersessions while confined, no verified qualified backup (present, unchanged) in
 26 h, free disk under 5 GiB.
 
+### Pure reads, access counts and tool annotations (4.5.0)
+- **A read writes nothing**, in every write mode and on both backends: no transaction, no receipt, no metadata, no item
+  version, no write lock. Until 4.4.1 each search of a SQLite store wrote a receipt and one full version of every item it
+  returned. Tested: 100 calls of every tool marked `readOnlyHint: true` leave `total_changes`, the rows of each table and
+  the content of the store unchanged. What remains is not the read itself: the first call to a cold server opens the
+  store; the relay keeps its own local journal. When a read loads the encoder of a SQLite store whose vector cache is
+  incomplete, the vectors it computes serve the read and wait in memory: the next mutation, or a clean stop, stores
+  them (a sudden stop only costs computing them again).
+- **The accesses still count.** The number of times an item was returned feeds `consolidate` (its importance, hence the
+  ranking). It is kept in memory, then stored by the next mutation, or by a clean stop, apart from the versions: one
+  `access:<item id>` row of `store_metadata` per item (schema 8 unchanged), or `access.json` in a JSONL store. The
+  scores and the ranking are those of 4.4.1 for the same calls as soon as the raw scores of each channel differ (next
+  points), except after a sudden stop (below): the accesses it loses were written by 4.4.1 with each read, so a later
+  importance may be lower.
+- **Ties: two fixed orders**, on both backends, whatever the history of the store (restart, reads, rollback, `VACUUM`,
+  purge of another item):
+  1. **What a score ranks: by id.** `memory_search` (sub-queries, hypotheses and facets included), `memory_get_context`,
+     `memory_timeline` (by date, then by rank in the search), the compact brief (the default) and the `focus` of the
+     detailed one. The order holds in each channel (dense, BM25, entities) before the fusion, and again in the final
+     ranking.
+  2. **What is taken in the order of the store: creation time of the item, then time of its event, then id.** The 6
+     procedures and the 6 pending items (`todo`, `pending`) of the detailed brief, the ties of date of its recent episodes
+     and of value of its key facts, the ties of date of `memory_search_occurrences`, the name of a document in
+     `memory_list_documents` (the tag of its first chunk), the existing duplicate a new fact is attached to, the 20 `todo`
+     items proposed by `memory_task_preview` with `import_todos`, the ties of creation time of the deduplication of
+     `consolidate` and its episode clusters, titles included (semantic profile). The detailed brief may therefore show
+     other procedures than 4.4.1 on the same store.
+
+  Three lists follow neither, as in 4.4.1: `memory_list_items` and `export-md` (by date, then id), and the items asked for
+  with `expand` (by id). The neighbours of a document (`MEMORY_V4_NEIGHBOR_EXPANSION`, off by default) follow their date,
+  then **the order of their first write**, whatever wrote them again: reads, `consolidate`, restart, purge of another item,
+  export, migration to SQLite, backup and recovery. In SQLite that is the order of the rows of `item_versions`: SQLite puts
+  a new row after the others; that `VACUUM` keeps their order is tested, not promised by SQLite.
+- **Equal raw scores in a channel.** The ranking is unchanged since 4.4.1 as soon as the raw scores of each channel
+  differ, but for the exceptions of the next point. All the vectors of the store count, those of other projects and of the
+  chunks (`multi_vector`) included, because a tie at the cut decides which candidates enter. When two items have the same
+  raw score in a channel, the order by id comes before the fusion, so it can give them different final scores: with
+  `MEMORY_V4_FUSION=rrf`, which reads ranks, or with `cc` (min-max, the default) and `dbsf` (z-score) when the whole channel
+  is tied. BM25 and the entities already followed that rule in 4.4.1; the dense channel followed the order of the index,
+  hence of the writes and, in SQLite, of the reads. Two items with the same indexed text have the same dense score; two
+  different vectors can have it too. The candidates tied at the cut of the dense channel are kept in id order (by item,
+  then chunk, with `multi_vector`). No gain of recall is claimed.
+- **What can rank otherwise than 4.4.1 although no raw scores are equal:**
+  - **the neighbours of a document, in a SQLite store that 4.4.1 had read** (`MEMORY_V4_NEIGHBOR_EXPANSION`, off by default,
+    refused by the lexical profile). The option adds the chunks before and after a result. `memory_ingest` of 4.4.1 gave one
+    date to all the chunks of a document, and wrote a chunk again each time it was read or consolidated: at the next restart
+    it came after the others, and the neighbours added were no longer the chunks before and after. 4.5.0 adds these again,
+    as 4.4.1 did for a document not written again since, and always in JSONL;
+  - a ranking after an applied `consolidate` that met two duplicates of one creation time: the one it keeps may be the
+    other one, ranked with its own date and importance;
+  - a ranking after a sudden stop (below), through the importance.
+
+  Every other option, cut and stage that ranks again was compared with 4.4.1, on a synthetic store and with the hash
+  encoder: the same ids and the same final scores. The real model was not compared.
+- **The order of the store.** Until 4.4.1 it followed the history (in SQLite, the last version written, which every read
+  changed; in JSONL, the order of the writes). A new item is created strictly after every item of the store (by a
+  microsecond at least), so the items of one call, the messages of one conversation, keep their order. A creation date
+  more than 60 s ahead of the clock (a clock that was ahead once) is not followed: new items take the time of the clock
+  again; the items written while the clock was ahead keep their date, so they come after the newer ones in this order
+  until they are written again. Whether that date is followed is decided once per call, before its first item: the dates
+  of one call are strictly increasing whatever the clock does meanwhile. Items that 4.4.1 wrote in one call share their
+  creation time: they follow the time of their event, then their id (not their order in the call), so `consolidate` may
+  keep the other one of two such duplicates. Limit: an item without a creation time (written before 4.0) counts as
+  created at 0.
+- **A sudden stop loses the accesses counted since the last mutation, and nothing else.** A read-only window
+  (`MEMORY_V4_WRITE_MODE=read_only`) keeps none. A mutation that fails does not lose those of the reads before it.
+- **Upgrade and rollback.** The counts that 4.4.1 stored in the versions are taken over as they are. 4.4.1 opens a store
+  used by 4.5.0, ignores the separate counts and sees those it had written itself: importances already computed stay,
+  later ones may be lower. Back to 4.5.0, both are added; nothing is counted twice.
+- **Annotations.** Every tool carries `readOnlyHint`, `destructiveHint` and `openWorldHint: false` (the memory is a closed
+  local domain); the writes also carry `idempotentHint`. `memory_chat_save` and `memory_add_facts` say
+  `destructiveHint: true`: `replaces` and a `single` identity close an existing fact, so a client may ask for a
+  confirmation before saving. `memory_ingest`, `memory_task_create` and `memory_migrate_v3` only add. A hint informs the
+  client; it authorizes nothing (the policies above do).
+- **`memory_request_status` and projects.** With `project`, a receipt of another project (or of the whole store) gets the
+  answer of a receipt that does not exist. Through the relay, whose local journals hold the calls of every client and
+  project, an identifier alone tells what became of a call of an earlier session, without its result
+  (`project_required_for_result`): add `project` (its id or an alias, which the relay has the server resolve) or
+  `scope`. The calls of the current session need neither; with another `project`, they get the answer of an unknown
+  identifier too. If the server cannot resolve the project now (unknown
+  project, read-only window, no server), the answer says so (`project_unresolved` and its code), never `unknown`. A
+  direct HTTP caller must give the `scope`, which names the project.
+- **Limit (threat 6).** The token gives everything, so this filter protects a client from a mistake, not from another
+  holder of the token. Without `project`, a direct caller that gives the scope, the exact digest of the arguments and the
+  store id still gets the result; the relay's inventory without an identifier lists the identifiers and scopes of the
+  calls of every client, so that two calls are enough. With a wrong digest the answer is `conflict` (or `purged`, for a
+  receipt purged by Lot 5) when the receipt exists and `not_found` otherwise. Separate principals come with 5.0.0.
+- **A damaged access count** (a row that is not `{count >= 1, last}`) is a damaged store: the integrity check (`/ready`)
+  and the backup refuse it, as the reopening does. A purge removes the counts of the purged items, and the next mutation
+  removes any count left by an item that no longer exists: an item created again under that id starts from nothing.
+
 ### Server log (4.4.0, I9)
 The shared HTTP server writes its own log, `$OPS/logs/server.log` (`0600`, directory of this user that nobody else may
 write), and rotates it itself by size into `server.log.1` … `server.log.5` (10 MiB each by default: about 60 MiB, up
@@ -696,7 +787,7 @@ process environment** (`ps eww -p <pid> | tr ' ' '\n' | grep MEMORY_V4_`).
   memory pressure. Fix, bootout + bootstrap, `memory-os-admin health`; restart the client app if the relay gave up.
 - **RB-02 Inconsistent index** — compare `total`, `bm25_docs`, `vector_count` in `memory_status`. Stop, back up,
   move the derived index files (`embeddings.npy`, `ids.json`, `bm25.json`, `entities.json`, `chunk_map.json`) aside,
-  restart (they are rebuilt). Never touch `items.jsonl`.
+  restart (they are rebuilt). Never touch `items.jsonl`. `access.json` (4.5.0) is not derived: leave it.
 - **RB-03 Disk almost full** — never delete the store or the last valid backup; free space elsewhere; check that
   `items.jsonl` ends with a newline (otherwise RB-08).
 - **RB-04 Backup / restore** — drill: `memory-os-admin restore-drill` (temp dir + temp server on port 8799; use

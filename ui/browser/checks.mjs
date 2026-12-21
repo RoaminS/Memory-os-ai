@@ -143,7 +143,7 @@ export const CHECKS = [
     await until(page, () => document.getElementById("mo-state").getAttribute("data-tone") === "ok");
     await until(page, ready, "facts");
     assert.equal(await page.view(() => document.querySelectorAll(".row").length), 50);
-    assert.deepEqual(await page.host(() => [...document.querySelectorAll("iframe")].map((f) => f.title)), ["Memory OS dashboard"]);
+    assert.deepEqual(await page.host(() => [...document.querySelectorAll("iframe")].map((f) => f.title)), ["Memory OS ai dashboard"]);
   }],
   ["the keyboard goes through every control, in both directions, and sees where it is", async (page) => {
     await page.size(1280, 720);

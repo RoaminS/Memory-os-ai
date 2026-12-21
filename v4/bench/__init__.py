@@ -1,4 +1,4 @@
-"""Evaluation bench for Memory OS v4.
+"""Evaluation bench for Memory OS ai.
 
 Pure-evaluation package: loads LoCoMo / LongMemEval(-oracle) datasets, wraps
 several retrievers (a faithful reproduction of the old v3 chunking scheme,

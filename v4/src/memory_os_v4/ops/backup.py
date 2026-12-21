@@ -187,7 +187,7 @@ def key_directory_refusal(where, guard: dict, *, last: bool, names=None):
 
     def explained(reason, accounts, verb):
         return (f"{where}: {reason}; accounts that may {verb}: {who(accounts)}. Inspect it (read only) with: "
-                f'icacls "{where}". Nothing was created or changed: Memory OS AI never modifies an ACL; '
+                f'icacls "{where}". Nothing was created or changed: Memory OS ai never modifies an ACL; '
                 "choose a backup key path whose directories only you, SYSTEM and Administrators can modify "
                 "(MEMORY_V4_BACKUP_KEY), or have the owner of this directory review its permissions")
     owner_text = f"{owner} ({names[owner]})" if names.get(owner) else owner

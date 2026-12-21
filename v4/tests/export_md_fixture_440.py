@@ -1,5 +1,5 @@
 """4.4.0, Lot 4 (export-md, E3/E4): the snapshot of the sealed fixture ``fixtures/export_md/render_v2.json`` (4.5.0:
-``secret-guard-v2`` in the preamble; ``render_v1.json`` is the one of 4.4.x, kept as it was) and its writer. Not a test module (not collected): ``test_export_md_440`` reads the fixture and checks its seal.
+``secret-guard-v2`` in the preamble, the name ``Memory OS ai`` in the title; ``render_v1.json`` is the one of 4.4.x, kept as it was) and its writer. Not a test module (not collected): ``test_export_md_440`` reads the fixture and checks its seal.
 
 The snapshot is synthetic and holds no credential-shaped value (masking is tested with values built at run time): two
 projects shown (one of them with a registry alias), one omitted (nothing active), hostile Markdown in every field,

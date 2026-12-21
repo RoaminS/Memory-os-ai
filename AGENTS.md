@@ -1,4 +1,4 @@
-# Memory OS v4 — shared memory protocol for AI agents (Claude, Codex, others)
+# Memory OS ai — shared memory protocol for AI agents (Claude, Codex, others)
 
 One local server (`memory-os-ai` MCP, reached through its relay, `<python> -m memory_os_v4.ops.relay`) gives every
 AI client the same memory, so that another AI, or you in a later session, can resume the work without the user

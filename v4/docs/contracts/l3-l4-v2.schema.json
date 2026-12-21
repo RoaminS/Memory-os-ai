@@ -85,6 +85,21 @@
           ],
           "default": null,
           "title": "Arguments"
+        },
+        "project": {
+          "anyOf": [
+            {
+              "maxLength": 512,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The project you work in (its id or an alias): a receipt of another project is then answered as if it did not exist.",
+          "title": "Project"
         }
       },
       "title": "RequestStatusIn",

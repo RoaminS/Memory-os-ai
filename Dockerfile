@@ -1,4 +1,4 @@
-# Memory OS AI v4: minimal lexical image (4.1.3, Lot 3, decision D8). NOT published without a distinct GO.
+# Memory OS ai v4: minimal lexical image (4.1.3, Lot 3, decision D8). NOT published without a distinct GO.
 #
 # Build from a qualified wheel of the same commit (placed in dist/ by the CI job that builds it):
 #   docker build --build-arg WHEEL=memory_os_ai-<version>-py3-none-any.whl -t memory-os-ai:local .

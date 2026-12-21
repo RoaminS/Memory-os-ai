@@ -78,6 +78,14 @@ CODE_ANCHOR_DEFINITION = {
     "title": "CodeAnchorIn",
     "type": "object",
 }
+# 4.5.0, Lot 3: the project a caller of memory_request_status works in.
+STATUS_PROJECT_DELTA = {
+    "anyOf": [{"maxLength": 512, "minLength": 1, "type": "string"}, {"type": "null"}],
+    "default": None,
+    "description": "The project you work in (its id or an alias): a receipt of another project is then answered as "
+                   "if it did not exist.",
+    "title": "Project",
+}
 ANCHORED_FACTS = {"memory_add_facts": "FactAddIn", "memory_chat_save": "FactIn"}
 MUTATIONS_431 = {"memory_chat_save", "memory_add_facts", "memory_block_set", "memory_forget", "memory_ingest",
                  "memory_migrate_v3", "memory_consolidate", "memory_compact", "memory_task_create",
@@ -95,6 +103,10 @@ def without_440_deltas(tools: list) -> list:
     tools = copy.deepcopy(tools)
     icons = wire(branding.tool_icons())                                  # 4.5.0: the logo, on every tool
     assert all(tool.pop("icons") == icons for tool in tools)
+    # 4.5.0 (Lot 3): the annotations of every tool (their values: test_tool_annotations_450), the project of a status.
+    assert all(tool.pop("annotations")["openWorldHint"] is False for tool in tools)
+    status = next(tool for tool in tools if tool["name"] == "memory_request_status")
+    assert status["inputSchema"]["properties"].pop("project") == STATUS_PROJECT_DELTA
     forget = next(tool for tool in tools if tool["name"] == "memory_forget")
     assert forget["inputSchema"]["properties"].pop("expected_revision") == FORGET_DELTA
     for name, fact in ANCHORED_FACTS.items():
@@ -226,7 +238,7 @@ def test_present_tools_hides_the_ui_tools_as_a_block_and_meta_keeps_its_alias():
     plain, full = catalog(False), catalog(True)
     assert [tool.name for tool in plain] == [tool["name"] for tool in fixture_tools()]
     assert len(plain) == 23 and len(full) == 25
-    assert all(tool.meta is None and tool.annotations is None for tool in plain)
+    assert all(tool.meta is None for tool in plain)
     dumped = json.dumps(wire(full))
     assert '"_meta"' in dumped and '"meta"' not in dumped                     # Tool(meta=...) would leak "meta"
     with_meta = {tool.name: tool for tool in full if tool.meta is not None}
@@ -437,7 +449,7 @@ def test_a_real_stdio_ui_client_sees_the_extension_the_ui_tools_and_the_resource
     assert initialized["capabilities"]["resources"] == {"subscribe": False, "listChanged": False}
     assert listed["tools"] == wire(catalog(True))
     assert resources == {"resources": [{"uri": mcp_app.DASHBOARD_URI, "name": "memory-os-dashboard",
-                                        "title": "Memory OS dashboard", "mimeType": mcp_app.UI_MIME,
+                                        "title": "Memory OS ai dashboard", "mimeType": mcp_app.UI_MIME,
                                         "description": mcp_app.dashboard_resource().description}]}
     assert templates == {"resourceTemplates": []}
     [content] = read["contents"]

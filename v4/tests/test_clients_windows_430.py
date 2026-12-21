@@ -652,7 +652,7 @@ PINNED = {
 }
 PINNED_MODULE = {
     "product": "9c25a56df5807cd842cb81c832b64f1ea9b887946c0fd8a4b690c6892f8c5580",
-    "bootstrap": "18a8029d98721bbf44f8ffc8a5f1f79804b355d84ada6b95ba12094b90b67620",
+    "bootstrap": "15f2c926b1775106c0a66ee80a206bc7b03751f6279fd8fd98e93a00120c8fbf",
 }
 PINNED_SKELETON = {
     "product": [
@@ -720,7 +720,7 @@ PINNED_SKELETON = {
         ('def _jsonc', "aa438a00af982594"),
     ],
     "bootstrap": [
-        ('statement Expr', "68e5af15a3418c46"),
+        ('statement Expr', "de7fa812dd7ae5e1"),
         ('import from __future__ import annotations', "a93a37fbc054b1d7"),
         ('import import argparse', "356e6775028bc09e"),
         ('import import hashlib', "092cb77ae0770f16"),
@@ -797,7 +797,7 @@ PINNED_SKELETON = {
         ('assign NEW_STORE_SUBPATH', "3ecbc4bb63033064"),
         ('assign JOURNAL_SUBPATH', "aebe086aca399aea"),
         ('assign WRITING_ACTIONS', "1e47cc71010c8fb4"),
-        ('assign CONFIRM_PROMPT', "caac6dadbbf19647"),
+        ('assign CONFIRM_PROMPT', "9dafa265bccd7915"),
         ('assign PLAN_DIGEST_VERSION', "8aa838d6e791999a"),
         ('assign PLAN_DIGEST_CLIENT_KEYS', "b4da3df7bdfb71d6"),
         ('assign PLAN_DIGEST_SERVICE_KEYS', "52a5cc893103a3cd"),
@@ -936,9 +936,9 @@ PINNED_SKELETON = {
         ('def check_ready', "1934effedf598702"),
         ('def render_interactive', "9667e592088ef106"),
         ('def _announcement', "756c857967d92059"),
-        ('def interactive', "1ea657b75b692c87"),
-        ('def render', "01940d70e26b9256"),
-        ('def parser', "0d551bad79898d01"),
+        ('def interactive', "ca61c3dd3aaa5ae7"),
+        ('def render', "ef1a5875843efa51"),
+        ('def parser', "048a258bd02384ba"),
         ('def main', "662a2403f8d3fd41"),
         ('statement If', "648c6528dcc9dbd0"),
     ],

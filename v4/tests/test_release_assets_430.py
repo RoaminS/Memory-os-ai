@@ -90,7 +90,7 @@ def test_the_six_files_and_their_sha256sums(tmp_path):
     ("no guard at the end", lambda t: t.rstrip("\n").rsplit("\n", 1)[0] + "\n", "truncation guard"),
     ("last line cut", lambda t: t[:-12] + "\n", "truncation guard"),
     ("no guard at the top", lambda t: t.split("\n", 1)[1], "truncation guard"),
-    ("not ascii", lambda t: t.replace("# Memory OS AI", "# Mémoire OS AI", 1), "not ASCII"),
+    ("not ascii", lambda t: t.replace("# Memory OS ai", "# Mémoire OS AI", 1), "not ASCII"),
 ])
 def test_an_install_ps1_that_is_not_the_pinned_guarded_script_is_refused(tmp_path, label, change, words):
     assets = tmp_path / "assets"

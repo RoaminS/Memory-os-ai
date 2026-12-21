@@ -269,7 +269,34 @@ def test_typography_is_system_and_icons_are_16px_stroke_1_5():
     widths = re.findall(r"stroke-width[\"']?\s*[:=,]\s*[\"']?([0-9.]+)", html)
     assert widths and set(widths) == {"1.5"}
     assert 'viewBox: "0 0 16 16", width: "16", height: "16"' in script
-    assert 'class="logo" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"' in html
+    assert 'class="logo" viewBox="-79 -79 158 158" width="28" height="28" aria-hidden="true"' in html    # 4.5.0: the cube
+
+
+def test_the_header_carries_the_cube_of_the_logo():
+    """4.5.0 (Lot 3): the validated 3D cube, drawn for 28 px: the silhouette and the three visible faces of 3 x 3 facets
+    in the colours and the projection of ``integrations/*/assets/logo.svg`` (no plate, no animation, no rounded facet),
+    presentation attributes only (the CSP refuses a ``style``), no reference to another element or file."""
+    html = page("dashboard.html")
+    [cube] = re.findall(r'<svg class="logo".*?</svg>', html)
+    assert len(cube) <= 1024 and html.count('class="logo"') == 1 and 'class="logo"' not in page("admin_host.html")
+    assert not re.search(r"(?i)style|href|url\(|<(use|image|animate|script|text|title|defs|filter)", cube)
+    faces = re.findall(r'<g transform="matrix\(([^)]+)\)"><path fill="(#[0-9A-F]{6})" d="([^"]+)"/>'
+                       r'<path fill="(#[0-9A-F]{6})" d="([^"]+)"/></g>', cube)
+    assert [(colour, red) for _, colour, _, red, _ in faces] == [
+        ("#5A5A62", "#FF4D4D"), ("#F2F2F4", "#FF4D4D"), ("#9A9AA3", "#FF4D4D")]
+    for _, _, facets, _, centre in faces:
+        assert facets.count("M") == 8 and centre == "M34 34h28v28h-28z" and centre not in facets
+    if not (ROOT / "integrations").is_dir():        # an unpacked sdist has no plugin
+        return
+    logo = (ROOT / "integrations" / "claude-plugin" / "assets" / "logo.svg").read_text(encoding="utf-8")
+    drawn = [[float(value) for value in matrix.split()] for matrix in re.findall(r'matrix\(([^)]+)\)', logo)]
+    for matrix, colour, _, _, _ in faces:
+        a, b, c, d, e, f = (float(value) for value in matrix.split())
+        for x in range(3):
+            for y in range(3):      # every facet of the header is a facet of the logo, at the same place
+                at = (e + 32 * (a * x + c * y), f + 32 * (b * x + d * y))
+                assert any(abs(m[0] - a) + abs(m[1] - b) + abs(m[2] - c) + abs(m[3] - d) < 0.001
+                           and abs(m[4] - at[0]) < 0.05 and abs(m[5] - at[1]) < 0.05 for m in drawn), (colour, x, y)
 
 
 def test_top_bar_is_one_44px_row_from_720px_and_two_rows_below_as_documented():
@@ -292,7 +319,7 @@ def test_top_bar_is_one_44px_row_from_720px_and_two_rows_below_as_documented():
 def test_accessibility_scaffolding():
     html = page("dashboard.html")
     _, script, style = blocks(html)
-    for needle in ('<html lang="en"', "<title>Memory OS</title>", 'role="tablist"', 'role="tab"', 'role="tabpanel"',
+    for needle in ('<html lang="en"', "<title>Memory OS ai</title>", 'role="tablist"', 'role="tab"', 'role="tabpanel"',
                    'aria-live="polite"', 'aria-keyshortcuts="/"', 'aria-controls="mo-panel"', '<h1 class="sr-only">'):
         assert needle in html, needle
     for needle in ('role: "alert"', '"aria-modal", "true"', '"aria-current", "true"', '"aria-busy"'):
@@ -302,7 +329,7 @@ def test_accessibility_scaffolding():
         assert needle in style, needle
     assert not re.search(r"outline\s*:\s*(none|0)\b", style)
     host = page("admin_host.html")
-    assert '<html lang="en"' in host and 'role="status"' in host and "<title>Memory OS</title>" in host
+    assert '<html lang="en"' in host and 'role="status"' in host and "<title>Memory OS ai</title>" in host
 
 
 # ------------------------------------------------------------------------------------------- UIB1, mirrored

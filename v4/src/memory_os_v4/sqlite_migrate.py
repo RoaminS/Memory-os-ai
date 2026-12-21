@@ -31,8 +31,8 @@ import uuid
 from .ops.storecheck import _jsonl, check_files, loads_strict
 from . import _winfs
 from .sqlite_engine import SQLiteBlocks, SQLiteRequests, fingerprint
-from .sqlite_store import APPLICATION_ID, SCHEMA_VERSION, SQLiteStore, _json, schema_checksums
-from .store import MemoryItem
+from .sqlite_store import ACCESS_KEY, APPLICATION_ID, SCHEMA_VERSION, SQLiteStore, _json, read_access, schema_checksums
+from .store import MemoryItem, access_counts, access_document
 from .writer_lock import WriterLock
 
 MAX_SOURCE_BYTES = 128 * 1024 * 1024
@@ -146,6 +146,7 @@ def _inventory(files):
             normalized["block.scope_defaults"] = normalized.get("block.scope_defaults", 0) + 1
         blocks.append(row)
     requests = _jsonl("requests.jsonl", files.get("requests.jsonl", b""))
+    known = {row["id"] for row in items}
     last = {}
     for row in requests:
         key = (row["scope"], row["request_id"])
@@ -164,6 +165,9 @@ def _inventory(files):
         "requests": requests,
         "last_requests": last,
         "meta": loads_strict(files.get("meta.json", b"{}")),
+        # 4.5.0 (Lot 3): the accesses counted apart from the versions (an item that is gone has none).
+        "access": {item_id: counted for item_id, counted in access_counts(
+            loads_strict(files.get("access.json", b"{}"))).items() if item_id in known},
         "normalizations": normalized,
     }
 
@@ -238,10 +242,11 @@ def _compare(store, files, expected):
         or actual_requests != expected["requests"]
         or archived != files
         or store.meta != expected["meta"]
+        or read_access(store._connection) != expected["access"]
     ):
         raise ValueError("Exhaustive migration comparison failed")
     heads = {row["id"]: row for row in expected["items"]}
-    if {key: item.to_dict() for key, item in store.items.items()} != {
+    if {key: store._version(item) for key, item in store.items.items()} != {
         key: MemoryItem.from_dict(row).to_dict() for key, row in heads.items()
     }:
         raise ValueError("Imported item heads disagree")
@@ -489,6 +494,9 @@ def migrate(source, destination, *, apply=False, fault_hook=None):
                             "legacy_file", "INSERT INTO legacy_files VALUES(?,?,?)", (name, data, _sha(data))
                         )
                     store.save_meta(expected["meta"])
+                    for item_id, value in access_document(expected["access"]).items():
+                        store.write("access", "INSERT INTO store_metadata VALUES(?,?)",
+                                    (ACCESS_KEY + item_id, _json(value)))
                     if "chunk_map.json" in files:
                         store.save_chunk_map(loads_strict(files["chunk_map.json"]))
                     SQLiteRequests(store).complete(
@@ -582,6 +590,9 @@ def export(source, destination, *, original=False, rollback=False, fault_hook=No
                     "SELECT value_json FROM store_metadata WHERE key='metadata'"
                 ).fetchone()
                 files["meta.json"] = (row[0] if row else "{}").encode()
+                counted = read_access(connection)
+                if counted:
+                    files["access.json"] = _json(access_document(counted)).encode()
                 if connection.execute('SELECT 1 FROM task_current LIMIT 1').fetchone():
                     meta = loads_strict(files['meta.json'])
                     meta['inactive_work_state_sidecars'] = ['task-versions.jsonl', 'task-current.jsonl']

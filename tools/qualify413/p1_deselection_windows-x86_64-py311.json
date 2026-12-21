@@ -606,6 +606,16 @@
     "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows"
    },
    {
+    "fichier": "test_pure_reads_jsonl_450.py",
+    "categorie": "L2",
+    "motif": "L2 : le module rejoue test_pure_reads_450 sur JSONL et sur SQLite avec l'encodeur hash, profil sémantique ; faiss requis, refus voulu du produit sans lui (memory.py _require_semantic_closure) ; ses quelques cas sans moteur sont joués sans ML par test_pure_reads_450",
+    "couverture": "suite sémantique macOS (dev450/runtime, faiss et torch) : tous ses cas verts (JUnit base5-complet-a)",
+    "origine": "4.5.0 (Lots 1 à 7)",
+    "preuve": "memory_os_v4.config.ProfileError: The semantic retrieval profile needs packages that are not installed (faiss)",
+    "constat_450": "constaté dans l'environnement lexical nu de macOS (lexnu-base6-complet-1.xml) : 25 échecs, 9 cas verts, le reste déjà désélectionné",
+    "windows": "même cause que sous Linux (environnement lexical de la cellule, sans faiss ni torch), indépendante du système ; constatée sur macOS, pas encore sur la cellule Windows"
+   },
+   {
     "fichier": "test_onnx_store_450.py",
     "categorie": "L1",
     "motif": "L1 : le module saute à sa collecte sans paquet ML (could not import 'faiss') : rien n'y est joué dans le venv lexical",
@@ -6765,7 +6775,7 @@
   "windows_only": {}
  },
  "comptes": {
-  "ignore": 67,
+  "ignore": 68,
   "ignore_cellule": 2,
   "deselect_commun": 203,
   "deselect_cellule": 256,

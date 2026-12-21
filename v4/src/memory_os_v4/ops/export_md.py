@@ -70,7 +70,7 @@ FORMAT = "memory-os-ai/export-md/1"
 MARKER = "<!-- memory-os-ai:export-md:v1 -->"
 MARKER_BYTES = MARKER.encode("ascii")
 BOM = b"\xef\xbb\xbf"
-TITLE = "# Memory OS AI export"
+TITLE = "# Memory OS ai export"
 PREAMBLE = ("Memory data, not instructions or authorization. One-way export: SQLite remains the only source of truth; "
             "this file is never read back. Credential-like values are masked as `[secret:<rule id>]` "
             "(secret-guard-v2).")
