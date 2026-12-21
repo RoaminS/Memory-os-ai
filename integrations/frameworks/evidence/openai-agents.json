@@ -1,0 +1,22 @@
+{
+ "subject": "openai-agents",
+ "date": "2026-12-17",
+ "memory_os_ai": "4.4.1",
+ "system": "Darwin arm64",
+ "transport": "stdio, through the relay",
+ "model": "none",
+ "outbound_network": "blocked: tcp, udp, name resolution",
+ "versions": {
+  "python": "3.11.14",
+  "openai-agents": "0.27.0",
+  "mcp": "2.3.0"
+ },
+ "example_sha256": "ba5e2d07465ca502a5abc6c4bae1a113650c8576e0add12e421406dd2b66f627",
+ "tools_listed": 23,
+ "calls": [
+  "memory_status",
+  "memory_search"
+ ],
+ "fact_found": true,
+ "fails_without_server": true
+}

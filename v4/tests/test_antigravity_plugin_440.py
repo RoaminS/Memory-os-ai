@@ -136,7 +136,7 @@ def test_the_bundle_is_exactly_the_source_files():
     assert not [p for p in root.rglob("*") if p.is_symlink()]
     assert all((root / name).is_file() and (root / name).stat().st_size > 0 for name in FILES)
     assert sorted(p.name for p in (ROOT / "integrations").iterdir() if p.name != ".DS_Store") == [
-        "antigravity-plugin", "claude-plugin", "codex-plugin"]
+        "antigravity-plugin", "claude-plugin", "codex-plugin", "frameworks"]   # frameworks: 4.5.0, Lot 9
 
 
 @pytest.mark.parametrize("name", FILES)

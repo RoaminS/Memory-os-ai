@@ -292,7 +292,8 @@ MANUAL_REMOVAL = (
     # 4.4.0 (C5): the clients configured by hand from a fragment (ops/client_fragments.py), on every OS.
     ("fragment-clients",
      "If present: remove by hand the memory-os-ai entry pasted from `memory-os-admin snippet` (Hermes Agent, Goose, "
-     "OpenCode, Cline, any stdio client); uninstall neither reads nor edits these files, and such an entry may "
+     "OpenCode, Cline, LibreChat, AnythingLLM, LM Studio, Jan, Cherry Studio, llama.cpp, any stdio client); "
+     "uninstall neither reads nor edits these files, and such an entry may "
      "still depend on this service."),
     ("python-environment",
      "If wanted: `pip uninstall memory-os-ai`, or remove the virtual environment by hand."),

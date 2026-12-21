@@ -641,7 +641,7 @@ def test_the_docs_say_what_setup_the_relay_and_export_md_really_do(monkeypatch, 
 def test_operations_md_documents_the_lot_4_commands():
     raw = (ROOT / "v4" / "docs" / "OPERATIONS.md").read_text(encoding="utf-8")
     text = " ".join(raw.split())
-    for phrase in ("memory-os-admin snippet agents-md", "memory-os-admin snippet hermes|goose|opencode|cline|stdio",
+    for phrase in ("memory-os-admin snippet agents-md", "memory-os-admin snippet " + "|".join(cf.KEYS),
                    "section `1b` of `setup`", "### Text to paste (4.4.0): `memory-os-admin snippet TARGET`",
                    "refused: settings_invalid", "Add-Content -Encoding ascii -Path AGENTS.md", "`fragment-clients`",
                    "### Markdown export (4.4.0): `memory-os-admin export-md`",

@@ -14,7 +14,8 @@ uninstall [--apply]          remove our client entries and our service; never de
 ui [--no-open] [--project P]  local dashboard on 127.0.0.1 (one-time link; the token never reaches the browser)
 snippet TARGET               print a text to paste on stdout; writes nothing, installs no hook, never the token:
                              agents-md (shared-memory rules for a project's AGENTS.md; reads no setting) or
-                             hermes|goose|opencode|cline|stdio (MCP fragment of a client configured by hand)
+                             hermes|goose|opencode|cline|librechat|anythingllm|lm-studio|jan|cherry-studio|llama-cpp|stdio
+                             (MCP fragment of a client configured by hand)
 export-md --output PATH      one-way, read-only Markdown export of a SQLite store: --project P | --all-projects,
                              [--at ISO]; preview by default, --apply [--replace] writes the file (0600)
 bridge prepare|verify        SSH tunnel to a server on another machine (macOS, Linux; runs nothing, never prints the

@@ -402,7 +402,12 @@ token.
 | Goose | `goose` | `~/.config/goose/config.yaml` (Windows: `%APPDATA%\Block\goose\config\config.yaml`), under `extensions` |
 | OpenCode | `opencode` | `~/.config/opencode/opencode.json` (or `.jsonc`), schema V2 `mcp.servers` |
 | Cline (CLI) | `cline` | `~/.cline/data/settings/cline_mcp_settings.json`, under `mcpServers` |
+| LibreChat, AnythingLLM, LM Studio, Jan, Cherry Studio, llama.cpp | `librechat`, `anythingllm`, `lm-studio`, `jan`, `cherry-studio`, `llama-cpp` (4.5.0) | documented, not run by us: [docs/LOCAL_STACKS.md](docs/LOCAL_STACKS.md) |
 | any stdio client | `stdio` | its own MCP configuration (`command`, `args` and `env` of the relay) |
+
+Agent frameworks (LangGraph, CrewAI, PydanticAI, Google ADK, OpenAI Agents SDK, Claude Agent SDK), n8n, Dify, Open
+WebUI and inference engines: [docs/LOCAL_STACKS.md](docs/LOCAL_STACKS.md). Read there what each of them sends by default:
+some traces hold the results of the tools, so the content of your memory.
 
 Roo Code is not covered. The locations, keys and the Windows cases are in [docs/CLIENTS.md](docs/CLIENTS.md).
 

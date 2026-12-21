@@ -1,0 +1,24 @@
+{
+ "subject": "langgraph",
+ "date": "2026-12-17",
+ "memory_os_ai": "4.4.1",
+ "system": "Darwin arm64",
+ "transport": "stdio, through the relay",
+ "model": "none",
+ "outbound_network": "blocked: tcp, udp, name resolution",
+ "versions": {
+  "python": "3.11.14",
+  "langgraph": "1.3.4",
+  "langchain": "1.7.0",
+  "fastmcp": "4.2.10",
+  "mcp": "2.3.0"
+ },
+ "example_sha256": "b439f1e843cf99157c7cea895077c61af0f2dc1af27630780507994dabf6476e",
+ "tools_listed": 23,
+ "calls": [
+  "memory_status",
+  "memory_search"
+ ],
+ "fact_found": true,
+ "fails_without_server": true
+}

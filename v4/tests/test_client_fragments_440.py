@@ -90,7 +90,8 @@ def settings_in(root) -> OpsSettings:
 
 # ------------------------------------------------------------------------------------------- targets, boundary (C1)
 def test_the_targets_are_the_contract_ones_and_stay_out_of_the_registry():
-    assert cf.KEYS == ("hermes", "goose", "opencode", "cline", "stdio")
+    assert cf.KEYS == ("hermes", "goose", "opencode", "cline", "librechat", "anythingllm", "lm-studio", "jan",
+                       "cherry-studio", "llama-cpp", "stdio")                     # six hosts added by 4.5.0 (Lot 9)
     assert tuple(spec.key for spec in cf.FRAGMENTS) == cf.KEYS
     assert tuple(c.key for c in clients.CLIENTS) == REGISTRY                      # the 11 clients, unchanged
     assert not set(cf.KEYS) & set(REGISTRY)
@@ -210,12 +211,22 @@ MCP_SERVERS = """{
  }
 }
 """
-TEMPLATES = {"hermes": HERMES, "goose": GOOSE, "opencode": OPENCODE, "cline": MCP_SERVERS.replace("<ID>", "cline"),
-             "stdio": MCP_SERVERS.replace("<ID>", "stdio")}
+LIBRECHAT = HERMES.replace("mcp_servers:", "mcpServers:").replace('"hermes"', '"librechat"').replace(
+    "    command:", "    type: stdio\n    command:")
+JAN = MCP_SERVERS.replace("<ID>", "jan").replace("   }\n  }", '   },\n   "active": true\n  }')
+TEMPLATES = {"hermes": HERMES, "goose": GOOSE, "opencode": OPENCODE, "librechat": LIBRECHAT, "jan": JAN,
+             **{key: MCP_SERVERS.replace("<ID>", key)
+                for key in ("cline", "anythingllm", "lm-studio", "cherry-studio", "llama-cpp", "stdio")}}
+LIBRECHAT_FILE = "librechat.yaml of your LibreChat server"
+CHERRY_MENU = "Settings > MCP > MCP Servers > Add > Import from JSON"
+LLAMA_FILE = "--mcp-servers-config FILE of llama-server: save the fragment as a file of your own and pass its path"
 WHERE = {
     "posix": {"hermes": "~/.hermes/config.yaml", "goose": "~/.config/goose/config.yaml",
               "opencode": "~/.config/opencode/opencode.json (or opencode.jsonc)",
               "cline": "~/.cline/data/settings/cline_mcp_settings.json (Cline CLI)",
+              "librechat": LIBRECHAT_FILE, "cherry-studio": CHERRY_MENU, "llama-cpp": LLAMA_FILE,
+              "anythingllm": "~/.config/anythingllm-desktop/storage/plugins/anythingllm_mcp_servers.json",
+              "lm-studio": "~/.lmstudio/mcp.json", "jan": "~/.local/share/Jan/data/mcp_config.json",
               "stdio": "the MCP configuration of your client, for any client that launches stdio servers"},
     "win32": {"hermes": "the configuration file of the Hermes folder %LOCALAPPDATA%\\hermes\\ (the folder is documented, "
                         "not the Windows file name: nothing guessed)",
@@ -223,8 +234,15 @@ WHERE = {
               "opencode": "no Windows location documented, nothing guessed: the OpenCode configuration file you use",
               "cline": "no Windows location documented, nothing guessed: the Cline CLI documents "
                        "~/.cline/data/settings/cline_mcp_settings.json",
+              "librechat": LIBRECHAT_FILE, "cherry-studio": CHERRY_MENU, "llama-cpp": LLAMA_FILE,
+              "anythingllm": "%APPDATA%\\anythingllm-desktop\\storage\\plugins\\anythingllm_mcp_servers.json",
+              "lm-studio": "%USERPROFILE%\\.lmstudio\\mcp.json", "jan": "%APPDATA%\\Jan\\data\\mcp_config.json",
               "stdio": "the MCP configuration of your client, for any client that launches stdio servers"},
 }
+# The two hosts whose documented macOS folder is not the one of Linux.
+WHERE_MACOS = {
+    "anythingllm": "~/Library/Application Support/anythingllm-desktop/storage/plugins/anythingllm_mcp_servers.json",
+    "jan": "~/Library/Application Support/Jan/data/mcp_config.json"}
 
 
 def expected(target: str, platform: str) -> str:
@@ -238,17 +256,20 @@ def expected(target: str, platform: str) -> str:
 
 
 @pytest.mark.parametrize("platform", PLATFORMS)
-@pytest.mark.parametrize("target", ("hermes", "goose", "opencode", "cline", "stdio"))
+@pytest.mark.parametrize("target", tuple(TEMPLATES))
 def test_the_fragment_is_exact_with_its_documented_location(target, platform):
     values = WINDOWS if platform == "win32" else POSIX
     text = render(target, values, platform)
     assert text == expected(target, platform)
-    assert text.isascii() and text.endswith("}\n" if target in ("opencode", "cline", "stdio") else "\n")
+    assert text.isascii() and text.endswith("\n" if target in ("hermes", "goose", "librechat") else "}\n")
     assert "\t" not in text and "\r" not in text and all(line == line.rstrip() for line in text.splitlines())
     assert render(target, values, platform) == text                                       # deterministic
     where = cf.where_text(target, platform)
-    assert where == WHERE["win32" if platform == "win32" else "posix"][target] and where.isascii()
-    assert "Library/Application Support" not in text + where
+    expected_where = WHERE["win32" if platform == "win32" else "posix"][target]
+    if platform == "darwin":
+        expected_where = WHERE_MACOS.get(target, expected_where)
+    assert where == expected_where and where.isascii()
+    assert "Library/Application Support" not in text + (where if platform != "darwin" else "")
     help_text = cf.help_text(target, platform)
     assert help_text.isascii() and help_text.endswith("\n")
     assert all(line.startswith("# ") for line in help_text.splitlines())
@@ -279,7 +300,7 @@ def test_cline_cites_the_cli_path_only():
 
 
 def test_the_yaml_merge_rule_is_said_for_the_top_level_key_of_each_yaml_client():
-    for target, key in (("hermes", "mcp_servers"), ("goose", "extensions")):
+    for target, key in (("hermes", "mcp_servers"), ("goose", "extensions"), ("librechat", "mcpServers")):
         text = cf.help_text(target, "linux")
         assert (f"if the file already has a top-level {key} key, paste only the memory-os-ai block under it; a "
                 f"second top-level {key} key would replace the first (your other servers would be dropped)") in text
@@ -295,18 +316,19 @@ def test_the_fragment_launches_the_relay_like_every_client(platform):
     opencode = json.loads(render("opencode", values, platform))["mcp"]["servers"]["memory-os-ai"]
     assert opencode["command"] == [command, *args]
     environments = [opencode["environment"]]
-    for target in ("cline", "stdio"):
+    others = ("cline", "anythingllm", "lm-studio", "jan", "cherry-studio", "llama-cpp", "stdio")
+    for target in others:
         entry = json.loads(render(target, values, platform))["mcpServers"]["memory-os-ai"]
         assert (entry["command"], entry["args"]) == (command, args)
         environments.append(entry["env"])
-    for environment, target in zip(environments, ("opencode", "cline", "stdio")):
+    for environment, target in zip(environments, ("opencode", *others), strict=True):
         assert list(environment) == ["MEMORY_V4_CLIENT_ID", *cf.ENV_KEYS]
         assert environment == {"MEMORY_V4_CLIENT_ID": target, **env_of(values)}
         assert set(environment) <= quickstart.RELAY_ENV
 
 
 def test_the_mcp_servers_entries_are_the_strict_relay_form_of_quickstart():
-    for target in ("cline", "stdio"):
+    for target in ("cline", "anythingllm", "lm-studio", "cherry-studio", "llama-cpp", "stdio"):
         entry = json.loads(render(target, HOST, HOST_OS))["mcpServers"]["memory-os-ai"]
         assert quickstart.relay_form(entry), target
         assert quickstart.entry_identity(entry) == quickstart.installation_identity(env_of(HOST))
@@ -493,6 +515,9 @@ def yaml_expected(target: str, values: dict) -> dict:
     env = {"MEMORY_V4_CLIENT_ID": target, **env_of(values)}
     if target == "hermes":
         return {"mcp_servers": {"memory-os-ai": {"command": values["python"], "args": RELAY, "env": env}}}
+    if target == "librechat":
+        return {"mcpServers": {"memory-os-ai": {"type": "stdio", "command": values["python"], "args": RELAY,
+                                                "env": env}}}
     return {"extensions": {"memory-os-ai": {"name": "memory-os-ai", "type": "stdio", "cmd": values["python"],
                                             "args": RELAY, "envs": env, "enabled": True, "timeout": 300}}}
 
@@ -521,14 +546,15 @@ def test_yaml_scalars_are_proven(word):
         assert SCALAR.fullmatch(scalar) and scalar.isascii(), (value, scalar)
         assert yaml_double_quoted(scalar) == (value, len(scalar))
         assert json.loads(scalar) == value
-    # (c)-(d) the two YAML fragments: ASCII, no tab, no trailing space, rebuilt by the independent reader.
+    # (c)-(d) the YAML fragments: ASCII, no tab, no trailing space, rebuilt by the independent reader.
     values = hostile_values(word)
-    for target in ("hermes", "goose"):
+    for target in ("hermes", "goose", "librechat"):
         text = render(target, values)
         assert all(SCALAR.fullmatch(s) for s in scalars(text))
         assert yaml_subset(text) == yaml_expected(target, values)
-        assert list(yaml_subset(text)[{"hermes": "mcp_servers", "goose": "extensions"}[target]]["memory-os-ai"]
-                    [{"hermes": "env", "goose": "envs"}[target]]) == ["MEMORY_V4_CLIENT_ID", *cf.ENV_KEYS]
+        assert list(yaml_subset(text)[{"hermes": "mcp_servers", "goose": "extensions",
+                                      "librechat": "mcpServers"}[target]]["memory-os-ai"]
+                    ["envs" if target == "goose" else "env"]) == ["MEMORY_V4_CLIENT_ID", *cf.ENV_KEYS]
 
 
 def test_the_yaml_reader_is_not_vacuous():
@@ -541,7 +567,7 @@ def test_the_yaml_reader_is_not_vacuous():
 
 
 def test_yaml_keys_are_constants_and_never_a_yaml_word():
-    for target in ("hermes", "goose"):
+    for target in ("hermes", "goose", "librechat"):
         for word in ("x", "yes", "null"):
             for line in render(target, hostile_values(word)).splitlines():
                 key = line.strip().partition(":")[0]
@@ -551,7 +577,7 @@ def test_yaml_keys_are_constants_and_never_a_yaml_word():
 @pytest.mark.parametrize("word", HOSTILE)
 def test_json_fragments_round_trip(word):
     values = hostile_values(word)
-    for target in ("opencode", "cline", "stdio"):
+    for target in [key for key in cf.KEYS if key not in ("hermes", "goose", "librechat")]:
         text = render(target, values)
         assert text.isascii()
         document = json.loads(text)
@@ -759,7 +785,8 @@ def test_uninstall_names_the_fragment_clients_as_not_inspected_on_every_system(m
     entries = dict(uninstall.MANUAL_REMOVAL)
     procedure = entries["fragment-clients"]
     assert "memory-os-admin snippet" in procedure and "may still depend on this service" in procedure
-    for name in ("Hermes Agent", "Goose", "OpenCode", "Cline", "any stdio client"):
+    for name in ("Hermes Agent", "Goose", "OpenCode", "Cline", "LibreChat", "AnythingLLM", "LM Studio", "Jan",
+                 "Cherry Studio", "llama.cpp", "any stdio client"):
         assert name in procedure
     assert "fragment-clients" not in uninstall.MACOS_ONLY_MANUAL_REMOVAL
     for macos in (True, False):

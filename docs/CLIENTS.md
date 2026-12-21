@@ -40,7 +40,7 @@ This is the form that `quickstart` writes and that `snippet` and section `1b` of
 of `setup` prints the same command with `MEMORY_V4_CLIENT_ID`, `MEMORY_V4_URL` and `MEMORY_V4_TOKEN_FILE` (the
 `memory-os-relay` console script runs the same relay, but `quickstart` recognises only the form above as its own). `memory-os-admin setup` prints the exact snippet for each
 assistant; `memory-os-admin snippet <client>` prints the fragment of a client configured by hand (Hermes Agent, Goose,
-OpenCode, Cline, any stdio client: [see below](#clients-configured-by-hand-fragment-to-paste-440));
+OpenCode, Cline, LibreChat, AnythingLLM, LM Studio, Jan, Cherry Studio, llama.cpp, any stdio client: [see below](#clients-configured-by-hand-fragment-to-paste-440));
 `memory-os-admin doctor` checks the configurations of the registry (level "configured"). Use **absolute paths** (no
 `~` in JSON/TOML files).
 
@@ -143,15 +143,26 @@ Python and the paths of that machine. The command is the relay, as for every cli
 | Goose | `goose` | `~/.config/goose/config.yaml`; Windows: `%APPDATA%\Block\goose\config\config.yaml` | `extensions.memory-os-ai` (`name`, `type: stdio`, `cmd`, `args`, `envs`, `enabled`, `timeout`), YAML | D15 |
 | OpenCode | `opencode` | `~/.config/opencode/opencode.json` (or `opencode.jsonc`); Windows: no documented location, nothing guessed | schema V2 `mcp.servers.memory-os-ai` (`type: local`, `command` array, `environment`), JSON; schema V1 reads the same entry directly under `mcp` (`mcp.memory-os-ai`) | two documented schemas and JSONC files (D22) |
 | Cline | `cline` | Cline CLI: `~/.cline/data/settings/cline_mcp_settings.json`; VS Code extension: open its MCP settings from Cline (its location is not documented, nothing guessed) | `mcpServers.memory-os-ai` (`command`, `args`, `env`), JSON | only the CLI path is documented (D23) |
+| LibreChat (4.5.0) | `librechat` | `librechat.yaml` of your LibreChat server | `mcpServers.memory-os-ai` (`type: stdio`, `command`, `args`, `env`), YAML | D15 |
+| AnythingLLM (4.5.0) | `anythingllm` | `~/.config/anythingllm-desktop/storage/plugins/anythingllm_mcp_servers.json`; macOS: `~/Library/Application Support/anythingllm-desktop/storage/plugins/anythingllm_mcp_servers.json`; Windows: `%APPDATA%\anythingllm-desktop\storage\plugins\anythingllm_mcp_servers.json` | `mcpServers.memory-os-ai`, JSON | the storage folder can be moved in the application |
+| LM Studio (4.5.0) | `lm-studio` | `~/.lmstudio/mcp.json`, best opened from the application (Install > Edit mcp.json); Windows: `%USERPROFILE%\.lmstudio\mcp.json` | `mcpServers.memory-os-ai`, JSON | the application edits this file itself |
+| Jan (4.5.0) | `jan` | `~/.local/share/Jan/data/mcp_config.json`; macOS: `~/Library/Application Support/Jan/data/mcp_config.json`; Windows: `%APPDATA%\Jan\data\mcp_config.json` | `mcpServers.memory-os-ai` (`command`, `args`, `env`, `active`), JSON | the data folder can be moved in the application |
+| Cherry Studio (4.5.0) | `cherry-studio` | `Settings` > MCP > MCP Servers > Add > Import from JSON | `mcpServers.memory-os-ai`, JSON | no documented file |
+| llama.cpp (4.5.0) | `llama-cpp` | `--mcp-servers-config` FILE, an argument of `llama-server` | `mcpServers.memory-os-ai`, JSON | no fixed location |
 | Any stdio client | `stdio` | the MCP configuration of that client | `mcpServers.memory-os-ai`, JSON: copy `command`, `args` and `env` into its format | outside the registry |
 | Antigravity on Windows | none: `setup` prints it | no Windows location documented | `mcpServers.memory-os-ai`, JSON | `quickstart` refuses it (`client_unsupported_on_os`) and joins the fragment to its preview (`manual_snippet`) (D23) |
+
+The six hosts added in 4.5.0 are **documented**: their formats come from their official pages or source, and we did not
+run the applications. Containers, n8n, Dify, Open WebUI, inference engines and the agent frameworks are in
+`docs/LOCAL_STACKS.md` of the repository, with what each of these programs sends by default (telemetry, traces): some
+traces hold the results of the tools, so the content of your memory.
 
 Roo Code is not covered in 4.4.0 (D21); the universal `stdio` fragment applies to any client that launches stdio
 servers.
 
 - **No token in a fragment**: only the path of the token file (`MEMORY_V4_TOKEN_FILE`); the relay reads the token.
-- **YAML (Hermes Agent, Goose).** When the file already has a top-level `mcp_servers:` (Hermes Agent) or `extensions:`
-  (Goose) key, paste only the `memory-os-ai` block under it: a second top-level key would replace the first, and your
+- **YAML (Hermes Agent, Goose, LibreChat).** When the file already has a top-level `mcp_servers:` (Hermes Agent),
+  `extensions:` (Goose) or `mcpServers:` (LibreChat) key, paste only the `memory-os-ai` block under it: a second top-level key would replace the first, and your
   other servers would be dropped. Every value is a double-quoted ASCII string (JSON escapes), valid in YAML 1.1 and 1.2.
 - **Not checked by `doctor`, not removed by `uninstall`.** Level 1 ("configured") cannot be verified for these
   clients: check level 2 in the client itself. `uninstall` names them (`fragment-clients` in

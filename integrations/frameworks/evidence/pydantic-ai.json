@@ -1,0 +1,23 @@
+{
+ "subject": "pydantic-ai",
+ "date": "2026-12-17",
+ "memory_os_ai": "4.4.1",
+ "system": "Darwin arm64",
+ "transport": "stdio, through the relay",
+ "model": "none",
+ "outbound_network": "blocked: tcp, udp, name resolution",
+ "versions": {
+  "python": "3.11.14",
+  "pydantic-ai-slim": "2.82.0",
+  "fastmcp-slim": "4.2.5",
+  "mcp": "2.3.0"
+ },
+ "example_sha256": "0a3fb7ba3838459a7d4de007d6391001c638601314687e36b1c5662a25872a36",
+ "tools_listed": 23,
+ "calls": [
+  "memory_status",
+  "memory_search"
+ ],
+ "fact_found": true,
+ "fails_without_server": true
+}

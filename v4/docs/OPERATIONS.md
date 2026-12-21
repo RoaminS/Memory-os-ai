@@ -74,7 +74,7 @@ and the build identity, the launchd job, the strict structure of the store, the 
 known AI client configuration (Claude Code, Claude Desktop, Codex, VS Code / GitHub Copilot, Cursor, Antigravity,
 Gemini CLI, Grok CLI, Windsurf): `relay` is OK; `direct-http` will get 401 from a secured server; `legacy-v3` is a
 separate old memory. `--json` gives machine-readable output.
-Clients configured by hand from a fragment (below: Hermes Agent, Goose, OpenCode, Cline, any stdio client) are neither
+Clients configured by hand from a fragment (below: Hermes Agent, Goose, OpenCode, Cline, the hosts of 4.5.0, any stdio client) are neither
 checked by `doctor` nor removed by `uninstall` (which names them as `fragment-clients`, to remove by hand).
 
 `setup` prints the client configuration. All clients go through the relay (stdio,
@@ -87,8 +87,10 @@ file itself, so no secret is ever written into a client configuration:
   (each points to the same relay).
 - **Codex** → `codex mcp add memory-os-ai -- <python> -m memory_os_v4.ops.relay`; optionally
   `default_tools_approval_mode = "approve"` under `[mcp_servers.memory-os-ai]` to skip per-call approval.
-- **Hermes Agent, Goose, OpenCode, Cline, any stdio client** (4.4.0) → fragment only, pasted by hand:
-  `memory-os-admin snippet hermes|goose|opencode|cline|stdio` (also section `1b` of `setup`); nothing is read or
+- **Hermes Agent, Goose, OpenCode, Cline, any stdio client** (4.4.0), **LibreChat, AnythingLLM, LM Studio, Jan, Cherry
+  Studio, llama.cpp** (4.5.0) → fragment only, pasted by hand:
+  `memory-os-admin snippet hermes|goose|opencode|cline|librechat|anythingllm|lm-studio|jan|cherry-studio|llama-cpp|stdio`
+  (also section `1b` of `setup`); nothing is read or
   written and the token stays in its file. **Antigravity on Windows**: fragment printed by `setup` (no documented
   Windows path). Where each client reads it: `docs/CLIENTS.md`.
 - **Claude Code hooks, optional** (printed by `setup`; merge them by hand into `~/.claude/settings.json`, no installer
@@ -237,7 +239,8 @@ The command prints one text on standard output and does nothing else: no file is
 token is never read (a fragment names only the path of its file) and no connection is opened.
 - `agents-md`: the rules block above. It reads no setting at all: it works without a service, even with an invalid
   `MEMORY_V4_URL`.
-- `hermes`, `goose`, `opencode`, `cline`, `stdio`: the MCP entry of a client configured by hand, **for this machine**
+- `hermes`, `goose`, `opencode`, `cline`, `librechat`, `anythingllm`, `lm-studio`, `jan`, `cherry-studio`,
+  `llama-cpp`, `stdio`: the MCP entry of a client configured by hand, **for this machine**
   (the absolute path of the running Python, then `MEMORY_V4_CLIENT_ID` = the target, `MEMORY_V4_URL`,
   `MEMORY_V4_TOKEN_FILE` and `MEMORY_V4_OPS_DIR` of the current settings): run it where the client runs. The fragment
   alone goes to standard output; where to paste it, why it is not automatic and the merge notes go to standard error

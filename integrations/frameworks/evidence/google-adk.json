@@ -1,0 +1,22 @@
+{
+ "subject": "google-adk",
+ "date": "2026-12-17",
+ "memory_os_ai": "4.4.1",
+ "system": "Darwin arm64",
+ "transport": "stdio, through the relay",
+ "model": "none",
+ "outbound_network": "blocked: tcp, udp, name resolution",
+ "versions": {
+  "python": "3.11.14",
+  "google-adk": "2.17.0",
+  "mcp": "2.3.0"
+ },
+ "example_sha256": "c52d327739b9610455fc07981ef032e96ad127199de9f31fcd0958ea5ea53489",
+ "tools_listed": 23,
+ "calls": [
+  "memory_status",
+  "memory_search"
+ ],
+ "fact_found": true,
+ "fails_without_server": true
+}
