@@ -158,12 +158,17 @@ def _server(settings: OpsSettings) -> list[Check]:
         )
     elif status == 404:
         checks.append(Check("ready", "WARN", "/ready not available (server < 4.0.1)", "upgrade the server"))
+    elif status == 503 and info.get("reason") in ("starting", "store_ready", "retrieval_loading"):
+        checks.append(Check("ready", "WARN", f"/ready → 503 ({info['reason']}): the server is still starting (4.5.0)",
+                            "run the doctor again in a few seconds; if it lasts, see logs/server.log"))
     else:
+        reason = info.get("reason")
+        known = f" ({reason})" if isinstance(reason, str) and re.fullmatch(r"[a-z_]{1,64}", reason) else ""
         checks.append(
             Check(
                 "ready",
                 "FAIL",
-                f"/ready → {status}",
+                f"/ready → {status}{known}",
                 "build_unqualified: reinstall a qualified artifact; an installed descriptor cannot be "
                 "replaced by MEMORY_V4_BUILD_COMMIT. Source checkouts may use a declared release commit; indexes_not_ready: see RB-02",
             )
@@ -621,11 +626,12 @@ def run(settings: OpsSettings | None = None, home: Path | None = None) -> list[C
         checks.append(model_cache)
     if (settings.store_dir / "store.sqlite3").exists():
         checks.append(_backup_capacity(settings))
-    from .request_journal import directory, scan, key, RESOLVED
+    from .request_journal import directory, scan, key, closed, RESOLVED
 
     journal = scan(directory(settings))
+    # As ``RelayJournal.status``: a refusal (4.5.0) closes its own attempt, never an uncertain one of another relay.
     resolved = {key(r) for r in journal["entries"] if r["state"] in RESOLVED}
-    uncertain = {key(r) for r in journal["entries"] if key(r) not in resolved}
+    uncertain = {key(r) for r in journal["entries"] if not closed(r)} - resolved
     checks.append(
         Check(
             "relay-journals",

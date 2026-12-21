@@ -109,6 +109,16 @@ class Upstream:
         self.opened, self.closed = [], []
         self.probe_count = 0
         self.dying = anyio.Event()     # step "die": the transport of the connection dies under the call
+        # 4.5.0 (Lot 2, v5): the filter of the stdio relay before each attempt (``relay._require_memory_server``): per
+        # connection number about to be opened, an exception it raises (nothing sent); ``filtered``: its calls.
+        self.guards: dict = {}
+        self.filtered: list = []
+
+    async def guard(self, settings, *, known=True):
+        self.filtered.append((self.connections, known))
+        failure = self.guards.get(self.connections)
+        if failure is not None:
+            raise failure
 
     def count(self, tool, store=None):
         return sum(1 for _, name, _ in self.calls if name == tool)
@@ -226,6 +236,7 @@ def world(tmp_path, monkeypatch):
         return True
 
     monkeypatch.setattr(relay, "_open", upstream.open)
+    monkeypatch.setattr(relay, "_require_memory_server", upstream.guard)     # 4.5.0: the guard of this fake upstream
     monkeypatch.setattr(relay, "_backoff_wait", pause)
     monkeypatch.setattr(relay, "_jitter", lambda: DRAW)
     monkeypatch.setattr(relay, "_port_alive", alive)
@@ -1503,7 +1514,8 @@ def test_serve_bounds_its_owner_as_the_bridge_and_the_dashboard_do_and_the_docs_
 
 # ============================= cr1c (adversarial review): the owner leaves EVERY connection within OWNER_CLOSE_S
 SHORT = RelayTiming(0.5, 0.5, 1.0, 4, 0.05, 0.05)     # the shortest valid bounds, the default four attempts
-UNVERIFIED = "identity_unverified: memory-os relay: the memory server is unreachable; nothing was sent."
+# 4.5.0 (Lot 2, v5): the text of 4.4.0 said "unreachable", although a server may have answered.
+UNVERIFIED = f"identity_unverified: {relay.UNVERIFIED}"
 UNAVAILABLE = "upstream_unavailable: memory-os relay: the memory server is unreachable; nothing was sent."
 
 
@@ -1928,13 +1940,15 @@ def test_an_exit_cut_at_its_bound_never_swallows_a_base_exception_of_the_body(wo
     assert up.connections == 1 and up.opened == up.closed == [0] and len(holds) == (1 if held else 0)
 
 
-def test_serve_bounds_the_owner_when_its_start_wait_expires_in_the_middle_of_the_sequence(world, monkeypatch, capsys):
-    """The deadline of ``serve`` after a failed start, witnessed by its behaviour (not only by the AST): an upstream
-    whose store probe never answers (each attempt fails at the control bound) and whose close is held for ever, so that
-    each attempt lasts that bound plus ``OWNER_CLOSE_S``: the four attempts outlast the wait of ``start_upstream`` (the
-    P5 residual: ``connect_timeout``). The wait expires in the middle of the sequence, then ``serve`` gives the owner
-    ``OWNER_CLOSE_S`` and exits 1 at that sum (the same single line), never at the natural end of the sequence, more
-    than a margin later: the fourth attempt is never opened; nothing journaled."""
+def test_start_upstream_expires_in_the_middle_of_the_sequence_and_the_owner_is_bounded(world, monkeypatch):
+    """An upstream whose store probe never answers (each attempt fails at the control bound) and whose close is held for
+    ever, so that each attempt lasts that bound plus ``OWNER_CLOSE_S``: the four attempts outlast the wait of
+    ``start_upstream`` (the P5 residual: ``connect_timeout``), which expires in the middle of the sequence.
+
+    4.5.0 (Lot 2, D4) repeals the exit 1 of ``memory-os-relay`` in this very case (no answer is a transient
+    unavailability: ``test_relay_resilience_450.py``). The wait itself, its code and the bound of the owner are kept for
+    ``memory-os-admin ui`` and ``bridge verify``, which wire the same owner with the same ``finally``: the owner ends
+    ``OWNER_CLOSE_S`` after the wait, the fourth attempt is never opened, nothing is journaled."""
     relay.configure(SHORT)
     monkeypatch.setattr(relay, "STARTUP_MARGIN_S", 0.2)
     monkeypatch.setattr(relay, "OWNER_CLOSE_S", 2.0)
@@ -1949,13 +1963,15 @@ def test_serve_bounds_the_owner_when_its_start_wait_expires_in_the_middle_of_the
 
     async def main():
         with anyio.fail_after(wait + relay.OWNER_CLOSE_S + MARGIN_S):
-            await relay.serve(world.settings)
+            async with anyio.create_task_group() as group:
+                made = await relay.start_upstream(world.settings, group)
+                group.cancel_scope.deadline = min(group.cancel_scope.deadline,
+                                                  anyio.current_time() + relay.OWNER_CLOSE_S)
+            return made
 
-    with pytest.raises(SystemExit) as caught:
-        CLOCK.run(main)
+    rel, durable, state, init = CLOCK.run(main)
     elapsed = CLOCK.elapsed
-    assert caught.value.code == 1
-    assert capsys.readouterr().err == f"memory-os relay: cannot reach {world.settings.url}: connect_timeout\n"
+    assert (rel, durable, state.identity) == (None, None, None) and relay.error_code(init) == "connect_timeout"
     assert wait + relay.OWNER_CLOSE_S - EARLY_S <= elapsed < wait + relay.OWNER_CLOSE_S + MARGIN_S, elapsed
     assert 0 < len(held) <= up.connections < attempts, (len(held), up.connections)
     assert up.opened == up.closed == list(range(up.connections)) and up.count("memory_search") == 0

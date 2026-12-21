@@ -1,6 +1,7 @@
 """L3 relay policy on top of the single transport-owner queue."""
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
@@ -11,7 +12,7 @@ import mcp.types as types
 
 from .. import __version__
 from ..idempotency import _json, raw_args_sha256
-from .request_journal import RelayJournal, directory, key
+from .request_journal import NOT_EXECUTED, RelayJournal, directory, key, not_executed
 
 READS = {"memory_status", "memory_request_status", "memory_session_brief", "memory_search",
          "memory_get_context", "memory_timeline", "memory_block_get", "memory_list_documents", "memory_search_occurrences"}
@@ -27,6 +28,14 @@ SECRET_REFUSALS = frozenset({"secret_detected", "secret_scan_failed"})
 # said "not sent on this attempt", never "uncertain".
 NOT_SENT_CODES = frozenset({"journal_integrity_uncertain", "request_conflict", "unresolved_request",
                             "journal_not_durable"})
+
+
+class IdentityChanged(RuntimeError):
+    """The upstream is not the one verified first: locked until the client restarts. Recognised by its type (4.5.0);
+    the prefix ``identity_changed:`` is for the reader."""
+
+    def __init__(self, reason: str = "restart the client after operator review"):
+        super().__init__(f"identity_changed: {reason}")
 
 
 def _relay_error(exc):
@@ -90,6 +99,10 @@ class DurableRelay:
         # 4.4.0 (Lot 3, A17): set by the stdio relay at its handshake; None when not a relay serving a client.
         self.resources = None           # "relayed" | "not_offered_upstream"
         self.ui_extension = None        # the UI extension declared downstream (as the upstream declares it)
+        # 4.5.0 (Lot 2): does the server that answered the last mutation preflight refuse, before any execution, a
+        # request meant for another store (``http_security``)? None: no preflight yet.
+        self.expected_store = None      # "enforced" | "not_offered_upstream"
+        self._refused = set()           # attempts refused by a server that could not read its store yet (``_refusal``)
 
     def label(self):
         return self.client_label or os.environ.get("MEMORY_V4_CLIENT_ID", "unknown")
@@ -105,6 +118,15 @@ class DurableRelay:
         if self.journal is not None:
             self.journal.close()
 
+    def brief_refusal(self, args, data):
+        """The compact brief's own refusal, with the notices of the local journal."""
+        from ..brief import compact_error, envelope
+        wire = args.get("wire_format", "compact_v2" if "compact_v2" in self.brief_wire_formats else "legacy")
+        local = self.ledger().status()
+        notices = ["unresolved_requests"] if (local["unresolved_count"] or local["errors"] or local["journal_poisoned"]) else []
+        return envelope(compact_error(data, wire_format=wire if wire in {"legacy", "compact_v2"} else "legacy",
+                                      budget_tokens=args.get("budget_tokens"), notices=notices))
+
     async def control(self, op):
         if hasattr(self.transport, "control"):
             return await self.transport.control(op)
@@ -113,14 +135,84 @@ class DurableRelay:
     async def _status(self, session, row):
         arguments = {k: row[k] for k in ("request_id", "scope", "operation", "raw_args_sha256", "store_instance_id")}
         data = body(await session.call_tool("memory_request_status", arguments))
-        if (data.get("contract") != "l3-v2" or data.get("store_instance_id") != row["store_instance_id"]
-                or data.get("request_id") != row["request_id"] or data.get("replay_permitted") is not False):
-            raise RuntimeError("identity_changed or receipt contract unavailable; no replay")
+        if data.get("contract") == "l3-v2" and data.get("store_instance_id") != row["store_instance_id"]:
+            raise IdentityChanged("the receipt belongs to another store; no replay")
+        if (data.get("contract") != "l3-v2" or data.get("request_id") != row["request_id"] or data.get("replay_permitted") is not False):
+            raise RuntimeError("Receipt contract unavailable; no replay")
         if data.get("status") == "completed":
             if "result" not in data:
                 raise RuntimeError("Invalid completed receipt; no replay")
             self.ledger().append({**row, "result_sha256": hashlib.sha256(_json(data["result"]).encode()).hexdigest()}, "completed")
+        elif data.get("status") == "not_found" and self._key(row) in self._refused:
+            self._close_unexecuted(row)
         return data
+
+    async def _refusal(self, session, row, result):
+        """4.5.0 (Lot 2): what a refusal of this mutation (``ok: false`` and a ``code``) proves. ``(False, None)``:
+        nothing, the entry stays ``blocked``. ``(True, None)``: the RIGHT store did not execute it and holds no receipt of
+        it: the attempt is closed, neither uncertain nor in the way of the next one. ``(True, receipt)``: an earlier
+        attempt with this ``request_id`` was executed: here is its result.
+
+        An answer alone closes nothing: the server says what it did with THIS attempt, the receipt says whether another
+        one succeeded. So the receipt is read, in the same attested store (JSONL reserves the request before it runs the
+        handler: ``pending`` there may have applied a part). One exception: ``store_mismatch``, the answer of a store
+        that is not the one of this entry. A server whose store is not open yet cannot be read (``outcome: unknown``):
+        the attempt is remembered, and closed by the first reading that finds no receipt (:meth:`_status`)."""
+        data = result.structuredContent
+        try:
+            if data is None:
+                data = json.loads("".join(c.text for c in result.content if isinstance(c, types.TextContent)))
+            if (result.isError or not isinstance(data, dict) or data.get("ok") is not False
+                    or not isinstance(data.get("code"), str)):
+                return False, None
+            if data["code"] == "engine_initializing" and data.get("outcome") == "unknown":
+                self._refused.add(self._key(row))
+            elif data.get("outcome") != "not_started":
+                return False, None
+            elif data["code"] == "store_mismatch" and self.expected_store == "enforced":
+                return True, None
+            status = await self._status(session, row)
+            return status.get("status") in ("not_found", "completed"), status.get("result")
+        except Exception:  # noqa: BLE001 - no proof
+            return False, None
+
+    @staticmethod
+    def _named(result, request_id):
+        """A refusal that asks for the SAME ``request_id`` (``outcome: unknown``) says which one: this relay may have made
+        it up. Any other answer: unchanged."""
+        data = result.structuredContent
+        try:
+            if data is None:
+                data = json.loads("".join(c.text for c in result.content if isinstance(c, types.TextContent)))
+        except ValueError:
+            return result
+        if isinstance(data, dict) and data.get("ok") is False and data.get("outcome") == "unknown":
+            return response({**data, "request_id": request_id})
+        return result
+
+    def status_required(self, request_id) -> bool:
+        """Whether an attempt with ``request_id`` may have been executed before (journaled here or by another relay of
+        this endpoint, still running or not, and not refused before any execution), or the journals cannot say: the
+        logical operation must then be read (``memory_request_status``) before any new attempt. A journal that cannot be
+        read says yes."""
+        try:
+            journal = self.ledger()
+            from .request_journal import held_attempt, scan
+            if journal.poisoned or scan(journal.path.parent, exclude=journal.path)["errors"]:
+                return True
+            return held_attempt(journal.path.parent, journal.endpoint, request_id, exclude=journal.path) or any(
+                r["request_id"] == request_id and not not_executed(r) for r in list(journal.records.values()))
+        except Exception:  # noqa: BLE001 - no journal, no proof
+            return True
+
+    def _key(self, row):
+        return key({**row, "endpoint_sha256": self.ledger().endpoint})
+
+    def _close_unexecuted(self, row):
+        current = self.ledger().records.get(self._key(row))
+        if current is None or not not_executed(current):
+            self.ledger().append({**row, "result_sha256": NOT_EXECUTED}, "blocked")
+        self._refused.discard(self._key(row))
 
     async def call(self, name, arguments):
         args = dict(arguments or {})
@@ -128,13 +220,17 @@ class DurableRelay:
         if name == "memory_request_status":
             if not args.get("request_id"):
                 upstream = getattr(self.transport, "upstream_report", None)
-                return response({**journal.status(), "connection": {
+                local = journal.status()
+                local["recent_completed"] = [{**row, "outcome": "not_started"} if not_executed(row) else row
+                                             for row in local["recent_completed"]]
+                return response({**local, "connection": {
                     "last_error": getattr(self.transport, "last_error", None),
                     "observation": self.connection_observation,
                     "live_probe": False, "control_deadline_s": getattr(self.transport, "control_timeout_s", 4),
                     "catalog": "session_snapshot", "relay_version": __version__,
                     "preflight_failure": self.preflight_failure,
                     "resources": self.resources, "ui_extension": self.ui_extension,
+                    "expected_store": self.expected_store,
                     # 4.4.0 (Lot 5, P4): the identity state, in memory (no request): state, identity, last sequence.
                     "upstream": upstream() if callable(upstream) else None}})
             # Includes resolved local entries so an explicit retry is a status read, never a replay.
@@ -152,11 +248,7 @@ class DurableRelay:
         brief_wire = args.get("wire_format", "compact_v2" if "compact_v2" in self.brief_wire_formats else "legacy")
         brief_budget = args.get("budget_tokens")
         def brief_error(data):
-            from ..brief import compact_error, envelope
-            local = journal.status()
-            notices = ["unresolved_requests"] if (local["unresolved_count"] or local["errors"] or local["journal_poisoned"]) else []
-            return envelope(compact_error(data, wire_format=brief_wire if brief_wire in {"legacy", "compact_v2"} else "legacy",
-                                         budget_tokens=brief_budget, notices=notices))
+            return self.brief_refusal(args, data)
         upstream_args = args
         if compact_brief:
             from ..brief import compact_error, envelope
@@ -236,6 +328,7 @@ class DurableRelay:
         args["request_id"] = request_id
         raw = raw_args_sha256(args)
         captured = {"code": "preflight_unavailable"}
+        executed = None                         # False: sent, and refused by the server before any execution
 
         async def send(session):
             # Server resolves defaults/scope. This is READ ONLY and is never the mutation itself.
@@ -288,6 +381,9 @@ class DurableRelay:
             }:
                 captured["code"] = "upstream_not_ready"
                 raise RuntimeError("Upstream is not ready; mutation not sent")
+            if isinstance(checked_data, dict) and checked_data.get("code") == "retrieval_unavailable":
+                captured["code"] = "retrieval_unavailable"
+                raise RuntimeError("The server has no usable retrieval model; mutation not sent")
             preflight = body(checked)
             if preflight.get("contract") != "l3-v2":
                 captured["code"] = "legacy_unattested"
@@ -301,6 +397,8 @@ class DurableRelay:
                     or preflight.get("replay_permitted") is not False):
                 raise RuntimeError("Invalid l3-v2 attestation; mutation not sent")
             identity = preflight["store_instance_id"]
+            offered = getattr(session, "expected_store_offered", None)
+            self.expected_store = "enforced" if offered is not None and offered() else "not_offered_upstream"
             # 4.4.0 (Lot 5, P1): compared to the store the relay's owner VERIFIED (``transport.state``), so the first
             # mutation of a session is attested too; a transport without that state keeps the first preflight's.
             verified = _verified_store(self.transport)
@@ -309,7 +407,7 @@ class DurableRelay:
                 captured["code"] = "identity_changed"
                 if verified is not None:
                     self.transport.state.lock_store(identity)
-                raise RuntimeError("identity_changed: restart client after operator review; mutation not sent")
+                raise IdentityChanged("restart client after operator review; mutation not sent")
             self.identity = identity
             self.preflight_failure = None
             row = {k: preflight[k] for k in ("scope", "operation", "raw_args_sha256", "store_instance_id")}
@@ -322,7 +420,7 @@ class DurableRelay:
                 raise RuntimeError("Journal integrity uncertain: mutation not sent")
             records = report["entries"] + list(journal.records.values())
             prior = [r for r in records if r["endpoint_sha256"] == journal.endpoint
-                     and r["request_id"] == request_id and r["scope"] == row["scope"]]
+                     and r["request_id"] == request_id and r["scope"] == row["scope"] and not not_executed(r)]
             if prior:
                 if any(r["raw_args_sha256"] != raw or r["store_instance_id"] != identity
                        or r["operation"] != row["operation"] for r in prior):
@@ -332,14 +430,21 @@ class DurableRelay:
                 status = await self._status(session, row)
                 if status["status"] == "completed":
                     return response(status["result"])
+                # 4.5.0: this relay's own attempt, refused by a starting server, was just closed by that reading.
+                prior = [r for r in prior if "journal" in r or not not_executed(journal.records[key(r)])]
+            if prior:
                 captured["code"] = "unresolved_request"
                 raise RuntimeError("Unresolved logical request; mutation not sent, no replay")
             captured["code"] = "journal_not_durable"
             journal.append(row, "prepared")
             journal.append(row, "sending")  # fsync must succeed BEFORE entering call_tool.
             captured["code"] = "outcome_uncertain"
-            result = await session.call_tool(name, args)
-            # Tool errors may follow partial writes: only a durable receipt can resolve them.
+            # 4.5.0 (Lot 2): the store may have changed since the preflight: the mutation names the one it is meant for.
+            expecting = getattr(session, "expecting_store", None)
+            with expecting(identity) if expecting is not None else contextlib.nullcontext():
+                result = await session.call_tool(name, args)
+            # Tool errors may follow partial writes: the answer alone resolves nothing. A durable receipt does, or
+            # (4.5.0) an explicit ``not_started`` together with the proven absence of a receipt (``_refusal``).
             try:
                 data = body(result)
             except (ValueError, RuntimeError):
@@ -354,8 +459,15 @@ class DurableRelay:
                             return response(resolved['result'])
                     except Exception:
                         pass  # preserve uncertainty if the receipt is unavailable
+                proved, receipt = await self._refusal(session, row, result)
+                if receipt is not None:
+                    return response(receipt)
+                if proved:
+                    captured["code"] = "completion_not_durable"
+                    self._close_unexecuted(row)
+                    return self._named(result, request_id)
                 journal.append(row, "blocked")
-                return result
+                return self._named(result, request_id)
             captured["code"] = "completion_not_durable"
             journal.append({**row, "result_sha256": hashlib.sha256(_json(data).encode()).hexdigest()}, "completed")
             return result
@@ -369,24 +481,39 @@ class DurableRelay:
             # Cancellation keeps the last durable sending record. Never swallow cancellation.
             if not isinstance(exc, Exception):
                 raise
+            if captured["code"] == "outcome_uncertain":
+                # 4.5.0 (Lot 2): refused by its HTTP status before any execution (429, 413, 412 another store): proven by
+                # the refused request itself, never deduced from the code alone (``relay.refused_call``).
+                from .relay import refused_call
+                refused = refused_call(exc.__cause__ or exc, name, request_id)
+                if refused is not None:
+                    row = {k: captured[k] for k in ("scope", "operation", "raw_args_sha256", "store_instance_id",
+                                                    "request_id")}
+                    journal.append({**row, "result_sha256": NOT_EXECUTED}, "blocked")
+                    captured["code"], executed = refused, False
             if captured["code"] == "preflight_unavailable":
                 transport_code = ((_relay_error(exc) or getattr(self.transport, "last_error", None) or {})
                                   .get("code"))
-                if transport_code in {"authentication_rejected", "token_missing", "token_invalid", "identity_changed"}:
+                if transport_code in {"authentication_rejected", "token_missing", "token_invalid", "identity_changed",
+                                      "host_rejected", "rate_limited", "payload_too_large", "upstream_not_ready"}:
                     captured["code"] = transport_code
             if captured["code"] in {"preflight_unavailable", "upstream_not_ready", "legacy_unattested", "preflight_invalid",
-                                    "maintenance_window", "invalid_arguments", "backend_unsupported", "capability_disabled", "authentication_rejected", "token_missing", "token_invalid", "identity_changed"}:
-                from .request_journal import scan
-                report = scan(journal.path.parent, exclude=journal.path)
-                prior = report["entries"] + list(journal.records.values())
-                status_required = bool(report["errors"] or journal.poisoned or any(
-                    r["request_id"] == request_id and r["endpoint_sha256"] == journal.endpoint for r in prior))
+                                    "maintenance_window", "invalid_arguments", "backend_unsupported", "capability_disabled", "authentication_rejected", "token_missing", "token_invalid", "identity_changed",
+                                    "host_rejected", "rate_limited", "payload_too_large", "retrieval_unavailable"}:
+                status_required = self.status_required(request_id)
                 details = {"ok": False, "request_id": request_id, "code": captured["code"],
                            "attempt_outcome": "not_sent", "mutation_sent": False,
                            "outcome": "not_started",
-                           "retryable": captured["code"] in {"preflight_unavailable", "upstream_not_ready", "maintenance_window"} and not status_required,
+                           "retryable": captured["code"] in {"preflight_unavailable", "upstream_not_ready", "maintenance_window",
+                                                              "rate_limited"} and not status_required,
                            "automatic_retry": False, "logical_status_required": status_required,
                            "message": "No mutation sent on this attempt. Retry manually only after readiness and any prior logical status are resolved."}
+                if executed is False:
+                    details.update(attempt_outcome="refused_before_execution", mutation_sent=True, message=(
+                        "The server refused this mutation before running it: this attempt was not executed. It is not "
+                        "repeated automatically; to try again, send it with the SAME request_id."))
+                elif captured["code"] == "upstream_not_ready":
+                    details["message"] += " Use the SAME request_id: an earlier attempt may have been executed."
                 self.preflight_failure = {**details, "observed_at": time.time()}
                 raise PreflightRefusal(details) from exc
             # 4.4.0 (Lot 5, E4/E5): the codes raised before the mutation was sent say so; every other one is uncertain.

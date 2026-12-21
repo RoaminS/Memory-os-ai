@@ -9,7 +9,9 @@ traceback: they are returned as ``{"ok": False, "error": "<message>"}``; the ser
 and frames, never a message or a caller value (4.2.0, D7: :mod:`memory_os_v4.logsafe`). 4.4.0 (I9, D16): the log
 itself is set up by :mod:`memory_os_v4.logfile` (third-party messages withheld, third-party records at WARNING at
 least, everywhere); the shared HTTP server writes its own private ``<ops_dir>/logs/server.log``, rotated by size, once
-its port is bound.
+its port is bound. 4.5.0 (Lot 2): the shared HTTP server started with ``--warm`` binds its port FIRST, then opens the
+store, then loads the model, in a background thread (:mod:`memory_os_v4.startup`); stdio and a server without
+``--warm`` still open the engine at the first call that needs it, which waits for it.
 """
 
 from __future__ import annotations
@@ -19,6 +21,7 @@ from .projects import ProjectError, matches as project_matches
 import argparse
 import asyncio
 import base64
+import contextlib
 import functools
 import io
 import json
@@ -26,11 +29,12 @@ import logging
 import math
 import os
 import sys
+from contextvars import ContextVar
 from time import perf_counter
 from datetime import datetime
 from pathlib import Path
 from threading import Lock
-from typing import Any, Callable
+from typing import TYPE_CHECKING, Any, Callable
 
 import anyio
 
@@ -42,22 +46,24 @@ from mcp.types import (INTERNAL_ERROR, CallToolResult, ErrorData, Resource, Reso
                        ToolAnnotations)
 from pydantic import BaseModel, ValidationError
 
-from . import _winfs, branding, code_anchors, logfile, mcp_app, secret_guard
+from . import _winfs, branding, code_anchors, http_security, logfile, mcp_app, secret_guard, startup
 from .config import Config
 from .brief_tokens import TokenizerUnavailable
 from .instructions import build_instructions
 from .corrections import CorrectionError
-from .memory import MemoryV4
 from .idempotency import raw_args_sha256
 from .maintenance import MaintenanceDenied, MaintenancePolicy, MaintenanceWindow, WritePolicy
 from .qualification import QualificationMetrics, enabled_from_env, result_text
 from .migrate import resolve_under_home as _resolve_under_home
-from .store import MemoryItem
 from .temporal import begin_time_notices, end_time_notices, iso_to_timestamp
 from .text import tokenize
 from . import __version__, models
 
-from .memory import RetrievalUnavailable
+from .engine_errors import RetrievalUnavailable
+
+if TYPE_CHECKING:       # 4.5.0 (Lot 2): the engine is imported by what opens it, once the port is bound (``startup``)
+    from .memory import MemoryV4
+    from .store import MemoryItem
 
 logger = logging.getLogger("memory_os_v4.server")
 # 4.4.0 (I9): what ``run`` set up for the log (``logfile.configure``); the HTTP transport completes it after the bind.
@@ -74,6 +80,10 @@ _engine: MemoryV4 | None = None
 # Tool calls run in worker threads (see call_tool), so two first calls could
 # race to build two engines over the same data dir: guard the lazy creation.
 _engine_init_lock = Lock()
+# 4.5.0 (Lot 2): the background start of ``--transport http --warm``; None in every other mode (lazy engine).
+_startup: startup.EngineStartup | None = None
+# The uvicorn server being run (``_serve_http``): a start that failed after the bind asks it to end.
+_http_server = None
 
 
 def get_engine(*, model_free=False) -> MemoryV4:
@@ -81,6 +91,7 @@ def get_engine(*, model_free=False) -> MemoryV4:
     if _engine is None:
         with _engine_init_lock:
             if _engine is None:
+                from .memory import MemoryV4
                 _engine = MemoryV4(config=Config.from_env(), defer_retrieval=model_free)
     return _engine
 
@@ -92,6 +103,105 @@ def set_engine(engine: MemoryV4 | None) -> None:
         old, _engine = _engine, engine
         if old is not None and old is not engine:
             old.close()
+
+
+def _open_engine(aborted) -> MemoryV4:
+    """4.5.0 (Lot 2): the engine of the background start, its encoder left to ``MemoryV4.load_retrieval``; published
+    for the tools only if the process was not asked to stop meanwhile (closed here otherwise). An engine already there
+    (injected by ``set_engine``) is used as it is.
+
+    v5: a JSONL store loads its encoder as it opens. That load, native and never interruptible, is made HERE, before the
+    writer lease and the engine lock, and marked so (``EngineStartup.abandonable``): a stop meanwhile ends the process
+    at once (``_leave_if_loading``) with nothing of the store open. Nothing is opened once a stop was asked: the stop
+    is set before the exit takes the engine lock (``run``)."""
+    global _engine
+    from . import memory
+    from .config import PROFILE_LEXICAL
+    config = Config.from_env()
+    encoder = None
+    if _engine is None and config.store_backend != "sqlite_s1" and config.retrieval_profile != PROFILE_LEXICAL:
+        with (_startup.abandonable() if _startup is not None else contextlib.nullcontext()):
+            encoder = memory._make_embedder(config)
+    with _engine_init_lock:
+        if _engine is None:
+            if aborted():
+                raise startup.OpeningAborted("stopped before the store was opened")
+            engine = memory.MemoryV4(config=config, defer_retrieval=True, aborted=aborted, encoder=encoder)
+            if aborted():
+                engine._closed = True       # nothing was asked of it yet: closed without the writes of a save (Lot 2, v10)
+                engine.close()
+                raise startup.OpeningAborted("stopped while the store was being opened")
+            _engine = engine
+        return _engine
+
+
+# 4.5.0 (Lot 2): the tools served as soon as the store is open, without any encoder. ``memory_request_status`` is judged
+# on the call it announces, the previews of facts and the timeline of changes on their arguments (``_needs_model``).
+MODEL_FREE = frozenset({
+    "memory_session_brief", "memory_block_get", "memory_block_set", "memory_list_documents",
+    "memory_search_occurrences", "memory_status", "memory_request_status", "memory_task_create", "memory_task_update",
+    "memory_task_get", "memory_task_list", "memory_task_preview", "memory_block_compare_and_set",
+    mcp_app.OPEN_DASHBOARD, mcp_app.LIST_ITEMS})
+
+
+def _needs_model(name: str, arguments) -> bool:
+    """``arguments``: the validated model of ``name``, or the raw arguments of the call a preflight announces."""
+    def given(field, default=None):
+        return arguments.get(field, default) if isinstance(arguments, dict) else getattr(arguments, field, default)
+    if name == "memory_request_status":
+        return given("arguments") is not None and _needs_model(given("operation"), given("arguments"))
+    if name in {"memory_add_facts", "memory_chat_save"}:
+        return given("mode") != "preview"
+    if name == "memory_timeline":
+        return given("view") != "changes"
+    if name == "memory_session_brief":
+        return given("mode", "compact") == "detailed" and bool(given("focus_query"))
+    return name not in MODEL_FREE
+
+
+class _ReplayOnly:
+    """4.5.0 (Lot 2): the engine as a repeated mutation may use it while its encoder is missing (``_dispatch``): a
+    receipt of the SAME request gives its result back (or the usual conflict), which needs no model; without one, the
+    refusal of the start, before any reservation or transaction."""
+
+    def __init__(self, engine: MemoryV4, code: str) -> None:
+        self._engine, self._code = engine, code
+
+    def __getattr__(self, name):
+        return getattr(self._engine, name)
+
+    def execute_request(self, operation, scope, payload, request_id, action, **_) -> dict:
+        with self._engine._lock:
+            self._engine._ensure_open()
+            self._engine.require_writes()
+            found, result = self._engine.requests.lookup(scope, request_id, operation, payload)
+        return result if found else startup.refusal(self._code)
+
+
+def _receipt_first(name: str, parsed: BaseModel, code: str) -> dict | _ReplayOnly | None:
+    """What a call that the start cannot serve gets: its refusal (a dict); or, when it carries a ``request_id`` that an
+    earlier attempt may have executed, the engine restricted to its receipts; or None, a preflight that goes on because
+    the receipt of the mutation it announces exists (the relay then reads or replays it)."""
+    if name == "memory_request_status":
+        arguments = parsed.arguments if isinstance(parsed.arguments, dict) else {}
+        request_id, model = arguments.get("request_id"), TOOL_MODELS.get(parsed.operation)
+    else:
+        request_id, model = getattr(parsed, "request_id", None), type(parsed)
+    if not request_id or model is None or not issubclass(model, models.MutationIn):
+        return startup.refusal(code)
+    if not _startup.store_open() or _engine is None:
+        return startup.refusal(code, unread_receipt=True)
+    if getattr(_engine.requests, "lookup", None) is None:       # JSONL: ready as soon as its store is open
+        return startup.refusal(code)
+    if name != "memory_request_status":
+        return _ReplayOnly(_engine, code)
+    try:
+        scope = _request_scope(parsed.operation, model(**arguments).model_dump(mode="json", exclude={"request_id"}))
+    except (ValidationError, ValueError, TypeError):
+        return None                                             # the handler says what is invalid
+    with _engine._lock:
+        known = (scope, request_id) in _engine.requests.records
+    return None if known else startup.refusal(code)
 
 
 def default_project() -> str:
@@ -1063,6 +1173,12 @@ def _request_scope(name: str, payload: dict) -> str:
 _qualification = QualificationMetrics(TOOL_HANDLERS, enabled=enabled_from_env())
 
 
+# 4.5.0 (Lot 2): the digest of ``Memory-OS-Expected-Store`` for the HTTP request being served (``call_tool`` sets it, the
+# worker thread of the call inherits it), checked again by ``_dispatch`` on the very engine that executes the call: the
+# transport (``http_security``) can only compare a store that is already open.
+_expected_store: ContextVar[str | None] = ContextVar("memory_os_v4_expected_store", default=None)
+
+
 def dispatch(name: str, arguments: dict | None) -> dict:
     def normalize(result):
         if name == "memory_session_brief" and (arguments or {}).get("mode", "compact") != "detailed" and result.get("ok") is False:
@@ -1175,6 +1291,15 @@ def _dispatch(name: str, arguments: dict | None) -> dict:
         changes_read = name == 'memory_timeline' and parsed.view == 'changes'
         if changes_read and Config.from_env().store_backend != 'sqlite_s1' and _engine is None:
             return {'ok': False, 'code': 'backend_unsupported', 'outcome': 'not_started'}
+        replay_only = None
+        # 4.5.0 (Lot 2): the engine is still starting (``startup``): what it cannot serve yet is refused at once, before
+        # the scans, the engine and any receipt. The refusals above depend on the configuration only.
+        if _startup is not None:
+            code = _startup.refuses(_needs_model(name, parsed))
+            if code is not None:
+                replay_only = _receipt_first(name, parsed, code)
+                if isinstance(replay_only, dict):
+                    return replay_only
         # 4.4.0 (chantier 3, D10, arbitrages S2, S5): THE secret guard, once per call, after the cheap refusals of a
         # cold server above and before the engine, every handler (the fact preview included), the relay's preflight
         # and execute_request: a refusal opens no store and writes nothing, not even a pending receipt. It scans the
@@ -1192,6 +1317,12 @@ def _dispatch(name: str, arguments: dict | None) -> dict:
         # 4.4.0 (Lot 3): memory_list_items is a pure read like the changes feed: no model, no execute_request.
         ui_read = name == mcp_app.LIST_ITEMS
         engine = get_engine(model_free=True) if (model_free or changes_read or ui_read) and _engine is None else get_engine()
+        if replay_only is not None:
+            engine = replay_only
+        expected_store = _expected_store.get()
+        if expected_store is not None and not http_security.same_store(expected_store, engine):
+            return {'ok': False, 'code': http_security.STORE_MISMATCH, 'outcome': 'not_started',
+                    'error': 'This server serves another store than the one expected; nothing was executed.'}
         if changes_read or ui_read:
             return handler(engine, parsed)
         if name in {'memory_add_facts', 'memory_chat_save'} and parsed.mode == 'preview':
@@ -1257,9 +1388,8 @@ def _dispatch(name: str, arguments: dict | None) -> dict:
         return exc.response()
     except CorrectionError as exc:
         return {'ok': False, 'code': exc.code, 'error': str(exc), 'outcome': exc.outcome, **exc.details}
-    except RetrievalUnavailable:
-        return {'ok': False, 'code': 'retrieval_unavailable', 'outcome': 'not_started',
-                'error': 'Retrieval encoder unavailable; tasks remain usable.'}
+    except RetrievalUnavailable as exc:
+        return startup.refusal(exc.code)
     except TokenizerUnavailable:
         return {"ok": False, "mode": "compact", "code": "tokenizer_unavailable", "error": "Exact offline tokenizer unavailable; provision it explicitly or request mode=detailed."}
     except ProjectError as exc:
@@ -1313,12 +1443,26 @@ async def list_tools() -> list[Tool]:
                                  mcp_app.session_ui(server))
 
 
+def _request_expects() -> str | None:
+    """The ``Memory-OS-Expected-Store`` header of the HTTP request being served (``http_security``); None on stdio."""
+    try:
+        request = getattr(server.request_context, "request", None)
+    except LookupError:         # called outside a request (tests, embedding)
+        return None
+    headers = getattr(request, "headers", None)
+    return None if headers is None else headers.get(http_security.EXPECTED_STORE_HEADER)
+
+
 @server.call_tool(validate_input=False)
 async def call_tool(name: str, arguments: dict) -> list[TextContent] | CallToolResult:
     # dispatch is synchronous (embedding, disk I/O): run it off the event loop
     # so one slow call does not stall the other clients of a shared HTTP
     # server. The engine itself is thread-safe (single RLock).
-    result = await anyio.to_thread.run_sync(dispatch, name, arguments)
+    expecting = _expected_store.set(_request_expects())
+    try:
+        result = await anyio.to_thread.run_sync(dispatch, name, arguments)
+    finally:
+        _expected_store.reset(expecting)
     if name == "memory_session_brief" and (arguments or {}).get("mode", "compact") == "compact":
         from .brief import envelope
         return envelope(result)
@@ -1370,6 +1514,7 @@ def _build_http_app(host: str, port: int):
     from .http_security import LocalHTTPGuard, load_http_token, local_security_settings
     from .readiness import build_identity
     from .capabilities import readiness_snapshot
+    from .readiness import STORE_PROVEN, store_snapshot
 
     settings = local_security_settings(host, port)
     token = load_http_token(os.environ.get("MEMORY_V4_TOKEN_FILE"))
@@ -1379,11 +1524,18 @@ def _build_http_app(host: str, port: int):
     async def handle_mcp(scope, receive, send):
         await session_manager.handle_request(scope, receive, send)
 
+    # 4.5.0 (Lot 2): /ready never waits for a worker thread held by tool calls.
+    ready_threads = anyio.CapacityLimiter(2)
+
+    def state() -> str | None:
+        return None if _startup is None else _startup.state
+
     async def health(request):
         # ``pid``: the process that ANSWERS (4.1.1, D6 bis): the operator tools compare it with the
         # process the service manager attests, so that an HTTP 200 of another process proves nothing.
+        # ``engine_state`` (4.5.0, Lot 2, additive): one of ``startup.STATES``; None: lazy engine, nothing is loading.
         return JSONResponse({"ok": True, "server": "memory-os-v4", "transport": "http", "pid": os.getpid(),
-                             "engine_loaded": _engine is not None,
+                             "engine_loaded": _engine is not None, "engine_state": state(),
                              "writes": _engine.write_status() if _engine is not None else WritePolicy(Config.from_env().write_mode).status(),
                              **identity})
 
@@ -1391,13 +1543,29 @@ def _build_http_app(host: str, port: int):
         current = identity
         if identity.get("identity_source") == "embedded_descriptor":
             from functools import partial
-            current = await anyio.to_thread.run_sync(partial(build_identity, cache_for=1.0))
-        ok, reason, capabilities = await anyio.to_thread.run_sync(readiness_snapshot, _engine, current)
+            current = await anyio.to_thread.run_sync(partial(build_identity, cache_for=1.0), limiter=ready_threads)
+        start = _startup
+        waiting = None if start is None else start.not_ready()
+        if waiting is not None:       # 4.5.0 (Lot 2): starting, or failed: said at once, without waiting for the engine
+            ok, reason, capabilities, checked = False, waiting, None, False
+            engine = _engine
+            if start.store_open() and engine is not None:
+                # v5: the store is open while the model is behind: it is proved at each answer, or its own refusal is
+                # said instead of the state; a busy engine proves nothing (``store_checked`` stays false).
+                checked, why = await anyio.to_thread.run_sync(store_snapshot, engine, limiter=ready_threads)
+                if not checked and why not in ("engine_busy", "engine_not_loaded"):
+                    reason = why
+        else:
+            ok, reason, capabilities = await anyio.to_thread.run_sync(readiness_snapshot, _engine, current,
+                                                                      limiter=ready_threads)
+            checked = ok or reason in STORE_PROVEN
         if ok and (current["commit"] is None or current["source_dirty"]):
             ok, reason = False, "build_unqualified"
-        return JSONResponse({"ok": ok, "ready": ok, "reason": reason,
+        # ``store_checked`` (4.5.0, v5, additive): this answer proved the store (lease, integrity of the store, its
+        # blocks and its receipts); a backup downgrades a 503 to a warning only then (``ops.backup``).
+        return JSONResponse({"ok": ok, "ready": ok, "reason": reason, "store_checked": checked,
                              "encoding_profile": capabilities["encoding"]["profile"] if ok else None,
-                             "capabilities": capabilities if ok else None,
+                             "capabilities": capabilities if ok else None, "engine_state": state(),
                              "server": "memory-os-v4", "pid": os.getpid(), **current},
                             status_code=200 if ok else 503)
 
@@ -1407,11 +1575,13 @@ def _build_http_app(host: str, port: int):
             async with session_manager.run():
                 yield
         finally:
+            if _startup is not None:
+                _startup.stop()
             set_engine(None)
 
     app = Starlette(routes=[Route("/health", health), Route("/ready", ready),
                            Mount("/mcp", app=handle_mcp)], lifespan=lifespan)
-    return LocalHTTPGuard(app, settings=settings, token=token)
+    return LocalHTTPGuard(app, settings=settings, token=token, engine=lambda: _engine)
 
 
 def _own_the_model() -> None:
@@ -1428,6 +1598,13 @@ def _own_the_model() -> None:
         logger.warning("The model has no cache of its own yet: %s", exc)
     except (OSError, ValueError) as exc:        # an invalid setting is reported by the start itself
         logger.warning("The model has no cache of its own yet (%s)", type(exc).__name__)
+
+
+def _own_the_model_until_stopped() -> None:
+    """The same in the thread of the background start, where no signal handler runs: the copy reads the stop itself."""
+    from .ops import provision
+    with provision.interrupted_by(_startup.stopped if _startup is not None else lambda: False):
+        _own_the_model()
 
 
 def _own_the_model_stdio() -> None:
@@ -1448,13 +1625,22 @@ def _own_the_model_stdio() -> None:
 
 
 def _run_http(host: str, port: int, *, warm: bool = False) -> None:
+    """4.5.0 (Lot 2): with ``warm``, the port first, then the store, then the model (:mod:`memory_os_v4.startup`): a
+    client is answered while the engine loads, and a second server fails on the port before it touches the writer
+    lease. A store that cannot be opened ends the process with its own error, as before. Without ``warm``, the engine
+    is opened by the first call that needs it, unchanged."""
+    global _startup
     # A stop signal during startup (engine opening, warm-up) also ends through a normal exit that closes the engine.
     _exit_cleanly_on_stop_signals()
     # Validate credentials and transport before opening any data directory.
     app = _build_http_app(host, port)
-    _own_the_model()
+    _startup = None
     if warm:
-        get_engine().ensure_retrieval()  # SQLite task-only startup is intentionally lazy unless --warm
+        # JSONL: the constructor of the engine loads the model itself.
+        _startup = startup.EngineStartup(_open_engine, prepare_model=_own_the_model_until_stopped, on_fatal=_end_http_server,
+                                         model_first=Config.from_env().store_backend != "sqlite_s1")
+    else:
+        _own_the_model()
 
     def bound() -> None:
         # 4.4.0 (I9, arbitrage R2): the rotated log file only once the port is ours. Before, everything stays on
@@ -1462,8 +1648,45 @@ def _run_http(host: str, port: int, *, warm: bool = False) -> None:
         if _log_setup is not None:
             _log_setup.after_bind()
         logger.warning("memory-os-v4 streamable HTTP on http://%s:%d/mcp/", host, port)
+        if _startup is not None:
+            _startup.start()
 
-    _serve_http(app, host, port, bound)
+    start = _startup
+    try:
+        _serve_http(app, host, port, bound)
+    finally:
+        if start is not None and not start.busy():
+            _startup = None         # over with its server; still there (``run``) only while the encoder is loading
+    if start is not None and start.error is not None:
+        raise start.error
+
+
+def _end_http_server() -> None:
+    """Ask the running uvicorn server to shut down as after a stop signal (any thread)."""
+    if _http_server is not None:
+        _http_server.should_exit = True
+
+
+def _leave_if_loading(outcome: BaseException | None) -> None:
+    """4.5.0 (Lot 2): stopped while the encoder was still being loaded, in native code that nothing can interrupt. The
+    engine is closed and the lease released by now; an ordinary exit would tear the interpreter down under that
+    thread (an abort, or a wait for the end of the load): the process leaves at once, with the code it would have had."""
+    if _startup is None or not _startup.busy():
+        return
+    if outcome is None or isinstance(outcome, SystemExit):
+        code = getattr(outcome, "code", 0)
+        code = code if isinstance(code, int) else 0 if code is None else 1
+    else:
+        import traceback
+        traceback.print_exception(outcome)
+        code = 1
+    logging.shutdown()
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.flush()
+        except (OSError, ValueError, AttributeError):
+            pass
+    os._exit(code)
 
 
 def _serve_http(app, host: str, port: int, on_bound) -> None:
@@ -1484,12 +1707,15 @@ def _serve_http(app, host: str, port: int, on_bound) -> None:
             if self.started:
                 on_bound()
 
-    http = BoundServer(uvicorn.Config(app, host=host, port=port, log_level="warning", log_config=None,
-                                      access_log=False))
+    global _http_server
+    http = _http_server = BoundServer(uvicorn.Config(app, host=host, port=port, log_level="warning", log_config=None,
+                                                     access_log=False))
     try:
         http.run()
     except KeyboardInterrupt:
         pass
+    finally:
+        _http_server = None
     if not http.started:
         sys.exit(STARTUP_FAILURE)
 
@@ -1570,6 +1796,8 @@ def _selfcheck_architecture_doc(tmp_dir: str) -> str:
 
 def _selfcheck() -> int:
     import tempfile
+
+    from .memory import MemoryV4
 
     tmp_dir = tempfile.mkdtemp(prefix="memory_os_v4_selfcheck_")
     # Only this disposable selfcheck store permits read-only maintenance preview.
@@ -1691,7 +1919,7 @@ def run() -> None:
     parser.add_argument("--transport", choices=["stdio", "http"], default="stdio", help="stdio (one process per client) or http (one shared server).")
     parser.add_argument("--host", default=os.environ.get("MEMORY_V4_HOST", "127.0.0.1"))
     parser.add_argument("--port", type=int, default=int(os.environ.get("MEMORY_V4_PORT", "8765")))
-    parser.add_argument("--warm", action="store_true", help="Load the engine (model + index) before serving.")
+    parser.add_argument("--warm", action="store_true", help="http: bind the port, then load the engine (store, model, index) at once in the background instead of at the first call.")
     parser.add_argument("--read-only", action="store_true", help="Operator window: reject mutations before receipt; keep reads available.")
     parser.add_argument("--selfcheck", action="store_true", help="Instantiate a throwaway engine and exercise every tool once.")
     args = parser.parse_args()
@@ -1727,7 +1955,11 @@ def run() -> None:
                 except BaseException:
                     set_engine(None)    # only a KeyboardInterrupt can come here (no handler of ours yet): close first
                     raise
+        outcome = sys.exc_info()[1]
+        if _startup is not None:
+            _startup.stop()
         set_engine(None)
+        _leave_if_loading(outcome)
 
 
 if __name__ == "__main__":

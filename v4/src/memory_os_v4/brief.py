@@ -197,6 +197,7 @@ def compact_error(data, *, wire_format="legacy", budget_tokens=None, notices=())
         "tokenizer_unavailable",
         "project_unknown",
         "upstream_unavailable",
+        "engine_initializing",
         "reference_not_found",
         "budget_saturated",
         "wire_format_unavailable",

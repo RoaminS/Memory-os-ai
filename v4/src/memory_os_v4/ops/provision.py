@@ -13,6 +13,7 @@ the owned cache (``own_local_model``).
 from __future__ import annotations
 
 from contextlib import contextmanager
+from contextvars import ContextVar
 import errno
 import hashlib
 import json
@@ -55,10 +56,31 @@ def min_free_bytes() -> int:
     return minimum
 
 
+# 4.5.0 (Lot 2): the copy made by a starting server runs in a background thread, where no stop signal arrives: the stop is
+# READ at each block of the copy and of the hashes, and ends them as the signal did in the main thread (``SystemExit``:
+# the same cleaning). Nothing is asked outside :func:`interrupted_by` (an operator's command: unchanged).
+_stopped: ContextVar = ContextVar("memory_os_v4_provision_stopped", default=lambda: False)
+
+
+@contextmanager
+def interrupted_by(stopped):
+    token = _stopped.set(stopped)
+    try:
+        yield
+    finally:
+        _stopped.reset(token)
+
+
+def _give_up_if_stopped() -> None:
+    if _stopped.get()():
+        raise SystemExit(0)
+
+
 def sha256(path: Path) -> str:
     digest = hashlib.sha256()
     with path.open("rb") as stream:
         for chunk in iter(lambda: stream.read(1_048_576), b""):
+            _give_up_if_stopped()
             digest.update(chunk)
     return digest.hexdigest()
 
@@ -511,19 +533,61 @@ def lock_age(cache: Path) -> float | None:
         return None
 
 
+# 4.5.0 (Lot 2): what a starting server writes in its lock, which it also holds by the system (``_winfs.lock``) as long as
+# it lives: such a lock that nobody holds any more was left by a server killed during its copy, and the next start takes
+# it over. A lock without this content (an operator's command, an older version) is never adopted nor removed.
+STARTUP_LOCK = b"memory-os startup copy v1\n"
+STARTUP_STAGE = ".memory-os-provision-startup-"
+
+
+def _take_over(path: Path) -> int | None:
+    """The descriptor, locked, of a lock left by a dead starting server; None when it is anything else."""
+    try:
+        fd = _winfs.open(path, os.O_RDWR | _winfs.O_NOFOLLOW)
+    except OSError:
+        return None
+    try:
+        if os.read(fd, 64) != STARTUP_LOCK:     # read first: never in the way of a lock being created
+            raise OSError("another kind of lock")
+        _winfs.lock(fd)
+        here, there = os.fstat(fd), os.lstat(path)
+        if (here.st_dev, here.st_ino) == (there.st_dev, there.st_ino):
+            return fd
+    except OSError:                         # held: its server is alive; or gone meanwhile
+        pass
+    os.close(fd)
+    return None
+
+
 @contextmanager
-def lock(cache: Path):
+def lock(cache: Path, *, startup: bool = False):
     cache.mkdir(parents=True, exist_ok=True)
     path = cache / LOCK_NAME
     try:
-        fd = _winfs.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        fd = _winfs.open(path, (os.O_RDWR if startup else os.O_WRONLY) | os.O_CREAT | os.O_EXCL, 0o600)
     except FileExistsError as exc:
-        raise ProvisionError("Provisioning lock exists; no automatic adoption/removal") from exc
+        fd = _take_over(path) if startup else None
+        if fd is None:
+            raise ProvisionError("Provisioning lock exists; no automatic adoption/removal") from exc
+    else:
+        if startup:
+            _winfs.lock(fd)
+            os.write(fd, STARTUP_LOCK)
     try:
-        os.close(fd)
+        if startup:
+            for left in cache.glob(STARTUP_STAGE + "*"):     # ours alone, and nobody else copies under this lock
+                shutil.rmtree(left, ignore_errors=True)
+        else:
+            os.close(fd)
+            fd = None
         yield
     finally:
+        if fd is not None and _winfs.WINDOWS:
+            os.close(fd)                    # an open file cannot be removed there
+            fd = None
         path.unlink()
+        if fd is not None:
+            os.close(fd)
 
 
 def _safe_parent(target: Path):
@@ -576,6 +640,7 @@ def _staged_copy(item: dict, partial: Path) -> None:
     count = 0
     with os.fdopen(fd, "rb") as source, partial.open("xb") as out:
         while data := source.read(1_048_576):
+            _give_up_if_stopped()
             count += len(data)
             if count > item["bytes"]:
                 break
@@ -609,6 +674,7 @@ def own_local_model(*, wait_s: float = 15.0) -> str:
         return "configured"
     deadline = time.monotonic() + wait_s
     while not in_place(cache, record):
+        _give_up_if_stopped()
         try:
             preview = plan(resources=("granite",), local_reuse=True)
             if preview["download_bytes"]:
@@ -655,12 +721,12 @@ def apply(preview: dict, *, download_approved: bool = False, startup: bool = Fal
             guard(Path(item["target"]).parent)
     started = time.monotonic()
     received = copied = 0
-    stage = cache / (".memory-os-provision-" + uuid.uuid4().hex)
+    stage = cache / ((STARTUP_STAGE if startup else ".memory-os-provision-") + uuid.uuid4().hex)
     report = {"ok": False, "mode": "apply",
               "staging_dir": str(stage), "downloaded_bytes": 0, "copied_bytes": 0}
     try:
         _safe_parent(cache / "placeholder")
-        with lock(cache):
+        with lock(cache, startup=startup):
             stage.mkdir(mode=0o700)
             source = opener() if expected["download_bytes"] else None     # a local copy opens no network at all
             record = catalog()

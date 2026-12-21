@@ -683,11 +683,18 @@ def test_the_copy_comes_before_the_model_is_loaded(monkeypatch, transport):
     if transport == "http":
         monkeypatch.setattr(server, "_exit_cleanly_on_stop_signals", lambda: None)
         monkeypatch.setattr(server, "_build_http_app", lambda *a: order.append("credentials"))
-        monkeypatch.setattr(server, "get_engine",
-                            lambda: SimpleNamespace(ensure_retrieval=lambda: order.append("load")))
-        monkeypatch.setattr(server, "_serve_http", lambda *a: order.append("serve"))
+        # 4.5.0 (Lot 2, D4): the port first, then the store, the copy and the model (``memory_os_v4.startup``).
+        monkeypatch.setenv("MEMORY_V4_STORE_BACKEND", "sqlite_s1")
+        monkeypatch.setattr(server, "_open_engine", lambda aborted: SimpleNamespace(
+            _retrieval_ready=False, load_retrieval=lambda: order.append("load")))
+
+        def serve(app, host, port, on_bound):
+            order.append("serve")
+            on_bound()
+            server._startup._thread.join(10)
+        monkeypatch.setattr(server, "_serve_http", serve)
         server._run_http("127.0.0.1", 1, warm=True)
-        assert order == ["credentials", "copy", "load", "serve"]
+        assert order == ["credentials", "serve", "copy", "load"]
         return
 
     async def stdio():

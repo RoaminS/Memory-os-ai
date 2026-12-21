@@ -191,23 +191,36 @@ refuses the whole migration. A line that does not parse is skipped by the migrat
 scanned. The write pass migrates the log only if its bytes are exactly the scanned ones; otherwise it answers
 `secret_scan_stale` and migrates nothing: run the migration again.
 
-## After sending: a `blocked` relay entry (arbitrage S4)
+## After sending: a refusal confirmed by the receipt (arbitrage S4, revised in 4.5.0)
 
 A refusal can come only AFTER the relay sent the call in one case: a file read by `memory_ingest` (or the v3 log)
-changed between the relay's preflight and the call itself (or the server was upgraded in between). The doctrine of
-the relay is unchanged: only a durable receipt resolves an entry, so this entry stays **`blocked`**, the compact
-brief keeps the `unresolved_requests` notice, and the relay's `memory_request_status` without ID lists it. In this
-case the server stored nothing. Operator procedure:
+changed between the relay's preflight and the call itself (or the server was upgraded in between). The server stored
+nothing and says `outcome: "not_started"`. The relay gives that answer back as it is, then asks the server one question
+more, a read: is there a receipt of this `request_id`, in the same store?
+
+- **No receipt, same store: the attempt is closed.** It is journaled `blocked`, the state of 4.4.0, with the mark
+  "not executed" (`outcome: "not_started"` in `recent_completed`); for a relay of 4.5.0 it is not counted as
+  unresolved, the compact brief has no `unresolved_requests` notice for it, and its `request_id` can be used again. A
+  relay or a `doctor` of 4.4.x that reads the same journals ignores the mark: for it the entry stays `blocked`, as
+  before, and never resolves an attempt of another relay.
+- **Confirmation missing:** this entry stays **`blocked`**, as every one did until 4.4.1. The answer could not be read or has
+  no `outcome`, the receipt could not be read, another store answered, or a receipt exists that is not a completed one.
+  The notice stays and the relay refuses the same `request_id` (`unresolved_request`).
+- A COMPLETED receipt wins over the refusal: an earlier attempt with this `request_id` was executed, and its recorded
+  result is given back.
+
+The mutation is sent once in every case: what follows it is a read. Operator procedure:
 
 1. Read the answer of the call: `code: "secret_detected"`, with the `file` and `line` of each finding.
-2. Check by ID through the relay (`memory_request_status` with that `request_id`): the server answers
-   `not_found` (`absence_is_not_nonexecution`): it has no receipt. `memory_list_documents` shows no document of
-   that call.
-3. Replace each listed value in the file by a placeholder (`<TOKEN>`).
-4. Send a **new** call with a **new** `request_id` (or none: the relay draws one). The same `request_id` is never
-   replayed: the relay refuses it (`unresolved_request`).
-5. The `blocked` entry and its notice stay: the relay cannot prove non-execution from an absent receipt. Do not
-   edit or delete a relay journal by hand (`OPERATIONS.md`); retention keeps unresolved entries.
+2. Replace each listed value in the file by a placeholder (`<TOKEN>`).
+3. Send the call again, with the same `request_id` or a **new** `request_id` (or none: the relay draws one).
+4. Only if the entry is `blocked`: check by ID through the relay (`memory_request_status` with that `request_id`). An
+   answer `not_found` (`absence_is_not_nonexecution`) means that the server has no receipt, which proves nothing by
+   itself; `memory_list_documents` shows whether documents of that call exist. Then use a **new** `request_id`. The
+   `blocked` entry and its notice stay. Do not edit or delete a relay journal by hand (`OPERATIONS.md`); retention keeps
+   unresolved entries.
+
+A relay older than 4.5.0 leaves every such entry `blocked`, whatever the server.
 
 ## Limit: `memory_block_set` in `append` mode (arbitrage S8)
 

@@ -19,6 +19,7 @@ import weakref
 
 from . import _winfs
 from .config import LEXICAL_MARKER, PROFILE_LEXICAL, PROFILE_SEMANTIC
+from .opening import each, watch
 from .store import MemoryItem, Store, VALID_KINDS
 
 MIN_SQLITE = (3, 51, 3)
@@ -648,7 +649,10 @@ class SQLiteStore(Store):
         """``owned``: the opener's list of stores to close before it releases its writer lease.
         The store joins it as soon as its connection exists, BEFORE any further initialization: if
         that initialization fails and the fallback close below fails too, the opener still knows
-        a connection may be open."""
+        a connection may be open.
+
+        4.5.0 (Lot 2): inside ``opening.stoppable``, its statements are interrupted once the stop is asked (a transaction
+        is rolled back) until the opener ends the watch (``MemoryV4``)."""
         if sqlite3.sqlite_version_info < MIN_SQLITE:
             raise RuntimeError("SQLite S1 requires runtime >= 3.51.3 (WAL-reset fix)")
         data_dir = Path(data_dir).expanduser().resolve()
@@ -669,6 +673,7 @@ class SQLiteStore(Store):
                                            check_same_thread=False)
         if owned is not None:
             owned.append(self)
+        watch(self._connection)
         try:
             if not fresh:
                 app_id = self._connection.execute("PRAGMA application_id").fetchone()[0]
@@ -875,9 +880,9 @@ class SQLiteStore(Store):
                     return False
                 if self._connection.execute("SELECT version,checksum FROM schema_migrations ORDER BY version").fetchall() != schema_checksums():
                     return False
-                for item_id, record, checksum in self._connection.execute(
+                for item_id, record, checksum in each(self._connection.execute(
                     "SELECT item_id,record_json,record_sha256 FROM item_versions"
-                ):
+                )):
                     if hashlib.sha256(record.encode()).hexdigest() != checksum:
                         return False
                     item = MemoryItem.from_dict(json.loads(record))
@@ -890,30 +895,30 @@ class SQLiteStore(Store):
                 ).fetchone() is not None:
                     return False
                 heads = {}
-                for item_id, project, kind, record in self._connection.execute(
+                for item_id, project, kind, record in each(self._connection.execute(
                     "SELECT i.id,i.project,i.kind,v.record_json FROM items i JOIN item_versions v "
                     "ON v.item_id=i.id AND v.revision=i.current_revision"
-                ):
+                )):
                     heads[item_id] = json.loads(record)
                     if (heads[item_id]["id"], heads[item_id]["project"], heads[item_id]["kind"]) != (item_id, project, kind):
                         return False
                 if set(heads) != set(self.items):
                     return False
-                for item_id, record in heads.items():
+                for item_id, record in each(heads.items()):
                     current = self.items[item_id].to_dict()
                     if any(current[key] != value for key, value in record.items()
                            if key in current and key not in {"access_count", "last_accessed"}):
                         return False
-                for row in self._connection.execute("SELECT value_json FROM store_metadata"):
+                for row in each(self._connection.execute("SELECT value_json FROM store_metadata")):
                     if not isinstance(json.loads(row[0]), dict):
                         return False
                 for table in ("block_versions", "request_receipts", "legacy_request_log", "legacy_pending_requests", "change_events"):
-                    for record, checksum in self._connection.execute(
+                    for record, checksum in each(self._connection.execute(
                         f"SELECT record_json,record_sha256 FROM {table}"
-                    ):
+                    )):
                         if hashlib.sha256(record.encode()).hexdigest() != checksum:
                             return False
-                for contents, checksum in self._connection.execute("SELECT contents,sha256 FROM legacy_files"):
+                for contents, checksum in each(self._connection.execute("SELECT contents,sha256 FROM legacy_files")):
                     if hashlib.sha256(contents).hexdigest() != checksum:
                         return False
                 counter = self._connection.execute("SELECT value FROM receipt_counter WHERE id=1").fetchone()

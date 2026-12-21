@@ -150,7 +150,8 @@ class Upstream:
         return Faulty(session, self, number), init
 
     def build(self, number, version):
-        server, upstream = Server("memory-os-v4", version=version), self
+        name, _, version = version.rpartition("@")
+        server, upstream = Server(name or "memory-os-v4", version=version), self
 
         @server.list_tools()
         async def list_tools() -> list[types.Tool]:
@@ -193,7 +194,7 @@ class Upstream:
             capabilities["extensions"] = copy.deepcopy(self.extensions)
         if self.experimental:
             capabilities["experimental"] = copy.deepcopy(self.experimental)
-        return server, InitializationOptions(server_name="memory-os-v4", server_version=version,
+        return server, InitializationOptions(server_name=server.name, server_version=version,
                                              capabilities=types.ServerCapabilities.model_validate(capabilities))
 
     async def tool(self, name, args):
@@ -285,6 +286,10 @@ def run(monkeypatch, settings, upstream, scenario, *, ui_caps=True):
     monkeypatch.setattr(relay, "_open", upstream.open)
     monkeypatch.setattr(relay, "_port_alive", alive)
     monkeypatch.setattr(relay, "probe_store_identity", probe)
+
+    async def guarded(_settings, **_):          # 4.5.0 (Lot 2, v5): the guard of this upstream, asked before the token
+        return None
+    monkeypatch.setattr(relay, "_require_memory_server", guarded)
 
     async def main():
         to_relay, relay_in = anyio.create_memory_object_stream[SessionMessage | Exception](32)
@@ -581,7 +586,8 @@ def test_token_and_identity_errors_on_reads_are_read_failures(monkeypatch, setti
         upstream.opens[1] = httpx.HTTPStatusError("401", request=httpx.Request("POST", settings.url),
                                                   response=httpx.Response(401))
     if code == "identity_changed":
-        upstream.opens[1] = "4.4.1"                       # the server announces another version at reconnection
+        # 4.5.0 (Lot 2, D4): another version on the same store is served again; another server name still locks.
+        upstream.opens[1] = "another-server@4.4.0"
 
     async def scenario(client, init, made):
         os.remove(settings.token_file)                    # a missing or rotated token: reconnect, nothing sent

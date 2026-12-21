@@ -6,6 +6,17 @@ Les deux routes exigent les mêmes Host/Origin et Authorization Bearer (SEC-1).
 écrivain, modèle chargé, sources strictement lisibles/cohérentes et tous les index
 couvrent les éléments non supprimés. Sinon 503 avec une raison sans contenu privé.
 
+4.5.0 : avec `--warm`, le port s'ouvre AVANT le magasin et le modèle. Les deux routes
+portent `engine_state` (`starting`, `store_ready`, `retrieval_loading`, `ready`,
+`failed` ; null sans `--warm`). Jusqu'à `ready`, `/ready` répond 503 avec cet état pour
+raison, ou `retrieval_unavailable` si le modèle n'a pas pu être chargé. `/health` répond
+200 dès l'ouverture du port : ne jamais en déduire que les données sont servies. Voir
+`OPERATIONS.md`, section 2. Dès que le magasin est ouvert, chaque réponse de `/ready`
+le contrôle (bail, intégrité du magasin, des blocs et des reçus), même modèle absent : un
+défaut du magasin est donné avec sa propre raison, jamais comme l'état du modèle. Le
+champ `store_checked` (ajouté) vaut `true` seulement quand cette réponse a prouvé le
+magasin ; la sauvegarde n'admet un 503 en avertissement qu'à cette condition.
+
 Le probe ne crée pas le moteur, ne charge pas un modèle et ne répare rien. Employer
 `--warm` pour un démarrage prêt sans attendre un appel d'outil. Les contrôles bloquants
 de disque sont déportés dans un worker ; le verrou moteur est essayé sans attente.

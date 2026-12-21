@@ -125,6 +125,31 @@ retried once after reconnecting.
   is never relaxed, D13: the same port number on both ends of a tunnel), ``connect_timeout``, ``call_timeout``, in
   addition to the codes of 4.3.1. One wiring helper (P6): ``start_upstream``.
 - Unchanged: mutations are never replayed; the journal (format, states, allow-list); ``RELAY_ENV``.
+
+4.5.0 (Lot 2, decision D4): the stdio relay outlives its server. ``serve`` ONLY (``UpstreamState.resilient``);
+``memory-os-admin ui`` and ``bridge verify`` keep everything above:
+
+- P5 is repealed for TRANSIENT failures (:func:`transient`, the one definition): ``initialize`` is answered without an
+  upstream (:func:`local_initialize`, at the first such failure, or after ``START_GRACE_S`` of silence), tools come from
+  the local catalog, a call answers its code and "nothing was sent" (:func:`unavailable`; v5: with
+  ``logical_status_required`` when the journals hold an earlier attempt of its request_id). Every other failure is
+  closed as above: exit 1 at the start, and (v5) at the first such failure that comes before any verified connection
+  of a session started without an upstream (:meth:`UpstreamState.end`); a refusal in a session once verified. A
+  malformed HTTP answer is closed, a connection cut before the answer is transient (:func:`_disconnected`). v7: every
+  failure of a connection is classified by :func:`judged`, with what the peer answered (:class:`_Answers`), whichever
+  bound ended it; and the token file is read before the filter: absent or invalid, closed, whether somebody listens or
+  not.
+- The owner reconnects in the background (one attempt at a time, :class:`_Pauses`, ``Retry-After`` within
+  ``RETRY_AFTER_MAX_S``; before the token is sent by ANY attempt, and on any new TCP connection of its HTTP client
+  (:class:`_GuardedBackend`), :func:`_require_memory_server`, a filter and not a proof), reads the
+  catalog at each verified connection (:func:`_read_catalog`: a failure there is a failed attempt, then a debt, never a
+  loop nor the end of the session), and :class:`SessionView` sends ``notifications/tools/list_changed`` when the catalog or the availability
+  changed.
+- The same server name and store under another version is verified again entirely, then served.
+- Residual window closed (with a server of 4.5.0): the journaled mutation names the store it is meant for
+  (:func:`_expecting_store`, ``http_security``); an older server ignores it, and ``connection.expected_store`` says so.
+- A refusal decided before any execution is final, never "uncertain": HTTP 429 and 413 (:func:`refused_call`), or an
+  answer ``outcome: not_started`` proved by the same store (``DurableRelay._refusal``).
 """
 
 from __future__ import annotations
@@ -141,20 +166,23 @@ from contextlib import AsyncExitStack
 from dataclasses import dataclass, field, fields, replace
 from datetime import timedelta
 from typing import Any, Awaitable, Callable
+from urllib.parse import urlsplit
 
 import anyio
+import httpx
 import mcp.types as types
 from anyio.streams.memory import MemoryObjectReceiveStream, MemoryObjectSendStream
 from mcp.client.session import ClientSession
 from mcp.client.streamable_http import streamable_http_client
-from mcp.server.lowlevel import Server
+from mcp.server.lowlevel import NotificationOptions, Server
 from mcp.server.models import InitializationOptions
 from mcp.server.stdio import stdio_server
 from mcp.shared.exceptions import McpError
+from mcp.shared.message import SessionMessage
 
-from .. import branding, mcp_app
-from .auth import SecretFileError, http_client, read_token
-from .durable_relay import DurableRelay, PreflightRefusal, MUTATIONS
+from .. import branding, http_security, mcp_app
+from .auth import SERVER_NAME, SecretFileError, http_client, read_token
+from .durable_relay import DurableRelay, IdentityChanged, PreflightRefusal, MUTATIONS
 from .settings import OpsSettings, RelayTiming, RelayTimingError, relay_timing_refusal
 
 UNCERTAIN = (
@@ -162,6 +190,10 @@ UNCERTAIN = (
     "mutation until its status is resolved: an empty search does not prove it was not applied."
 )
 UNAVAILABLE = "memory-os relay: the memory server is unreachable; nothing was sent."
+# 4.5.0 (Lot 2): somebody ANSWERS, with an HTTP error: never called "unreachable".
+ANSWERS_ERROR = "memory-os relay: the memory server answers with an error (HTTP {status}); nothing was sent."
+NOT_READY = ("memory-os relay: the memory server is starting and its store is not open yet; nothing was sent. Try again "
+             "in a few seconds.")
 # 4.4.0 (Lot 5): a READ lost twice (sent both times, no answer): never the "uncertain" text of mutations.
 READ_INTERRUPTED = ("memory-os relay: the read was interrupted twice and is unavailable for now; reads change nothing, "
                     "so reading again is safe.")
@@ -170,6 +202,21 @@ HOST_REJECTED_HINT = ("through an SSH tunnel, use the SAME port number on both e
                       "locally: memory-os-admin bridge prepare --port 8766); the server's Host check is never relaxed")
 HOST_REJECTED = ("memory-os relay: the memory server refused the Host of this connection (HTTP 421): "
                  + HOST_REJECTED_HINT + "; nothing was sent.")
+# 4.5.0 (Lot 2).
+NOT_ANSWERED = "memory-os relay: the memory server did not answer in time; nothing was sent."
+# 4.5.0 (Lot 2): the port answers, or answered once, but its store could not be attested: never called "unreachable".
+UNVERIFIED = ("memory-os relay: the memory server on this port could not be verified (its store was not attested); "
+              "nothing was sent.")
+LIMITED = "memory-os relay: the memory server asks its clients to wait before they connect again; nothing was sent."
+# The text of a request that was never sent, by its code (``UNAVAILABLE`` otherwise).
+NOT_SENT_TEXTS = {"host_rejected": HOST_REJECTED, "upstream_not_ready": NOT_READY, "rate_limited": LIMITED,
+                  "control_timeout": NOT_ANSWERED, "connect_timeout": NOT_ANSWERED, "identity_unverified": UNVERIFIED}
+# 4.5.0 (Lot 2, v5): a mutation refused without any upstream while an earlier attempt with its request_id may have been
+# executed (``unavailable``).
+EARLIER_ATTEMPT = (" An earlier attempt with this request_id was sent and may have been executed: read "
+                   "memory_request_status with the SAME request_id before any new attempt.")
+# 4.5.0 (Lot 2, with the limits of Lot 4): an HTTP refusal decided before anything is executed (``REFUSED_STATUS``).
+REFUSED = "memory-os relay: the memory server refused this request before running it; this attempt was not executed."
 # 4.4.0 (A17): the two answers of a relayed resource method that did not succeed. Fixed texts: a code, never content.
 RESOURCE_METHOD_ABSENT = (
     "memory-os relay: the memory server does not offer {method}; this is definitive: nothing was changed and "
@@ -207,8 +254,24 @@ STARTUP_MARGIN_S = 5.0
 # ``memory-os-admin ui`` (``admin_ui``) and ``bridge verify`` (``ssh_bridge``) import it: one value, never redefined.
 OWNER_CLOSE_S = 5.0
 
+# 4.5.0 (Lot 2, D4), the stdio relay only (``serve``), not configurable: how long its start waits for the first
+# connection attempt to say anything before the client is answered without an upstream; the pauses between the attempts
+# made in the background while the upstream is away (doubled from the first to the second, "equal" jitter, for ever).
+START_GRACE_S = 2.0
+BACKGROUND_BASE_S = 0.5
+BACKGROUND_MAX_S = 15.0
+# A ``Retry-After`` (seconds) of a 429 or 5xx answer is respected up to this bound: no connection before it.
+RETRY_AFTER_MAX_S = 60.0
+
 # 4.4.0 (Lot 5, P4): the codes a connection attempt can end with, besides the codes of 4.3.1.
-CONNECT_CODES = frozenset({"connect_timeout", "host_rejected", "identity_unverified"})
+# 4.5.0 (Lot 2): ``upstream_not_ready``, the memory server answers but its store is not open yet.
+CONNECT_CODES = frozenset({"connect_timeout", "host_rejected", "identity_unverified", "upstream_not_ready"})
+# 4.5.0 (Lot 2): the server refused a request by its HTTP status, before any execution: never "uncertain".
+REFUSED_STATUS = {413: "payload_too_large", 429: "rate_limited"}
+REFUSED_CODES = frozenset(REFUSED_STATUS.values())
+# 4.5.0 (Lot 2): the codes after which asking again may work without any change by the operator.
+RETRYABLE_CODES = frozenset({"upstream_unavailable", "connect_timeout", "control_timeout", "call_timeout",
+                             "upstream_not_ready", "rate_limited"})
 # No further attempt in a sequence after these: retrying cannot help (or must not happen).
 DEFINITIVE_CODES = frozenset({"token_missing", "token_invalid", "authentication_rejected", "host_rejected",
                               "identity_changed"})
@@ -269,20 +332,14 @@ async def _backoff_wait(delay: float, abandoned: anyio.Event | None) -> None:
 
 # --------------------------------------------------------------------------- identity (P1, P2: one state, one probe)
 class RelayConnectError(ConnectionError):
-    """A connection attempt that did not reach a verified upstream; nothing was sent. ``code``: ``connect_timeout``,
-    ``host_rejected`` or ``identity_unverified``. Fixed text: never a received value."""
+    """A connection attempt that did not reach a verified upstream; nothing was sent. ``code``: one of
+    ``CONNECT_CODES``. Fixed text: never a received value. ``transient`` (4.5.0, Lot 2): the upstream did not answer
+    (or is starting), as opposed to an answer that does not attest a store; ``http_status``: that of the answer."""
 
-    def __init__(self, code: str):
-        self.code = code
+    def __init__(self, code: str, *, transient: bool | None = None, http_status: int | None = None):
+        self.code, self.http_status = code, http_status
+        self.transient = code in ("connect_timeout", "upstream_not_ready") if transient is None else transient
         super().__init__(f"{code}: nothing was sent")
-
-
-class IdentityChanged(RuntimeError):
-    """The upstream is not the one verified first: locked until the client restarts (the prefix ``identity_changed:``
-    is what ``_identity_changed`` and the callers detect)."""
-
-    def __init__(self, reason: str = "restart the client after operator review"):
-        super().__init__(f"identity_changed: {reason}")
 
 
 @dataclass(frozen=True)
@@ -328,9 +385,12 @@ async def probe_store_identity(session) -> str:
     only when the result is not an error, is a JSON object (structured content, else its text of at most 64 KiB),
     ``ok`` is True, ``contract`` is ``l3-v2``, ``replay_permitted`` is False and ``store_instance_id`` passes
     :func:`valid_store_id`; other keys are ignored. Returns the id; raises :class:`RelayConnectError`
-    (``identity_unverified``) otherwise. Not bounded here: the caller bounds it (the owner: ``CONTROL_TIMEOUT_S`` at
+    (``identity_unverified``, or ``upstream_not_ready`` from a server that is opening its store, 4.5.0) otherwise. Not
+    bounded here: the caller bounds it (the owner: ``CONTROL_TIMEOUT_S`` at
     a connection)."""
     data = _probe_body(await session.call_tool(PROBE_TOOL, {}))
+    if data is not None and data.get("ok") is False and data.get("code") == "engine_initializing":
+        raise RelayConnectError("upstream_not_ready")
     if (data is None or data.get("ok") is not True or data.get("contract") != "l3-v2"
             or data.get("replay_permitted") is not False or not valid_store_id(data.get("store_instance_id"))):
         raise RelayConnectError("identity_unverified")
@@ -344,7 +404,16 @@ class UpstreamState:
 
     ``identity``: the reference, fixed by the first verified connection; ``locked``: another upstream was seen
     (``observed``), every request is refused until the client restarts; ``connected``: a verified connection is open;
-    ``last_sequence``: the last bounded sequence (attempts, last code, pauses)."""
+    ``last_sequence``: the last bounded sequence (attempts, last code, pauses).
+
+    4.5.0 (Lot 2): ``resilient`` (the stdio relay only, set before its owner starts): the owner outlives a transient
+    unavailability, reconnects in the background and accepts another VERSION of the same server on the same store,
+    verified again entirely. ``connections``: the verified connections so far; ``failures``: the attempts that failed;
+    ``out``: the last attempt failed (nothing is verified now); ``attempted``: the first attempt is over;
+    ``changed``: set, then replaced, at each verified connection and each reading of the catalog; ``catalog``: the tools
+    last read; ``catalog_owed``: why the last reading failed, None when the catalog is up to date; ``not_before``: no
+    connection before this time (``Retry-After``); ``ended`` (v5): the closed failure that ended a session started
+    without any upstream, before any verified connection (``ending`` is then set)."""
 
     def __init__(self) -> None:
         self.identity: UpstreamIdentity | None = None
@@ -353,6 +422,38 @@ class UpstreamState:
         self.connected = False
         self.last_sequence: dict | None = None
         self.verifications = 0          # successful probes (connections and before requests)
+        self.resilient = self.answered = False      # ``answered``: the start was answered without any upstream
+        self.connections = self.failures = 0
+        self.out = False
+        self.catalog: list | None = None
+        self.catalog_owed: BaseException | None = None
+        self.not_before = 0.0
+        self.attempted = anyio.Event()
+        self.changed = anyio.Event()
+        # 4.5.0 (Lot 2, v5): the closed failure that ends a session started without any upstream (``end``).
+        self.ended: BaseException | None = None
+        self.ending = anyio.Event()
+
+    def end(self, failure: BaseException) -> None:
+        """P5 after a local start: the owner leaves, the stdio session ends, ``serve`` exits 1 with this code."""
+        self.ended = failure
+        self.ending.set()
+        self.tell()
+
+    def verified(self) -> None:
+        self.connected, self.out = True, False
+        self.connections += 1
+        self.attempted.set()
+        self.tell()
+
+    def tell(self) -> None:
+        self.changed.set()
+        self.changed = anyio.Event()
+
+    def attempt_failed(self) -> None:
+        self.out = True
+        self.failures += 1
+        self.attempted.set()
 
     @property
     def store_instance_id(self) -> str | None:
@@ -439,12 +540,16 @@ class _BoundedWrite:
 
     def __init__(self, stream: MemoryObjectSendStream) -> None:
         self._stream = stream
+        self.pending: set[int] = set()  # 4.5.0 (Lot 2, v8): the ids of the requests not answered yet (``_Answers``)
         # cr3 (C2): a message of the owner was not handed over (the 408 below raised): the transport is held. The op
         # may absorb that 408 (``DurableRelay``: the read of the receipt of a refused compare-and-set mutation); the
         # owner reads this flag after each answer (``_Connection.stuck``) and leaves the connection.
         self.stuck = False
 
     async def send(self, item) -> None:
+        asked = getattr(getattr(item, "message", None), "root", None)
+        if isinstance(asked, types.JSONRPCRequest):
+            self.pending.add(asked.id)
         try:
             with anyio.fail_after(CALL_TIMEOUT_S):
                 await self._stream.send(item)
@@ -462,6 +567,106 @@ class _BoundedWrite:
         await self._stream.aclose()
 
     async def __aenter__(self) -> "_BoundedWrite":
+        return self
+
+    async def __aexit__(self, *exc_info) -> None:
+        await self.aclose()
+
+
+class _Watched(httpx.AsyncByteStream):
+    """The body of an answer, as it is: ``ended()`` is called when it is COMPLETE, never when it is cut or left."""
+
+    def __init__(self, stream, ended: Callable[[], None]) -> None:
+        self._stream, self._ended = stream, ended
+
+    async def __aiter__(self):
+        async for chunk in self._stream:
+            yield chunk
+        self._ended()
+
+    async def aclose(self) -> None:
+        await self._stream.aclose()
+
+
+class _Answers:
+    """4.5.0 (Lot 2, v7): the read stream of the owner's ``ClientSession``, and what it proves of the peer: ``invalid``
+    once it ANSWERED something else than the JSON-RPC answer expected. The SDK turns every such answer into a silence (it
+    hands what it cannot read to the session as an exception, drops the answer to another id, and the request waits for its
+    bound) or into its own words for a lost connection (an error answered with one of their codes): the exception of the
+    request alone never tells. Noted here, whatever bound ends the request; read by :func:`judged`.
+
+    v8, by the requests still WAITING for their answer (``pending``: the integers the session gave them, taken out as they
+    are answered). An answer to anything else is invalid: an id already answered, never sent, of another type (the SDK
+    takes ``"1"`` for 1; ``strict``, the stdio relay, never hands such an answer to the session). A request of the server
+    (``ping``) is not an answer, whatever its id. A request that the RELAY gave up keeps waiting here: its late answer is
+    the answer to a request that was sent, no fault of the server. :meth:`seen` judges what never becomes a message: a
+    complete HTTP answer without the answer in it."""
+
+    def __init__(self, stream: MemoryObjectReceiveStream, pending: set[int], *, strict: bool) -> None:
+        self._stream, self._pending, self._strict = stream, pending, strict
+        self.invalid = False
+
+    def note(self, item) -> bool:
+        """Whether ``item`` may go to the session."""
+        root = getattr(getattr(item, "message", None), "root", None)
+        if isinstance(item, Exception):
+            self.invalid = self.invalid or not transient(item)      # a connection cut while it was read is a cut
+        elif isinstance(root, (types.JSONRPCResponse, types.JSONRPCError)):
+            if type(root.id) is not int or root.id not in self._pending:
+                self.invalid = True
+                return not self._strict
+            self._pending.discard(root.id)
+            if isinstance(root, types.JSONRPCError) and root.error.code in (types.CONNECTION_CLOSED, 408):
+                self.invalid = True
+        return True
+
+    async def seen(self, response) -> None:
+        """A successful HTTP answer to a POST, before the SDK reads it. To a request: one JSON document that is the answer
+        to THIS request (its raw ``id``, before any conversion), or events that hold it before they end; ``202`` and an
+        empty body are no answer. To anything else (a notification, our answer to a ``ping``): ``202``, nothing more."""
+        request = response.request
+        if request.method != "POST" or not 200 <= response.status_code < 300:
+            return
+        sent = json.loads(request.content)
+        asked = sent.get("id") if "method" in sent else None
+        if asked is None or response.status_code == 202:
+            self.invalid = self.invalid or (asked is None) != (response.status_code == 202)
+            return
+        kind = response.headers.get("content-type", "").lower()
+        if kind.startswith("application/json"):
+            try:
+                answer = json.loads(await response.aread())         # the SDK then finds the body already read
+                mine = (type(answer["id"]) is int and answer["id"] == asked and "method" not in answer
+                        and ("result" in answer) != ("error" in answer))
+            except (ValueError, KeyError, TypeError, RecursionError):
+                mine = False
+            self.invalid = self.invalid or not mine
+        elif kind.startswith("text/event-stream"):
+            def ended() -> None:
+                self.invalid = self.invalid or asked in self._pending
+            response.stream = _Watched(response.stream, ended)
+        else:
+            self.invalid = True
+
+    async def receive(self):
+        while True:
+            item = await self._stream.receive()
+            if self.note(item):
+                return item
+
+    def __aiter__(self) -> "_Answers":
+        return self
+
+    async def __anext__(self):
+        try:
+            return await self.receive()
+        except anyio.EndOfStream:
+            raise StopAsyncIteration from None
+
+    async def aclose(self) -> None:
+        await self._stream.aclose()
+
+    async def __aenter__(self) -> "_Answers":
         return self
 
     async def __aexit__(self, *exc_info) -> None:
@@ -525,6 +730,15 @@ class _Connection(AsyncExitStack):
     def __init__(self) -> None:
         super().__init__()
         self.hand_over: _BoundedWrite | None = None
+        self.guarded: Callable[[], bool] | None = None      # 4.5.0 (v5): see ``_open``
+        self.address: str | None = None     # 4.5.0 (v6): the IP address that passed the filter of ``owner``
+        self.answers: _Answers | None = None        # 4.5.0 (v7): what the peer answered; None as for ``hand_over``
+
+    @property
+    def answered_invalid(self) -> bool:
+        """4.5.0 (v7): the peer answered something that is not the answer expected (:class:`_Answers`). The stdio relay
+        only (``guarded``): ``memory-os-admin ui`` and ``bridge verify`` classify as in 4.4.0."""
+        return self.guarded is not None and self.answers is not None and self.answers.invalid
 
     @property
     def stuck(self) -> bool:
@@ -533,11 +747,62 @@ class _Connection(AsyncExitStack):
         return self.hand_over is not None and self.hand_over.stuck
 
 
+@contextlib.contextmanager
+def _expecting_store(client, store_instance_id: str):
+    """4.5.0 (Lot 2): while the block runs, the requests of ``client`` name the store they are meant for
+    (``http_security``): a server of 4.5.0 that serves another one refuses them before any execution (HTTP 412), an
+    older server ignores the header. Around the journaled mutation only: its preflight and the probes must see which
+    store answers."""
+    client.headers[http_security.EXPECTED_STORE_HEADER] = http_security.store_digest(store_instance_id)
+    try:
+        yield
+    finally:
+        client.headers.pop(http_security.EXPECTED_STORE_HEADER, None)
+
+
+class _GuardedBackend:
+    """4.5.0 (Lot 2, v5): the network backend (httpcore) of the HTTP client that carries the token of the stdio relay.
+    Every NEW TCP connection that client opens after its first one (the pool reconnects in silence when the server
+    closed its keep-alive connection, whatever listens on the port now) is preceded by :func:`_require_memory_server`:
+    another answer and nothing is written on that connection, the token never leaves. The first one follows the filter
+    of the owner itself, made just before (:func:`owner`). ``known()``: as for that filter. v6: the connection goes to
+    the very IP ``address`` that passed the filter (``localhost`` is two of them, with a listener each: the one that was
+    filtered is not always the one a new resolution would reach)."""
+
+    def __init__(self, inner, settings: OpsSettings, known: Callable[[], bool], address: str | None = None) -> None:
+        self._inner, self._settings, self._known, self._address, self._first = inner, settings, known, address, True
+
+    async def connect_tcp(self, host, *args, **kwargs):
+        if self._first:
+            self._first = False
+        else:
+            self._address = await _require_memory_server(self._settings, known=self._known())
+        return await self._inner.connect_tcp(self._address or host, *args, **kwargs)
+
+    async def connect_unix_socket(self, *args, **kwargs):     # never used by the relay (an http:// URL on loopback)
+        raise RelayConnectError("identity_unverified")
+
+    async def sleep(self, seconds: float) -> None:
+        await self._inner.sleep(seconds)
+
+
+def _guard_connections(client, settings: OpsSettings, known: Callable[[], bool], address: str | None = None) -> None:
+    """Install :class:`_GuardedBackend` in ``client`` (httpx 0.28-0.29, httpcore 1.0: its transport's pool). A client
+    that is not built as expected is refused before anything is sent: never a token without its guard."""
+    import httpcore
+    pool = getattr(getattr(client, "_transport", None), "_pool", None)
+    if not isinstance(pool, httpcore.AsyncConnectionPool) or getattr(pool, "_network_backend", None) is None:
+        raise RelayConnectError("identity_unverified")
+    pool._network_backend = _GuardedBackend(pool._network_backend, settings, known, address)
+
+
 async def _open(stack: _Connection, settings: OpsSettings, *,
                 pinned_token: str | None = None) -> tuple[ClientSession, types.InitializeResult]:
     """One connection: the token file read (absent: ``token_missing``, nothing sent), the HTTP client, the session and
     its bounded ``initialize``. ``pinned_token`` (4.4.0, Lot 5: ``bridge verify`` only, through :func:`owner`): the
-    token its caller read ONCE, sent as is; the token file is not read again."""
+    token its caller read ONCE, sent as is; the token file is not read again. ``stack.guarded`` (4.5.0, v5: the stdio
+    relay, set by :func:`owner`; true once a server was verified): every later TCP connection of this client is
+    filtered (:class:`_GuardedBackend`). ``stack.answers`` (v7): what the peer answered (:func:`judged`)."""
     if pinned_token is None:
         if read_token(settings.token_file) is None:
             raise SecretFileError("token_missing: nothing sent")
@@ -546,13 +811,31 @@ async def _open(stack: _Connection, settings: OpsSettings, *,
         if not pinned_token:      # cr6-verif: an empty pinned token is refused like an absent file
             raise SecretFileError("token_missing: nothing sent")
         client = await stack.enter_async_context(http_client(settings, pinned_token=pinned_token))
+    if getattr(stack, "guarded", None) is not None:     # 4.5.0 (v5): the stdio relay (``owner``)
+        _guard_connections(client, settings, stack.guarded, stack.address)
+    offered: list[bool] = []
+    strict = getattr(stack, "guarded", None) is not None
+
+    async def note(response) -> None:
+        offered[:] = [response.headers.get(http_security.EXPECTED_STORE_CONTRACT_HEADER)
+                      == http_security.EXPECTED_STORE_CONTRACT]
+        if strict and stack.answers is not None:
+            await stack.answers.seen(response)
+    if client is not None:
+        client.event_hooks = {**client.event_hooks, "response": [*client.event_hooks["response"], note]}
     read, write, _ = await stack.enter_async_context(streamable_http_client(settings.url, http_client=client))
     # 4.4.0 (P3): every request of this session is bounded; the SDK answers its own McpError 408 (call_timeout).
     # owner-annulation-1: and so is its hand-over to the transport (``_BoundedWrite``: the same 408), registered on
     # the connection (cr3, C2: the owner reads ``stack.stuck`` after each answer).
     stack.hand_over = _BoundedWrite(write)
+    read = stack.answers = _Answers(read, stack.hand_over.pending, strict=strict)
     session = await stack.enter_async_context(
         ClientSession(read, stack.hand_over, read_timeout_seconds=timedelta(seconds=CALL_TIMEOUT_S)))
+    # 4.5.0 (Lot 2), for ``DurableRelay`` only: the header of its mutations, and whether the server of the last answer
+    # (the preflight, when it asks) enforces it.
+    session.expecting_store = functools.partial(_expecting_store, client)
+    session.expected_store_offered = lambda: bool(offered and offered[-1])
+    session.answered_invalid = lambda: stack.answered_invalid       # for ``_verify_connection``
     try:
         with anyio.fail_after(CONNECT_TIMEOUT_S):
             init = await session.initialize()
@@ -570,7 +853,8 @@ async def _open(stack: _Connection, settings: OpsSettings, *,
 async def _verify_connection(session, init, state: UpstreamState, *, settings: OpsSettings | None = None,
                              request: _Request | None = None) -> None:
     """At each connection, before anything is served: ``serverInfo`` against the reference (a difference locks
-    WITHOUT any further request: nothing more is sent to an unexpected server), then the store probe (a probe that
+    WITHOUT any further request: nothing more is sent to an unexpected server; 4.5.0, a ``resilient`` state: another
+    version under the same name is not a difference yet, the probe decides), then the store probe (a probe that
     fails or does not attest: ``identity_unverified``), then the whole identity. The first verified connection fixes
     the reference.
 
@@ -583,7 +867,8 @@ async def _verify_connection(session, init, state: UpstreamState, *, settings: O
     info = init.serverInfo
     name, version = getattr(info, "name", None), getattr(info, "version", None)
     reference = state.identity
-    if reference is not None and (name, version) != (reference.server_name, reference.server_version):
+    if reference is not None and (name, version) != (reference.server_name, reference.server_version) and not (
+            state.resilient and name == reference.server_name):
         state.lock(UpstreamIdentity(name, version, None))
         raise IdentityChanged("server handshake changed; restart the client after operator review")
     bound = CONTROL_TIMEOUT_S if request is None or request.control else CALL_TIMEOUT_S
@@ -595,19 +880,85 @@ async def _verify_connection(session, init, state: UpstreamState, *, settings: O
                 store = await _guarded(probe_store_identity, session, settings, request.abandoned)
     except RelayConnectError:
         raise
-    except TimeoutError as exc:  # the bound itself (an abandonment comes as a group from ``_guarded``)
-        failure = RelayConnectError("identity_unverified")
-        failure.call_bound_spent = bound == CALL_TIMEOUT_S and request is not None and not request.control
+    except Exception as exc:  # the bound (this one or the session's own), an answered error, a malformed result, a lost port
+        inner = _sole(exc)
+        if isinstance(inner, RelayConnectError) and inner.code == "upstream_not_ready":
+            raise inner from exc
+        failure = RelayConnectError("identity_unverified", transient=transient(exc))
+        if isinstance(exc, TimeoutError) or error_code(exc) == "call_timeout":      # v7: the session's bound may come first
+            # (An abandonment comes as a group from ``_guarded``: another code.)
+            failure.call_bound_spent = bound == CALL_TIMEOUT_S and request is not None and not request.control
         raise failure from exc
-    except Exception as exc:  # an answered error, a malformed result, a lost port
-        raise RelayConnectError("identity_unverified") from exc
+    if getattr(session, "answered_invalid", lambda: False)():       # v8: attested, but among other answers: not trusted
+        raise RelayConnectError("identity_unverified", transient=False)
     observed = UpstreamIdentity(name, version, store)
-    if reference is None:
+    if reference is None or (state.resilient and replace(observed, server_version=reference.server_version)
+                             == reference):        # D4: the same store served by another version of the server
         state.identity = observed
     elif observed != reference:
         state.lock(observed)
         raise IdentityChanged("the upstream store changed; restart the client after operator review")
     state.verifications += 1
+
+
+async def _read_catalog(session, settings: OpsSettings, state: UpstreamState) -> None:
+    """4.5.0 (Lot 2): ``tools/list`` of a verified connection (it reads no store) into ``state.catalog``, within
+    ``CATALOG_PREFETCH_TIMEOUT_S``. A server that does not list its tools must never cost the session its calls: when
+    the reading fails, whatever the reason, the previous catalog stays (else this installation's own), the reading is
+    OWED (``state.catalog_owed``) and the next connection is made without it; the owner pays it later, after growing
+    pauses. A transport that did not survive (an HTTP refusal ends it, whatever its status) still fails here."""
+    try:
+        with anyio.fail_after(CATALOG_PREFETCH_TIMEOUT_S):
+            answer = await _guarded(_server_answer(lambda s: s.list_tools()), session, settings)
+    except TimeoutError as exc:         # the bound itself: the connection is sound
+        state.catalog_owed = exc
+        return
+    except Exception as exc:
+        state.catalog_owed = exc
+        raise
+    if not isinstance(answer, _UpstreamError):
+        state.catalog = list(answer.tools)
+    state.catalog_owed = None
+    state.tell()
+
+
+def _require_token(settings: OpsSettings) -> None:
+    """4.5.0 (Lot 2, v7): the token file judged locally, before any network: absent, unsafe or malformed, it is the same
+    closed failure as in 4.4.x. Its value is not kept: ``_open`` reads what it sends."""
+    if read_token(settings.token_file) is None:
+        raise SecretFileError("token_missing: nothing sent")
+
+
+async def _require_memory_server(settings: OpsSettings, *, known: bool = True) -> str | None:
+    """4.5.0 (Lot 2): before the token is sent by ANY attempt of the stdio relay (v5: the first one and those a call
+    asks for too), ``GET /health`` WITHOUT the token must answer as the guard of a memory server does (HTTP 401
+    ``Bearer``, ``ssh_bridge``). A FILTER, never a proof of identity: it keeps the token from a service that merely took
+    the port, not from a process that imitates the guard (any local process can). Who answers is verified afterwards,
+    by the store probe. Without it, a relay would hand its token to whatever listens on the port of a stopped server.
+
+    Another answer: nothing was sent. ``known`` (a memory server was verified on this port before): the server may come
+    back, the next attempt asks again (transient); otherwise it is another service on the port, closed (P5): v6, one that
+    does not answer in HTTP too. Returns the IP address that answered (v6), the only one the token may go to."""
+    from .ssh_bridge import _get_within
+
+    host = urlsplit(settings.url).hostname or "127.0.0.1"
+    peer: list[str] = []
+    outcome, status, authenticate, _ = await _get_within(settings.port, CONNECT_TIMEOUT_S, None, False, peer=peer,
+                                                         host=f"[{host}]" if ":" in host else host)
+    if outcome == "timeout":
+        raise RelayConnectError("connect_timeout")
+    if outcome == "other":
+        raise RelayConnectError("identity_unverified", transient=known)
+    if outcome != "answered":
+        raise ConnectionError("no memory server answers on the port; nothing was sent")
+    if status >= 500 or status == 429:
+        raise RelayConnectError("upstream_unavailable", transient=True, http_status=status)
+    if status == 421:
+        raise RelayConnectError("host_rejected")
+    if status != 401 or not any(value.strip().lower().startswith("bearer") for value in authenticate):
+        # Another service: nothing was sent to it. After a verified server, for now: the next attempt asks again.
+        raise RelayConnectError("identity_unverified", transient=known)
+    return peer[0] if peer else None
 
 
 def _sole(exc: BaseException) -> BaseException:
@@ -631,7 +982,7 @@ async def _verify_request(session, settings: OpsSettings, state: UpstreamState, 
         if isinstance(inner, ConnectionError):  # RelayConnectError and a lost port keep their own code
             exc = inner
         else:
-            failure = RelayConnectError("identity_unverified")
+            failure = RelayConnectError("identity_unverified", transient=transient(exc))
             failure.__cause__ = exc
             exc = failure
         return _Failed(exc, sent=False, stage="probe")
@@ -670,7 +1021,13 @@ async def owner(
     VERIFIED connection, or with the last error of the first bounded sequence (fail-closed, P5). After a failure, the
     next request triggers a bounded sequence (``RECONNECT_ATTEMPTS`` attempts, progressive pauses) before it is served;
     if the sequence fails, that request and every request already queued are answered "unavailable" (nothing was
-    sent). ``state`` (P2): the identity state shared with :class:`Relay` and ``DurableRelay`` (private when None).
+    sent). 4.5.0 (Lot 2, D4), only with ``state.resilient`` (the stdio relay): a TRANSIENT failure (:func:`transient`)
+    never ends the owner. ``ready`` gets the local handshake (:func:`local_initialize`) as soon as the first attempt
+    fails that way, and while nobody asks for anything the owner tries again by itself, one attempt at a time, after
+    growing pauses (``BACKGROUND_BASE_S`` to ``BACKGROUND_MAX_S``); a request always starts its own sequence at once.
+    Every other failure is closed as before: no background attempt after it. Every failure of a connection has its
+    pause, whatever the step it failed at. ``state`` (P2): the identity state shared with :class:`Relay` and
+    ``DurableRelay`` (private when None).
 
     Invariant (non-replay): only a request whose op has not started (stages queued, connecting, probe) is carried from
     an attempt to the next; an op runs at most once per request; nothing here re-runs an op.
@@ -689,13 +1046,30 @@ async def owner(
     state = UpstreamState() if state is None else state
     first = True
     carry: _Request | None = None  # received, not yet sent upstream
+    lost: BaseException | None = None  # 4.5.0: the transient failure that the background attempts try to end
+    pauses, catalog_pauses = _Pauses(), _Pauses()
+    verified_at = 0.0
+    held_by: BaseException = ConnectionError()  # 4.5.0: the refusal that carried the ``Retry-After`` of ``not_before``
+
+    def failed(exc: BaseException) -> None:
+        """Every failure of a connection, whatever its step: the ``Retry-After`` it carries is noted."""
+        nonlocal held_by
+        hold = _retry_after(exc) if state.resilient else 0.0
+        if hold:
+            state.not_before, held_by = _now() + hold, exc
+
     async with requests:
         while True:
-            if not first:
-                if carry is None:
+            background = False
+            if not first or state.attempted.is_set():
+                if carry is None and state.resilient and lost is not None and not state.locked:
+                    received, carry = await _next_within(requests, max(pauses.after(lost), state.not_before - _now()))
+                    background = not received
+                elif carry is None:
                     carry = await _next_or_none(requests)
-                if carry is None:
+                if carry is None and not background:
                     return  # channel closed: relay shutting down
+            if carry is not None:
                 if carry.abandoned.is_set():
                     await carry.reply.aclose()
                     carry = None
@@ -705,19 +1079,31 @@ async def owner(
                     carry = None
                     continue
                 carry.stage = "connecting"
-            attempts = max(1, int(RECONNECT_ATTEMPTS))
+                hold = state.not_before - _now()
+                if hold > BACKOFF_MAX_S:  # the server asked for more than a request may wait: answered at once
+                    await _reply(carry, _Failed(held_by, sent=False, stage="connecting"))
+                    carry = None
+                    continue
+                if hold > 0:
+                    await _backoff_wait(hold, carry.abandoned)
+            asked = carry is not None
+            attempts = 1 if background else max(1, int(RECONNECT_ATTEMPTS))
             delays = backoff_delays(attempts, BACKOFF_BASE_S, BACKOFF_MAX_S, [_jitter() for _ in range(attempts - 1)])
             sequence: dict[str, Any] = {"attempts": 0, "code": None, "delays_s": []}
             state.last_sequence = sequence
             failure: BaseException | None = None
+            lost = None
             abandoned = False
             for number in range(attempts):
                 if number:
                     if carry is not None and carry.abandoned.is_set():
                         abandoned = True
                         break
-                    sequence["delays_s"].append(delays[number - 1])
-                    await _backoff_wait(delays[number - 1], None if carry is None else carry.abandoned)
+                    delay = max(delays[number - 1], state.not_before - _now())
+                    if delay > max(BACKOFF_MAX_S, delays[number - 1]):
+                        break  # 4.5.0: ``Retry-After``: no further attempt in this sequence
+                    sequence["delays_s"].append(delay)
+                    await _backoff_wait(delay, None if carry is None else carry.abandoned)
                     if carry is not None and carry.abandoned.is_set():
                         abandoned = True
                         break
@@ -736,10 +1122,17 @@ async def owner(
                 # from outside (``serve``, ``memory-os-admin ui``, ``bridge verify``) is not caught by this scope
                 # (anyio: a cancelled parent is seen).
                 close = anyio.CancelScope()
+                connection = _Connection()
                 try:
                     with close:
-                        async with _Connection() as stack:  # entered AND exited in this task only
+                        async with connection as stack:     # entered AND exited in this task only
                             try:
+                                if state.resilient:   # v5: every attempt, the first and those a call asks for
+                                    # v7: the token first, a local reading: absent or invalid, it is a closed failure
+                                    # whether somebody listens or not (P5, as in 4.4.x), at every attempt.
+                                    _require_token(settings)
+                                    stack.address = await _require_memory_server(settings, known=not first)
+                                    stack.guarded = lambda: state.identity is not None      # read at each use (v6)
                                 if pinned_token is None:
                                     token = read_token(settings.token_file)
                                     session, init = await _open(stack, settings)
@@ -747,16 +1140,28 @@ async def owner(
                                     token = pinned_token
                                     session, init = await _open(stack, settings, pinned_token=pinned_token)
                                 await _verify_connection(session, init, state, settings=settings, request=carry)
+                                if state.resilient and state.catalog_owed is None:
+                                    await _read_catalog(session, settings, state)  # fails: a failed attempt, paused
                                 verified, failure = True, None
                                 sequence["code"] = None
-                                state.connected = True
+                                verified_at = _now()
+                                state.verified()
                                 if first:
                                     first = False
                                     ready(init)
                                 verified_for = carry  # served right after the connection probe: no second probe
                                 while True:
-                                    req, carry = ((carry, None) if carry is not None
-                                                  else (await _next_or_none(requests), None))
+                                    if carry is None and state.resilient and state.catalog_owed is not None:
+                                        received, req = await _next_within(requests,
+                                                                           catalog_pauses.after(state.catalog_owed))
+                                        if not received:
+                                            await _read_catalog(session, settings, state)
+                                            if state.catalog_owed is None:
+                                                catalog_pauses.reset()
+                                            continue
+                                    else:
+                                        req, carry = ((carry, None) if carry is not None
+                                                      else (await _next_or_none(requests), None))
                                     if req is None:
                                         leaving = True
                                         return  # channel closed: relay shutting down
@@ -775,7 +1180,9 @@ async def owner(
                                         req.stage = "probe"
                                         refused = await _verify_request(session, settings, state, req)
                                         if refused is not None:
-                                            carry = None
+                                            failed(refused.exc)
+                                            carry, lost = None, judged(refused.exc, connection)
+                                            refused.exc = lost
                                             await _reply(req, refused)
                                             break  # leave this connection (same task); the next request reconnects
                                     verified_for = None
@@ -785,10 +1192,13 @@ async def owner(
                                     try:
                                         result = await _guarded(req.op, session, settings, req.abandoned)
                                     except Exception as exc:  # transport failure while the request was in flight
-                                        inflight = None
+                                        inflight, lost = None, judged(exc, connection)
+                                        failed(exc)
+                                        _lock_on_mismatch(exc, state)
                                         await _reply(req, _Failed(exc, sent=True, stage="sent"))
                                         break  # leave the stack here (same task); reconnect on the next request
                                     inflight = None
+                                    pauses.reset()  # it served: the next outage starts from the shortest pause
                                     req.stage = "answered"
                                     await _reply(req, result)
                                     if stack.stuck:
@@ -809,34 +1219,96 @@ async def owner(
                             return  # channel closed: relay shutting down
                 except Exception as exc:  # connection lost (transport task group failed), or could not (re)connect
                     state.connected = False
+                    failed(exc)
+                    _lock_on_mismatch(exc, state)
+                    verdict = judged(exc, connection)
                     if verified:  # it served, then failed: answer now; the NEXT request starts a new sequence
+                        lost = verdict
+                        if _now() - verified_at >= BACKGROUND_MAX_S:
+                            pauses.reset()  # it held; one that ends as soon as it is made keeps the pauses growing
                         if inflight is not None:  # the transport died under an in-flight request: uncertain
                             await _reply(inflight, _Failed(exc, sent=True, stage="sent"))
                         if carry is not None:
-                            await _reply(carry, _Failed(exc, sent=False, stage=carry.stage))
+                            await _reply(carry, _Failed(verdict, sent=False, stage=carry.stage))
                             carry = None
                         break
-                    failure = exc
-                    sequence["code"] = error_code(exc)
+                    failure = verdict
+                    sequence["code"] = error_code(failure)
+                    state.attempt_failed()
+                    if first and state.resilient and not state.answered and transient(failure):
+                        state.answered = True
+                        ready(local_initialize())
                     if (sequence["code"] in DEFINITIVE_CODES or state.locked
                             or getattr(_sole(exc), "call_bound_spent", False) is True):
                         break  # retrying cannot help, must not happen, or the request's whole call bound is spent
                     continue
                 state.connected = False
                 break  # the connection closed normally (rotation, or a failure already answered)
+            lost = failure if failure is not None else lost
+            lost = lost if lost is not None and transient(lost) else None
             if failure is None:
                 continue
-            if first:  # fail-closed (P5): the relay does not start without a verified upstream
-                ready(failure)
+            if first and not (state.resilient and state.answered):
+                ready(failure)  # fail-closed (P5): the relay does not start without a verified upstream
                 return
+            # 4.5.0 (Lot 2, v5): started without any upstream, then a CLOSED failure before any verified connection (a
+            # token refused, another service, an answer that is not the expected one): P5 holds, as at the start.
+            late = first and not transient(failure)
             if carry is not None:
                 if carry.abandoned.is_set():
                     await carry.reply.aclose()
                 else:
                     await _reply(carry, _Failed(failure, sent=False, stage="connecting"))
                 carry = None
-            if not abandoned:
-                await _drain(requests, failure)
+            if (asked and not abandoned) or late:  # 4.5.0: one that came during an attempt nobody asked for has its own
+                await _drain(requests, failure)    # sequence
+            if late:
+                state.end(failure)
+                return
+
+
+class _Pauses:
+    """4.5.0 (Lot 2): the pauses between background attempts: ``BACKGROUND_BASE_S`` doubled up to ``BACKGROUND_MAX_S``,
+    with the "equal" jitter of :func:`backoff_delays`; from the start again, ONCE per outage, when the server says that
+    it is opening its store (it will not be long): failures of changing kinds never keep the pauses short."""
+
+    def __init__(self) -> None:
+        self.reset()
+
+    def reset(self) -> None:
+        self.count, self.hurried = 0, False
+
+    def after(self, failure: BaseException) -> float:
+        if not self.hurried and error_code(failure) == "upstream_not_ready":
+            self.count, self.hurried = 0, True
+        self.count += 1
+        cap = min(BACKGROUND_MAX_S, BACKGROUND_BASE_S * 2 ** min(self.count - 1, 16))
+        return cap / 2 + min(max(float(_jitter()), 0.0), 1.0) * cap / 2
+
+
+def _now() -> float:
+    """The clock of the pauses (tests replace it)."""
+    return anyio.current_time()
+
+
+def _retry_after(exc: BaseException) -> float:
+    """The ``Retry-After`` of a 429 or 5xx answer in ``exc``, in seconds, at most ``RETRY_AFTER_MAX_S``; 0.0 without one
+    (a date is not read: the growing pauses apply)."""
+    import httpx
+    for leaf in _leaves(exc):
+        if isinstance(leaf, httpx.HTTPStatusError) and (leaf.response.status_code == 429
+                                                        or leaf.response.status_code >= 500):
+            value = leaf.response.headers.get("retry-after", "").strip()
+            if value.isascii() and value.isdigit():
+                return min(float(value[:6]), RETRY_AFTER_MAX_S)
+    return 0.0
+
+
+async def _next_within(requests: MemoryObjectReceiveStream, delay: float) -> tuple[bool, _Request | None]:
+    """``(True, request or None when the channel is closed)``, or ``(False, None)`` after ``delay`` without any."""
+    with anyio.move_on_after(delay):
+        return True, await _next_or_none(requests)
+    return False, None
 
 
 async def _next_or_none(requests: MemoryObjectReceiveStream) -> _Request | None:
@@ -854,8 +1326,110 @@ async def _reply(req: _Request, value: Any) -> None:
         pass
 
 
-def _identity_changed(exc):
-    return "identity_changed" in str(exc) or any(_identity_changed(e) for e in getattr(exc, "exceptions", ()))
+def _identity_changed(exc) -> bool:
+    """By type (4.5.0): a text received from a server never reads as a change of identity."""
+    return isinstance(exc, IdentityChanged) or any(_identity_changed(e) for e in getattr(exc, "exceptions", ()))
+
+
+def _leaves(exc: BaseException):
+    if isinstance(exc, BaseExceptionGroup):
+        for child in exc.exceptions:
+            yield from _leaves(child)
+    else:
+        yield exc
+
+
+def _refused_status(exc: BaseException) -> int | None:
+    """The HTTP status of the first answer refused by its status in ``exc``, or None."""
+    import httpx
+    return next((leaf.response.status_code for leaf in _leaves(exc) if isinstance(leaf, httpx.HTTPStatusError)), None)
+
+
+def _answered_status(exc: BaseException) -> int | None:
+    """The HTTP status of an error that the upstream ANSWERED, for the reader; None when nobody answered."""
+    for leaf in _leaves(exc):
+        if isinstance(leaf, RelayConnectError) and leaf.http_status is not None:
+            return leaf.http_status
+        if isinstance(leaf, McpError) and leaf.error.code == 32600:
+            return 404                  # the SDK's own words for it ("Session terminated")
+    return _refused_status(exc)
+
+
+def _lock_on_mismatch(exc: BaseException, state: UpstreamState) -> None:
+    """HTTP 412: the server says that it serves another store than the verified one (it does not say which)."""
+    if _refused_status(exc) == 412 and state.identity is not None:
+        state.lock(replace(state.identity, store_instance_id=None))
+
+
+def judged(exc: BaseException, connection: _Connection) -> BaseException:
+    """4.5.0 (Lot 2, v7): THE classification of a failure of ``connection``, whatever ended it (a bound of the relay, the
+    SDK's own 408, a group, an abandonment, a cut): ``exc`` itself, or a closed ``identity_unverified`` when it would
+    pass for an unavailability (:func:`transient`) although the peer ANSWERED something else than the answer expected
+    (``_Connection.answered_invalid``). The owner keeps, answers and tries again after nothing else than what this
+    function returned (a test reads its source)."""
+    if not connection.answered_invalid or not transient(exc):
+        return exc
+    closed = RelayConnectError("identity_unverified", transient=False)
+    closed.__cause__ = exc
+    return closed
+
+
+def transient(exc: BaseException) -> bool:
+    """4.5.0 (Lot 2, D4): THE definition of an unavailability that the stdio relay outlives: nobody listens, the
+    transport was lost, no answer came within a bound, or the server says that it is starting, overloaded or failing
+    (429 and every 5xx, however long it lasts: an error of the server is never a reason to leave its clients without a
+    session). Everything else is closed: token, authentication, Host, another store, and any answer that is not the one
+    expected (another service on the port)."""
+    import httpx
+    for leaf in _leaves(exc):
+        if isinstance(leaf, RelayConnectError):
+            known = leaf.transient
+        elif isinstance(leaf, httpx.HTTPStatusError):
+            known = leaf.response.status_code == 429 or leaf.response.status_code >= 500
+        elif isinstance(leaf, McpError):
+            known = leaf.error.code in (types.CONNECTION_CLOSED, 408)
+        elif isinstance(leaf, httpx.ProtocolError):
+            known = _disconnected(leaf)     # v5: a malformed answer is closed; a connection cut before the answer is not
+        else:
+            known = isinstance(leaf, (httpx.TransportError, OSError, TimeoutError, anyio.BrokenResourceError,
+                                      anyio.ClosedResourceError, anyio.EndOfStream))
+        if known:
+            return error_code(exc) not in DEFINITIVE_CODES
+    return False
+
+
+# 4.5.0 (Lot 2, v5): the only ``httpx.RemoteProtocolError`` texts that say the peer closed the connection, from httpcore
+# 1.0 ("Server disconnected without sending a response.") and h11 0.16 (a body or a connection cut short); every other
+# protocol error is an answer that is not HTTP as expected. To review at any upgrade of httpx, httpcore or h11.
+DISCONNECTED = ("Server disconnected without sending a response", "peer closed connection without sending complete",
+                "peer unexpectedly closed connection")
+
+
+def _disconnected(exc: BaseException) -> bool:
+    """A protocol error that is a cut of the connection, not a malformed answer."""
+    import httpx
+    return isinstance(exc, httpx.RemoteProtocolError) and str(exc).startswith(DISCONNECTED)
+
+
+def refused_call(exc: BaseException, name: str, request_id: str) -> str | None:
+    """The code of an HTTP refusal (``REFUSED_STATUS``, 412) of THE call ``name`` carrying ``request_id``, or None. One
+    tool call sends several requests (preflight, call, catalog, receipt): only the refusal of the call itself, read in
+    the request that was refused, proves that it was not executed."""
+    import httpx
+    for leaf in _leaves(exc):
+        if not isinstance(leaf, httpx.HTTPStatusError):
+            continue
+        code = REFUSED_STATUS.get(leaf.response.status_code,
+                                  "identity_changed" if leaf.response.status_code == 412 else None)
+        try:
+            sent = json.loads(leaf.request.content)
+            params = sent["params"]
+            if (code and sent["method"] == "tools/call" and params["name"] == name
+                    and params["arguments"]["request_id"] == request_id):
+                return code
+        except (ValueError, KeyError, TypeError, RuntimeError):
+            continue
+    return None
 
 
 def error_code(exc):
@@ -871,6 +1445,10 @@ def error_code(exc):
         return "authentication_rejected"
     if isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code == 421:
         return "host_rejected"
+    if isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code == 412:
+        return "identity_changed"       # 4.5.0: Memory-OS-Expected-Store, another store than the verified one
+    if isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code in REFUSED_STATUS:
+        return REFUSED_STATUS[exc.response.status_code]
     # 4.4.0 (P3): the 408 the SDK raises from ITS OWN read timeout (the session's CALL_TIMEOUT_S), or the relay's own
     # 408 of a hand-over (``_BoundedWrite``, the same bound): raised while handling the TimeoutError. A 408 of another
     # origin stays a lost transport. To review at any upgrade of ``mcp``.
@@ -952,13 +1530,19 @@ class Relay:
                 return value
             code = error_code(value.exc)
             error = {"code": code, "sent": value.sent, "stage": value.stage, "replay_permitted": False}
+            status = _answered_status(value.exc)
+            if status is not None:
+                error["http_status"] = status
             self.last_error = error
             if not value.sent:
-                if _identity_changed(value.exc):
-                    raise _tagged(RuntimeError("identity_changed: restart the client after operator review"),
-                                  error) from value.exc
-                text = HOST_REJECTED if code == "host_rejected" else UNAVAILABLE
+                if code == "identity_changed":
+                    raise _tagged(IdentityChanged(), error) from value.exc
+                text = NOT_SENT_TEXTS.get(code, UNAVAILABLE)
+                if code == "upstream_unavailable" and status is not None:
+                    text = ANSWERS_ERROR.format(status=status)
                 raise _tagged(RuntimeError(f"{code}: {text}"), error) from value.exc
+            if code in REFUSED_CODES:  # 4.5.0: final, never replayed here; a mutation: ``DurableRelay`` decides
+                raise _tagged(RuntimeError(f"{code}: {REFUSED}"), error) from value.exc
             if not replay:
                 raise _tagged(RuntimeError(UNCERTAIN), error) from value.exc
             if attempt == 1:
@@ -986,12 +1570,18 @@ class SessionToolCatalog:
                 # transport without ``verifies_store`` is not asked, as in ``DurableRelay``.)
                 verify = {"verify": False} if getattr(relay, "verifies_store", False) is True else {}
                 result = await relay.submit(lambda session: session.list_tools(), replay=True, **verify)
-                self._tools = [tool.model_copy(deep=True) for tool in result.tools
-                               if tool.name != "memory_request_status"]
+                self.use(result.tools)
         except Exception:
             # Preserve a previous valid snapshot if a refresh ever fails. Never
             # catch cancellation or advertise invented upstream capabilities.
             pass
+
+    def use(self, tools) -> None:
+        self._tools = [tool.model_copy(deep=True) for tool in tools if tool.name != "memory_request_status"]
+
+    def signature(self) -> str:
+        """What a client may see of this snapshot, as one comparable text."""
+        return json.dumps([tool.model_dump(mode="json", by_alias=True) for tool in self._tools], sort_keys=True)
 
     def tools(self, ui: bool = False) -> list[types.Tool]:
         """The catalog as THIS downstream client may see it (4.4.0, A2): ``mcp_app.present_tools`` of the snapshot,
@@ -1082,11 +1672,40 @@ def upstream_ui_extension(init: types.InitializeResult) -> dict | None:
     return copy.deepcopy(value) if isinstance(value, dict) else None
 
 
+class LocalInitialize(types.InitializeResult):
+    """4.5.0 (Lot 2, D4): the handshake of a relay whose upstream is not there yet (:func:`local_initialize`)."""
+
+
+def local_initialize() -> LocalInitialize:
+    """What THIS installation's server would answer: the relay ships in the same package. ``resources`` and the UI
+    extension are declared at once (a client takes them at its handshake only); an upstream that turns out not to offer
+    them gives the definitive :data:`RESOURCE_METHOD_ABSENT`. No engine, no store, no model."""
+    from .. import __version__
+    from ..config import Config
+    from ..instructions import build_instructions
+
+    # Written out, not asked of ``memory_os_v4.server``: importing it (and the engine) would cost the client's handshake
+    # a tenth of a second for nothing. A test compares the two.
+    offered = types.ServerCapabilities(experimental={}, tools=types.ToolsCapability(listChanged=False),
+                                       resources=types.ResourcesCapability(subscribe=False, listChanged=False))
+    return LocalInitialize(protocolVersion=types.LATEST_PROTOCOL_VERSION, capabilities=mcp_app.with_ui_extension(offered),
+                           serverInfo=types.Implementation(name=SERVER_NAME, version=__version__),
+                           instructions=build_instructions(Config.from_env()))
+
+
+def local_catalog() -> list[types.Tool]:
+    """The tools of this installation's server, until the upstream's own list is known."""
+    from .. import server as local
+
+    return [local._tool(name, model) for name, model in local.TOOL_MODELS.items()]
+
+
 def initialization_options(server: Server, init: types.InitializeResult) -> InitializationOptions:
     """What the relay declares downstream: the SDK's capabilities of the handlers registered (``resources`` only when
     relayed, ``subscribe``/``listChanged`` False: neither is relayed), plus the UI extension as the upstream declares
-    it, if it does. ``experimental`` and other extensions are never copied."""
-    options = server.create_initialization_options()
+    it, if it does. ``experimental`` and other extensions are never copied. 4.5.0 (Lot 2): ``tools.listChanged`` is
+    True (:class:`SessionView` sends the notification)."""
+    options = server.create_initialization_options(NotificationOptions(tools_changed=True))
     extension = upstream_ui_extension(init)
     if extension is not None:
         options.capabilities = options.capabilities.model_copy(
@@ -1193,10 +1812,115 @@ async def start_upstream(settings: OpsSettings, group, *, journal: bool = True, 
     return relay, durable, state, init
 
 
+class SessionView:
+    """4.5.0 (Lot 2): what the client of THIS stdio session was told of the upstream, kept in step with the verified
+    connections of the owner, which reads the catalog at each of them (``state.catalog``).
+
+    :meth:`follow` sends ``notifications/tools/list_changed`` after a new connection, only when something changed for the
+    client: the catalog differs, or the upstream was away since the last time (``state.failures``). A tool call first
+    brings the view up to date (:meth:`apply`), and reconnects when the upstream is away (:meth:`reconnect`), so that its
+    arguments are prepared (``client_provenance``, the brief's contract) for the upstream that will receive them."""
+
+    def __init__(self, durable: DurableRelay, catalog: SessionToolCatalog, state: UpstreamState) -> None:
+        self.durable, self.catalog, self.state = durable, catalog, state
+        self.shown: list | None = None  # the upstream's catalog shown, None: the local or the prefetched one
+        self.initialized = anyio.Event()
+        self.local_due = False          # the local catalog is wanted, and not built yet
+        self.told = (-1, "")            # -1: started without an upstream, its arrival is news whatever its catalog
+
+    async def start(self, relay: Relay, *, local: bool) -> None:
+        if local or self.state.catalog_owed is not None:
+            self.local_due = True       # built after the handshake (``apply``): it imports the server's models
+        elif self.state.catalog is None:
+            await self.catalog.prefetch(relay)
+        self._contract()
+        if not local:
+            self.apply()
+            self.told = self._seen()
+
+    def _contract(self) -> None:
+        self.durable.brief_wire_formats, self.durable.brief_budget_supported = self.catalog.brief_contract()
+        self.durable.brief_client_supported = self.catalog.brief_client_supported()
+
+    def _seen(self) -> tuple[int, str]:
+        return self.state.failures, self.catalog.signature()
+
+    def apply(self) -> None:
+        if self.local_due:
+            self.local_due = False
+            if self.state.catalog is None:
+                self.catalog.use(local_catalog())
+                self._contract()
+        if self.state.catalog is not self.shown:
+            self.shown = self.state.catalog
+            self.catalog.use(self.shown)
+            self._contract()
+
+    def away(self) -> bool:
+        """No verified connection is open: the last attempt failed, or the last connection was lost since."""
+        return self.state.out or self.state.connections > 0 and not self.state.connected
+
+    async def reconnect(self, relay: Relay) -> None:
+        """One bounded sequence, within the bound of a control read: raises the relay's error (nothing was sent)."""
+        async def connected(_session) -> None:
+            return None
+        await relay.control(connected)
+        self.apply()
+
+    async def follow(self, write) -> None:
+        await self.initialized.wait()               # nothing is sent to a client before its handshake is over
+        while True:
+            changed = self.state.changed
+            self.apply()
+            if self.state.connected and self._seen() != self.told:
+                self.told = self._seen()
+                try:
+                    await write.send(SessionMessage(types.JSONRPCMessage(types.JSONRPCNotification(
+                        jsonrpc="2.0", method="notifications/tools/list_changed"))))
+                except (anyio.BrokenResourceError, anyio.ClosedResourceError):
+                    return                          # the client is gone
+            await changed.wait()
+
+
+def unavailable(exc: Exception, *, request_id: str | None = None) -> types.CallToolResult:
+    """The answer to a call that found no verified upstream: an error, its code, and that nothing was sent.
+
+    ``request_id`` (4.5.0, v5): a mutation whose request_id an earlier attempt may have executed (the journals say so,
+    ``DurableRelay.status_required``): THIS attempt was not sent, the logical operation is unknown: never retryable as
+    is, its status must be read first (``logical_status_required``)."""
+    code = (getattr(exc, "relay_error", None) or {}).get("code") or "upstream_unavailable"
+    if code == "identity_changed":      # what to do is said at every call, not only at the one that saw the change
+        text = f"{IdentityChanged()}; nothing was sent"
+    else:
+        text = str(exc) if "nothing was sent" in str(exc) else f"{code}: {NOT_SENT_TEXTS.get(code, UNAVAILABLE)}"
+    earlier = {} if request_id is None else {
+        "request_id": request_id, "attempt_outcome": "not_sent", "logical_status_required": True}
+    if earlier:
+        text += EARLIER_ATTEMPT
+    return types.CallToolResult(isError=True, content=[types.TextContent(type="text", text=text)], structuredContent={
+        "ok": False, "code": code, "outcome": "not_started", "sent": False,
+        "retryable": code in RETRYABLE_CODES and not earlier,
+        "message": text, **earlier, **{key: value for key, value in (getattr(exc, "relay_error", None) or {}).items()
+                                       if key == "http_status"}})
+
+
 async def serve(settings: OpsSettings) -> None:
     async with anyio.create_task_group() as tg:
         try:
-            relay, durable, _state, init = await start_upstream(settings, tg)
+            async def grace(ready, state) -> None:  # an upstream that accepts and says nothing
+                with anyio.move_on_after(START_GRACE_S):
+                    await state.attempted.wait()
+                if not state.attempted.is_set():
+                    state.answered = state.out = True
+                    ready(local_initialize())
+
+            async def surviving_owner(settings, requests, ready, *, state) -> None:
+                state.resilient = True              # 4.5.0 (Lot 2, D4): P5 repealed for transient failures only
+                tg.start_soon(grace, ready, state)
+                await owner(settings, requests, ready, state=state)
+                state.attempted.set()
+
+            relay, durable, _state, init = await start_upstream(settings, tg, owner_task=surviving_owner)
             if not isinstance(init, BaseException):
                 await _serve_stdio(relay, durable, init)  # closes the journal, then the channel, in its ``finally``
         finally:
@@ -1204,8 +1928,10 @@ async def serve(settings: OpsSettings) -> None:
             # its own task (the DELETE of the MCP session: httpx bounds each read only, an upstream that drips it would
             # hold it for ever).
             tg.cancel_scope.deadline = min(tg.cancel_scope.deadline, anyio.current_time() + OWNER_CLOSE_S)
-    if isinstance(init, BaseException):  # fail-closed (P5); outside the task group: a clean exit 1, no traceback
-        code = error_code(init)
+    # Fail-closed (P5); outside the task group: a clean exit 1, no traceback. 4.5.0 (v5): also after a local start, at
+    # the first closed failure before any verified upstream (``UpstreamState.end``).
+    if isinstance(init, BaseException) or _state.ended is not None:
+        code = error_code(init if isinstance(init, BaseException) else _state.ended)
         print(f"memory-os relay: cannot reach {settings.url}: {code}", file=sys.stderr)
         if code == "host_rejected":
             print(f"memory-os relay: {HOST_REJECTED_HINT}.", file=sys.stderr)
@@ -1213,12 +1939,14 @@ async def serve(settings: OpsSettings) -> None:
 
 
 async def _serve_stdio(relay: Relay, durable: DurableRelay, init: types.InitializeResult) -> None:
-    """The stdio server of the relay, over a verified upstream (``serve``)."""
+    """The stdio server of the relay (``serve``), over a verified upstream or, 4.5.0, while there is none yet
+    (:class:`LocalInitialize`)."""
     server = Server(init.serverInfo.name, version=init.serverInfo.version,
                     instructions=init.instructions,
                     website_url=branding.WEBSITE_URL, icons=branding.server_icons())
 
     catalog = SessionToolCatalog()
+    view = SessionView(durable, catalog, relay.state)
     # 4.4.0 (A17): fixed for the session, like the identity (a new upstream capability needs a new client session).
     resources = upstream_offers_resources(init)
     durable.resources = "relayed" if resources else "not_offered_upstream"
@@ -1226,6 +1954,7 @@ async def _serve_stdio(relay: Relay, durable: DurableRelay, init: types.Initiali
 
     @server.list_tools()
     async def list_tools() -> list[types.Tool]:
+        view.apply()
         return catalog.tools(_downstream_ui(server))
 
     if resources:
@@ -1233,6 +1962,21 @@ async def _serve_stdio(relay: Relay, durable: DurableRelay, init: types.Initiali
 
     @server.call_tool(validate_input=False)
     async def call_tool(name: str, arguments: dict):
+        view.apply()
+        local_status = name == "memory_request_status" and not (arguments or {}).get("request_id")
+        if view.away() and not local_status:
+            try:
+                await view.reconnect(relay)
+            except Exception as exc:  # noqa: BLE001 - never a cancellation
+                # Otherwise the server is only busy: the call itself waits for it, as before 4.5.0.
+                if view.state.out or view.state.locked:
+                    if name == "memory_session_brief" and (arguments or {}).get("mode", "compact") == "compact":
+                        return durable.brief_refusal(arguments or {}, {"code": "upstream_unavailable"})
+                    # v5: the journals are read first: an earlier attempt of this request_id may have been executed.
+                    request_id = (arguments or {}).get("request_id")
+                    earlier = (name in MUTATIONS and isinstance(request_id, str) and bool(request_id)
+                               and durable.status_required(request_id))
+                    return unavailable(exc, request_id=request_id if earlier else None)
         if name == 'memory_session_brief' and durable.brief_client_supported:
             arguments = brief_client_arguments(arguments, server.request_context.session.client_params.clientInfo)
         if name in MUTATIONS:
@@ -1250,12 +1994,21 @@ async def _serve_stdio(relay: Relay, durable: DurableRelay, init: types.Initiali
             return res.content, res.structuredContent
         return res.content
 
+    async def initialized(_notification) -> None:
+        view.initialized.set()
+
+    server.notification_handlers[types.InitializedNotification] = initialized
     try:
-        await catalog.prefetch(relay)
-        durable.brief_wire_formats, durable.brief_budget_supported = catalog.brief_contract()
-        durable.brief_client_supported = catalog.brief_client_supported()
-        async with stdio_server() as (r, w):
+        await view.start(relay, local=isinstance(init, LocalInitialize))
+        async with stdio_server() as (r, w), anyio.create_task_group() as group:
+            async def ended() -> None:      # 4.5.0 (v5): a closed failure before any verified upstream ends the session
+                await relay.state.ending.wait()
+                group.cancel_scope.cancel()
+            group.start_soon(view.follow, w)
+            if relay.state is not None:
+                group.start_soon(ended)
             await server.run(r, w, initialization_options(server, init))
+            group.cancel_scope.cancel()
     finally:
         durable.close()
         await relay.aclose()  # the owner exits its connection in its own task

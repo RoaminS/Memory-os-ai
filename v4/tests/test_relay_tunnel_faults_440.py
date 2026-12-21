@@ -1178,6 +1178,12 @@ def tool_text(answer: dict) -> str:
     return "".join(item.get("text", "") for item in answer["result"].get("content", []))
 
 
+def is_filter(event: dict) -> bool:
+    """4.5.0 (Lot 2, v5): the filter of the stdio relay before each new TCP connection, exactly: ``GET /health`` WITHOUT
+    any Authorization header (``relay._require_memory_server``)."""
+    return (event["kind"], event["method"], event["path"], event["authorized"]) == ("other", "GET", "/health", False)
+
+
 def test_posix_packaged_relay_through_the_tunnel_deadline_from_the_environment_and_a_swapped_store(case):
     first, second = case.rid(1), case.rid(2)
     process = tfp.RelayProcess(relay_env(case, case.proxy.port, call_timeout_s=SHORT))
@@ -1213,7 +1219,10 @@ def test_posix_packaged_relay_through_the_tunnel_deadline_from_the_environment_a
         process.finish()
     assert read_token(case.bench.token) not in process.stderr
     assert [case.proxy.fired(name) for name in ("nominal", "frozen", "swap")] == [1, 1, 1]
-    assert [event["kind"] for event in case.proxy.select("forward", upstream="B")] == ["probe"]
+    # the other store received the filter, without the token, then the probe that found it out, and nothing else
+    filtered, probe = case.proxy.select("forward", upstream="B")
+    assert is_filter(filtered) and probe["kind"] == "probe", (filtered, probe)
+    assert all(is_filter(event) for event in case.proxy.select("forward", kind="other"))
     assert case.proxy.forwarded(kind="call", tool="memory_add_facts", request_id=second) == 1
     assert tfp.journal_states(case.journal, first) == ["prepared", "sending", "completed"]
     assert tfp.journal_states(case.journal, second) == ["prepared", "sending"]
@@ -1238,11 +1247,15 @@ def test_posix_packaged_relay_refuses_to_start_fail_closed(case, request, refusa
         assert code == 1 and read_token(case.bench.token) not in errors
         if refusal == "host-rejected":
             assert f"cannot reach {proxy.url}: host_rejected" in errors and relay.HOST_REJECTED_HINT in errors
-            assert proxy.rule("refusal").seen[0]["status"] == 421 and proxy.forwarded() == 1
+            # 4.5.0 (Lot 2, v5): the relay first asks ``GET /health`` WITHOUT its token (``_require_memory_server``);
+            # the server's own Host check refuses it (421): initialize, and so the token, never go through.
+            [filtered] = proxy.select("forward")
+            assert is_filter(filtered) and proxy.fired("refusal") == 0, filtered
         else:
             assert f"cannot reach {proxy.url}: identity_unverified" in errors
             assert proxy.forwarded(kind="probe") == int(ATTEMPTS) and proxy.forwarded(kind="call") == 0
-        assert proxy.fired("refusal") == 1 and proxy.errors == []
+            assert proxy.fired("refusal") == 1
+        assert proxy.errors == []
     assert not case.journal.exists() or not any(case.journal.iterdir())
 
 

@@ -35,7 +35,12 @@ def read_secret_file(path: Path, *, max_bytes: int, exact: int | None = None,
         raise
     except OSError as exc:  # ELOOP for a symlink, EACCES…
         raise SecretFileError(f"{path}: cannot be opened safely ({type(exc).__name__})") from None
-    with os.fdopen(fd, "rb") as fh:
+    try:
+        fh = os.fdopen(fd, "rb")
+    except OSError as exc:  # 4.5.0 (Lot 2, v7): a directory: an unusable file like the others, never a lost server
+        os.close(fd)
+        raise SecretFileError(f"{path}: cannot be read ({type(exc).__name__})") from None
+    with fh:
         info = os.fstat(fh.fileno())
         if (
             not stat.S_ISREG(info.st_mode)
@@ -49,7 +54,10 @@ def read_secret_file(path: Path, *, max_bytes: int, exact: int | None = None,
                 "ino": info.st_ino, "size": info.st_size, "nlink": info.st_nlink, "mtime_ns": info.st_mtime_ns,
                 "ctime_ns": info.st_ctime_ns}:
             raise SecretFileError(f"{path}: not the file that was checked (changed since); nothing used")
-        data = fh.read(max_bytes + 1)
+        try:
+            data = fh.read(max_bytes + 1)
+        except OSError as exc:
+            raise SecretFileError(f"{path}: cannot be read ({type(exc).__name__})") from None
     if len(data) > max_bytes or (exact is not None and len(data) != exact):
         raise SecretFileError(f"{path}: unexpected size")
     return data
@@ -145,15 +153,23 @@ async def refuse_coded_answer(response) -> None:
 
 def http_client(settings: OpsSettings | None = None, *, pinned_token: str | None = None):
     """``httpx.AsyncClient`` with the auth header and ``Accept-Encoding: identity``, ignoring proxy environment, never
-    following redirects; an answer that declares another content coding is refused at its headers
-    (:func:`refuse_coded_answer`). ``pinned_token``: see :func:`auth_headers` (no read of the token file)."""
+    following redirects (4.5.0, v6: ``max_redirects=0`` too, the one bound that ``mcp`` 1.30 reads when it follows a
+    redirect of the same origin by itself, which posted a mutation again, up to 20 times); an answer that declares
+    another content coding is refused at its headers (:func:`refuse_coded_answer`). ``pinned_token``: see
+    :func:`auth_headers` (no read of the token file)."""
+    import ssl
+
     import httpx
 
     return httpx.AsyncClient(
+        # 4.5.0 (Lot 2): the URL is always plain HTTP on a loopback host (``validate_url``). httpx would still load every
+        # certificate authority of the machine for each client (about 25 ms); this context trusts none: any TLS fails.
+        verify=ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT),
         headers={**auth_headers(settings, pinned_token=pinned_token), "Accept-Encoding": IDENTITY_CODING},
         timeout=httpx.Timeout(30.0, read=300.0),
         trust_env=False,
         follow_redirects=False,
+        max_redirects=0,
         event_hooks={"response": [refuse_coded_answer]},
     )
 
@@ -167,24 +183,79 @@ _OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedire
 
 
 def http_get(url: str, settings: OpsSettings | None = None, timeout: float = 3.0) -> tuple[int, bytes]:
-    """GET on the local server with auth; returns (status, body), status -1 when unreachable."""
+    """GET on the local server with auth; returns (status, body), status -1 when unreachable. 4.5.0 (Lot 2): the body of
+    a refusal too (``/ready`` says why it answers 503), b"" when it cannot be read."""
     settings = settings or OpsSettings.from_env()
     req = urllib.request.Request(url, headers=auth_headers(settings))
     try:
         with _OPENER.open(req, timeout=timeout) as resp:
             return resp.status, resp.read(65536)
     except urllib.error.HTTPError as exc:
-        return exc.code, b""
+        try:
+            with exc:
+                return exc.code, exc.read(65536)
+        except Exception:
+            return exc.code, b""
     except Exception:
         return -1, b""
 
 
+def _object(body: bytes) -> dict:
+    import json
+
+    try:
+        data = json.loads(body)
+    except (ValueError, RecursionError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
 def health_ok(settings: OpsSettings | None = None, timeout: float = 2.0) -> bool:
+    """The server answers and its store is open. A server of 4.5.0 opens its port before its store and says so in
+    ``engine_state``; an older one (no such field) had loaded everything by the time its port was open."""
     settings = settings or OpsSettings.from_env()
     try:
-        return http_get(settings.health_url, settings, timeout)[0] == 200
+        status, body = http_get(settings.health_url, settings, timeout)
     except SecretFileError:
         return False
+    return status == 200 and _object(body).get("engine_state") != "starting"
+
+
+def ready_state(settings: OpsSettings | None = None, timeout: float = 10.0) -> tuple[int, str | None, bool]:
+    """``(status of /ready, its reason, store_checked)``; (-1, None, False) without an answer, reason None when it
+    cannot be read. ``store_checked`` (4.5.0, v5): the answer says, with the literal ``true``, that it proved the store;
+    an older server never says it."""
+    settings = settings or OpsSettings.from_env()
+    try:
+        status, body = http_get(settings.ready_url, settings, timeout)
+    except SecretFileError:
+        return -1, None, False
+    data = _object(body)
+    reason = data.get("reason")
+    return (status, reason if isinstance(reason, str) and re.fullmatch(r"[a-z_]{1,64}", reason) else None,
+            data.get("store_checked") is True)
+
+
+def ready_reason(settings: OpsSettings | None = None, timeout: float = 10.0) -> tuple[int, str | None]:
+    """``(status of /ready, its reason)``; (-1, None) without an answer, reason None when it cannot be read."""
+    return ready_state(settings, timeout)[:2]
+
+
+def ready_ok(settings: OpsSettings | None = None, timeout: float = 10.0) -> bool:
+    """4.5.0 (Lot 2): the server is ready to serve, judged on ``/ready`` (which audits the store: several seconds on a
+    large one), whatever its version, since an update may leave an older server in place for a while:
+
+    - 200: ready; 503 ``build_unqualified``: the identity of the code is not qualified, the service itself is ready;
+    - 404: a server older than ``/ready`` (before 4.0.1): ``/health`` is all there is;
+    - 503 ``engine_not_loaded``: a server started without ``--warm`` opens its engine at the first call, so it is as
+      ready as it will be: ``/health``;
+    - any other 503 (``starting``, ``store_ready``, ``retrieval_loading``, ``retrieval_unavailable``, ``engine_busy``,
+      an integrity refusal), no answer: not ready."""
+    settings = settings or OpsSettings.from_env()
+    status, reason = ready_reason(settings, timeout)
+    if status == 404 or status == 503 and reason == "engine_not_loaded":
+        return health_ok(settings)
+    return status == 200 or status == 503 and reason == "build_unqualified"
 
 
 SERVER_NAME = "memory-os-v4"

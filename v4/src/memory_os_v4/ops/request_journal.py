@@ -19,6 +19,22 @@ from ..idempotency import _json
 
 RESOLVED = {"completed"}
 STATES = {"prepared", "sending", "blocked", "completed"}
+# 4.5.0 (Lot 2): the attempt of a mutation that its server REFUSED before running it (``outcome: not_started`` proved,
+# ``durable_relay``): journaled ``blocked``, the state of 4.4.0, with this fixed ``result_sha256``. A reader of 4.4.x
+# ignores the field and keeps the attempt uncertain, as it always did after a refusal: it never takes it for an
+# operation done, nor for the resolution of another journal's attempt (only ``completed`` resolves). A reader of 4.5.0
+# takes it for the closure of THAT attempt only (:func:`not_executed`). No new state, no new file.
+NOT_EXECUTED = hashlib.sha256(_json({"outcome": "not_started"}).encode()).hexdigest()
+
+
+def not_executed(row) -> bool:
+    """4.5.0: the attempt was refused before any execution: closed, never uncertain, and resolves nothing else."""
+    return row["state"] == "blocked" and row.get("result_sha256") == NOT_EXECUTED
+
+
+def closed(row) -> bool:
+    """Nothing to resolve: completed, or refused before any execution (4.5.0)."""
+    return row["state"] in RESOLVED or not_executed(row)
 
 
 def directory(settings):
@@ -116,6 +132,24 @@ def scan(path, *, exclude=None):
     return out
 
 
+def held_attempt(path, endpoint, request_id, *, exclude=None) -> bool:
+    """4.5.0 (Lot 2, v6): whether a journal of this ``endpoint`` holds an attempt with ``request_id`` that may have been
+    executed, the journals of the relays still RUNNING included, which :func:`scan` counts without reading them. Read
+    only, nothing adopted nor written: a line is appended whole and a rotation replaces the file; a journal that cannot
+    be read says yes."""
+    for journal in sorted(path.glob("*.jsonl")):
+        if journal == exclude:
+            continue
+        try:
+            records, _ = _records(journal)
+        except (OSError, ValueError, KeyError, TypeError):
+            return True
+        if any(r["request_id"] == request_id and r["endpoint_sha256"] == endpoint and not not_executed(r)
+               for r in records.values()):
+            return True
+    return False
+
+
 class RelayJournal:
     def __init__(self, path: Path, endpoint: str, client="unknown", *, max_bytes=10 * 1024**2, max_days=30):
         if not re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", client):
@@ -154,6 +188,8 @@ class RelayJournal:
         row.update(endpoint_sha256=self.endpoint, state=state, at=time.time(), pid=os.getpid())
         if state == "completed" and "result_sha256" in record:
             row["result_sha256"] = record["result_sha256"]
+        elif state == "blocked" and record.get("result_sha256") == NOT_EXECUTED:
+            row["result_sha256"] = NOT_EXECUTED        # 4.5.0: refused before any execution (``not_executed``)
         started = time.perf_counter()
         digest = hashlib.sha256(_json(row).encode()).hexdigest()
         line = (_json({**row, "previous_sha256": self.previous, "sha256": digest}) + "\n").encode()
@@ -181,13 +217,14 @@ class RelayJournal:
     def rotate(self):
         now = time.time()
         size = self.path.stat().st_size
-        if size <= self.max_bytes and not any(r["state"] in RESOLVED and now - r["at"] > self.max_age for r in self.records.values()):
+        if size <= self.max_bytes and not any(closed(r) and now - r["at"] > self.max_age for r in self.records.values()):
             return
-        rows = [r for r in self.records.values() if r["state"] not in RESOLVED or now - r["at"] <= self.max_age]
-        # Retain all uncertainties, even above the size cap. Completed oldest first are expendable.
+        rows = [r for r in self.records.values() if not closed(r) or now - r["at"] <= self.max_age]
+        # Retain all uncertainties, even above the size cap. Closed ones (completed, or refused before any execution:
+        # nothing to resolve), oldest first, are expendable.
         rows.sort(key=lambda r: r["at"])
         while sum(len(_json(r).encode()) + 180 for r in rows) > self.max_bytes:
-            index = next((i for i, r in enumerate(rows) if r["state"] in RESOLVED), None)
+            index = next((i for i, r in enumerate(rows) if closed(r)), None)
             if index is None:
                 break
             rows.pop(index)
@@ -208,9 +245,12 @@ class RelayJournal:
     def status(self):
         report = scan(self.path.parent, exclude=self.path)
         combined = report.pop("entries") + list(self.records.values())
+        # 4.5.0: a refusal closes its own attempt only (it is not ``completed``): the same request may have been sent
+        # again, or before, by another relay.
         resolved = {key(r) for r in combined if r["state"] in RESOLVED}
-        unresolved = {key(r): r for r in combined if key(r) not in resolved and r["endpoint_sha256"] == self.endpoint}
-        completed = {key(r): r for r in combined if r["state"] in RESOLVED and r["endpoint_sha256"] == self.endpoint}
+        unresolved = {key(r): r for r in combined if not closed(r) and key(r) not in resolved
+                      and r["endpoint_sha256"] == self.endpoint}
+        completed = {key(r): r for r in combined if closed(r) and r["endpoint_sha256"] == self.endpoint}
         # Recover an ID even if the relay died AFTER journalling the response but
         # BEFORE delivering it to its stdio client. This is not an unresolved count.
         report.update(recent_completed=sorted(completed.values(), key=lambda r: r["at"], reverse=True)[:20],
@@ -250,8 +290,8 @@ def prune_closed(path, *, apply=False, max_bytes=10 * 1024**2, max_days=30):
             writer.records, writer.previous = records, previous
             writer.max_bytes, writer.max_age = max_bytes, max_days * 86400
             before = path_.stat().st_size
-            unresolved = sum(r["state"] not in RESOLVED for r in records.values())
-            eligible = before > max_bytes or any(r["state"] in RESOLVED and time.time() - r["at"] > writer.max_age for r in records.values())
+            unresolved = sum(not closed(r) for r in records.values())
+            eligible = before > max_bytes or any(closed(r) and time.time() - r["at"] > writer.max_age for r in records.values())
             if apply and eligible:
                 writer.rotate()
             after = path_.stat().st_size

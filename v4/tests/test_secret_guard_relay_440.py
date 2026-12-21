@@ -15,6 +15,7 @@ import pytest
 from memory_os_v4 import Config, MemoryV4, server
 from memory_os_v4.idempotency import raw_args_sha256
 from memory_os_v4.ops.durable_relay import SECRET_REFUSALS, DurableRelay, response
+from memory_os_v4.ops.request_journal import NOT_EXECUTED
 from memory_os_v4.ops.settings import OpsSettings
 from memory_os_v4.qualification import result_text
 
@@ -196,27 +197,100 @@ def test_a_preflight_secret_refusal_with_an_uncertain_journal_requires_the_logic
         relay.close()
 
 
-def test_a_refusal_after_sending_stays_uncertain_as_before(settings):
-    """Arbitrage S4: only a race (a file changed between the preflight and the send, or a server upgraded in
-    between) can refuse AFTER sending. The doctrine is unchanged: only a durable receipt resolves, so the entry is
-    ``blocked`` (no new journal state, 4.3.x relays still read the journal) and the answer is transmitted."""
+class Racing:
+    """A server that accepts the preflight, then refuses the mutation itself. ``receipt``: what it answers when its
+    receipt is read by ID. Mutations and control reads are counted apart: an effect is a MUTATION."""
 
-    class Racing(Refusing):
-        async def call_tool(self, name, args):
-            if name == "memory_request_status" and "arguments" in args:
-                return response({"ok": True, "contract": "l3-v2", "store_instance_id": "store", "replay_permitted": False,
-                                 "scope": '["project", "p"]', "operation": args["operation"],
-                                 "raw_args_sha256": raw_args_sha256(args["arguments"])})
-            self.effects += 1
-            return types.CallToolResult(content=[types.TextContent(type="text", text=json.dumps(self.answer))])
+    def __init__(self, refused, receipt, *, store="store"):
+        self.refused, self.receipt, self.store = refused, receipt, store
+        self.mutations, self.reads = [], []
 
-    session = Racing(answer("secret_detected"))
+    async def call_tool(self, name, args):
+        if name != "memory_request_status":
+            self.mutations.append((name, args))
+            return types.CallToolResult(content=[types.TextContent(type="text", text=self.refused)])
+        attested = {"ok": True, "contract": "l3-v2", "store_instance_id": "store", "replay_permitted": False}
+        if "arguments" in args:
+            return response({**attested, "scope": '["project", "p"]', "operation": args["operation"],
+                             "raw_args_sha256": raw_args_sha256(args["arguments"])})
+        self.reads.append(args)
+        if not isinstance(self.receipt, dict):
+            return types.CallToolResult(content=[types.TextContent(type="text", text=self.receipt)])
+        return response({**attested, "store_instance_id": self.store, "request_id": args["request_id"], **self.receipt})
+
+
+ABSENT = {"status": "not_found", "reason": "absence_is_not_nonexecution"}
+
+
+@pytest.mark.parametrize("code", sorted(SECRET_REFUSALS))
+def test_a_refusal_after_sending_is_closed_once_the_same_store_confirms_that_it_has_no_receipt(settings, code):
+    """Arbitrage S4: only a race (a file changed between the preflight and the send, or a server upgraded in between)
+    can refuse AFTER sending. Revised in 4.5.0 (Lot 2): until 4.4.1 the entry stayed ``blocked`` for ever; the server's
+    ``not_started`` AND the absence of a receipt in the same store now close it. Kept: the answer is transmitted as it
+    is, the mutation is sent once, no new journal state (older relays still read the journal)."""
+    session = Racing(json.dumps(answer(code)), ABSENT)
     relay = DurableRelay(Transport(session), settings)
     try:
         result = call(relay, "memory_ingest", {"path": "docs", "request_id": "race"})
-        assert json.loads(result.content[0].text)["code"] == "secret_detected"
-        assert session.effects == 1
-        assert relay.journal.status()["unresolved_count"] == 1
+        assert json.loads(result.content[0].text) == answer(code) and not result.isError
+        assert [name for name, _ in session.mutations] == ["memory_ingest"] and len(session.reads) == 1
+        assert session.reads[0]["request_id"] == "race" and "arguments" not in session.reads[0]
+        status = relay.journal.status()
+        assert status["unresolved_count"] == 0
+        states = [(row["state"], row.get("result_sha256") == NOT_EXECUTED)
+                  for row in map(json.loads, relay.journal.path.read_text().splitlines())]
+        # v5: ``blocked`` with the mark: what a relay of 4.4.x reads as uncertain, never as done.
+        assert states == [("prepared", False), ("sending", False), ("blocked", True)]
+        [row] = call(relay, "memory_request_status", {}).structuredContent["recent_completed"]
+        assert (row["request_id"], row["outcome"]) == ("race", "not_started")                 # never shown as a success
+    finally:
+        relay.close()
+
+
+@pytest.mark.parametrize("refused,receipt,store", [
+    pytest.param("{not json", ABSENT, "store", id="unreadable-answer"),
+    pytest.param(json.dumps({k: v for k, v in answer("secret_detected").items() if k != "outcome"}), ABSENT, "store",
+                 id="no-outcome"),
+    pytest.param(json.dumps(answer("secret_detected")), "{not json", "store", id="unreadable-receipt"),
+    pytest.param(json.dumps(answer("secret_detected")), ABSENT, "another-store", id="another-store"),
+    pytest.param(json.dumps(answer("secret_detected")), {"status": "pending", "reason": "may_have_partially_applied"},
+                 "store", id="pending-receipt"),
+    pytest.param(json.dumps(answer("secret_detected")), {"status": "conflict"}, "store", id="receipt-of-other-content"),
+])
+def test_a_refusal_after_sending_stays_blocked_without_its_confirmation(settings, refused, receipt, store):
+    """The rule of 4.4.0, where nothing proves the non-execution: ``blocked``, unresolved, the same ID never sent again;
+    the answer is transmitted all the same."""
+    session = Racing(refused, receipt, store=store)
+    relay = DurableRelay(Transport(session), settings)
+    args = {"path": "docs", "request_id": "race"}
+    try:
+        assert call(relay, "memory_ingest", args).content[0].text == refused
         assert [r["state"] for r in relay.journal.records.values()] == ["blocked"]
+        assert relay.journal.status()["unresolved_count"] == 1
+        with pytest.raises(RuntimeError):
+            call(relay, "memory_ingest", args)
+        assert len(session.mutations) == 1 and relay.journal.status()["unresolved_count"] == 1
+    finally:
+        relay.close()
+
+
+def test_the_guard_doc_states_both_outcomes_of_a_refusal_after_sending():
+    from pathlib import Path
+    doc = " ".join((Path(__file__).resolve().parents[1] / "docs" / "SECRET_GUARD_v1.md").read_text("utf-8").split())
+    for phrase in ("**No receipt, same store: the attempt is closed.**", "**Confirmation missing:** this entry stays "
+                   "**`blocked`**", "A COMPLETED receipt wins over the refusal", "The mutation is sent once in every case"):
+        assert phrase in doc, phrase
+    assert "the relay cannot prove non-execution" not in doc
+
+
+def test_a_completed_receipt_wins_over_a_refusal_after_sending(settings):
+    """An earlier attempt with this ID, invisible to this relay, was executed: its result, never "not executed"."""
+    session = Racing(json.dumps(answer("secret_detected")), {"status": "completed", "result": {"documents": 2}})
+    relay = DurableRelay(Transport(session), settings)
+    try:
+        assert call(relay, "memory_ingest", {"path": "docs", "request_id": "race"}).structuredContent == {"documents": 2}
+        assert len(session.mutations) == 1 and relay.journal.status()["unresolved_count"] == 0
+        [row] = call(relay, "memory_request_status", {}).structuredContent["recent_completed"]
+        assert "outcome" not in row
     finally:
         relay.close()

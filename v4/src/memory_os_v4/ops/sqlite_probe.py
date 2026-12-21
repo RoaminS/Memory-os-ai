@@ -82,6 +82,12 @@ def probe(root: Path, settings, recovery, *, guard=lambda: None):
             if status == 200:
                 ready = json.loads(body)
                 break
+            try:                        # 4.5.0 (Lot 2): the server stays up without its model; it will not be ready
+                unavailable = status == 503 and json.loads(body).get('reason') == 'retrieval_unavailable'
+            except (ValueError, AttributeError):
+                unavailable = False
+            if unavailable:
+                raise BackupError('Private restore server cannot load its retrieval model; log preserved')
             time.sleep(0.1)
         else:
             raise BackupError('Private restore ready exceeded 240 s')

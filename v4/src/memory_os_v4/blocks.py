@@ -12,6 +12,7 @@ from collections import defaultdict
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
+from .idempotency import lines
 from .projects import ProjectScope
 
 logger = logging.getLogger("memory_os_v4")
@@ -41,7 +42,7 @@ class BlockStore:
         self._blocks.clear()
         self._history.clear()
         if self.path.exists():
-            for line in self.path.read_text(encoding="utf-8").splitlines():
+            for line in lines(self.path):
                 if not line.strip():
                     continue
                 try:

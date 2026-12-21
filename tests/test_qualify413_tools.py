@@ -104,12 +104,15 @@ def test_p1_lists_are_motivated_and_name_what_exists_in_the_tree(cell):
     for entry in common["deselect"] + own["deselect"]:
         path, _, rest = entry["noeud"].partition("::")
         source = (ROOT / "v4" / path).read_text()
+        # 4.5.0: a module may collect the tests of another one (``from test_x import *``, test_pure_reads_jsonl_450)
+        source += "".join((ROOT / "v4/tests" / f"{name}.py").read_text() for name in re.findall(r"^from (test_\w+) import \*", source, re.M))
         assert f"def {rest.split('::')[-1].split('[')[0]}(" in source, entry["noeud"]
     for entry in listed["sauts_prevus"]:
         assert entry["raison"] in (ROOT / "v4/tests" / entry["fichier"]).read_text(), entry
     # ported 4.1.1 entries and new 4.1.3 / 4.4.0 ones are told apart; dropped v7 entries say why
-    assert {e["origine"] for e in common["ignore"] + common["deselect"] + own["deselect"]} <= {
-        "v7", "v7 (S1 reclassé b)", "4.1.3", "4.1.3 (run CI n° 2)", ORIGIN_440, "4.5.0 (Lots 1 et 6)"}
+    assert {e["origine"] for e in common["ignore"] + common["deselect"] + own["deselect"]
+            if not e["origine"].startswith("4.5.0 (Lot")} <= {          # 4.5.0: judged in test_classify_p1_450.py
+        "v7", "v7 (S1 reclassé b)", "4.1.3", "4.1.3 (run CI n° 2)", ORIGIN_440}
     assert all(d["pourquoi"] for d in listed["retirees"])
     assert listed["comptes"]["ignore"] == len(common["ignore"])
 

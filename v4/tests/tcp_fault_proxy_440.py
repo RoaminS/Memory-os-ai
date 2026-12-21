@@ -709,7 +709,9 @@ class FaultProxy:
     async def _exchange(self, conn, request: _Message, reader) -> bool:
         """One request and its response; False when the connection must end."""
         info = classify(next(iter(_json_messages(request.payload, request.header("content-type"))), None))
-        info.update(upstream=conn.label, host=request.header("host"), method=request.start.split(" ", 1)[0])
+        # ``path`` and ``authorized`` (4.5.0, Lot 2): whether the token was there, never its value.
+        info.update(upstream=conn.label, host=request.header("host"), method=request.start.split(" ", 1)[0],
+                    path=request.start.split(" ")[1], authorized="authorization" in request.fields)
         self._record("request", conn, **info)
         if self._frozen:
             return await self._hold_forever(conn, reader, info)
@@ -841,7 +843,7 @@ class FaultProxy:
 # ``sys.path``: it shadows nothing): the authority passes ``guard_port``, the bound port is an ``ephemeral_port``
 # other than the authority.
 AUTHORITY_LAUNCHER = r"""
-import sys
+import sys, threading, time
 sys.path.append(sys.argv[3])
 import tcp_fault_proxy_440 as tfp
 from memory_os_v4 import server
@@ -856,7 +858,12 @@ def serve(app, host, port, on_bound):
     bound = tfp.ephemeral_port("child listener", exclude=frozenset({authority}))
     def announce():
         on_bound()
-        print("FAULTS440_BOUND %d" % bound, file=sys.stderr, flush=True)
+        # 4.5.0 (Lot 2): the port is open before the store: announced once the engine is ready, as before.
+        def once_ready(startup=server._startup):
+            while startup.state in ("starting", "store_ready", "retrieval_loading"):
+                time.sleep(0.005)
+            print("FAULTS440_BOUND %d" % bound, file=sys.stderr, flush=True)
+        threading.Thread(target=once_ready, daemon=True).start()
     original(app, host, bound, announce)
 server._serve_http = serve
 sys.argv = [sys.argv[0], "--transport", "http", "--host", "127.0.0.1", "--port", str(authority), "--warm"]

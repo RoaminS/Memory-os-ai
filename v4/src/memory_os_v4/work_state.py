@@ -16,6 +16,7 @@ import unicodedata
 import uuid
 
 from .blocks import Block
+from .opening import each
 from .projects import matches
 from .sqlite_store import _json
 
@@ -283,7 +284,7 @@ def preview(engine, args, project):
 
 
 def check_integrity(store):
-    for task_id, revision, project, record, checksum in store._connection.execute('SELECT * FROM task_versions'):
+    for task_id, revision, project, record, checksum in each(store._connection.execute('SELECT * FROM task_versions')):
         task = json.loads(record)
         if (digest(task) != checksum or (task['task_id'], task['revision'], task['project']) != (task_id, revision, project)
                 or not project or project == '*' or task.get('status') not in {'open', 'blocked', 'done'}

@@ -117,6 +117,26 @@ une seule reconnexion pour rotation répétée, jamais de coupure intentionnelle
 pour rejouer une mutation. Fichier absent/invalide : refus explicite.
 Liste d'outils et lectures reconnues peuvent être reprises au plus une fois.
 Les mutations, même après 401/coupure, ne sont jamais reprises automatiquement.
+**Amendement 4.5.0 (Lot 2, D4) : P5 abrogé pour les seules indisponibilités
+transitoires, dans `memory-os-relay` seulement.** Port fermé, connexion perdue,
+absence de réponse dans une borne, HTTP 429 et toute erreur 5xx, serveur dont le magasin
+n'est pas encore ouvert (`engine_initializing`, vu comme `upstream_not_ready`) :
+la session stdio s'ouvre et reste ouverte, un appel répond une erreur avec son
+code et « nothing was sent », et le relais se reconnecte en tâche de fond par
+tentatives uniques, aux pauses croissantes et plafonnées. Même magasin et autre
+version du serveur : revérification complète (nom, sonde du magasin), puis
+reprise. Tout le reste de l'amendement P5 ci-dessous est conservé : réponse qui
+n'atteste pas `l3-v2`, jeton, authentification, `host_rejected`, autre service
+qui répond, autre magasin. La fenêtre résiduelle entre la prévalidation et la
+mutation est fermée par l'en-tête `Memory-OS-Expected-Store` quand le serveur
+l'annonce (en-tête de réponse `Memory-OS-Expected-Store-Contract: sha256-v1` ; le
+corps `l3-v2` ne change pas) ;
+un serveur antérieur l'ignore et la fenêtre demeure. Une réponse `ok: false`,
+`outcome: not_started` à une mutation envoyée, confirmée par l'absence de reçu
+dans le même magasin, clôt l'entrée du journal (`completed`, empreinte fixe) ; un
+reçu présent l'emporte sur la réponse. Magasin pas encore ouvert : `outcome:
+unknown`, rien n'est clos, réessayer avec le même `request_id`.
+
 **Amendement 4.4.0 (Lot 5, P5) : fail-closed.** Un relais 4.4.0 ne sert rien à
 un amont qui n'atteste pas `l3-v2` : il refuse de démarrer après sa séquence de
 reconnexion bornée (`identity_unverified`, sortie 1), lectures comprises.

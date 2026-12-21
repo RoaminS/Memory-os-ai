@@ -486,6 +486,14 @@
    ],
    "motif": "« slow » et skipif sont posés sur le module entier (pytestmark) : un cas ajouté en hérite, et P1 (-m \"not slow\") n'en joue aucun, ni sous macOS, ni à la CI ; le fichier est seulement collecté sans ML, ses 5 cas désélectionnés (lexnu-lot0-v7-a.xml). Inscrit ici, sans rien à désélectionner, comme test_core_slow_integration.py. « ml » : find_spec d'onnxruntime, de tokenizers et de faiss, sans les importer ; « inconnu » : ces noms viennent d'une boucle"
   },
+  "test_opening_450.py": {
+   "besoins": [
+    "moteur",
+    "port",
+    "processus"
+   ],
+   "motif": "joué sans ML dans l'environnement lexical nu de macOS (lexnu-lot2v8-1, sans échec) ; Linux et Windows : à la CI ; 12 cas sémantiques (faiss) désélectionnés nœud par nœud dans les trois listes ; port et processus : importés par purge_fixture_450, jamais utilisés ici"
+  },
   "test_ops.py": {
    "besoins": [],
    "motif": "joué sans ML dans l'environnement lexical nu de macOS : 84 cas verts (lexnu-lot0-v9-a.xml) ; Linux et Windows : à la CI"
@@ -569,6 +577,14 @@
    "besoins": [],
    "motif": "joué sans ML dans l'environnement lexical nu de macOS : 13 cas verts (lexnu-lot0-v9-a.xml) ; Linux et Windows : à la CI"
   },
+  "test_relay_resilience_450.py": {
+   "besoins": [
+    "moteur",
+    "port",
+    "processus"
+   ],
+   "motif": "joué sans ML dans l'environnement lexical nu de macOS : 69 cas verts (lexnu-cls2-a.xml) ; Linux et Windows : à la CI"
+  },
   "test_relay_resources_440.py": {
    "besoins": [
     "port",
@@ -609,6 +625,14 @@
     "processus"
    ],
    "motif": "processus enfants du même interpréteur, de Git ou de faux outils (ou seulement les types de subprocess), sans ML ; socket simulée ou port éphémère de la boucle locale ; joué sans échec par P1 de la 4.4.1 (12 cas sous Linux, 12 sous Windows) ; 4.5.0 (Lot 0, v5 de la garde) : exécute un texte de code calculé (exec), lui-même ou par un module de v4/tests qu'il charge, d'où « inconnu » ; 12 cas verts dans l'environnement lexical nu du Lot 0 (dev450/harnais/lexnu-lot0-v2.xml)"
+  },
+  "test_restart_review_450.py": {
+   "besoins": [
+    "moteur",
+    "port",
+    "processus"
+   ],
+   "motif": "joué sans ML dans l'environnement lexical nu de macOS : 77 cas verts (lexnu-cls2-a.xml) ; Linux et Windows : à la CI ; 4 cas sémantiques désélectionnés nœud par nœud dans les trois listes"
   },
   "test_schema7_genuine_upgrade.py": {
    "besoins": [
@@ -789,6 +813,14 @@
     "processus"
    ],
    "motif": "processus enfants du même interpréteur, de Git ou de faux outils (ou seulement les types de subprocess), sans ML ; socket simulée ou port éphémère de la boucle locale ; profil lexical donné par une variable ou par la configuration, ou module chargé sans ouvrir de moteur sémantique ; joué sans échec par P1 de la 4.4.1 (222 cas sous Linux, 0 sous Windows)"
+  },
+  "test_startup_450.py": {
+   "besoins": [
+    "moteur",
+    "port",
+    "processus"
+   ],
+   "motif": "joué sans ML dans l'environnement lexical nu de macOS : 25 cas verts (lexnu-cls2-a.xml) ; Linux et Windows : à la CI ; 14 cas sémantiques désélectionnés nœud par nœud dans les trois listes"
   },
   "test_store_identity_440.py": {
    "besoins": [

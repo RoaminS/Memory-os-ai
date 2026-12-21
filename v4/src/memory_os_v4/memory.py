@@ -27,6 +27,7 @@ from .bm25 import BM25Index
 from .config import Config, LEXICAL_MARKER, PROFILE_LEXICAL, ProfileError
 from .projects import ProjectRegistry, matches
 from .embed import Embedder, HashEmbedder
+from .engine_errors import OpeningAborted, RetrievalInitializing, RetrievalUnavailable
 from .model_loading import VerifiedEmbedder
 from .entities import EntityIndex, extract_entities
 from .extract import normalize_client_facts
@@ -39,6 +40,7 @@ from .idempotency import RequestJournal, sync_sources
 from .maintenance import MaintenancePolicy, WritePolicy, READ_OPERATIONS
 from .writer_lock import WriterLock
 from .migrate import read_v3_log
+from .opening import checkpoint, each, forget, stoppable, stopped, unwatch, watched
 from .retrieval import HybridRetriever, SearchHit, mmr
 from .store import MemoryItem, Store, text_hash
 from .temporal import is_valid_at, recency_weight
@@ -46,10 +48,6 @@ from .text import chunk_text, contextual_header, date_str, lexical_tokens
 from .vector_index import VectorIndex
 
 logger = logging.getLogger("memory_os_v4")
-
-
-class RetrievalUnavailable(RuntimeError):
-    code = 'retrieval_unavailable'
 
 
 _PENDING_RE = re.compile(r"\bTODO\b|\ba faire\b|\bà faire\b|\bnext step\b|\bprochaine etape\b", re.IGNORECASE)
@@ -275,7 +273,12 @@ def _release_engine(owner_pid: int, stores: list, writer_lock: WriterLock) -> No
 class MemoryV4:
     """Local-first long-term memory engine façade. Thread-safe via a single RLock."""
 
-    def __init__(self, data_dir: str | None = None, config: Config | None = None, *, defer_retrieval=False) -> None:
+    def __init__(self, data_dir: str | None = None, config: Config | None = None, *, defer_retrieval=False,
+                 aborted=None, encoder=None) -> None:
+        # 4.5.0 (Lot 2): ``aborted()`` true, the opening of an existing store ends at its next element, wherever it is
+        # (``opening``), as a failed one does (connections closed, then the lease): OpeningAborted. ``encoder`` (v5): the
+        # encoder of this configuration, already loaded by the caller BEFORE the lease (``server._open_engine``, JSONL),
+        # used instead of loading it here.
         self.config = config or Config.from_env()
         if data_dir is not None:
             self.config.data_dir = data_dir
@@ -320,6 +323,13 @@ class MemoryV4:
         # a release that failed (lease kept) stays retryable after the finalizer is consumed.
         self._release = _EngineRelease(os.getpid(), self._owned_stores, self._writer_lock)
         self._writer_finalizer = weakref.finalize(self, self._release)
+        # A new SQLite store is never left half made (no identity, no profile): short, it is always finished.
+        existing = probed is None or probed.state != "new"
+        with stoppable(aborted if existing else None):
+            self._open(probed, defer_retrieval, encoder, aborted)
+
+    def _open(self, probed, defer_retrieval, encoder, aborted) -> None:
+        """The opening proper, under the writer lease: whatever fails here closes the connections, then the lease."""
         try:
             if self.config.store_backend == "sqlite_s1":
                 from .sqlite_store import SQLiteStore
@@ -375,7 +385,10 @@ class MemoryV4:
                 self.config.store_backend == 'sqlite_s1'
                 and (self.config.work_state or defer_retrieval) and self.config.embed_model != 'hash')
             self._retrieval_initializing = False
-            self.embedder = _make_embedder(self.config) if self._retrieval_ready and not self._lexical else None
+            self._retrieval_loading = False     # 4.5.0 (Lot 2): a background load is under way (load_retrieval)
+            self._prefetched: dict = {}         # its vectors, text -> vector, until the indexes are installed
+            self.embedder = ((encoder if encoder is not None else _make_embedder(self.config))
+                             if self._retrieval_ready and not self._lexical else None)
             self._embedding_cache = None
             if self.config.store_backend == "sqlite_s1" and not self._lexical:
                 from .sqlite_embeddings import SQLiteEmbeddings
@@ -409,12 +422,20 @@ class MemoryV4:
                 facet_index=self.facet_index,
             ) if self._retrieval_ready else None
             self.last_consolidated: float | None = self.store.meta.get("last_consolidated")
-        except BaseException:
+            checkpoint()                # the last one: nothing is written on the way out of an opening that was stopped
+            if self.config.store_backend == "sqlite_s1":
+                unwatch(self.store._connection)
+        except BaseException as exc:
             self._closed = True
+            if isinstance(exc, OpeningAborted) or stopped():
+                forget(exc)
             # Connections first, then the lease. If a close fails here the lease stays held until
             # the process ends (nobody holds this engine to retry) and that error propagates.
             self._release()
             self._writer_finalizer.detach()
+            if isinstance(exc, Exception) and not isinstance(exc, OpeningAborted) and aborted is not None and aborted():
+                # A statement interrupted by the stop, or a check that could not end because of it.
+                raise OpeningAborted("stopped while the store was being opened") from exc
             raise
 
     def _probe_store_profile(self, *, under_lease=False):
@@ -437,22 +458,98 @@ class MemoryV4:
             self._ensure_open()
             if self._retrieval_ready:
                 return
-            self._retrieval_initializing = True
+            if self._retrieval_loading:
+                # 4.5.0 (Lot 2): never wait here (the caller may hold a transaction) and never load twice.
+                raise RetrievalInitializing('The retrieval encoder is being loaded; nothing was executed')
+            self._install_retrieval(lambda: _make_embedder(self.config))
+
+    def _install_retrieval(self, encoder) -> None:
+        """Under the facade lock: the encoder (``encoder()``), the indexes, the retriever; all of them or none."""
+        self._retrieval_initializing = True
+        try:
+            self.embedder = encoder()
+            self._init_indexes()
+            self.retriever = HybridRetriever(self.store, self.embedder, self.vector_index,
+                self.bm25, self.entities, self.config, facet_index=self.facet_index)
+            self._retrieval_ready = True
+        except BaseException as exc:
+            self.embedder, self.retriever = None, None
+            if stopped():               # v7: the process ends, this engine is about to be closed: nothing is built again
+                forget(exc)
+                unwatch(self.store._connection)
+                if not self.store._poisoned:
+                    self.store.load_chunk_map()     # as stored: never a part of the new one
+                raise OpeningAborted("stopped while the indexes were being installed") from exc
+            if hasattr(self, '_attested_encoding_profile'):
+                del self._attested_encoding_profile
+            self.vector_index = VectorIndex(self.store.meta.get('dim') or 1)
+            self._rebuild_bm25_entities()
+            if not isinstance(exc, Exception):
+                raise
+            raise RetrievalUnavailable('Configured retrieval model unavailable; work authority remains ready') from exc
+        finally:
+            self._retrieval_initializing = False
+
+    def load_retrieval(self) -> None:
+        """4.5.0 (Lot 2): :meth:`ensure_retrieval` for a background thread: the weights are loaded and the corpus texts
+        missing from the vector cache are encoded WITHOUT the facade lock, which is taken only to read what is missing
+        and to install the indexes. Meanwhile the operations that need no model are served, and the others are refused
+        at once (:class:`RetrievalInitializing`). Same encoder, same grouping of the texts to encode and same cache keys
+        as the synchronous path: the vectors are the same. SQLite with a deferred encoder; otherwise nothing is left to
+        load. Raises :class:`RetrievalUnavailable` when the model cannot be used; the engine stays open. Inside
+        ``opening.stoppable`` (``startup``), a stop ends what is done under the facade lock at its next element, so that the
+        engine can be closed: ``OpeningAborted``."""
+        with self._lock:
+            self._ensure_open()
+            if self._retrieval_ready:
+                return
+            if self._retrieval_loading:
+                raise RetrievalInitializing('The retrieval encoder is being loaded; nothing was executed')
+            self._retrieval_loading = True
+        try:
             try:
-                self.embedder = _make_embedder(self.config)
-                self._init_indexes()
-                self.retriever = HybridRetriever(self.store, self.embedder, self.vector_index,
-                    self.bm25, self.entities, self.config, facet_index=self.facet_index)
-                self._retrieval_ready = True
+                embedder = _make_embedder(self.config)
+                dim, attested = embedder.dim, self._attest_encoder(embedder)      # loads the weights
+                profile = self._vector_cache_profile(embedder, attested)
+                for rows in (self._corpus_texts, self._corpus_chunks):
+                    with self._lock:
+                        self._ensure_open()
+                        missing = self._embedding_cache.missing(
+                            rows(), dim, profile, reverify=not onnx_embed.reused_across_sessions(attested))
+                    if missing:
+                        self._prefetched.update(zip(missing, embedder.encode(missing)))
+            except OpeningAborted:
+                raise
             except Exception as exc:
-                self.embedder, self.retriever = None, None
-                if hasattr(self, '_attested_encoding_profile'):
-                    del self._attested_encoding_profile
-                self.vector_index = VectorIndex(self.store.meta.get('dim') or 1)
-                self._rebuild_bm25_entities()
-                raise RetrievalUnavailable('Configured retrieval model unavailable; work authority remains ready') from exc
-            finally:
-                self._retrieval_initializing = False
+                if self._closed:
+                    raise
+                raise RetrievalUnavailable(
+                    'Configured retrieval model unavailable; work authority remains ready') from exc
+            with self._lock:
+                self._ensure_open()
+                self._attested_encoding_profile = attested
+                with watched(self.store._connection):
+                    self._install_retrieval(lambda: embedder)
+        finally:
+            with self._lock:
+                self._prefetched = {}
+                self._retrieval_loading = False
+
+    def _live(self) -> list[MemoryItem]:
+        """``store.all(include_deleted=False)``, for the opening: the stop is seen at each item (``opening``)."""
+        return [it for it in each(self.store.items.values()) if not it.deleted]
+
+    def _corpus_texts(self) -> list[str]:
+        return [index_text(it, self.config) for it in each(self._live())]
+
+    def _corpus_chunks(self) -> list[str]:
+        return self._chunk_rows(self._live())[1]
+
+    def _encode_missing(self, texts):
+        """The encoder behind the vector cache: the vectors ``load_retrieval`` computed ahead, else the model."""
+        if texts and all(text in self._prefetched for text in each(texts)):
+            return np.stack([self._prefetched[text] for text in each(texts)])
+        return self.embedder.encode(texts)
 
     def _ensure_open(self) -> None:
         self._writer_lock.assert_owner()
@@ -476,7 +573,9 @@ class MemoryV4:
                 self._closed = True
                 return
             try:
-                if not self._closed and self._write_policy.mode == "read_write":
+                # A store whose last transaction was cut by a stop (``load_retrieval``) accepts nothing more.
+                cut = not self._retrieval_ready and getattr(self.store, "_poisoned", False)
+                if not self._closed and self._write_policy.mode == "read_write" and not cut:
                     self.flush()
             finally:
                 self._closed = True
@@ -639,18 +738,23 @@ class MemoryV4:
             self.retriever._chunk_cache_n = -1
 
     def _encode_index_texts(self, texts):
+        checkpoint()
         if self.config.store_backend != "sqlite_s1":
             return self.embedder.encode(texts)
-        profile = {"model": self.config.embed_model, "dim": self.embedder.dim,
+        profile = self._vector_cache_profile(self.embedder, self._compute_profile())
+        return self._embedding_cache.encode(texts, self._encode_missing, self.embedder.dim, profile,
+                                            reverify=not onnx_embed.reused_across_sessions(profile["attestation"]))
+
+    def _vector_cache_profile(self, embedder, attestation) -> dict:
+        profile = {"model": self.config.embed_model, "dim": embedder.dim,
                    "max_seq_length": self.config.embed_max_seq_length,
                    "batch_size": self.config.embed_batch_size,
-                   "device": getattr(self.embedder, "device", "hash"),
+                   "device": getattr(embedder, "device", "hash"),
                    "cache_schema": 2, "namespace": self.config.sqlite_embedding_namespace}
         if self.config.embed_dtype != "native":
             profile["dtype"] = self.config.embed_dtype
-        profile["attestation"] = self._compute_profile()
-        return self._embedding_cache.encode(texts, self.embedder.encode, self.embedder.dim, profile,
-                                            reverify=not onnx_embed.reused_across_sessions(profile["attestation"]))
+        profile["attestation"] = attestation
+        return profile
 
     def _compute_profile(self):
         if self._lexical:
@@ -659,23 +763,25 @@ class MemoryV4:
             old = self.store.meta.get('embed_compute_profile')
             return dict(old) if isinstance(old, dict) else None
         if not hasattr(self, "_attested_encoding_profile"):
-            profile = {"device": getattr(self.embedder, "device", "hash"),
-                       "dtype": self.config.embed_dtype,
-                       "batch_size": self.config.embed_batch_size,
-                       "max_seq_length": self.config.embed_max_seq_length}
-            attest = getattr(self.embedder, "encoding_profile", None)
-            if attest is not None:
-                profile.update(attest())
-                if profile.get("model_revision") is None:
-                    # Unknown weights cannot justify reuse across processes.
-                    # Keep one stable namespace within this engine/rollback.
-                    import uuid
-                    profile["unattested_revision_nonce"] = uuid.uuid4().hex
-            else:
-                profile.update(parameter_dtypes=["hash-float32"], parameter_devices=["hash"],
-                               model_revision="hash-v1")
-            self._attested_encoding_profile = profile
+            self._attested_encoding_profile = self._attest_encoder(self.embedder)
         return dict(self._attested_encoding_profile)
+
+    def _attest_encoder(self, embedder) -> dict:
+        profile = {"device": getattr(embedder, "device", "hash"),
+                   "dtype": self.config.embed_dtype,
+                   "batch_size": self.config.embed_batch_size,
+                   "max_seq_length": self.config.embed_max_seq_length}
+        attest = getattr(embedder, "encoding_profile", None)
+        if attest is not None:
+            profile.update(attest())
+            if profile.get("model_revision") is None:
+                # Unknown weights cannot justify reuse across processes.
+                # Keep one stable namespace within this engine/rollback.
+                profile["unattested_revision_nonce"] = uuid.uuid4().hex
+        else:
+            profile.update(parameter_dtypes=["hash-float32"], parameter_devices=["hash"],
+                           model_revision="hash-v1")
+        return profile
 
     # ------------------------------------------------------------- startup
     def _init_indexes(self) -> None:
@@ -750,57 +856,57 @@ class MemoryV4:
         an older session before :meth:`forget` existed) whose index entries
         were never dropped.
         """
-        live_items = {it.id: it for it in self.store.all(include_deleted=False)}
+        live_items = {it.id: it for it in each(self._live())}
         live_ids = set(live_items)
         chunk_owner = self.store.chunk_owner
 
         # ---- vector index: drop stale entries, embed+add missing ones ----
         indexed_ids = set() if self._lexical else set(self.vector_index.ids())
-        stale_vec_ids = [sid for sid in indexed_ids if chunk_owner.get(sid, sid) not in live_ids]
+        stale_vec_ids = [sid for sid in each(indexed_ids) if chunk_owner.get(sid, sid) not in live_ids]
         if stale_vec_ids:
             self.vector_index.remove(stale_vec_ids)
             indexed_ids -= set(stale_vec_ids)
-            for sid in stale_vec_ids:
+            for sid in each(stale_vec_ids):
                 self.store.chunk_owner.pop(sid, None)
-        represented = {chunk_owner.get(sid, sid) for sid in indexed_ids}
-        missing_ids = [] if self._lexical else [iid for iid in live_ids if iid not in represented]
+        represented = {chunk_owner.get(sid, sid) for sid in each(indexed_ids)}
+        missing_ids = [] if self._lexical else [iid for iid in each(live_ids) if iid not in represented]
         if missing_ids:
-            missing_items = [live_items[iid] for iid in missing_ids]
-            texts = [index_text(it, self.config) for it in missing_items]
+            missing_items = [live_items[iid] for iid in each(missing_ids)]
+            texts = [index_text(it, self.config) for it in each(missing_items)]
             vecs = self._encode_index_texts(texts)
             self.vector_index.add(missing_ids, vecs)
             self._add_chunk_vectors(missing_items)
 
         # ---- bm25: drop stale docs, add missing ones ----
-        for doc_id in [d for d in self.bm25.doc_len if d not in live_ids]:
+        for doc_id in each([d for d in each(self.bm25.doc_len) if d not in live_ids]):
             self.bm25.remove(doc_id)
-        for iid, it in live_items.items():
+        for iid, it in each(live_items.items()):
             if iid not in self.bm25.doc_len:
                 self.bm25.add(iid, lexical_index_tokens(it, self.config))
 
         # ---- entities: drop stale docs, add missing ones ----
-        for doc_id in [d for d in self.entities.doc_entities if d not in live_ids]:
+        for doc_id in each([d for d in each(self.entities.doc_entities) if d not in live_ids]):
             self.entities.remove(doc_id)
-        for iid, it in live_items.items():
+        for iid, it in each(live_items.items()):
             if iid not in self.entities.doc_entities:
                 self.entities.add(iid, it.entities)
 
         # ---- facets: drop stale entries, add missing ones ----
-        for doc_id in [d for d in self.facet_index.ids() if d not in live_ids]:
+        for doc_id in each([d for d in each(self.facet_index.ids()) if d not in live_ids]):
             self.facet_index.remove(doc_id)
-        for iid, it in live_items.items():
+        for iid, it in each(live_items.items()):
             if iid not in self.facet_index.ids():
                 self.facet_index.add(it)
 
     def _reembed_all(self) -> None:
-        items = list(self.store.all(include_deleted=False))
+        items = self._live()
         self.vector_index = VectorIndex(self.embedder.dim)
         self.store.chunk_owner = {}
         if not items:
             return
-        texts = [index_text(it, self.config) for it in items]
+        texts = [index_text(it, self.config) for it in each(items)]
         vecs = self._encode_index_texts(texts)
-        self.vector_index.add([it.id for it in items], vecs)
+        self.vector_index.add([it.id for it in each(items)], vecs)
         self._add_chunk_vectors(items)
 
     def _add_chunk_vectors(self, items: list[MemoryItem]) -> None:
@@ -815,12 +921,20 @@ class MemoryV4:
         ``retrieval.HybridRetriever._dense_candidates``). No-op unless
         ``config.multi_vector`` is set.
         """
-        if not self.config.multi_vector or not items:
+        chunk_ids, chunk_texts, owners = self._chunk_rows(items)
+        if not chunk_ids:
             return
+        vecs = self._encode_index_texts(chunk_texts)
+        self.vector_index.add(chunk_ids, vecs)
+        for cid, owner in each(zip(chunk_ids, owners)):
+            self.store.chunk_owner[cid] = owner
+
+    def _chunk_rows(self, items: list[MemoryItem]) -> tuple[list[str], list[str], list[str]]:
+        """The extra chunk vectors of ``items``: their ids, their texts, their owners (none without multi_vector)."""
         chunk_ids: list[str] = []
         chunk_texts: list[str] = []
         owners: list[str] = []
-        for it in items:
+        for it in each(items if self.config.multi_vector else ()):
             chunks = chunk_text(
                 it.text, max_tokens=self.config.chunk_tokens, overlap=self.config.chunk_overlap
             )
@@ -831,18 +945,13 @@ class MemoryV4:
                 chunk_ids.append(f"{it.id}::{ci}")
                 chunk_texts.append(f"{header}\n{chunk}")
                 owners.append(it.id)
-        if not chunk_ids:
-            return
-        vecs = self._encode_index_texts(chunk_texts)
-        self.vector_index.add(chunk_ids, vecs)
-        for cid, owner in zip(chunk_ids, owners):
-            self.store.chunk_owner[cid] = owner
+        return chunk_ids, chunk_texts, owners
 
     def _rebuild_bm25_entities(self) -> None:
         self.bm25 = BM25Index()
         self.entities = EntityIndex()
-        self.facet_index.rebuild(self.store.all(include_deleted=False))
-        for it in self.store.all(include_deleted=False):
+        self.facet_index.rebuild(self._live())
+        for it in each(self._live()):
             self.bm25.add(
                 it.id, lexical_index_tokens(it, self.config)
             )

@@ -15,10 +15,13 @@ import time
 import unicodedata
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-
-import numpy as np
+from typing import TYPE_CHECKING
 
 from .logsafe import exception_types
+from .opening import each
+
+if TYPE_CHECKING:       # 4.5.0 (Lot 2): the data model without numpy (the start of the HTTP server)
+    import numpy as np
 
 logger = logging.getLogger("memory_os_v4")
 
@@ -130,7 +133,7 @@ class Store:
         self.items.clear()
         if self.items_path.exists():
             with self.items_path.open(encoding="utf-8") as fh:
-                for line in fh:
+                for line in each(fh):
                     line = line.strip()
                     if not line:
                         continue
@@ -232,6 +235,8 @@ class Store:
 
     # --------------------------------------------------------- embeddings
     def save_embeddings(self, ids: list[str], vecs: np.ndarray) -> None:
+        import numpy as np
+
         np.save(self.emb_path, vecs.astype(np.float32))
         self.ids_path.write_text(json.dumps(ids), encoding="utf-8")
 
@@ -239,6 +244,8 @@ class Store:
         if not (self.emb_path.exists() and self.ids_path.exists()):
             return None, None
         try:
+            import numpy as np
+
             vecs = np.load(self.emb_path)
             ids = json.loads(self.ids_path.read_text(encoding="utf-8"))
         except (OSError, ValueError, json.JSONDecodeError) as exc:

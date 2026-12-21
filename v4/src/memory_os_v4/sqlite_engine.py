@@ -13,6 +13,7 @@ import time
 
 from .blocks import Block, BlockStore
 from .idempotency import RequestConflictError, RequestIncompleteError
+from .opening import each
 from .sqlite_store import _json
 from .sqlite_stats import IMPLICIT_RECEIPT_LIMIT
 
@@ -49,9 +50,9 @@ class SQLiteBlocks(BlockStore):
     def load(self):
         self._blocks.clear()
         self._history.clear()
-        for block_key, record, checksum in self.store._connection.execute(
+        for block_key, record, checksum in each(self.store._connection.execute(
             "SELECT block_key,record_json,record_sha256 FROM block_versions ORDER BY sequence"
-        ):
+        )):
             if hashlib.sha256(record.encode()).hexdigest() != checksum:
                 raise RuntimeError("SQLite block checksum mismatch")
             block = Block(**{key: value for key, value in json.loads(record).items() if key in Block.__dataclass_fields__})

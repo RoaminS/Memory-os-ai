@@ -19,7 +19,9 @@ CLOCK = VirtualClock()
     (SecretFileError("unsafe"), "token_invalid"),
     (TimeoutError(), "control_timeout"),
     (ConnectionError("SECRET must not escape"), "upstream_unavailable"),
-    (RuntimeError("identity_changed: stop"), "identity_changed"),
+    # 4.5.0 (Lot 2): recognised by its type; a text that a server sent back never reads as a change of identity.
+    (relay.IdentityChanged("stop"), "identity_changed"),
+    (RuntimeError("identity_changed: said by someone else"), "upstream_unavailable"),
     (httpx.HTTPStatusError("SECRET", request=httpx.Request("GET", "http://localhost"),
                            response=httpx.Response(401)), "authentication_rejected"),
 ])

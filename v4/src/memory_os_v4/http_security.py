@@ -1,6 +1,18 @@
-"""Fail-closed security for the local HTTP transport (stdio is unchanged)."""
+"""Fail-closed security for the local HTTP transport (stdio is unchanged).
+
+4.5.0 (Lot 2), the header ``Memory-OS-Expected-Store`` (optional, on any request): the store the client has verified,
+as the lowercase SHA-256 of its ``store_instance_id`` (UTF-8). Checked after the authentication and BEFORE the request
+reaches MCP: a malformed or repeated header is refused (400), another store than the one served is refused (412), nothing
+executed in both cases. While the store is not open yet, nothing can be compared here: the tool call is then refused by
+the start itself or compared by ``server._dispatch`` on the engine that executes it (``store_mismatch``). Absent: no
+check, as before. The server says that it enforces the header with a header of its own on every authenticated
+answer, ``Memory-OS-Expected-Store-Contract: sha256-v1`` (the body of ``memory_request_status`` is a closed contract,
+``l3-v2``, and does not change). A server older than 4.5.0 ignores the one and never sends the other: a client may claim
+the guarantee only after having read it.
+"""
 from __future__ import annotations
 
+import hashlib
 import hmac
 import os
 from pathlib import Path
@@ -75,11 +87,28 @@ def local_security_settings(host: str, port: int, *, environ=None, exists=None) 
                                      allowed_origins=[f"http://{value}" for value in authorities])
 
 
+EXPECTED_STORE_HEADER = "Memory-OS-Expected-Store"
+EXPECTED_STORE_CONTRACT_HEADER = "Memory-OS-Expected-Store-Contract"
+EXPECTED_STORE_CONTRACT = "sha256-v1"
+STORE_MISMATCH = "store_mismatch"
+
+
+def store_digest(store_instance_id: str) -> str:
+    """The value of the header for a ``store_instance_id``, whatever its characters."""
+    return hashlib.sha256(store_instance_id.encode("utf-8")).hexdigest()
+
+
+def same_store(expected: str, engine) -> bool:
+    identity = engine.store.meta.get("store_instance_id")
+    return isinstance(identity, str) and hmac.compare_digest(store_digest(identity), expected)
+
+
 class LocalHTTPGuard:
     """Protect all HTTP routes, including /health, before MCP/engine dispatch."""
 
-    def __init__(self, app, *, settings: TransportSecuritySettings, token: bytes):
+    def __init__(self, app, *, settings: TransportSecuritySettings, token: bytes, engine=lambda: None):
         self.app = app
+        self._engine = engine       # () -> the engine once its store is open, else None
         self.security = TransportSecurityMiddleware(settings)
         self._token = token
 
@@ -107,4 +136,22 @@ class LocalHTTPGuard:
             await JSONResponse({"error": "Unauthorized"}, status_code=401,
                                headers={"WWW-Authenticate": "Bearer"})(scope, receive, send)
             return
+        answer = send
+
+        async def send(message):
+            if message["type"] == "http.response.start":
+                message = {**message, "headers": [*message.get("headers", ()), (
+                    EXPECTED_STORE_CONTRACT_HEADER.lower().encode("ascii"), EXPECTED_STORE_CONTRACT.encode("ascii"))]}
+            await answer(message)
+        expected = [value for key, value in headers if key.lower() == EXPECTED_STORE_HEADER.lower().encode("ascii")]
+        if expected:
+            if len(expected) > 1 or re.fullmatch(rb"[0-9a-f]{64}", expected[0]) is None:
+                await JSONResponse({"error": "Invalid Memory-OS-Expected-Store header"},
+                                   status_code=400)(scope, receive, send)
+                return
+            engine = self._engine()
+            if engine is not None and not same_store(expected[0].decode("ascii"), engine):
+                await JSONResponse({"error": STORE_MISMATCH, "outcome": "not_started"},
+                                   status_code=412)(scope, receive, send)
+                return
         await self.app(scope, receive, send)

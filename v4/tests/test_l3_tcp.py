@@ -335,6 +335,9 @@ def test_L4_identity_changed_survives_outage_catalog(harness):
             await session.initialize()
             h.stop()
             h.rotate()
+            # 4.5.0 (Lot 2, D4): another VERSION on the same store is served again (test_relay_resilience_450.py); what
+            # still locks the session is another store.
+            h.env["MEMORY_V4_DIR"] = str(h.root / "another-store")
             h.start("identity")
             for _ in range(2):
                 with anyio.fail_after(BLOCKED_S):

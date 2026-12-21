@@ -316,19 +316,31 @@ def test_doctor_checks_deployed_versions_not_client_versions(monkeypatch):
 
 @pytest.mark.parametrize('warm', [False, True])
 def test_server_warm_honors_explicit_retrieval_request(monkeypatch, warm):
+    """4.5.0 (Lot 2, D4) repeals the order engine, model, port: the port comes first (``memory_os_v4.startup``)."""
     from types import SimpleNamespace
     from memory_os_v4 import server
     calls = []
-    engine = SimpleNamespace(ensure_retrieval=lambda: calls.append('retrieval'))
-    monkeypatch.setattr(server, 'get_engine', lambda: calls.append('engine') or engine)
+    monkeypatch.setenv('MEMORY_V4_STORE_BACKEND', 'sqlite_s1')     # JSONL loads the model in its constructor
+    engine = SimpleNamespace(_retrieval_ready=False, load_retrieval=lambda: calls.append('retrieval'))
+    monkeypatch.setattr(server, '_open_engine', lambda aborted: calls.append('engine') or engine)
     monkeypatch.setattr(server, '_build_http_app', lambda *a: 'synthetic-app')
+    monkeypatch.setattr(server, '_own_the_model', lambda: calls.append('own'))
     # 4.4.0 (I9, R2): uvicorn runs through server._serve_http (its bind hook), no longer uvicorn.run
-    monkeypatch.setattr(server, '_serve_http', lambda *a, **kw: calls.append('serve'))
+
+    def serve(app, host, port, on_bound):
+        calls.append('bound')
+        on_bound()
+        if warm:
+            server._startup._thread.join(10)
+            assert server._startup.state == 'ready'
+    monkeypatch.setattr(server, '_serve_http', serve)
     server._run_http('127.0.0.1', 43219, warm=warm)
-    assert calls == (['engine', 'retrieval', 'serve'] if warm else ['serve'])
+    assert calls == (['bound', 'engine', 'own', 'retrieval'] if warm else ['own', 'bound'])
+    assert server._startup is None
 
 
-def test_warm_real_private_sqlite_hydrates_once_before_serving(tmp_path, monkeypatch):
+def test_warm_real_private_sqlite_hydrates_once_after_the_bind(tmp_path, monkeypatch):
+    """4.5.0 (Lot 2): formerly "before serving"; the model is still loaded once only."""
     from memory_os_v4 import Config, MemoryV4, server, memory
     from memory_os_v4.embed import HashEmbedder
     calls = []
@@ -339,13 +351,16 @@ def test_warm_real_private_sqlite_hydrates_once_before_serving(tmp_path, monkeyp
         def synthetic_factory(config):
             calls.append('synthetic-model')
             return HashEmbedder(dim=16)  # no model import/inference/download
-        def serve(*args, **kwargs):
-            assert engine._retrieval_ready
-            calls.append('serve')
+        def serve(app, host, port, on_bound):
+            calls.append('bound')
+            on_bound()
+            server._startup._thread.join(10)
+            assert engine._retrieval_ready and server._startup.state == 'ready'
         monkeypatch.setattr(memory, '_make_embedder', synthetic_factory)
-        monkeypatch.setattr(server, 'get_engine', lambda: engine)
+        monkeypatch.setattr(server, '_open_engine', lambda aborted: engine)
+        monkeypatch.setattr(server, '_own_the_model', lambda: None)
         monkeypatch.setattr(server, '_build_http_app', lambda *a: 'synthetic-app')
         monkeypatch.setattr(server, '_serve_http', serve)  # 4.4.0 (I9, R2): uvicorn's bind hook
         server._run_http('127.0.0.1', 43219, warm=True)
         server._run_http('127.0.0.1', 43219, warm=True)
-        assert calls == ['synthetic-model', 'serve', 'serve']
+        assert calls == ['bound', 'synthetic-model', 'bound']

@@ -8,8 +8,8 @@ read, scanned by the single guard call of ``server._dispatch`` before any write.
   line, never the value (S3). The relay's preflight scans the same files and gets the same verdict.
 - ``memory_migrate_v3``: every string of every record of the v3 log is scanned as decoded text, at its line; a
   finding refuses the whole migration; the write pass migrates the log only if its bytes are the scanned ones (S5).
-- S4: a file changed between the relay's preflight and the call is refused after sending: the relay entry stays
-  ``blocked``, nothing is stored, the server answers ``not_found`` by ID, a new call with a new ID is the way out.
+- S4 (revised in 4.5.0): a file changed between the relay's preflight and the call is refused after sending: nothing is
+  stored, the server answers ``not_found`` by ID, which closes the relay entry; without that answer it stays ``blocked``.
 
 Lexical engines (``Config.lexical``): the lexical cells, Windows included, run this module (T1). The Windows natives
 (``test_windows_*``: junctions, the release of the confined root) are not collected elsewhere, never skipped: they are
@@ -31,6 +31,7 @@ import pytest
 from memory_os_v4 import Config, MemoryV4, _winfs, migrate, models, secret_guard, server
 from memory_os_v4.idempotency import raw_args_sha256
 from memory_os_v4.ops.durable_relay import DurableRelay
+from memory_os_v4.ops.request_journal import NOT_EXECUTED
 from memory_os_v4.ops.settings import OpsSettings
 from memory_os_v4.qualification import result_text
 
@@ -596,10 +597,12 @@ def test_the_relay_refuses_an_ingest_at_its_preflight_and_never_sends_it(engine,
         relay.close()
 
 
-def test_a_file_changed_after_the_preflight_leaves_the_request_blocked_and_nothing_stored(engine, home, settings):
-    """Arbitrage S4 and its operator procedure (``v4/docs/SECRET_GUARD_v1.md``): the call is refused after sending;
-    the entry stays ``blocked``; the server, read by ID, has no receipt; the same ID is never replayed; a new call
-    with a new ID, after the file is cleaned, completes; the blocked entry stays."""
+@pytest.mark.parametrize("again", ["race-1", "race-2"], ids=["same-id", "new-id"])
+def test_a_file_changed_after_the_preflight_is_refused_once_stored_nowhere_and_closed(engine, home, settings, again):
+    """Arbitrage S4, revised in 4.5.0 (Lot 2), and its operator procedure (``v4/docs/SECRET_GUARD_v1.md``), on the real
+    dispatch: the call is refused after sending, its answer given back as it is, nothing is stored; the server, read by
+    ID, has no receipt, which closes the attempt; once the file is cleaned, the call completes with the same ID or a new
+    one."""
     docs = home / "docs"
     write(docs / "a.txt", "Clean alpha document.\n")
     write(docs / "b.txt", "Clean beta document.\n")
@@ -610,17 +613,50 @@ def test_a_file_changed_after_the_preflight_leaves_the_request_blocked_and_nothi
         result = relay_call(relay, "memory_ingest", args)
         answer = json.loads(result.content[0].text)
         assert answer == refused([{"field": "files.1", "pattern": "github_token", "file": "b.txt", "line": 1}])
-        assert session.calls == ["memory_request_status", "memory_ingest"]
-        assert [r["state"] for r in relay.journal.records.values()] == ["blocked"]
-        assert relay.journal.status()["unresolved_count"] == 1 and stored_docs(engine) == []
+        # One mutation; the second status call is the reading of its receipt.
+        assert session.calls == ["memory_request_status", "memory_ingest", "memory_request_status"]
+        # v5: ``blocked`` with the mark "not executed" (a relay of 4.4.x keeps it uncertain).
+        assert [(r["state"], r.get("result_sha256")) for r in relay.journal.records.values()] == [("blocked", NOT_EXECUTED)]
+        assert relay.journal.status()["unresolved_count"] == 0 and stored_docs(engine) == []
+        [row] = relay_call(relay, "memory_request_status", {}).structuredContent["recent_completed"]
+        assert (row["request_id"], row["outcome"]) == ("race-1", "not_started")
         status = relay_call(relay, "memory_request_status", {"request_id": "race-1"}).structuredContent
         assert status["status"] == "not_found" and status["reason"] == "absence_is_not_nonexecution"
         write(docs / "b.txt", "Pasted later: <TOKEN>\n")
-        with pytest.raises(RuntimeError, match="code=unresolved_request"):
-            relay_call(relay, "memory_ingest", args)                            # the same ID: never replayed
-        assert stored_docs(engine) == []
-        done = relay_call(relay, "memory_ingest", {"path": str(docs), "project": "p", "request_id": "race-2"})
-        assert json.loads(done.content[0].text)["documents"] == 2
+        done = relay_call(relay, "memory_ingest", {**args, "request_id": again})
+        assert json.loads(done.content[0].text)["documents"] == 2 and len(stored_docs(engine)) == 2
+        assert session.calls.count("memory_ingest") == 2                        # the refused one, then the caller's own
+        assert relay.journal.status()["unresolved_count"] == 0
+        status = relay_call(relay, "memory_request_status", {"request_id": again}).structuredContent
+        assert status["status"] == "completed"
+    finally:
+        relay.close()
+
+
+def test_a_file_changed_after_the_preflight_stays_blocked_when_the_receipt_cannot_be_read(engine, home, settings):
+    """The rule of 4.4.0 where the confirmation is missing: nothing stored either, but nothing proves it here; the same
+    ID is never sent again, a new one completes, and the blocked entry stays."""
+    docs = home / "docs"
+    write(docs / "a.txt", "Clean alpha document.\n")
+
+    class Unread(Direct):
+        async def call_tool(self, name, args):
+            if name == "memory_request_status" and "arguments" not in args:
+                self.calls.append("receipt")
+                raise ConnectionError("cut while the receipt was being read")
+            return await super().call_tool(name, args)
+    session = Unread(after_preflight=lambda: write(docs / "a.txt", "Pasted later: " + GH + "\n"))
+    relay = DurableRelay(Transport(session), settings)
+    args = {"path": str(docs), "project": "p", "request_id": "race-1"}
+    try:
+        assert json.loads(relay_call(relay, "memory_ingest", args).content[0].text)["code"] == "secret_detected"
+        assert [r["state"] for r in relay.journal.records.values()] == ["blocked"] and stored_docs(engine) == []
+        write(docs / "a.txt", "Pasted later: <TOKEN>\n")
+        with pytest.raises(RuntimeError):
+            relay_call(relay, "memory_ingest", args)
+        assert session.calls.count("memory_ingest") == 1 and stored_docs(engine) == []
+        done = relay_call(relay, "memory_ingest", {**args, "request_id": "race-2"})
+        assert json.loads(done.content[0].text)["documents"] == 1
         assert sorted(r["state"] for r in relay.journal.records.values()) == ["blocked", "completed"]
         assert relay.journal.status()["unresolved_count"] == 1                  # the blocked entry stays
     finally:

@@ -1608,35 +1608,36 @@ def short_relay(monkeypatch, port: int) -> float:
 
 def test_posix_a_hostile_upstream_cannot_hold_a_failed_relay_start_past_its_bound(isolated, monkeypatch, servers,
                                                                                    capsys):
-    """The fail-closed start of ``memory-os-relay`` (``relay.main``: the timing variables, then ``serve``; P5) against
-    the hostile memory server above, its store probe and the ``DELETE`` of its session dripped for ever. cr1c: the
-    probe fails at its bound, the owner leaves the connection (the ``DELETE`` held) within ``relay.OWNER_CLOSE_S`` and
-    reports ``identity_unverified`` before the wait of ``relay.start_upstream`` (widened here so that it never decides;
-    before cr1c the wait expired, ``connect_timeout``, the owner held by the ``DELETE`` until the deadline of
-    ``serve``); the relay exits 1 as before: the same single line on standard error, no traceback, nothing journaled.
-    It ends after the probe's bound and that bound, never before (the owner was held until it), and never later than
-    the former sum; the relay runs in a thread joined with that bound plus a margin: without any bound the test fails,
-    never hangs."""
+    """``memory-os-relay`` (``relay.main``) against the hostile memory server above, its store probe and the ``DELETE``
+    of its session dripped for ever.
+
+    4.5.0 (Lot 2, D4) repeals the exit 1 of this case (P5): a probe that never gets an answer is a transient
+    unavailability, so the stdio session opens without any upstream. The fail-closed start of an upstream that ANSWERS
+    without ``l3-v2`` is kept (``..._without_l3_v2_holding_its_delete_is_identity_unverified`` below). What this test
+    still proves: nothing printed, nothing journaled, and once standard input ends the relay stops within
+    ``OWNER_CLOSE_S``, whatever the server holds (in a thread joined with the bounds: it fails, never hangs)."""
+    import anyio
+
     sock, port = bound()
     record, deleted = [], threading.Event()
     servers.tcp(sock, hostile_upstream(frozenset({"probe", "delete"}), record, deleted, 0.05))
     wait = short_relay(monkeypatch, port)
-    monkeypatch.setattr(relay, "STARTUP_MARGIN_S", 30.0)      # cr1c: the wait widened (``wait``: the former one)
-    control = RelayTiming.from_env(RELAY_SHORT).control_timeout_s
-    url = OpsSettings.from_env().url
+    opened = []
 
-    def start() -> object:
-        try:
-            relay.main()
-        except SystemExit as exc:
-            return exc.code
-        return "returned"
+    @contextlib.asynccontextmanager
+    async def ended_stdin():
+        opened.append(time.monotonic())
+        to_relay, relay_in = anyio.create_memory_object_stream(1)
+        relay_out, from_relay = anyio.create_memory_object_stream(1)
+        await to_relay.aclose()
+        async with relay_in, relay_out, from_relay:
+            yield relay_in, relay_out
 
-    code, elapsed = within(wait + relay.OWNER_CLOSE_S + MARGIN_S, start,
-                           what="the bound of a failed relay start (start_upstream, then OWNER_CLOSE_S)")
-    assert code == 1
-    assert capsys.readouterr().err == f"memory-os relay: cannot reach {url}: identity_unverified\n"
-    assert control + relay.OWNER_CLOSE_S - EARLY_S <= elapsed < wait + relay.OWNER_CLOSE_S + MARGIN_S, elapsed
+    monkeypatch.setattr(relay, "stdio_server", ended_stdin)
+    _, elapsed = within(wait + relay.OWNER_CLOSE_S + MARGIN_S, relay.main,
+                        what="the bound of a relay start without upstream, then of its stop (OWNER_CLOSE_S)")
+    assert len(opened) == 1 and capsys.readouterr() == ("", "")
+    assert elapsed < wait + relay.OWNER_CLOSE_S + MARGIN_S, elapsed
     assert deleted.wait(MARGIN_S)                         # the owner was held by the DELETE that ends its session
     assert (b"POST", "initialize") in record and (b"POST", "tools/call") in record
     assert not (isolated.ops_dir / "relay").exists()
@@ -1726,6 +1727,10 @@ def scripted_upstream(refused: frozenset, record: list, deletes: list, every: fl
                         deletes.append(time.monotonic())
                         await _drip_head(reader, writer, every)
                         return
+                    if lines[0].split(b" ")[1:2] == [b"/health"] and b"authorization" not in fields:
+                        # 4.5.0 (Lot 2, v5): the guard of a memory server, which the relay asks before its token.
+                        await answer(writer, b"401 Unauthorized", extra=b"WWW-Authenticate: Bearer\r\n")
+                        continue
                     await answer(writer, b"405 Method Not Allowed")
                     continue
                 message = json.loads(body)
@@ -1850,7 +1855,7 @@ def test_posix_a_held_delete_delays_the_next_call_by_owner_close_s_at_most(isola
            what="the bound of the next call after a held DELETE (OWNER_CLOSE_S, then the sequence)")
     refused, served = marks["refused"], marks["served"]
     assert refused.isError and [item.text for item in refused.content] == [
-        "identity_unverified: memory-os relay: the memory server is unreachable; nothing was sent."]
+        f"identity_unverified: {relay.UNVERIFIED}"]                # 4.5.0 (v5): no longer "unreachable"
     assert not served.isError and served.structuredContent == {"ok": True, "tool": "memory_search"}
     assert marks["served_at"] - marks["refused_at"] < relay.OWNER_CLOSE_S + sequence + MARGIN_S
     initializes = [at for at, method, name in record if name == "initialize"]

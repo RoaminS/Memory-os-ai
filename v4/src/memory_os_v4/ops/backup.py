@@ -903,6 +903,16 @@ def backup(settings: OpsSettings | None = None, *, stop_service: bool = True, no
                            else _wait_healthy(settings, timeout=10.0))
             else:
                 healthy = _wait_healthy(settings, timeout=10.0)
+            if not healthy:
+                # The archive is what a backup is for, and it is judged apart. A service that came back (its process is
+                # attested below) without being ready is reported here, and by ``doctor`` and ``health`` for as long as
+                # it lasts: a warning, never a failed backup.
+                reason = _back_but_not_ready(settings)
+                if reason is not None:
+                    healthy = True
+                    record["warnings"] = [f"service_not_ready: the service was put back but /ready answers 503 ({reason}); "
+                                          "the backup itself is not affected; see memory-os-admin doctor"]
+                    record["service_ready_reason"] = reason
             record["server_restarted_healthy"] = healthy
             # Final proof, read AFTER the health wait in every branch (restarted or found still
             # running): definition unchanged, attestation equal to ``before``, a process of OUR job.
@@ -967,12 +977,34 @@ def _publish(dest: Path, name: str, blob: bytes) -> Path:
     return final
 
 
+# 4.5.0 (Lot 2): the reasons of a 503 of ``/ready`` that only WARN about a service put back: its store is open, the
+# model or the indexes are behind. A CLOSED list: every other reason is a failure, one that this version does not know
+# included (the store refusals, ``starting``, a transaction left open, a busy engine...). v5: a reason of this list is
+# not a proof: the same answer must also say that it proved the store (``store_checked``).
+READY_WARNINGS = frozenset({"store_ready", "retrieval_loading", "retrieval_unavailable", "model_not_loaded",
+                            "indexes_not_ready"})
+
+
+def _back_but_not_ready(settings: OpsSettings) -> str | None:
+    """After the wait: the reason of ``/ready`` when the service answers and its store was PROVED by that very answer
+    (``store_checked``: lease, integrity of the store, its blocks and its receipts), but it does not say that it is
+    ready; None otherwise (no answer, another answer than a 503, a reason out of ``READY_WARNINGS``, a store not
+    proved)."""
+    from .auth import health_ok, ready_state
+
+    status, reason, checked = ready_state(settings)
+    if status != 503 or reason not in READY_WARNINGS or not checked or not health_ok(settings):
+        return None
+    return reason
+
+
 def _wait_healthy(settings: OpsSettings, timeout: float = 90.0) -> bool:
-    from .auth import health_ok
+    """Wait for ``/ready`` (4.5.0, Lot 2: the port of a starting server answers ``/health`` before its store is open)."""
+    from .auth import ready_ok
 
     deadline = time.time() + timeout
-    while time.time() < deadline:
-        if health_ok(settings):
+    while (left := deadline - time.time()) > 0:
+        if ready_ok(settings, timeout=min(10.0, max(left, 0.5))):
             return True
         time.sleep(2)
     return False

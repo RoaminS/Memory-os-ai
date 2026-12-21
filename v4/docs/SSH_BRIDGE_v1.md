@@ -274,6 +274,10 @@ Notices (a successful report may carry them):
   client restarts. Another server version is seen at the relay's next connection only (a server restarted in another
   version on the same store while the relay stays connected is served until then). Check the store, then restart the
   client (its app or session). After an upgrade of the server, restart every client.
+  4.5.0, `memory-os-relay`: another VERSION on the same store is verified again, then served, without a restart.
+- **Tunnel not up yet, or dropped (4.5.0).** `memory-os-relay` outlives it: its session opens and stays open, a call
+  answers an error and "nothing was sent", and the relay reconnects by itself (`OPERATIONS.md`, section 2). The
+  fail-closed start below then applies to `memory-os-relay` only when something ANSWERS and is not the expected server.
 - **Start.** A relay that cannot verify its server does not start (fail-closed): `memory-os relay: cannot reach <URL>:
   <code>`, exit 1, within 39.75 s at most with the defaults however slowly the server answers or holds its answers (its
   bounded sequence, 29.75 s, plus a margin of 5 s, then 5 s for its owner task to leave the connection; `OPERATIONS.md`,
@@ -459,4 +463,4 @@ anyio.run(main)
 Expected: `recette-1` added, then found; ssh stopped: `recette-2` refused with `preflight_unavailable` ("No mutation
 sent on this attempt"); ssh back: the same `recette-2` is added; the local status shows `connection.upstream` in state
 `ready`; another store behind the port: `identity_changed` (held until the pilot ends). A relay started while the
-tunnel is down does not start (`cannot reach ...`, exit 1).
+tunnel is down does not start (`cannot reach ...`, exit 1); from 4.5.0, `memory-os-relay` starts and serves once it is up.

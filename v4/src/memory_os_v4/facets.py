@@ -20,6 +20,8 @@ import math
 from collections import defaultdict
 from typing import Any
 
+from .opening import each
+
 # Closed vocabulary (V5.0), see bench/data/enrich/PREDICATES.md. Grouped by
 # family for documentation only -- indexing/matching only ever cares about
 # `PREDICATES` (the flat set) and never about which family a predicate
@@ -195,7 +197,7 @@ class FacetIndex:
     def rebuild(self, items: Any) -> None:
         self._index = defaultdict(set)
         self._by_item = {}
-        for item in items:
+        for item in each(items):
             self.add(item)
 
     def ids(self) -> set[str]:

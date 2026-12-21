@@ -10,6 +10,7 @@ import time
 import uuid
 
 from .corrections import CorrectionError
+from .opening import each
 from .sqlite_store import _json
 
 ALERT_BYTES = 10 * 1024 * 1024
@@ -208,7 +209,7 @@ def check_integrity(store):
             or type(journal.get('floor')) is not int or type(journal.get('high')) is not int
             or not 0<=journal['floor']<=journal['high']):
         raise ValueError('Invalid journal state')
-    for seq,event_id,op,scope,raw,checksum,at in store._connection.execute('SELECT * FROM change_events'):
+    for seq,event_id,op,scope,raw,checksum,at in each(store._connection.execute('SELECT * FROM change_events')):
         obj=json.loads(raw)
         key='global' if obj['project'] is None else 'project:'+obj['project']
         if (hashlib.sha256(raw.encode()).hexdigest()!=checksum or

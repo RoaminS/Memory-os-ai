@@ -106,7 +106,107 @@ file itself, so no secret is ever written into a client configuration:
 The relay never replays a tool call after a connection loss: the result is reported as *uncertain* (the server may
 already have applied it). Do not repeat a mutation until its status is resolved.
 
+### Restarting or updating the server while clients are open (4.5.0)
+A restart of the service no longer disconnects anyone, and an update no longer needs every client to be restarted.
+
+**The server** (`--transport http --warm`, what every installed service uses) binds its port first, then opens its store,
+then loads its model. `/health` answers 200 from the first moment; `engine_state` (in `/health` and `/ready`) says where
+it is, and `/ready` answers 503 with a `reason` until everything is served:
+
+| `engine_state` | `/ready` | What is served |
+|---|---|---|
+| `starting` | 503 `starting` | `tools/list`, resources; every tool call is refused at once |
+| `store_ready`, `retrieval_loading` | 503 (the same word) | also everything that needs no model: tasks, blocks, documents, occurrences, status, the compact brief, the dashboard's reads, the timeline of changes |
+| `ready` | 200 `ready` | everything (the lexical profile comes here at once) |
+| `failed` | 503 `retrieval_unavailable` | the model could not be loaded: the process stays up, the operations without a model are served; a call that needs the model starts another load, at most one every 30 s |
+| null | 503 `engine_not_loaded` | a server started WITHOUT `--warm`: nothing is loading, the first call opens the engine and waits for it, as before |
+
+- A refused call says `{"ok": false, "code": "engine_initializing", "outcome": "not_started", "retryable": true}`:
+  this call was not executed, no receipt was written. With a failed model the code is `retrieval_unavailable`.
+- **A mutation with a `request_id` is never refused over its own receipt.** As soon as the store is open, a request that
+  was already executed gives its recorded result back, while the model loads or after it failed. Before that, nobody can
+  tell: the answer says `outcome: "unknown"`, `same_request_id: true`, and asks to try again with the SAME `request_id`.
+  Never change the identifier after such an answer: it could write twice. Through the relay the answer carries that
+  `request_id`, which the relay makes up when the client gave none.
+- A store that cannot be opened still ends the process with its error (the service manager starts it again).
+- A stop signal is served at every phase: the store is closed and its writer lease released, and a model being loaded
+  is not waited for. The first copy of the model into its own cache stops at its next block and removes what it wrote;
+  if the process had to be killed, the next start removes it (only what a starting server left, and only once that
+  server is dead). A store being opened gives up at once,
+  whatever it is doing, on both backends: its files are read line by line, its indexes built item by item and its SQL
+  statements interrupted (its connections are then closed, and its lease released last). The same holds for the
+  indexes that a loaded model installs. The JSONL store loads its model before it takes its lease: a stop during that
+  load ends the process at once, with nothing of the store open. Declared limit, waited for: a single native call, that
+  is the reading of one derived file or record, a sort, the end of a SQLite connection, and the vectors that a JSONL
+  store has to compute again.
+- The JSONL store loads its model while it opens: it goes from `starting` to `ready`, and a model it cannot load is a
+  start that fails. The direct stdio transport is unchanged: `initialize` and `tools/list` never waited for the engine,
+  and its only client waits for the first call that opens it.
+- `memory-os-admin backup` waits for `/ready` after it restarted the service (older servers are judged as before). If the
+  service came back but `/ready` still answers 503 after that wait, the backup is a SUCCESS with a warning in its report
+  (`warnings`, `service_ready_reason`): the archive is not concerned. `doctor` and `health` keep reporting the 503. Only
+  these reasons warn: `store_ready`, `retrieval_loading`, `retrieval_unavailable`, `model_not_loaded`,
+  `indexes_not_ready`, and only when the same answer says `store_checked: true` (it proved the writer lease and the
+  integrity of the store, its blocks and its receipts). Every other one is a failure (the store refusals, `starting`,
+  `store_transaction_active`, `engine_busy`, a reason this version does not know), and so are a store not proved, a
+  closed port and another process. While the model loads or after it failed, `/ready` checks the store at each answer:
+  a defect of the store is said with its own reason (`store_integrity`...), never as the state of the model.
+
+**The relay** (`memory-os-relay`) keeps its stdio session open while the server is away:
+
+- Without a server, `initialize` is answered at once, with the name, the instructions and the tools of this installation
+  (`tools.listChanged` true). A tool call first tries the bounded sequence below, then answers an error with its code
+  (`upstream_unavailable`, `connect_timeout`, `control_timeout`, `upstream_not_ready` while the store is being opened...)
+  and "nothing was sent". "Unreachable" means that nobody answered; a server that answers with an HTTP error is said so,
+  with its status (`http_status`, also in `connection.last_error`). `memory_request_status` without ID works throughout.
+- Meanwhile the relay tries again by itself, one attempt at a time, after growing pauses (0.5 s doubled up to 15 s, with
+  jitter; not configurable). A call never waits for those pauses: it connects at once, unless the server asked its
+  clients to wait (`Retry-After`, respected up to 60 s: the call is then answered `rate_limited` or
+  `upstream_unavailable`, nothing sent). Every failure has its pause, whatever its step. When the server is back, the
+  relay verifies it and sends `notifications/tools/list_changed`, only if the server had been away or its tools differ.
+- A server that does not list its tools does not cost the session its calls: the relay shows the last known tools, else
+  those of this installation, and asks for the list again later.
+- **The token and the port of a stopped server.** Before every connection attempt (the first one, those in the
+  background and those a call asks for), and before every new TCP connection that its HTTP client opens by itself
+  (when the server closed the previous one), the relay first sends `GET /health` WITHOUT the token and goes on only if
+  the answer is the one of a memory server's guard (HTTP 401 `Bearer`). This is a filter, not a proof of identity: it keeps
+  the token from a service that merely took the port, not from a local process that imitates the guard. Declared limit:
+  on a machine shared with people you do not trust, stop the clients while the server is stopped. Another service on
+  the port of a server already verified in this session is looked at again later; before any verified server, it is
+  closed (below). `memory-os-admin ui` and `bridge verify` do not use this filter (unchanged since 4.4.0).
+- **Another version of the server on the same store** is verified again entirely (name, then the store), then served.
+  Another store, or another server name, still locks the session (`identity_changed`).
+- Only TRANSIENT failures are outlived: nobody listens, a lost connection, no answer within a bound, HTTP 429 and every
+  5xx however long it lasts, a server that is starting, a connection cut before its answer. Everything else is closed
+  as before, a malformed HTTP answer included, and an answer that is not the JSON-RPC one expected. A redirect is never
+  followed, not even to the same address: a mutation is posted once.
+  At the start: exit 1 (no token or an invalid one, whether somebody listens or not: the file is judged first, at every
+  attempt; 401, 403, the Host check, an answer that does not attest a store, another service that answers on the port).
+  The same holds for a session started without a server, as long as no server was verified in it: the first such failure
+  ends it (exit 1, the same line on standard error). In a session whose server was verified: a definitive refusal, and
+  no attempt in the background until the next call.
+- A mutation that finds no server is answered "nothing was sent"; if the journals hold an earlier attempt of its
+  `request_id`, the answer also says `logical_status_required: true` and is not `retryable`: read its status first.
+- `memory-os-admin ui` and `memory-os-admin bridge verify` keep the fail-closed start of 4.4.0, and lock on another version.
+- **Mutations** are never replayed, as before. A mutation that its server says it did not execute is final, never
+  "uncertain", and its `request_id` can be used again (always the same one: an earlier attempt, perhaps of another relay,
+  may have been executed, and its receipt is then given back): an HTTP 429 (`rate_limited`) or 413 (`payload_too_large`) of that
+  very request, or an answer with `outcome: not_started` confirmed by the absence of a receipt in the same store. It is
+  journaled `blocked`, the state of 4.4.0, with a fixed `result_sha256` (no new state, no new file), and shown with
+  `outcome: not_started` in `recent_completed`. A relay or a `doctor` of 4.4.x that reads these journals ignores that
+  field: for it the attempt stays uncertain, as it always was after a refusal, and never resolves another attempt of the
+  same request. Any other answer, or none, leaves the entry unresolved.
+- **Expected store.** The mutation carries the header `Memory-OS-Expected-Store` (the SHA-256 of the verified
+  `store_instance_id`). A server of 4.5.0 that serves another store refuses it before any execution (HTTP 412; 400 for a
+  malformed header), which closes the window between the preflight and the mutation described below. An older server
+  ignores the header: `connection.expected_store` in the local status says `enforced` or `not_offered_upstream`.
+
 ### Relay reconnection, identity and timing (4.4.0)
+What follows still holds in 4.5.0, except, for `memory-os-relay` only, what the section above changes: the fail-closed
+start and the absence of a background loop (for transient failures), and the lock on another version of the server.
+One more change, for every relay: a mutation that the server refused after it was sent is no longer always "uncertain"
+(previous section, "Mutations").
+
 Every relay (`memory-os-relay`, `memory-os-admin ui`, the identity read of `memory-os-admin bridge verify`) uses one
 wiring and these six variables of its own process. They are not client settings: `setup`, `snippet` and `quickstart`
 never write them, and a client entry that carries one becomes a hand-edited entry for `quickstart` (never replaced on
@@ -437,9 +537,10 @@ process environment** (`ps eww -p <pid> | tr ' ' '\n' | grep MEMORY_V4_`).
   lock, trace), never by rewriting the log.
 - **RB-06 Version rollback** — consistent backup first; point the service back to the previous release; for a
   storage-format change follow ADR-001's rollback (never reopen newer data with older software without
-  reconciliation). Then restart every client: a 4.4.0 relay that reconnects to a server whose version changed during
-  its session refuses it (`identity_changed`), and one that stayed connected compares the version only at its next
-  reconnection.
+  reconciliation). The relays of 4.5.0 accept another version of the server on the SAME store without a restart of the
+  clients (section 2). Restart every client whose relay is older (a 4.4.x relay that reconnects to a server whose
+  version changed during its session refuses it, `identity_changed`), and every client after a restore (another
+  `store_instance_id`).
 - **RB-07 Secret stored in memory** — `memory_forget` immediately; physical purge with the purge tool when available;
   **rotate the secret at its source** (the only certain protection); check the next backup does not reintroduce it.
 - **RB-08 Truncated log / interrupted migration** — a truncated line means an **uncertain result**, not
@@ -556,7 +657,8 @@ lectures restent possibles. Ne pas substituer le relais candidat à la productio
 4.0.3 avant qualification sur copie et GO. Une rotation de jeton ne rejoue jamais
 une mutation ; les contrôles de permissions 0600 restent obligatoires.
 **4.4.0 (amendement P5)** : un relais 4.4.0 ne démarre plus devant un serveur sans
-`l3-v2`, lectures comprises (`identity_unverified`, sortie 1) ; voir « Relay
+`l3-v2`, lectures comprises (`identity_unverified`, sortie 1 ; 4.5.0 : sans changement,
+seule une absence transitoire du serveur ne ferme plus le relais) ; voir « Relay
 reconnection, identity and timing » (section 2) et `CONTRACTS_L3_L4_v2.md`, § 4.
 
 Après une réponse incertaine : **ne pas répéter la mutation**, même si une recherche

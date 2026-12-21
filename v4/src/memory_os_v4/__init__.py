@@ -22,9 +22,22 @@ _single_threaded_blas()
 del _single_threaded_blas
 
 from .config import Config  # noqa: E402
-from .memory import MemoryV4  # noqa: E402
-from .retrieval import SearchHit  # noqa: E402
-from .store import MemoryItem  # noqa: E402
+
+
+def __getattr__(name):
+    """4.5.0 (Lot 2): the engine (numpy and all its modules, a third of the start of ``memory-os-relay``, which never
+    opens one) is imported by the first use of its names, ``from memory_os_v4 import MemoryV4`` included."""
+    if name == "MemoryV4":
+        from .memory import MemoryV4 as value
+    elif name == "SearchHit":
+        from .retrieval import SearchHit as value
+    elif name == "MemoryItem":
+        from .store import MemoryItem as value
+    else:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    globals()[name] = value
+    return value
+
 
 __all__ = ["MemoryV4", "Config", "MemoryItem", "SearchHit"]
 

@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Callable
 
 from . import _winfs
+from .opening import each
 
 
 class RequestConflictError(ValueError):
@@ -32,13 +33,20 @@ def raw_args_sha256(arguments: dict) -> str:
     return hashlib.sha256(_json({k: v for k, v in arguments.items() if k != "request_id"}).encode()).hexdigest()
 
 
+def lines(path: Path):
+    """4.5.0 (Lot 2, v7): the lines of ``path.read_text().splitlines()``, the very same, read one after the other."""
+    with path.open(encoding="utf-8") as stream:
+        for part in each(stream):
+            yield from part.splitlines()
+
+
 class RequestJournal:
     def __init__(self, data_dir: Path) -> None:
         self.path = data_dir / "requests.jsonl"
         self.records: dict[tuple[str, str], dict] = {}
         self._poisoned = False
         if self.path.exists():
-            for line in self.path.read_text(encoding="utf-8").splitlines():
+            for line in lines(self.path):
                 if not line.strip():
                     continue
                 try:

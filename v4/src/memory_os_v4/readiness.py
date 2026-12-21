@@ -56,51 +56,27 @@ def _jsonl(path: Path) -> list[dict]:
     return [json.loads(line) for line in data.splitlines() if line.strip()]
 
 
+# 4.5.0 (Lot 2, v5): the reasons that are only given AFTER the store, its blocks and its receipts passed their checks
+# (``store_readiness``): ``/ready`` says ``store_checked`` with them, and a backup may only then downgrade a 503 to a
+# warning (``ops.backup.READY_WARNINGS``).
+STORE_PROVEN = frozenset({"ready", "ready_work_only", "model_not_loaded", "indexes_not_ready"})
+
+
 def engine_readiness(engine) -> tuple[bool, str]:
     if engine is None:
         return False, "engine_not_loaded"
     if not engine._lock.acquire(blocking=False):
         return False, "engine_busy"
     try:
-        engine._ensure_open()
-        if engine._writer_lock._file is None:
-            return False, "writer_lease_missing"
+        stored, reason = store_readiness(engine)
+        if not stored:
+            return False, reason
+        # 4.5.0 (v5): the model is judged AFTER the store, so that a defect of the store is never said to be the model.
         # Lexical profile: no encoder by choice, never a missing model; retrieval is ready at open.
         lexical = engine.config.retrieval_profile == "lexical"
         if (not lexical and engine._retrieval_ready and engine.config.embed_model != "hash"
                 and getattr(engine.embedder, "_model", None) is None):
             return False, "model_not_loaded"
-        if engine.config.store_backend == "sqlite_s1":
-            # The engine lock serializes semantic writers. Never serve a cached
-            # success from an open transaction or a poisoned/closed authority.
-            if engine.store._connection.in_transaction:
-                return False, "store_transaction_active"
-            from .read_audit import ReadAudit, file_stamp
-            audit = getattr(engine, '_ready_integrity_audit', None)
-            if audit is None:
-                audit = engine._ready_integrity_audit = ReadAudit()
-            def stamp():
-                store = engine.store
-                return (store._readiness_generation, store._connection.total_changes,
-                        store._connection.execute('PRAGMA data_version').fetchone()[0],
-                        *(file_stamp(Path(str(store.db_path)+suffix)) for suffix in ('', '-wal', '-shm')))
-            def check():
-                if not engine.store.check_integrity():
-                    return False, "store_integrity"
-                if not engine.blocks.check_integrity():
-                    return False, "blocks_integrity"
-                if not engine.requests.check_integrity():
-                    return False, "requests_integrity"
-                return True, "ready"
-            valid, reason = audit.run(stamp, check, lambda r: r[0] is True)
-            if not valid:
-                return False, reason
-        else:
-            if not engine.store.check_integrity():
-                return False, "store_integrity"
-            sources_ok, sources_reason = _jsonl_sources_ready(engine)
-            if not sources_ok:
-                return False, sources_reason
         if not engine._retrieval_ready:
             if engine.config.store_backend == 'sqlite_s1' and engine.config.work_state:
                 return True, 'ready_work_only'
@@ -117,6 +93,61 @@ def engine_readiness(engine) -> tuple[bool, str]:
         return False, "integrity_check_failed"
     finally:
         engine._lock.release()
+
+
+def store_snapshot(engine) -> tuple[bool, str]:
+    """4.5.0 (Lot 2, v5): the store alone, for ``/ready`` while the encoder is loading or unavailable: ``(True,
+    "store_ok")`` once proved, else the refusal (``engine_busy``: not proved, never waited for)."""
+    if engine is None:
+        return False, "engine_not_loaded"
+    if not engine._lock.acquire(blocking=False):
+        return False, "engine_busy"
+    try:
+        return store_readiness(engine)
+    except (OSError, ValueError, TypeError, KeyError, RuntimeError, AttributeError, sqlite3.Error):
+        return False, "integrity_check_failed"
+    finally:
+        engine._lock.release()
+
+
+def store_readiness(engine) -> tuple[bool, str]:
+    """Under the engine lock (its caller's): the writer lease, no transaction left open, then the store, its blocks and
+    its receipts (an audit of the SQLite files, :class:`ReadAudit`). ``(True, "store_ok")`` or the refusal."""
+    engine._ensure_open()
+    if engine._writer_lock._file is None:
+        return False, "writer_lease_missing"
+    if engine.config.store_backend == "sqlite_s1":
+        # The engine lock serializes semantic writers. Never serve a cached
+        # success from an open transaction or a poisoned/closed authority.
+        if engine.store._connection.in_transaction:
+            return False, "store_transaction_active"
+        from .read_audit import ReadAudit, file_stamp
+        audit = getattr(engine, '_ready_integrity_audit', None)
+        if audit is None:
+            audit = engine._ready_integrity_audit = ReadAudit()
+        def stamp():
+            store = engine.store
+            return (store._readiness_generation, store._connection.total_changes,
+                    store._connection.execute('PRAGMA data_version').fetchone()[0],
+                    *(file_stamp(Path(str(store.db_path)+suffix)) for suffix in ('', '-wal', '-shm')))
+        def check():
+            if not engine.store.check_integrity():
+                return False, "store_integrity"
+            if not engine.blocks.check_integrity():
+                return False, "blocks_integrity"
+            if not engine.requests.check_integrity():
+                return False, "requests_integrity"
+            return True, "ready"
+        valid, reason = audit.run(stamp, check, lambda r: r[0] is True)
+        if not valid:
+            return False, reason
+    else:
+        if not engine.store.check_integrity():
+            return False, "store_integrity"
+        sources_ok, sources_reason = _jsonl_sources_ready(engine)
+        if not sources_ok:
+            return False, sources_reason
+    return True, "store_ok"
 
 
 def _jsonl_sources_ready(engine):

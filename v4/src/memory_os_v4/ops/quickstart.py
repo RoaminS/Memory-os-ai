@@ -2275,6 +2275,9 @@ def _ready(settings, identity, *, backend='sqlite', profile='semantic'):
     if response.get('commit') != identity['commit'] or response.get('version') != identity['version']:
         raise QuickstartError('Service build identity differs; no client config written')
     if status != 200:
+        if response.get('reason') == 'retrieval_unavailable':    # 4.5.0 (Lot 2): the server stays up without its model
+            raise QuickstartError('The service runs but cannot load its retrieval model; no client config written',
+                                  code='service_startup_failed')
         return None
     mismatch = 'service_profile_mismatch'
     if response.get('ready') is not True or response.get('reason') != 'ready':

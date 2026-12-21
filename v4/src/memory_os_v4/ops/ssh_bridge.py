@@ -210,7 +210,8 @@ def client_url(port: int) -> str:
 
 
 # -------------------------------------------------------------------------------------------- HTTP probes
-async def _get_within(port: int, timeout: float, token: str | None, read_body: bool) -> tuple:
+async def _get_within(port: int, timeout: float, token: str | None, read_body: bool, *, host: str = LOOPBACK,
+                      peer: list | None = None) -> tuple:
     """The one ``GET /health`` of :func:`_get`, under ONE deadline (``anyio.fail_after``, ``PROBE_TOTAL_BOUNDS`` times
     ``timeout``) that covers the connection, the request, the status line and headers and the body: whatever the pace
     of the listener, it ends ``timeout`` at that deadline. Each operation keeps its own bound ``timeout`` (httpx).
@@ -219,7 +220,10 @@ async def _get_within(port: int, timeout: float, token: str | None, read_body: b
     one read, and never when the answer declares a content coding other than ``identity`` (``auth.content_coded``):
     httpx would decode it synchronously and without a cap, out of the deadline's reach (a ``deflate, deflate`` of a
     few hundred bytes is gigabytes); the body is then None (not read), so ``probe_health`` says ``unrecognized``. The
-    request asks for ``Accept-Encoding: identity`` (the memory server never compresses)."""
+    request asks for ``Accept-Encoding: identity`` (the memory server never compresses). ``host``: 127.0.0.1 for the
+    bridge, always; the relay gives the loopback host of its own URL (``[::1]`` in brackets), and ``peer`` (4.5.0, Lot 2,
+    v6): a list that receives the IP address that answered, an answer that is not HTTP being then ``other`` and no
+    longer ``closed``."""
     import anyio
     import httpx
 
@@ -230,7 +234,9 @@ async def _get_within(port: int, timeout: float, token: str | None, read_body: b
         with anyio.fail_after(PROBE_TOTAL_BOUNDS * timeout):
             async with httpx.AsyncClient(trust_env=False, follow_redirects=False,
                                          timeout=httpx.Timeout(timeout)) as client:
-                async with client.stream("GET", f"http://{LOOPBACK}:{port}/health", headers=headers) as response:
+                async with client.stream("GET", f"http://{host}:{port}/health", headers=headers) as response:
+                    if peer is not None:
+                        peer.append(response.extensions["network_stream"].get_extra_info("server_addr")[0])
                     body = None
                     if read_body and not content_coded(response.headers):
                         raw = bytearray()
@@ -245,7 +251,10 @@ async def _get_within(port: int, timeout: float, token: str | None, read_body: b
         return ("timeout", None, (), None)
     except httpx.ConnectError:
         return ("refused", None, (), None)
-    except (httpx.NetworkError, httpx.RemoteProtocolError):
+    except (httpx.NetworkError, httpx.RemoteProtocolError) as exc:
+        if peer is not None:
+            from .relay import transient
+            return ("closed" if transient(exc) else "other", None, (), None)
         return ("closed", None, (), None)
     except httpx.HTTPError:
         return ("other", None, (), None)
@@ -626,11 +635,14 @@ def verify(settings, *, expected: str | None = None, platform: str | None = None
     # against the one token that was sent).
     kind, value = _identity(settings, token) if identity is None else identity(settings)
     if kind != "ok":
-        code = value if value in RELAY_CODES else "upstream_unavailable"
+        # 4.5.0 (Lot 2): a server whose store is not open yet has not attested it; same code, with the hint below.
+        code = ("identity_unverified" if value == "upstream_not_ready"
+                else value if value in RELAY_CODES else "upstream_unavailable")
         details = {"hint": HOST_HINT} if code == "host_rejected" else {}
         if found.get("engine_loaded") is False and code in ("identity_unverified", "control_timeout",
                                                             "connect_timeout"):
-            details["hint"] = ("the engine was cold: start the server with --warm, or raise "
+            details["hint"] = ("the server is still starting: verify again in a few seconds"
+                               if value == "upstream_not_ready" else "the engine was cold: start the server with --warm, or raise "
                                "MEMORY_V4_RELAY_CONTROL_TIMEOUT_S, then verify again")
         raise BridgeRefused(code, "the identity of the server (serverInfo and store_instance_id) could not be verified "
                             "through the tunnel; nothing was written and no mutation was sent.", step="identity",
