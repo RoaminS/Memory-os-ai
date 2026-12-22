@@ -2,7 +2,7 @@
 <html lang="en" data-theme="auto">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src 'none'; script-src 'sha256-fd/kk5xlSeWKZIe9NWKSSaJMqZHnEcSUBbZAvKEb+hE='; style-src 'sha256-5svrq3BR0uSn8l6fntynm37e2ErL8oHouhyjbFNCkNU='; base-uri 'none'; form-action 'none'; require-trusted-types-for 'script'; trusted-types 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src 'none'; script-src 'sha256-2JnDTYvza/MXnttL2I7yrJZWyLFoQm4WKSQMRQ6/xnw='; style-src 'sha256-5svrq3BR0uSn8l6fntynm37e2ErL8oHouhyjbFNCkNU='; base-uri 'none'; form-action 'none'; require-trusted-types-for 'script'; trusted-types 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
 <meta name="referrer" content="no-referrer">
@@ -2363,6 +2363,11 @@ function boot(win, doc) {
   });
   A.el.search.addEventListener("input", function () {
     if (!A.el.search.value && A.search.query) clearSearch();
+  });
+  // A row that takes the focus by Tab comes whole into view, as with the arrows: Firefox does not scroll to a row it already
+  // shows in part. Never on a click: the list would move under the pointer.
+  A.el.scroll.addEventListener("focusin", function (ev) {
+    if (ev.target.matches(".row > .row-main:focus-visible")) ev.target.scrollIntoView({block: "nearest"});
   });
   doc.addEventListener("keydown", onKeyDown);
   A.bridge = createBridge(win);

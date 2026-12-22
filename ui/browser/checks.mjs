@@ -33,9 +33,13 @@ const ready = (view) => document.getElementById("mo-tab-" + view).getAttribute("
 const drawerOpen = () => !document.getElementById("mo-drawer").hidden;
 const drawerClosed = () => document.getElementById("mo-drawer").hidden;
 
-// What the keyboard must reach: rendered, enabled, not inert, and the one tab stop of a tablist.
-const reachable = () => [...document.querySelectorAll("button, input, select, textarea, summary, [tabindex]")].filter((el) =>
-  !el.disabled && el.tabIndex >= 0 && !el.closest("[inert]") && el.getClientRects().length > 0).length;
+// What the keyboard must reach: rendered, enabled, not inert, and the one tab stop of a tablist. How many; `last` focuses the last.
+const reachable = (last) => {
+  const all = [...document.querySelectorAll("button, input, select, textarea, summary, [tabindex]")].filter((el) =>
+    !el.disabled && el.tabIndex >= 0 && !el.closest("[inert]") && el.getClientRects().length > 0);
+  if (last) all[all.length - 1].focus();
+  return all.length;
+};
 
 // The name, the focus indicator and the place of what has the focus.
 const stop = () => {
@@ -162,10 +166,19 @@ export const CHECKS = [
     await clickIn(page, "#mo-row-0");
     await until(page, drawerOpen);
     const expected = await page.view(reachable);
-    const walk = async (key) => {
+    // What is outside the frame: one button before it, one after it. A walk ends on the one of its side (no trap, WCAG 2.1.2).
+    await page.host(() => {
+      const [before, after] = ["before", "after"].map((id) => Object.assign(document.createElement("button"), {id, textContent: id}));
+      document.body.prepend(before);
+      document.body.append(after);
+    });
+    const back = () => page.host(() => document.querySelector("iframe").focus());
+    const walk = async (way, key, outside) => {
       const seen = new Map();
-      for (let i = 0; i < expected + 12; i += 1) {
+      let left = false;
+      for (let i = 0; i < expected + 12 && !left; i += 1) {
         const at = await page.view(stop);
+        left = seen.size === expected && await page.host((id) => document.activeElement.id === id, outside);
         if (at) {
           seen.set(at.key, at);
           assert.ok(at.name, "no name: " + at.what);
@@ -174,14 +187,20 @@ export const CHECKS = [
         }
         await page.press(key);
       }
-      return seen;
+      assert.equal(seen.size, expected, way + ": " + seen.size + " of " + expected + " controls, "
+        + [...seen.values()].map((at) => at.what).slice(-12).join(" "));
+      assert.ok(left, way + ": the focus never leaves the frame (WCAG 2.1.2)");
     };
     await page.view(() => document.getElementById("mo-project").focus());
     await page.press("Shift+Tab");
-    const all = (way, seen) => assert.equal(seen.size, expected, way + ": " + seen.size + " of " + expected + " controls, "
-      + [...seen.values()].map((at) => at.what).slice(-12).join(" "));
-    all("forward", await walk("Tab"));
-    all("backward", await walk("Shift+Tab"));
+    await walk("forward", "Tab", "after");
+    // From the last control, not from wherever the first walk ended: Firefox under Playwright, once the focus has left a page
+    // backwards by a text field, comes back to that field and never to the end, even on a page of one <input> and two <button>.
+    await back();
+    await page.view(reachable, true);
+    await walk("backward", "Shift+Tab", "before");
+    await page.host(() => ["before", "after"].forEach((id) => document.getElementById(id).remove()));
+    await back();
     await page.view(() => document.getElementById("mo-drawer-close").focus());
     await page.press("Enter");
     await until(page, drawerClosed);

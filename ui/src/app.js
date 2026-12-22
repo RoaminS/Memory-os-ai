@@ -592,6 +592,11 @@ function boot(win, doc) {
   A.el.search.addEventListener("input", function () {
     if (!A.el.search.value && A.search.query) clearSearch();
   });
+  // A row that takes the focus by Tab comes whole into view, as with the arrows: Firefox does not scroll to a row it already
+  // shows in part. Never on a click: the list would move under the pointer.
+  A.el.scroll.addEventListener("focusin", function (ev) {
+    if (ev.target.matches(".row > .row-main:focus-visible")) ev.target.scrollIntoView({block: "nearest"});
+  });
   doc.addEventListener("keydown", onKeyDown);
   A.bridge = createBridge(win);
   A.bridge.on("host-context", function (context) {
