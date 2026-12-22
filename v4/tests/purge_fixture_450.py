@@ -74,13 +74,22 @@ def start_server(settings, store_dir, *options, port=None):
            "MEMORY_V4_RETRIEVAL_PROFILE": "lexical", "MEMORY_V4_STORE_BACKEND": "sqlite_s1",
            "MEMORY_V4_TOKEN_FILE": str(settings.token_file), "MEMORY_V4_URL": f"http://127.0.0.1:{port}/mcp/",
            "PYTHONDONTWRITEBYTECODE": "1"}
+    return _in_its_own_group([sys.executable, "-m", "memory_os_v4", "--transport", "http", "--host", "127.0.0.1", "--port",
+                              str(port), *options], env), port
+
+
+def _in_its_own_group(argv, env):
+    """Every server that ``ask_to_stop`` may stop. Second CI trial: Ctrl+Break sent to a process that leads no group goes to
+    the whole console, and ended pytest itself (0xC000013A). The mark is checked on every system."""
     group = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" else {}
-    return subprocess.Popen([sys.executable, "-m", "memory_os_v4", "--transport", "http", "--host", "127.0.0.1", "--port",
-                             str(port), *options], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env, **group), port
+    process = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env, **group)
+    process.leads_a_group = True
+    return process
 
 
 def ask_to_stop(process):
     """The stop a user or a service manager asks for. On Windows ``terminate`` kills: there it is Ctrl+Break."""
+    assert getattr(process, "leads_a_group", False), "started without _in_its_own_group: Ctrl+Break would reach the whole console"
     if process.poll() is None:
         process.send_signal(signal.CTRL_BREAK_EVENT if os.name == "nt" else signal.SIGTERM)
 
@@ -96,9 +105,8 @@ server.run()
 
 def start_stand_in(settings, port, answer):
     """The real HTTP server, whose every tool call gets ``answer``."""
-    return subprocess.Popen([sys.executable, "-B", "-c", STAND_IN, json.dumps(answer), "--transport", "http", "--host",
-                             "127.0.0.1", "--port", str(port)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                            env=dict(os.environ))
+    return _in_its_own_group([sys.executable, "-B", "-c", STAND_IN, json.dumps(answer), "--transport", "http", "--host",
+                              "127.0.0.1", "--port", str(port)], dict(os.environ))
 
 
 def no_machine_guard(monkeypatch):

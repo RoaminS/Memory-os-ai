@@ -47,6 +47,8 @@
 .row.replaced .text{color:var(--mo-text-2)}
 .row-main{display:block;width:100%;padding:10px 12px;border:0;border-radius:var(--mo-radius);background:transparent;color:var(--mo-text);text-align:left}
 .row-main:hover{background:var(--mo-hover)}
+/* Brought into view, a row stops below the day that stays at the top (.day, 28 px and a border). */
+.row-main{scroll-margin-top:32px}
 .text{display:block;overflow-wrap:anywhere}
 .title{display:block;font-weight:500;overflow-wrap:anywhere}
 .clamp2{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}

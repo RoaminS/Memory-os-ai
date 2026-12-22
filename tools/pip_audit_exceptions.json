@@ -107,6 +107,17 @@
    "reason": "CVE-2026-4372: config.json naming a remote attention kernel; the config.json of the catalogue model is pinned by SHA-256, has no such field, and the service runs offline. CVE-2026-5241: LightGlue models; not imported. CVE-2026-9856: save_pretrained; never called. CVE-2026-80047: load_custom_generate; no text generation. Left to the operator, as documented, for CVE-2026-4372 and CVE-2026-5241 alike: a model folder of their own choice.",
    "decided": "2026-12-17",
    "expires": "2027-03-31"
+  },
+  {
+   "package": "transformers",
+   "version": "5.2.0",
+   "advisories": [
+    "CVE-2026-145808"
+   ],
+   "verdict": "not-reached",
+   "reason": "The advisory describes the HTTP server of the command ``transformers serve``, whose clients may load another model in spite of force_model. Version 5.2.0 has no /load_model route and applies force_model to each request, transcriptions included; the advisory lists it all the same. The product never starts that command and offers no such server: no module of transformers.cli is imported when it loads its model or runs.",
+   "decided": "2026-12-22",
+   "expires": "2027-03-31"
   }
  ]
 }

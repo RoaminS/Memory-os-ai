@@ -823,6 +823,147 @@ def test_the_real_server_gives_every_counter_back_and_runs_nothing_whatever_its_
         assert block(running) == ""                     # no body was whole: nothing ran
 
 
+def test_connections_reset_as_soon_as_they_are_made_never_close_the_listener(environment, monkeypatch):
+    """Without a token and without one byte. On Windows such a reset fails the accept, and asyncio closed the listener."""
+    import struct
+    lexical(monkeypatch)
+    with serving() as running:
+        running.until("ready", status=200)
+        for _ in range(300):
+            with socket.socket() as sock:
+                sock.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("hh" if sys.platform == "win32" else "ii", 1, 0))
+                sock.settimeout(WAIT_S)
+                sock.connect(("127.0.0.1", running.port))
+        with socket.create_connection(("127.0.0.1", running.port), timeout=WAIT_S):       # a new connection, not a kept one
+            pass
+        assert raw(running, b"Content-Length: 2\r\n", b"[]").startswith(b"HTTP/1.1 ")
+
+
+class Listener:
+    """What ``Accepting`` asks a listening socket, and an ``accept`` that answers as the proactor of Windows does."""
+
+    def __init__(self, *answers):
+        self.answers, self.open, self.pending, self.accepts = list(answers), True, None, 0
+
+    def fileno(self):
+        return 7 if self.open else -1
+
+    def accept(self, listener):
+        assert listener is self
+        self.accepts += 1
+        answer = self.answers.pop(0)
+        if isinstance(answer, tuple):                    # said by AcceptEx itself, before anything is pending
+            raise answer[0]
+        self.pending = asyncio.get_running_loop().create_future()
+        if isinstance(answer, BaseException):
+            self.pending.set_exception(answer)
+        elif answer is not None:
+            self.pending.set_result((answer, ("127.0.0.1", 1)))
+        return self.pending
+
+
+def winerror(number):
+    exc = OSError(22, "synthetic")
+    exc.winerror = number                                # an attribute that only Windows gives by itself
+    return exc
+
+
+def accepting(listener):
+    return http_protocol.Accepting(listener.accept, listener, loop=asyncio.get_running_loop())
+
+
+def test_an_accept_goes_on_to_the_next_connection_after_each_one_that_was_lost():
+    async def scenario():
+        for number in sorted(http_protocol.LOST_WINERRORS):
+            listener = Listener(winerror(number), (winerror(number),), winerror(number), "a connection")
+            assert await asyncio.wait_for(accepting(listener), WAIT_S) == ("a connection", ("127.0.0.1", 1)) and listener.accepts == 4
+    asyncio.run(scenario())
+
+
+def test_an_accept_that_fails_for_another_reason_fails_as_before():
+    async def scenario():
+        for number in (10024, 10055, 995, None):         # no descriptor, no buffer, the listener closed; and no Windows error
+            other = winerror(number) if number else OSError(22, "synthetic")
+            listener = Listener(other, "never")
+            with pytest.raises(OSError) as met:
+                await accepting(listener)
+            assert met.value is other and listener.accepts == 1
+            with pytest.raises(OSError):                 # at once, or after a lost connection
+                accepting(Listener((other,)))
+            with pytest.raises(OSError) as met:
+                await accepting(Listener(winerror(64), (other,)))
+            assert met.value is other
+        closed = Listener(winerror(64), "never")
+        future = accepting(closed)
+        closed.open = False                              # the server ends: nothing more is accepted
+        with pytest.raises(OSError):
+            await future
+        assert closed.accepts == 1
+    asyncio.run(scenario())
+
+
+def test_an_accept_is_cancelled_at_once_with_the_one_that_is_pending():
+    class Connection:
+        closed = False
+
+        def close(self):
+            self.closed = True
+
+    async def scenario():
+        listener = Listener(winerror(64), None)
+        future = accepting(listener)
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        assert listener.accepts == 2 and not listener.pending.done()
+        assert future.cancel() and listener.pending.cancelled() and future.cancelled()      # before any turn of the loop
+        listener = Listener(None)                        # cancelled from below: said above
+        future = accepting(listener)
+        listener.pending.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await future
+        late = Connection()                              # it came as the server ended: closed, not leaked
+        future = accepting(Listener(late))
+        future.cancel()
+        await asyncio.sleep(0)
+        assert late.closed and future.cancelled()
+    asyncio.run(scenario())
+
+
+def test_only_the_task_that_nobody_reads_of_a_lost_accept_is_left_unsaid():
+    async def accept_coro(exc):
+        raise exc
+
+    async def other(exc):
+        raise exc
+
+    async def scenario():
+        said = []
+        for coroutine in (accept_coro, other):
+            for exc in (winerror(64), winerror(10024), ValueError("x")):
+                task = asyncio.ensure_future(coroutine(exc))
+                await asyncio.wait([task])
+                said.append(http_protocol.about_a_lost_accept({"message": "m", "exception": task.exception(), "future": task}))
+        assert said == [True, False, False, False, False, False]
+        assert not http_protocol.about_a_lost_accept({"message": "m", "exception": winerror(64), "socket": 1})
+        assert not http_protocol.about_a_lost_accept({"message": "m"})
+    asyncio.run(scenario())
+
+
+def test_the_server_runs_on_the_loop_that_keeps_its_listener():
+    """Windows: the loop itself; elsewhere uvicorn's own choice, unchanged."""
+    import inspect
+    assert "loop=KEEPING_LOOP" in inspect.getsource(server._serve_http)
+    if sys.platform != "win32":
+        assert http_protocol.KEEPING_LOOP == "auto"
+        return
+    from uvicorn import Config
+    loop = Config(None, loop=http_protocol.KEEPING_LOOP).get_loop_factory()()
+    try:
+        assert isinstance(loop, asyncio.ProactorEventLoop) and isinstance(loop._proactor, http_protocol._KeepingProactor)
+    finally:
+        loop.close()
+
+
 def test_a_body_larger_than_the_old_limit_of_the_sdk_is_served(environment, monkeypatch):
     lexical(monkeypatch)
     with serving() as running:

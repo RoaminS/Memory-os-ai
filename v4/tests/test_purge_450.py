@@ -5,6 +5,7 @@ import json
 import os
 import shutil
 import sqlite3
+import sys
 
 import pytest
 
@@ -507,8 +508,9 @@ def test_an_error_of_sqlite_is_said_with_its_exact_name_and_no_value(tmp_path):
     """The first trial on Windows met "disk I/O error" once: SQLite has some thirty of them, told apart by this name."""
     with pytest.raises(sqlite3.OperationalError) as met:
         sqlite3.connect(tmp_path).execute("SELECT 1 FROM items")                 # a folder: cannot be opened
+    name = "SQLITE_CANTOPEN_ISDIR" if sys.platform == "win32" else "SQLITE_CANTOPEN"      # what SQLite says there (trial r2)
     assert purge_mod._refused({"ok": False}, met.value) == {"ok": False, "code": "purge_failed", "error":
-        "OperationalError: unable to open database file (SQLITE_CANTOPEN); nothing was changed in the store"}
+        f"OperationalError: unable to open database file ({name}); nothing was changed in the store"}
     assert purge_mod._refused({}, sqlite3.OperationalError("disk I/O error"))["error"] == (     # raised by Python: no name
         "OperationalError: disk I/O error; nothing was changed in the store")
 

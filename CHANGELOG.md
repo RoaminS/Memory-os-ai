@@ -35,9 +35,10 @@
   serveur, pas sur ses outils.
 - Garde HTTP : corps à 8 Mio, débit et places bornés avec attente puis 429, connexions sans jeton bornées et fermées
   dès le refus ; défaut de la 4.4.1 publiée corrigé sans 4.4.2 (un programme local sans jeton pouvait ralentir une
-  recherche jusqu'à environ 4,6 s). Couture d'autorisation interne : outil, opération MCP ou route HTTP sans classe, et
-  appel sans appelant, refusés par défaut. Journal JSON, `/metrics` et
-  export OpenTelemetry local, éteints par défaut.
+  recherche jusqu'à environ 4,6 s). Windows, depuis la 4.3.0 : une connexion coupée avant d'être acceptée faisait fermer
+  le port d'écoute jusqu'au redémarrage du service ; corrigé, correctif pas encore exécuté sur un vrai Windows. Couture
+  d'autorisation interne : outil, opération MCP ou route HTTP sans classe, et appel sans appelant, refusés par défaut.
+  Journal JSON, `/metrics` et export OpenTelemetry local, éteints par défaut.
 - CI : `pip-audit` (exceptions datées jusqu'au 2027-03-31), ruff `S` sur `v4/src`, SBOM CycloneDX, tests Node des pages,
   navigateurs avec axe-core, modèles Lean ; tous joués en entier à chaque passage. Interface : corrections WCAG 2.1 et
   case pour couper les raccourcis à une touche ; marque « Memory OS ai » et Cube 3D dans l'en-tête.

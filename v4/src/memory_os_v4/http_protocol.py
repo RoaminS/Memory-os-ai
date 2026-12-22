@@ -17,11 +17,16 @@ the guard (``http_security.LocalHTTPGuard``) has said yes. The guard sees reques
 - Once the head of a request is parsed, nothing more is parsed until the guard has decided. A refused caller is closed with
   its body unread.
 - A body in more than ``Limits.fragments`` pieces is refused (400), whoever sends it.
+- Windows: a connection reset before it is accepted fails the accept (winerror 64), and asyncio's proactor loop then CLOSES
+  the listening socket: the process lives on and serves nobody any more, whoever sent that reset, without any token (CPython
+  3.11, ``proactor_events._start_serving``; met by the second CI trial of 4.5.0). ``KEEPING_LOOP`` accepts the next one.
 """
 from __future__ import annotations
 
+import asyncio
 from collections import OrderedDict
 import socket
+import sys
 
 import h11
 from uvicorn.protocols.http.flow_control import FlowControl
@@ -59,6 +64,81 @@ def prepare() -> int | None:
     soft = resource.getrlimit(resource.RLIMIT_NOFILE)[0]
     http_security.BUDGET["strangers"] = http_security.stranger_budget(soft_descriptors=soft)
     return soft
+
+
+# What an accept says of ONE connection its peer has given up: ERROR_NETNAME_DELETED, ERROR_CONNECTION_ABORTED, WSAECONNABORTED,
+# WSAECONNRESET, WSAENOTCONN. Each one consumed a connection: accepting again cannot spin without a client. Any other error is
+# about the listener or the machine, and stays asyncio's.
+LOST_WINERRORS = frozenset({64, 1236, 10053, 10054, 10057})
+
+
+def lost(exc) -> bool:
+    return isinstance(exc, OSError) and getattr(exc, "winerror", None) in LOST_WINERRORS
+
+
+class Accepting(asyncio.Future):
+    """The next connection of ``listener`` that is still there: ``accept(listener)``, again after each one that was lost.
+    Cancelled at once with it, as the future of ``accept`` would be (the end of the server)."""
+
+    def __init__(self, accept, listener, *, loop):
+        super().__init__(loop=loop)
+        self._accept, self._listener, self._pending = accept, listener, None
+        self._again()
+
+    def _again(self) -> None:
+        while True:
+            try:
+                self._pending = self._accept(self._listener)
+                break
+            except OSError as exc:                      # the accept itself may say it, before anything is pending
+                if not lost(exc) or self._listener.fileno() == -1:
+                    raise
+        self._pending.add_done_callback(self._answered)
+
+    def _answered(self, pending) -> None:
+        exc = None if pending.cancelled() else pending.exception()
+        if self.done():                                 # cancelled meanwhile: a connection that came is not kept
+            if not pending.cancelled() and exc is None:
+                pending.result()[0].close()
+        elif pending.cancelled():
+            super().cancel()
+        elif exc is None:
+            self.set_result(pending.result())
+        elif lost(exc) and self._listener.fileno() != -1:
+            try:
+                self._again()
+            except OSError as other:
+                self.set_exception(other)
+        else:
+            self.set_exception(exc)
+
+    def cancel(self, msg=None) -> bool:
+        if self._pending is not None:
+            self._pending.cancel()
+        return super().cancel(msg)
+
+
+def about_a_lost_accept(context) -> bool:
+    """asyncio also awaits each accept in a task of its own, that nobody reads: one traceback per lost connection."""
+    coroutine = getattr(context.get("future"), "get_coro", lambda: None)()
+    return lost(context.get("exception")) and getattr(coroutine, "__name__", "") == "accept_coro"
+
+
+KEEPING_LOOP = "auto"                                   # uvicorn's own choice
+if sys.platform == "win32":
+    class _KeepingProactor(asyncio.IocpProactor):
+        def accept(self, listener):
+            return Accepting(super().accept, listener, loop=self._loop)
+
+    class KeepingLoop(asyncio.ProactorEventLoop):
+        def __init__(self) -> None:
+            super().__init__(_KeepingProactor())
+
+        def call_exception_handler(self, context) -> None:
+            if not about_a_lost_accept(context):
+                super().call_exception_handler(context)
+
+    KEEPING_LOOP = f"{__name__}:KeepingLoop"
 
 
 class _Flow(FlowControl):

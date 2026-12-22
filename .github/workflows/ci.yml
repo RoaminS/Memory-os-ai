@@ -183,6 +183,9 @@ jobs:
           uv pip install --python "${RUNNER_TEMP}/lexical/bin/python" --no-deps --only-binary :all: \
             -r v4/src/memory_os_v4/resources/qualified_runtime_constraints_lexical_ubuntu2404-x86_64-py311_v1.txt \
             -r scripts/qualify_410_pytest_pins.txt
+          # The build backend that one test of this file imports (memory_os_build.py), as in the cells. Not the whole of
+          # tools/build-requirements.txt: its packaging is older than the one of the lock.
+          uv pip install --python "${RUNNER_TEMP}/lexical/bin/python" --no-deps --only-binary :all: setuptools==84.2.1
       # The one job that has Lean: its cases, skipped everywhere else, are played here, and a skip is a failure
       # (MEMORY_OS_FORMAL_FULL, read by the tests too).
       - name: Tests of the models and of their checks, none skipped

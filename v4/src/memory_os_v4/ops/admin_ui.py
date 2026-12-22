@@ -895,7 +895,11 @@ def main(args, settings, *, out=None) -> int:
         logfile.configure("stdio")
     except ValueError:
         raise UiRefused("invalid_settings", "MEMORY_V4_LOG_LEVEL is not a logging level name.") from None
+    options = {}
+    if _winfs.WINDOWS:                                  # 4.5.0: asyncio's own loop would stop listening at the first lost accept
+        from ..http_protocol import KeepingLoop
+        options["loop_factory"] = KeepingLoop
     try:
-        return anyio.run(partial(run, args, settings, out=out))
+        return anyio.run(partial(run, args, settings, out=out), backend_options=options)
     except KeyboardInterrupt:
         raise UiRefused("interrupted", "stopped before the dashboard was served; nothing was started.") from None

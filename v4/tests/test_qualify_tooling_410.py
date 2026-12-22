@@ -3766,6 +3766,71 @@ def test_rev10_any_other_store_difference_is_a_data_modification(tmp_path, chang
     assert row["store_tolerated_engine_receipts"] == [] and row["store_comparison_refusal"]
 
 
+def access(item_id, text):
+    return lambda con: con.execute("INSERT OR REPLACE INTO store_metadata VALUES(?,?)", ("access:" + item_id, text))
+
+
+READ_ONCE = '{"count":1,"last":1795380305.5}'            # before the flush of v6 (1795380306.112706)
+
+
+def test_450_the_access_counts_written_by_the_flush_of_the_stop_are_told_and_tolerated(tmp_path):
+    before, after = around_stop(tmp_path, and_then(v6_flush, access("1", READ_ONCE)))
+    row = helper.store_compare(before, after)
+    assert row["store_logical_unchanged"] is True and row["store_raw_hash_identical"] is False
+    assert row["store_tolerated_access_counts"] == [{"item_id": "1", "count": [0, 1], "last": 1795380305.5}]
+    assert [r["sequence"] for r in row["store_tolerated_engine_receipts"]] == [5]
+
+
+ALREADY = '{"count":3,"last":1795380304.0}'
+
+
+@pytest.mark.parametrize("change, admitted", [
+    (access("1", '{"count":4,"last":1795380305.5}'), True),
+    (access("1", '{"count":3,"last":1795380305.5}'), False),        # a later access that was not counted
+    (access("1", '{"count":2,"last":1795380305.5}'), False),        # accesses forgotten
+    (access("1", '{"count":4,"last":1795380303.0}'), False),        # an earlier last one
+    (access("1", '{"count":4,"last":1795380306.5}'), False),        # later than the flush
+    (access("1", '{"count":4,"last":null}'), False),
+    (access("1", '{"count": 4, "last": 1795380305.5}'), False),     # not the text the engine writes
+    (access("1", '{"count":true,"last":1795380305.5}'), False),
+    (access("1", '{"count":4,"last":1795380305.5,"text":"x"}'), False),
+    (access("1", '{"count":4,"count":4,"last":1795380305.5}'), False),
+    (access("1", "x"), False),
+    (access("2", READ_ONCE), False),                                # no such item
+    (lambda con: con.execute("DELETE FROM store_metadata WHERE key='access:1'"), False),
+    (and_then(access("1", '{"count":4,"last":1795380305.5}'), "INSERT INTO store_metadata VALUES('other','y')"), False),
+    (and_then(access("1", '{"count":4,"last":1795380305.5}'), "UPDATE items SET text='beta'"), False),
+])
+def test_450_any_other_change_beside_an_access_count_is_a_data_modification(tmp_path, change, admitted):
+    con = receipt_store(tmp_path / "s")
+    access("1", ALREADY)(con)
+    con.commit()
+    before = helper.store_logical(tmp_path / "s")
+    change(con)
+    con.commit()
+    alone = helper.store_logical(tmp_path / "s")
+    v6_flush(con)
+    con.commit()
+    con.close()
+    row = helper.store_compare(before, helper.store_logical(tmp_path / "s"))
+    assert row["store_logical_unchanged"] is admitted and ("store_tolerated_access_counts" in row) is admitted
+    assert helper.store_compare(before, alone)["store_logical_unchanged"] is False      # without the flush: never
+
+
+def test_450_the_real_engine_closes_a_store_that_was_read_and_the_comparison_accepts_it(tmp_path):
+    """What gate P5 of the Linux cell does (second CI trial: "table changed: store_metadata")."""
+    from memory_os_v4 import MemoryV4
+    from memory_os_v4.config import Config
+    engine = MemoryV4(config=Config.lexical(data_dir=str(tmp_path / "s"), work_state=True))
+    made = engine.add_facts([{"text": "The demo item is kept."}], project="p")
+    assert engine.search("demo item", project="p")
+    before = helper.store_logical(tmp_path / "s")
+    engine.close()
+    row = helper.store_compare(before, helper.store_logical(tmp_path / "s"))
+    assert row["store_logical_unchanged"] is True and row["store_comparison_refusal"] is None
+    assert [(a["item_id"], a["count"]) for a in row["store_tolerated_access_counts"]] == [(made["added"][0], [0, 1])]
+
+
 def test_rev10_codex_counterexample_a_receipt_the_product_refuses_is_never_tolerated(tmp_path):
     """fingerprint null + recomputed record_sha256 + counter 4 -> 5: the product cannot reopen this store."""
     text = V6_FLUSH.replace('"3f7ed8844aa1b978a4258e79b619dd235a5a358d00b525e76cb83c5fe7fd58d8"', "null")

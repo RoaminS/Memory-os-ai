@@ -2,7 +2,7 @@
 <html lang="en" data-theme="auto">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src 'none'; script-src 'sha256-fd/kk5xlSeWKZIe9NWKSSaJMqZHnEcSUBbZAvKEb+hE='; style-src 'sha256-sfvswqydY992hZAQ9RdBIdKRjxoj28blUegJjOchYKQ='; base-uri 'none'; form-action 'none'; require-trusted-types-for 'script'; trusted-types 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src 'none'; script-src 'sha256-fd/kk5xlSeWKZIe9NWKSSaJMqZHnEcSUBbZAvKEb+hE='; style-src 'sha256-5svrq3BR0uSn8l6fntynm37e2ErL8oHouhyjbFNCkNU='; base-uri 'none'; form-action 'none'; require-trusted-types-for 'script'; trusted-types 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
 <meta name="referrer" content="no-referrer">
@@ -79,6 +79,8 @@ ul{list-style:none}
 .row.replaced .text{color:var(--mo-text-2)}
 .row-main{display:block;width:100%;padding:10px 12px;border:0;border-radius:var(--mo-radius);background:transparent;color:var(--mo-text);text-align:left}
 .row-main:hover{background:var(--mo-hover)}
+/* Brought into view, a row stops below the day that stays at the top (.day, 28 px and a border). */
+.row-main{scroll-margin-top:32px}
 .text{display:block;overflow-wrap:anywhere}
 .title{display:block;font-weight:500;overflow-wrap:anywhere}
 .clamp2{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}

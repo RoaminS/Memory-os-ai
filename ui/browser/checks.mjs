@@ -118,6 +118,18 @@ const cut = () => {
   return bad.slice(0, 12);
 };
 
+// From the last row to the first, as Shift+Tab does: what is seen at the top of the one that has just taken the focus.
+const covered = () => {
+  const bad = [];
+  for (const el of [...document.querySelectorAll(".row > .row-main")].reverse()) {
+    el.focus();
+    const r = el.getBoundingClientRect();
+    const hit = document.elementFromPoint((r.left + r.right) / 2, r.top + 2);
+    if (!hit || !el.contains(hit)) bad.push(el.id + " " + Math.round(r.top) + " under " + (hit ? hit.tagName + "." + hit.className : "nothing"));
+  }
+  return bad.slice(0, 6);
+};
+
 // --------------------------------------------------------------------------------------------------- the checks
 async function open(page, view) {
   await page.view((v) => document.getElementById("mo-tab-" + v).click(), view);
@@ -166,10 +178,10 @@ export const CHECKS = [
     };
     await page.view(() => document.getElementById("mo-project").focus());
     await page.press("Shift+Tab");
-    const forward = await walk("Tab");
-    assert.equal(forward.size, expected);
-    const backward = await walk("Shift+Tab");
-    assert.equal(backward.size, expected);
+    const all = (way, seen) => assert.equal(seen.size, expected, way + ": " + seen.size + " of " + expected + " controls, "
+      + [...seen.values()].map((at) => at.what).slice(-12).join(" "));
+    all("forward", await walk("Tab"));
+    all("backward", await walk("Shift+Tab"));
     await page.view(() => document.getElementById("mo-drawer-close").focus());
     await page.press("Enter");
     await until(page, drawerClosed);
@@ -290,6 +302,13 @@ export const CHECKS = [
       await page.press("Escape");
       await until(page, drawerClosed);
     }
+    // Going back up, the row that takes the focus is never under the day that stays at the top (seen in Firefox, trial r2).
+    for (const [width, height] of [[1280, 720], [320, 640], [320, 256]]) {
+      await page.size(width, height);
+      await open(page, "timeline");
+      assert.deepEqual(await page.view(covered), [], "timeline, upwards " + width + "x" + height);
+    }
+    await open(page, "facts");
     await page.size(1280, 720);
   }],
   ["every theme and every state: contrast, and axe-core when this pass has it", async (page) => {

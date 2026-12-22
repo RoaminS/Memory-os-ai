@@ -1865,7 +1865,7 @@ def _serve_http(app, host: str, port: int, on_bound) -> None:
     uvicorn's ``STARTUP_FAILURE`` (3)."""
     import uvicorn
     from uvicorn.config import STARTUP_FAILURE
-    from .http_protocol import GuardedProtocol, prepare
+    from .http_protocol import KEEPING_LOOP, GuardedProtocol, prepare
     descriptors = prepare()
     if descriptors is not None and descriptors < 1024:
         logger.warning("only %d file descriptors for this process: at most %d connections may wait for their head",
@@ -1879,7 +1879,7 @@ def _serve_http(app, host: str, port: int, on_bound) -> None:
 
     global _http_server
     http = _http_server = BoundServer(uvicorn.Config(app, host=host, port=port, log_level="warning", log_config=None,
-                                                     access_log=False, http=GuardedProtocol,
+                                                     access_log=False, http=GuardedProtocol, loop=KEEPING_LOOP,
                                                      backlog=http_security.LIMITS.accept_batch))
     try:
         http.run()
