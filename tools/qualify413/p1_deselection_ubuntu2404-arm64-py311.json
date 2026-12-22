@@ -9,7 +9,7 @@
   "sha256": "0d026a0d62ba0d4d92a60ad579b362ffc60a761e5c10d3fc3c26984a7806494b",
   "methode": "chaque entrée v7 rejouée sur l'arbre 4.1.3 (venv lexical de la cellule, PYTHONPATH des sources) ; entrées sans effet retirées (« retirees ») ; nouveaux échecs classés"
  },
- "mode": "porte P1 4.1.1 : v4/tests seulement, PYTHONPATH=v4/src:v4 (sonde), -c pyproject.toml, -m \"not slow\", -o faulthandler_timeout=60, -rs ; --ignore par fichier, --deselect par nœud (préfixe pytest)",
+ "mode": "porte P1 4.1.1 : v4/tests seulement, PYTHONPATH=v4/src:v4 (sonde), -c pyproject.toml, -m \"not slow\", -o faulthandler_timeout=900, -rs ; --ignore par fichier, --deselect par nœud (préfixe pytest)",
  "categories": {
   "L1": "fichier ignoré (4.1.1, analyse statique) : import ML (torch, sentence_transformers, faiss…) dans le module ou une fonction ; absent du venv lexical",
   "L2": "fichier ignoré (4.1.1, analyse statique) : le fichier construit un moteur ou un serveur du profil sémantique (MemoryV4(...), memory_os_v4.server…) ; faiss requis, absent du venv lexical",

@@ -178,10 +178,16 @@ def p1_workdir(root: Path, name: str):
     return free / name, free / f"{name}-junit.xml"
 
 
+# pytest writes the stack of a test after this time. The thread that writes it reads the frames of the running one without the GIL:
+# at 60 s it did so in tests that were only slow, and it is the suspected cause of the end of Python in trial r4 (Windows P1, access
+# violation in the middle of a dump). Later is rarer, not safe; a test stuck near the time limit of the suite leaves no stack.
+P1_STACK_DUMP_S = 900
+
+
 def p1_pytest_argv(python: Path, listed, cell, basetemp: Path, junit: Path, selection=None, plugins=()) -> list:
     return [str(python), "-B", "-m", "pytest", "-c", "pyproject.toml", "-q", "-p", "no:cacheprovider",
             *(arg for plugin in plugins for arg in ("-p", plugin)),
-            "-o", "faulthandler_timeout=60", f"--basetemp={basetemp}", f"--junitxml={junit}", "-rs", "v4/tests",
+            "-o", f"faulthandler_timeout={P1_STACK_DUMP_S}", f"--basetemp={basetemp}", f"--junitxml={junit}", "-rs", "v4/tests",
             "-m", "not slow", *(p1_selection(listed, cell) if selection is None else selection)]
 
 

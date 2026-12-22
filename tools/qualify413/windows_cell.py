@@ -1871,7 +1871,7 @@ class Run:
         self.check("the package imported is that of the SOURCES of the checkout; the distribution is not installed; "
                    "no MEMORY_V4_BUILD_COMMIT", lc.p1_probe_ok(probe, env), probe)
         common = [venv / "Scripts/python.exe", "-B", "-m", "pytest", "-c", "pyproject.toml", "-q", "-p",
-                  "no:cacheprovider", "-p", "p1_marker_plugin", "-o", "faulthandler_timeout=60",
+                  "no:cacheprovider", "-p", "p1_marker_plugin", "-o", f"faulthandler_timeout={lc.P1_STACK_DUMP_S}",
                   # A collection error is still ONE error case of the JUnit report (the gate requires 0 error); without
                   # this option pytest stops the whole run at collection (run 46917490450: 3 Windows collection errors),
                   # and nothing else is measured.

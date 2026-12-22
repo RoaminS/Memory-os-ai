@@ -7,7 +7,7 @@
   "sha256": "b76cb33881e7048569beae745a6f9e2f34cd63d3e7e673e4f5e8c2b791f9bf4b",
   "methode": "lexicale et section de cellule reprises de la liste Linux x86_64 (mêmes causes) ; entrées Windows (w, k) et familles de marqueurs établies sur la suite B du run 46884090408 (79108ac, windows-dev.yml, suite B : TEMP sous C:\\mos-w1, un fichier par pytest)"
  },
- "mode": "porte P1 Windows : v4/tests, PYTHONPATH=v4/src;v4 (sonde), -c pyproject.toml, -m \"not slow and not posix_only\", -o faulthandler_timeout=60, -rs ; --ignore par fichier, --deselect par nœud (préfixe pytest) ; marqueurs posix_only par fonction, chacun avec un code de famille motivé ci-dessous, inventaire exact (marqueurs_attendus)",
+ "mode": "porte P1 Windows : v4/tests, PYTHONPATH=v4/src;v4 (sonde), -c pyproject.toml, -m \"not slow and not posix_only\", -o faulthandler_timeout=900, -rs ; --ignore par fichier, --deselect par nœud (préfixe pytest) ; marqueurs posix_only par fonction, chacun avec un code de famille motivé ci-dessous, inventaire exact (marqueurs_attendus)",
  "categories": {
   "L1": "fichier ignoré (4.1.1, analyse statique) : import ML (torch, sentence_transformers, faiss…) dans le module ou une fonction ; absent du venv lexical",
   "L2": "fichier ignoré (4.1.1, analyse statique) : le fichier construit un moteur ou un serveur du profil sémantique (MemoryV4(...), memory_os_v4.server…) ; faiss requis, absent du venv lexical",

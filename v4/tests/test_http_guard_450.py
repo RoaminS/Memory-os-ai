@@ -1289,10 +1289,9 @@ def test_a_stranger_reads_little_until_its_head_is_whole_and_a_silent_one_goes_b
         talking.sendall(head[:20])                          # a head that is not whole yet
         silent = [socket.create_connection(("127.0.0.1", running.port), timeout=WAIT_S) for _ in range(2)]
         try:
-            table = strangers(running)
             deadline = time.monotonic() + WAIT_S
-            while len(table) < 3 and time.monotonic() < deadline:
-                time.sleep(0.01)
+            while len(table := strangers(running)) < 3 and time.monotonic() < deadline:     # read again: it has no table
+                time.sleep(0.01)                                                            # before its first connection
             assert {vars(one.transport).get("max_size") for one in table} == {
                 None if sys.platform == "win32" else http_protocol.STRANGER_READ}       # the proactor has no such setting
             late = socket.create_connection(("127.0.0.1", running.port), timeout=WAIT_S)       # one too many

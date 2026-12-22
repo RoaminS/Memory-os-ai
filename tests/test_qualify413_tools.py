@@ -177,13 +177,24 @@ def test_p1_list_check_refuses_unmotivated_or_foreign_entries():
         assert tool.p1_list_problems(bad, "ubuntu2404-arm64-py311"), mutate
 
 
+def test_the_p1_gates_dump_a_stack_after_the_same_900_seconds():
+    """Trial r4: at 60 s, Python ended in the middle of P1 while the stack of a slow test was read."""
+    assert load("linux_cell").P1_STACK_DUMP_S == 900
+    for name in ("linux_cell.py", "windows_cell.py"):
+        text = (ROOT / "tools/qualify413" / name).read_text(encoding="utf-8")
+        assert re.findall(r"faulthandler_timeout=(\{?[\w.]+)", text) == [
+            "{P1_STACK_DUMP_S" if name == "linux_cell.py" else "{lc.P1_STACK_DUMP_S"]
+    for path in sorted((ROOT / "tools/qualify413").glob("p1_deselection_*.json")):
+        assert "faulthandler_timeout=900" in json.loads(path.read_text(encoding="utf-8"))["mode"]
+
+
 def test_p1_command_is_that_of_the_4_1_1_gate(tmp_path):
     tool = load("linux_cell")
     cell = "ubuntu2404-arm64-py311"
     listed = p1_list(cell)
     argv = tool.p1_pytest_argv(Path("py"), listed, cell, tmp_path / "bt", tmp_path / "j.xml")
     assert "v4/tests" in argv and "tests" not in argv and "-rs" in argv
-    assert argv[argv.index("-o") + 1] == "faulthandler_timeout=60" and argv[argv.index("not slow") - 1] == "-m"
+    assert argv[argv.index("-o") + 1] == f"faulthandler_timeout={tool.P1_STACK_DUMP_S}" and argv[argv.index("not slow") - 1] == "-m"
     selection = tool.p1_selection(listed, cell)
     n_common = len(listed["lexicale"]["ignore"]) + len(listed["lexicale"]["deselect"])
     assert len(selection) == n_common + len(listed["par_cellule"][cell]["deselect"])
