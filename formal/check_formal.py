@@ -332,7 +332,7 @@ import Replay
 open Lean Elab Command in
 #eval show CommandElabM Unit from do
   let env ← getEnv
-  let mut count := 0
+  let mut count : Nat := 0
   for (name, _) in env.constants.map₁.toList do
     if let some index := env.getModuleIdxFor? name then
       let module := env.header.moduleNames[index.toNat]!

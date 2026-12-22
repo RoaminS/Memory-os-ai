@@ -62,7 +62,7 @@ def test_windows_dev_steps_measure_winfs_then_the_suite_and_keep_the_evidence():
     assert "continue-on-error: true" in suite and "!cancelled()" in suite and "timeout-minutes:" in suite
     assert "tools/w1/w1_suite.py" in suite and "--budget 2700 --per-file 240" in suite   # the W0 bounds
     private = next(s for s in steps if s.startswith("name: Portable suite B"))
-    assert "continue-on-error: true" in private and "--budget 2700 --per-file 240" in private
+    assert "continue-on-error: true" in private and "--budget 5400 --per-file 240" in private    # 4.5.0: the whole of it
     assert '$env:TEMP = $env:TMP = $env:TMPDIR = "C:\\mos-w1\\tmp"' in private
     assert '$env:TEMP = $env:TMP = $env:TMPDIR = "C:\\mos-w1\\winfs"' in winfs
     # 4.3.0, W2: the store tests, the same verdict (exact inventory of THEIR module, pytest 0), before the suites.

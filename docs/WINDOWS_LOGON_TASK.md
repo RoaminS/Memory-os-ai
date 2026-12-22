@@ -42,6 +42,11 @@ Each command prints one JSON object. Without `--apply`, nothing changes.
 - A program that another account could change is refused, and the reason names the folder and the account. `Program
   Files`, your profile and the folders of `uv` (its junctions included) are accepted as long as only you, the system and
   the administrators may write there.
+- The operations directory itself may be readable by other accounts (installations made before 4.5.0 let it inherit the
+  rights of your profile), but it must be a real folder, belong to you, the system or the administrators, and nobody else
+  may write, create, delete or replace anything there. What it holds stays strictly private, reading included: `logs`,
+  the definition, the records and `logon-task.removed`. Otherwise `create` refuses (`private_directory_unsafe`), names the
+  folder and the account, and changes no permission. A new installation creates that directory private.
 - If what Windows registered is not exactly what was asked, the task is left as it is: not attested and not changed. Its
   definition is withdrawn, which only keeps our supervisor from running; the task itself stays registered and, unless
   Windows disabled it, runs at each of your logons whatever command it holds. `create` says so (`left_in_scheduler`,

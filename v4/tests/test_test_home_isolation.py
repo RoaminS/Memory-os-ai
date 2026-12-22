@@ -100,6 +100,14 @@ WITNESSES = {       # what is put in place (file: source), and who the message m
 }
 
 
+def written(tmp_path):
+    """Where the new pytest may write: its own guard refuses the rest of the real HOME, and P1 on Linux keeps ``tmp_path``
+    under it."""
+    folder = tmp_path / "tree/.local-qualification"
+    folder.mkdir(parents=True, exist_ok=True)
+    return folder
+
+
 def suite(tmp_path, files, *options, folder="v4/tests", keep=False):
     """A tree of its own with the REAL ``conftest.py`` files and these tests, played by a new pytest: (code, output). ``keep``:
     with the files that Python and pytest write beside the sources."""
@@ -117,7 +125,7 @@ def suite(tmp_path, files, *options, folder="v4/tests", keep=False):
     if keep:
         env.pop("PYTHONDONTWRITEBYTECODE")
     done = subprocess.run([sys.executable, *(() if keep else ("-B",)), "-m", "pytest", "-q", "-p", "no:cacheprovider", "-rA", "-c", str(tree / "pytest.ini"),
-                           "--rootdir", str(tree), "--basetemp", str(tmp_path / "base"), *(option.format(tree=tree) for option in options),
+                           "--rootdir", str(tree), "--basetemp", str(written(tmp_path) / "base"), *(option.format(conftest=tree / "v4/tests/conftest.py") for option in options),
                            str(tree / folder)], cwd=tree, env=env, capture_output=True, text=True, timeout=120)
     return done.returncode, done.stdout + done.stderr
 
@@ -134,9 +142,9 @@ def ways(tmp_path, folder):
     """``ways_to_name_450`` played: {the name of a test: (what it did, its message)}; a parametrized test once by case."""
     from xml.etree import ElementTree
     source = (Path(__file__).resolve().parent / "ways_to_name_450.py").read_text(encoding="utf-8")
-    _, output = suite(tmp_path, {"test_ways.py": source}, "--junitxml", str(tmp_path / "ways.xml"), folder=folder)
+    _, output = suite(tmp_path, {"test_ways.py": source}, "--junitxml", str(written(tmp_path) / "ways.xml"), folder=folder)
     played = {}
-    for case in ElementTree.parse(tmp_path / "ways.xml").iter("testcase"):      # noqa: S314 - written by the pytest above
+    for case in ElementTree.parse(written(tmp_path) / "ways.xml").iter("testcase"):      # noqa: S314 - written by the pytest above
         failure = case.find("failure")
         played[case.get("name")] = ("failed", failure.get("message", "") + (failure.text or "")) if failure is not None else (
             "skipped" if case.find("skipped") is not None else "error" if case.find("error") is not None else "passed", "")
@@ -191,14 +199,14 @@ PRESENT = {"test_present.py": "def test_present(request):\n    assert request.no
                                                        "@pytest.hookimpl(hookwrapper=True)\ndef pytest_fixture_setup(fixturedef):\n    yield\n",
                                                        "sub/test_below.py": PRESENT["test_present.py"]}, (), 0),
     ("the plugins that have a name", {}, ("-p", "no:memory-home-isolation", "-p", "no:memory-secret-guard", "-p", "no:conftest"), 0),
-    ("its path as a plugin", {}, ("-p", "no:{tree}/v4/tests/conftest.py"), (1, 4)),      # refused by pytest itself since 9.2; before, seen
+    ("its path as a plugin", {}, ("-p", "no:{conftest}"), (1, 4)),      # refused by pytest itself since 9.2; before, seen
     ("files imported otherwise", {}, ("--import-mode=importlib",), 0),
     ("assertions left as they are", {}, ("--assert=plain",), 1),
     ("a body in a file that pytest does not rewrite", {"helper.py": "def test_far():\n    pass\n", "test_far.py": "from helper import test_far\n"}, (), 1),
     ("no conftest at all", {}, ("--noconftest",), 1),
     ("unregistered by a conftest below", {"sub/conftest.py": "def pytest_itemcollected(item):\n    manager = item.config.pluginmanager\n"
                                           "    for name, plugin in list(manager.list_name_plugin()):\n"
-                                          "        if name.endswith('v4/tests/conftest.py') and plugin:\n            manager.unregister(plugin)\n",
+                                          "        if name.replace(chr(92), '/').endswith('v4/tests/conftest.py') and plugin:\n            manager.unregister(plugin)\n",
                                           "sub/test_below.py": PRESENT["test_present.py"]}, (), 1)])
 def test_the_check_is_never_taken_away_in_silence(tmp_path, name, files, options, code):
     """What would disable it makes the test of its presence fail (one in each of ``v4/tests``, ``s4`` and ``tests``)."""
@@ -383,7 +391,7 @@ def test_no_status_of_pytest_lets_through_a_body_that_was_not_checked(tmp_path, 
     """Codex, r6: XFAIL did. Every status, by phase: with the check played, each test keeps its own; with a caller lent, or with
     a body that does not carry the check, whatever would not be a failure becomes one. Only what is said before the call stays out."""
     import json
-    record = tmp_path / "statuses.jsonl"
+    record = written(tmp_path) / "statuses.jsonl"
     monkeypatch.setenv("STATUSES", str(record))
     source = STATUSES.replace("{lend}", "" if unseen == "seen" else "@Named()")
     files = {"sub/conftest.py": RECORD, "sub/test_new.py": source}

@@ -57,7 +57,7 @@ from .maintenance import MaintenanceDenied, MaintenancePolicy, MaintenanceWindow
 from .purge_registry import PurgeRegistryError
 from .qualification import QualificationMetrics, enabled_from_env, result_text
 from .migrate import resolve_under_home as _resolve_under_home
-from .temporal import begin_time_notices, end_time_notices, iso_to_timestamp
+from .temporal import begin_time_notices, end_time_notices, iso_to_timestamp, utc_datetime
 from .text import tokenize
 from .tool_annotations import TOOL_ANNOTATIONS
 from . import __version__, models
@@ -302,7 +302,10 @@ def parse_iso(value: str | float | int | None) -> float | None:
 def _iso(ts: float | None) -> str | None:
     if ts is None:
         return None
-    return datetime.fromtimestamp(float(ts), tz=None).astimezone().isoformat()
+    try:
+        return datetime.fromtimestamp(float(ts), tz=None).astimezone().isoformat()
+    except OSError:                 # Windows knows no local time before 1970: UTC
+        return utc_datetime(float(ts)).isoformat()
 
 
 def _round_floats(obj: Any) -> Any:
@@ -2108,6 +2111,9 @@ def run() -> None:
         if args.transport == "http":
             _run_http(args.host, args.port, warm=args.warm)
         else:
+            # 4.5.0 (trial r1): the engine and numpy BEFORE standard input is read, as in 4.4.1. On Windows a native library
+            # that looks at standard input while a thread waits on it never returns: the first tool call hung.
+            from . import memory  # noqa: F401
             _own_the_model_stdio()
             asyncio.run(_run_stdio())
     finally:

@@ -334,6 +334,7 @@ def test_strangers_get_a_quarter_of_the_descriptors_within_bounds(soft, allowed)
     assert http_security.stranger_budget(LIMITS, soft) == allowed
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX: the descriptors of a process are limited by setrlimit")
 def test_the_soft_limit_of_descriptors_is_raised_towards_the_hard_one_and_sets_the_budget(monkeypatch):
     import resource
     calls, state = [], {"limit": (256, 4096)}
@@ -1151,7 +1152,8 @@ def test_a_stranger_reads_little_until_its_head_is_whole_and_a_silent_one_goes_b
             deadline = time.monotonic() + WAIT_S
             while len(table) < 3 and time.monotonic() < deadline:
                 time.sleep(0.01)
-            assert {vars(one.transport).get("max_size") for one in table} == {http_protocol.STRANGER_READ}
+            assert {vars(one.transport).get("max_size") for one in table} == {
+                None if sys.platform == "win32" else http_protocol.STRANGER_READ}       # the proactor has no such setting
             late = socket.create_connection(("127.0.0.1", running.port), timeout=WAIT_S)       # one too many
             assert closing(silent[0], 2.0) and not closing(talking, 0.3) and not closing(silent[1], 0.3)
             talking.sendall(head[20:] + b"\r\n")

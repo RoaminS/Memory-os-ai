@@ -5873,6 +5873,14 @@
      "origine": "4.5.0 (Lots 1 à 7)"
     },
     {
+     "noeud": "tests/test_logon_task_windows_450.py::test_windows_the_state_folder_may_be_read_by_others_never_written",
+     "categorie": "t",
+     "motif": "cas natif de windows-task.yml : exige son environnement et le système Windows qu'il prépare",
+     "preuve": "jamais joué par P1 : décidé sur le workflow (windows-task.yml) et la docstring du module, sans échec observé",
+     "couverture": "windows-task.yml, inventaire exact (aucune valeur de porte)",
+     "origine": "4.5.0 (Lots 1 à 7)"
+    },
+    {
      "noeud": "tests/test_logon_task_windows_450.py::test_windows_a_standard_account_creates_its_own_task_and_cannot_touch_another",
      "categorie": "t",
      "motif": "cas natif de windows-task.yml : exige son environnement et le système Windows qu'il prépare",
@@ -7277,6 +7285,7 @@
     "tests/test_locks_and_clients_411.py": 1,
     "tests/test_ops.py": 8,
     "tests/test_owned_model_cache_service.py": 58,
+    "tests/test_restart_review_450.py": 42,
     "tests/test_service_411.py": 303,
     "tests/test_setup_lifecycle_410_setup.py": 119,
     "tests/test_setup_profile_410_setup.py": 6,
@@ -7378,20 +7387,20 @@
   "ignore": 67,
   "ignore_cellule": 2,
   "deselect_commun": 254,
-  "deselect_cellule": 256,
+  "deselect_cellule": 257,
   "deselect_cellule_par_categorie": {
    "g": 25,
    "h": 20,
    "i": 31,
    "j": 1,
    "k": 87,
-   "t": 13,
+   "t": 14,
    "v": 13,
    "w": 47,
    "x": 19
   },
   "sauts_prevus": 30,
-  "marqueurs_posix_only": 1250,
+  "marqueurs_posix_only": 1292,
   "fonctions_marquees_w7p1b": 428,
   "marqueurs_posix_only_avant_w7p1b": 121,
   "ignore_440": 4
@@ -12056,6 +12065,26 @@
    "verdict": "non_critique",
    "mecanisme": "launchd-sim",
    "contrepartie_partielle": "test_sqlite_routes_411::test_quickstart_refusal_is_actionable_on_a_cell_with_a_standalone_route[ubuntu2404-arm64-py311] — windows-cell.yml / job windows-p1 / étape « Gate P1 (windows-x86_64-py311) »"
+  },
+  "tests/test_restart_review_450.py::test_a_backup_whose_service_came_back_without_being_ready_succeeds_with_a_warning": {
+   "famille": "launchd-sim",
+   "items": 41,
+   "cas_en_echec_windows": 41,
+   "cause": "test_ops._no_service simule un hôte macOS et son launchctl : la sauvegarde y observe le job par os.getuid, absent sous Windows (essai CI r1, windows-dev, 2026-12-21) ; même cause que les cas de test_ops.py",
+   "contrepartie": "",
+   "limite": "",
+   "nature": "posix",
+   "mecanisme": "launchd-sim"
+  },
+  "tests/test_restart_review_450.py::test_a_backup_never_takes_another_process_for_the_service_put_back": {
+   "famille": "launchd-sim",
+   "items": 1,
+   "cas_en_echec_windows": 1,
+   "cause": "test_ops._no_service simule un hôte macOS et son launchctl : la sauvegarde y observe le job par os.getuid, absent sous Windows (essai CI r1, windows-dev, 2026-12-21) ; même cause que les cas de test_ops.py",
+   "contrepartie": "",
+   "limite": "",
+   "nature": "posix",
+   "mecanisme": "launchd-sim"
   }
  },
  "h_retires_w7p1b": [

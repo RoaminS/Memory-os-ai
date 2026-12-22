@@ -277,7 +277,7 @@ export const CHECKS = [
     await open(page, "facts");
   }],
   ["zoom 200% and 320 px: nothing is cut, nothing scrolls sideways", async (page) => {
-    for (const [width, height] of [[1280, 720], [640, 360], [360, 640], [320, 640], [320, 256]]) {
+    for (const [width, height] of [[1280, 720], [640, 360], [420, 640], [360, 640], [320, 640], [320, 256]]) {
       await page.size(width, height);
       for (const view of ["facts", "tasks", "timeline"]) {
         await open(page, view);

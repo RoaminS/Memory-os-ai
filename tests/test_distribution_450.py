@@ -198,7 +198,7 @@ def test_the_native_tests_that_need_a_session_have_a_twin_that_does_not():
              and node.name.startswith("test_windows_")}
     session = {name for name, text in tests.items() if "needs_a_session()" in text}
     s4u = {name for name, text in tests.items() if "under_s4u()" in text}
-    assert len(tests) == 13 and len(session) == 3 and len(s4u) == 4 and not session & s4u
+    assert len(tests) == 14 and len(session) == 3 and len(s4u) == 4 and not session & s4u
     assert {name for name, text in tests.items() if "'start', '--apply'" in text} <= session       # the product's own task
 
 

@@ -777,6 +777,8 @@ def _refused(base, exc) -> dict:
     # Only messages that cannot quote a stored value: our own, SQLite's and the system's.
     why = (str(exc) if type(exc) is RuntimeError or isinstance(exc, sqlite3.Error)
            else getattr(exc, "strerror", None) or "refused")
+    if isinstance(exc, sqlite3.Error) and getattr(exc, "sqlite_errorname", None):
+        why += f" ({exc.sqlite_errorname})"         # a constant of SQLite, which tells one disk I/O error from another
     return {**base, "code": "purge_failed", "error": f"{type(exc).__name__}: {why}; nothing was changed in the store"}
 
 

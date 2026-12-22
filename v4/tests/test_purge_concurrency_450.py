@@ -236,7 +236,11 @@ def test_a_registry_replaced_while_it_is_read_is_not_damaged(settings, monkeypat
             replaced.append(path.with_name("new"))
             replaced[0].write_bytes(path.read_bytes())
             os.chmod(replaced[0], 0o600)
-            registry_mod._winfs.replace(replaced[0], path)
+            if os.name == "nt":                 # Windows refuses to replace a file that is open: what we read stays
+                with pytest.raises(registry_mod._winfs.FileBusyError):
+                    registry_mod._winfs.replace(replaced[0], path)
+            else:
+                registry_mod._winfs.replace(replaced[0], path)
         return fd
     monkeypatch.setattr(registry_mod._winfs, "open", opening)
     assert registry_mod.load(path).entries and replaced

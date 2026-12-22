@@ -119,7 +119,7 @@ button.section-head:hover{color:var(--mo-text)}
 .drawer{position:absolute;inset:0;z-index:5;width:auto;border-left:0}
 .row-main{padding:10px}
 }
-/* 320 px wide (WCAG 1.4.10): a third row for the bar, nothing left out. */
-@media (max-width:359px){.bar{grid-template-columns:auto minmax(0,1fr) auto;grid-template-areas:"brand state theme" "tabs tabs tabs" "tools tools tools";grid-template-rows:var(--mo-bar-h) var(--mo-sub-h) var(--mo-sub-h)}.seg{justify-self:start}}
+/* Narrow, down to 320 px (WCAG 1.4.10): a third row for the bar, nothing left out. The two rows need up to 379 px with a wide font. */
+@media (max-width:419px){.bar{grid-template-columns:auto minmax(0,1fr) auto;grid-template-areas:"brand state theme" "tabs tabs tabs" "tools tools tools";grid-template-rows:var(--mo-bar-h) var(--mo-sub-h) var(--mo-sub-h)}.seg{justify-self:start}.toolbar .count{white-space:normal}}
 /* A window so low (zoom) that the bars would leave nothing to the list: the whole panel scrolls. */
 @media (max-height:419px){.panel{overflow:auto}.scroll{flex:none;overflow:visible}}

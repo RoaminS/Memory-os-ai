@@ -133,8 +133,8 @@ browser console free of CSP or Trusted Types violations.
 
 ## Known limits (4.4.0)
 
-Top bar: one row of 44 px from 720 px wide; narrower (an `aux_pane` of 380-460 px), two rows of 44 px + 36 px (brand,
-tabs and theme on the first; state, project and search on the second); below 360 px, three rows (4.5.0). This is an interpretation of the addendum
+Top bar: one row of 44 px from 720 px wide; narrower, two rows of 44 px + 36 px (brand, tabs and theme on the first;
+state, project and search on the second); below 420 px, three rows (4.5.0: the two rows need up to 379 px with a wide font). This is an interpretation of the addendum
 ("compact 44px top bar"); a one-row narrow variant (search behind an icon, state as a dot) is a Point B decision. Three
 task statuses (`open`, `blocked`, `done`; `in_progress` of the addendum is a Point B decision, A14). The
 timeline is the change feed of one project, oldest first ("Load more"; a newest-first order is not implemented, A8); "As of"

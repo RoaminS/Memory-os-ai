@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 from copy import deepcopy
-from datetime import datetime, timezone
 import hashlib
 import json
 import math
@@ -11,6 +10,7 @@ import uuid
 
 from .code_anchors import normalize as normalize_anchors, restorable as restorable_anchors
 from .extract import normalize_client_facts, _coerce_time
+from .temporal import utc_datetime
 from .fact_updates import duplicate_compatible, equivalent_assertions, replacement_sweep, validate_replacements
 
 
@@ -99,7 +99,7 @@ def prepare(engine, facts, project, parent_ids=None, event_time=None, source='cl
         p['valid_from'] = nf['valid_from'] if nf['valid_from'] is not None else p['event_time']
         for key in ('event_time', 'valid_from', 'valid_until'):
             if p.get(key) is not None:
-                p[key] = datetime.fromtimestamp(p[key], timezone.utc).isoformat()
+                p[key] = utc_datetime(p[key]).isoformat()
         for key in ('keywords', 'facets'):
             if raw.get(key) is not None:
                 p[key] = deepcopy(raw[key])

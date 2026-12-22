@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import contextlib
 import dataclasses
+import faulthandler
 import hashlib
 import importlib.util
 import json
@@ -209,6 +210,13 @@ def content(directory):
                 for table in tables}
         meta = json.loads(db.execute("SELECT value_json FROM store_metadata WHERE key='metadata'").fetchone()[0])
         return {**rows, "identity": meta["store_instance_id"]}
+
+
+@pytest.fixture(autouse=True)
+def no_dump_of_a_traced_thread():
+    """``faulthandler_timeout`` reads the frames of the running thread without the GIL; under a tracer, which makes and drops
+    them by the thousand, that read freed memory and ended Python (trial r1, Windows, access violation)."""
+    faulthandler.cancel_dump_traceback_later()
 
 
 def swept(act, target=None, *, modules=False):
@@ -551,6 +559,7 @@ NATIVE = {
     "struct": "unpack_from",
     "sys": "exc_info modules platform",
     "telemetry.py": "Metrics",
+    "temporal.py": "utc_datetime",
     "threading": "Event Lock RLock Thread local",
     "time": "monotonic sleep time",
     "traceback": "clear_frames format_tb",

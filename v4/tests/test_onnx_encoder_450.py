@@ -409,7 +409,7 @@ def test_another_machine_or_version_is_another_identity(m):
     fx.install(m.cache, m.data)
     encoder = onnx_embed.OnnxEmbedder()
     seen = [encoder.encoding_profile()]
-    for machine in ("x86_64", "riscv64"):
+    for machine in ("sparc64", "riscv64"):                  # neither is a machine the tests run on
         m.patch.setattr(onnx_embed.platform, "machine", lambda machine=machine: machine)
         seen.append(encoder.encoding_profile())
     fx.use_runtime(m.patch, versions={"tokenizers": "0.23.0"})

@@ -14,6 +14,7 @@ import logging
 import os
 from pathlib import Path, PureWindowsPath
 import shutil
+import sys
 from types import SimpleNamespace
 
 import pytest
@@ -599,11 +600,19 @@ def test_r3_2_a_stdio_server_stopped_by_a_signal_during_its_copy_leaves_nothing(
         seen.append(sorted(path.name[:20] for path in m.owned.iterdir()))
         signal.raise_signal(getattr(signal, name))
     monkeypatch.setattr(provision, "_staged_copy", stopped)
-    with pytest.raises(SystemExit) as stop:
-        server.run()
+    console = (signal.SIGINT, signal.SIGBREAK) if sys.platform == "win32" else ()
+    kept = {signum: signal.getsignal(signum) for signum in console}
+    try:
+        with pytest.raises(SystemExit) as stop:
+            server.run()
+        after = signal.getsignal(signal.SIGTERM), signal.getsignal(signal.SIGINT)
+    finally:
+        for signum, handler in kept.items():
+            signal.signal(signum, handler)
     assert stop.value.code == 0 and len(seen) == 1 and len(seen[0]) == 2       # the lock and the staging folder were there
     assert not any(m.owned.iterdir())
-    assert (signal.getsignal(signal.SIGTERM), signal.getsignal(signal.SIGINT)) == before
+    # Windows (W7-FIX4): once the stop has begun, a further Ctrl+C is ignored until the process ends.
+    assert after == ((before[0], signal.SIG_IGN) if console else before)
     monkeypatch.setattr(provision, "_staged_copy", real)
     server._own_the_model_stdio()
     assert provision.cache_state(m.owned) == "ready"

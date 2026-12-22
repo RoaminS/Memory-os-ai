@@ -10,7 +10,7 @@ the guard (``http_security.LocalHTTPGuard``) has said yes. The guard sees reques
   be waiting there), else the oldest. Closing the newcomer instead, when it is silent, was measured worse: a client of the
   owner is often accepted before its first bytes arrive (``bench/hostile_450.py``, mute). A connection closed here frees its descriptor
   only at the next turn of the loop, and asyncio accepts as many connections in one turn as the listen backlog: the server
-  listens with ``Limits.accept_batch`` (uvicorn's 2 048 let a batch of strangers exhaust 256 descriptors). While it is a stranger, a connection reads ``STRANGER_READ`` bytes at a time.
+  listens with ``Limits.accept_batch`` (uvicorn's 2 048 let a batch of strangers exhaust 256 descriptors). While it is a stranger, a connection reads ``STRANGER_READ`` bytes at a time (Windows: the 64 KiB of asyncio's proactor transport, which has no such setting).
 - The bytes are given to the parser ``SLICE`` at a time, the event loop running in between: h11 parses everything it holds
   in one go, and 256 KiB in fragments of one byte took it 0.2 s during which nobody else was served. A body announced by
   its length costs one event whatever its size: ``WIDE_SLICE``.

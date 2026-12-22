@@ -6,10 +6,12 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import signal
 import socket
 import sqlite3
 import subprocess
 import sys
+import time
 
 from memory_os_v4 import Config, MemoryItem, MemoryV4, server
 from memory_os_v4 import purge_registry as registry_mod
@@ -72,8 +74,15 @@ def start_server(settings, store_dir, *options, port=None):
            "MEMORY_V4_RETRIEVAL_PROFILE": "lexical", "MEMORY_V4_STORE_BACKEND": "sqlite_s1",
            "MEMORY_V4_TOKEN_FILE": str(settings.token_file), "MEMORY_V4_URL": f"http://127.0.0.1:{port}/mcp/",
            "PYTHONDONTWRITEBYTECODE": "1"}
+    group = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" else {}
     return subprocess.Popen([sys.executable, "-m", "memory_os_v4", "--transport", "http", "--host", "127.0.0.1", "--port",
-                             str(port), *options], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env), port
+                             str(port), *options], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env, **group), port
+
+
+def ask_to_stop(process):
+    """The stop a user or a service manager asks for. On Windows ``terminate`` kills: there it is Ctrl+Break."""
+    if process.poll() is None:
+        process.send_signal(signal.CTRL_BREAK_EVENT if os.name == "nt" else signal.SIGTERM)
 
 
 STAND_IN = """
@@ -151,6 +160,9 @@ def fill(project, text):
     """Every writer of the product, in one project; returns identifiers."""
     ids = {"save": call("memory_chat_save", save_arguments(project, text, "save"))}
     fact = ids["save"]["facts"]["added"][0]
+    now = time.time()
+    while time.time() <= now:           # a replacement is valid strictly after its target: Windows' clock moves by 15.6 ms
+        time.sleep(0.001)
     correction = {"project": project, "request_id": "fix", "reason": f"reason {text}", "facts": [
         {"text": f"corrected {text}", "replaces": [fact], "entities": [text]}]}
     ids["fix"] = call("memory_add_facts", correction)

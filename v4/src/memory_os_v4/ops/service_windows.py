@@ -282,6 +282,10 @@ def _facts_windows(path) -> dict:
     return {"kind": kind, "owner": security.owner, "aces": security.aces}
 
 
+def _accounts(sids) -> str:
+    return ", ".join(f"{sid} ({_winfs.sid_name(sid)})" if _winfs.sid_name(sid) else str(sid) for sid in sids)
+
+
 def program_problem(path: str, *, mine, closed=(), facts=None, resolve=None):
     """Why another account could change the program ``path`` that a logon starts, or None.
 
@@ -295,9 +299,6 @@ def program_problem(path: str, *, mine, closed=(), facts=None, resolve=None):
     refused and said so, never called changeable."""
     facts, resolve = facts or _facts_windows, resolve or (lambda p: os.path.realpath(p, strict=True))
     trusted = {*mine, *_winfs.SYSTEM_OWNER_SIDS, _winfs.OWNER_RIGHTS_SID}
-
-    def who(sids):
-        return ", ".join(f"{sid} ({_winfs.sid_name(sid)})" if _winfs.sid_name(sid) else str(sid) for sid in sids)
 
     def walk(target, shut, *, links):
         shut = [ntpath.normcase(folder).rstrip("\\") + "\\" for folder in shut]
@@ -314,13 +315,13 @@ def program_problem(path: str, *, mine, closed=(), facts=None, resolve=None):
                     item == target and found["kind"] == "directory"):
                 return f"{item}: not a plain file or folder"
             if found["owner"] not in trusted:
-                return f"{item}: it belongs to another account, {who([found['owner']])}"
+                return f"{item}: it belongs to another account, {_accounts([found['owner']])}"
             exposed = (found["kind"] == "link" or item in chain[:2]
                        or any((ntpath.normcase(item) + "\\").startswith(folder) for folder in shut))
             others = _winfs.aces_granting(found["aces"], _winfs.WRITE_RIGHTS if exposed else _winfs.REPLACE_RIGHTS,
                                           trusted=trusted)
             if others:
-                return f"{item}: another account may change it: {who(others)}"
+                return f"{item}: another account may change it: {_accounts(others)}"
         return None
 
     def real(item):
@@ -335,6 +336,54 @@ def program_problem(path: str, *, mine, closed=(), facts=None, resolve=None):
         from .diagnostics import os_error_label
         return f"{path}: the file it leads to cannot be read ({os_error_label(exc)})"
     return None if ntpath.normcase(final) == ntpath.normcase(path) else walk(final, final_closed, links=False)
+
+
+CREATOR_OWNER_SID = "S-1-3-0"             # in an inheritable ACE: whoever creates the entry
+
+
+def container_problem(path, *, sid, mine, facts=None):
+    """Why the operations directory ``path`` may not hold the files of the task (a sentence that names the folder at
+    fault: this one or one above it), or None (4.5.0, Romain's decision of
+    2026-12-22, for this ONE folder). An installation made before 4.5.0 let it inherit the rights of the profile, so other
+    accounts may READ it; nobody else may write there. Every private thing it holds keeps the strict rule, read included:
+    ``logs`` and ``logon-task.removed`` (``unsafe_directory``), the definition and the records (``_read_private``).
+
+    The folder itself: a real folder, never a link or a reparse point, on local NTFS; it belongs to this user (``sid``),
+    SYSTEM or Administrators; no other account has a right to write, create, delete or replace, on the folder or by
+    inheritance on what is created in it (an inherit-only ACE counts; CREATOR OWNER is one of those three, the only ones
+    who create there). Every folder above it: the anchor rule of the backup key path
+    (``backup._check_key_directories_windows``). What cannot be read or interpreted is refused. No ACL is ever changed."""
+    facts, path = facts or _facts_windows, str(path)
+    if not ntpath.splitdrive(path)[0] or not ntpath.isabs(path) or ".." in re.split(r"[\\/]", path):
+        return f"{path}: not an absolute path of a drive"
+    chain = [ntpath.normpath(path)]
+    while ntpath.dirname(chain[-1]) != chain[-1]:
+        chain.append(ntpath.dirname(chain[-1]))
+    for item in reversed(chain):
+        try:
+            found = facts(item)
+        except (OSError, ValueError) as exc:
+            from .diagnostics import os_error_label
+            return f"{item}: its owner and rights cannot be read ({os_error_label(exc)})"
+        if found["kind"] != "directory":
+            return f"{item}: a link, a junction or not a folder"
+        owner, aces = found["owner"], found["aces"]
+        if item != chain[0]:
+            guard = _winfs.directory_rights(owner, aces, mine=mine)
+            if (guard["mine"] and not guard["shared"]) or (guard["root"] and not guard["replaceable"]):
+                continue
+            if guard["mine"] or guard["root"]:
+                return (f"{item}: another account may change it: "
+                        f"{_accounts(guard['writers'] if guard['mine'] else guard['replacers'])}")
+            return f"{item}: it belongs to another account, {_accounts([owner])}"
+        if owner not in {sid, *SYSTEM_SIDS}:
+            return f"{item}: it belongs to another account, {_accounts([owner])}"
+        inherited = None if aces is None else [(kind, 0, mask, who) for kind, _flags, mask, who in aces]
+        others = _winfs.aces_granting(inherited, _winfs.WRITE_RIGHTS | _winfs.REPLACE_RIGHTS, trusted={
+            sid, *SYSTEM_SIDS, _winfs.OWNER_RIGHTS_SID, CREATOR_OWNER_SID})
+        if others:
+            return f"{item}: another account may write to it: {_accounts(others)}"
+    return None
 
 
 # ---------------------------------------------------------------------------------------------- the machine (replaced in tests)
@@ -379,6 +428,10 @@ class Machine:
         """Why the private directory ``path`` may not be used, or None."""
         from .quickstart import _foreground_directory_safe
         return None if _foreground_directory_safe(Path(path)) else "not a private directory of this user only"
+
+    def unsafe_container(self, path):
+        """Why the operations directory itself may not hold the task's files, or None (``container_problem``)."""
+        return container_problem(path, sid=_winfs.current_sid(), mine=_winfs.owner_sids())
 
     def unsafe_program(self, path, closed):
         return program_problem(str(path), mine=_winfs.owner_sids(), closed=closed)
@@ -569,9 +622,8 @@ def preview_create(settings, *, profile=None, machine=None, python=None) -> tupl
             block("logon_task_program_unsafe", f"{problem}. A program started at each logon must not be replaceable by "
                   "someone else; to see the rights (read only): icacls \"<path>\"")
             break
-    for path in (settings.ops_dir, settings.ops_dir / "logs"):
-        if os.path.lexists(path) and machine.unsafe_directory(path):
-            block("private_directory_unsafe", f"{path}: {machine.unsafe_directory(path)}")
+    for problem in _unsafe_places(settings.ops_dir, machine):
+        block("private_directory_unsafe", problem)
     return {"ok": not blockers, "stage": "preview", "qualification": QUALIFICATION, "writes": "none (preview)",
             "task": {"name": definition["task"], "user": definition["sid"], "trigger": "logon of this user",
                      "run_level": "LeastPrivilege", "logon_type": "InteractiveToken", "password": "none", "xml": xml},
@@ -581,6 +633,16 @@ def preview_create(settings, *, profile=None, machine=None, python=None) -> tupl
             "notices": ["The task starts the server at the next logon of this user, and only then: it is not a Windows "
                         "service, and nothing runs while this user is signed out.",
                         "The foreground `memory-os-admin serve` remains the qualified mode on Windows."]}, definition
+
+
+def _unsafe_places(ops_dir: Path, machine) -> list:
+    """The folders of the task that exist and may not be used, each with its reason: the operations directory by its own
+    rule (others may read it, never write), ``logs`` and ``logon-task.removed`` by the strict one (nobody else at all)."""
+    found = [machine.unsafe_container(ops_dir) if os.path.lexists(ops_dir) else None]
+    for path in (ops_dir / "logs", ops_dir / REMOVED):
+        problem = machine.unsafe_directory(path) if os.path.lexists(path) else None
+        found.append(problem and f"{path}: {problem}")
+    return [problem for problem in found if problem]
 
 
 def _retire(ops_dir: Path, xml: str | None) -> str:
@@ -622,9 +684,9 @@ def create(settings, *, profile=None, expect_plan=None, machine=None, python=Non
         raise LogonTaskRefused("plan_changed", "the plan is not the one of the preview; nothing written")
     ops_dir, name, sid, xml = Path(settings.ops_dir), definition["task"], definition["sid"], report["task"]["xml"]
     for path in (ops_dir, ops_dir / "logs"):
-        _winfs.makedirs_private(path)
-        if machine.unsafe_directory(path):
-            raise LogonTaskRefused("private_directory_unsafe", f"{path}: {machine.unsafe_directory(path)}; nothing written")
+        _winfs.makedirs_private(path)                    # a missing one only: an existing folder keeps its rights
+        for problem in _unsafe_places(ops_dir, machine):
+            raise LogonTaskRefused("private_directory_unsafe", f"{problem}; nothing written")
     try:
         write_secret_file(ops_dir / DEFINITION, definition_bytes(definition))
     except FileExistsError:
@@ -854,6 +916,11 @@ def remove(settings, *, machine=None) -> dict:
     if state["process"] != "stopped":
         raise LogonTaskRefused("logon_task_running", "its server runs (or its lock cannot be read): stop it first with "
                                "`memory-os-admin logon-task stop --apply`; nothing removed")
+    folder = ops_dir / REMOVED                           # the definition and the task's text are about to be put there
+    problem = machine.unsafe_directory(folder) if os.path.lexists(folder) else None
+    if problem:
+        raise LogonTaskRefused("private_directory_unsafe", f"{folder}: {problem}; nothing removed. Move that folder "
+                               "elsewhere, then remove the task again: a private one is created")
     if state["task"] == "owned":
         _idle_or_refuse(state["name"], machine)
         try:

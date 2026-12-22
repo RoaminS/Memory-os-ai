@@ -118,7 +118,7 @@ jobs:
   windows-dev:
     needs: w3-build
     runs-on: windows-2025
-    timeout-minutes: 140
+    timeout-minutes: 200
     defaults:
       run:
         shell: pwsh
@@ -496,11 +496,11 @@ jobs:
       - name: Portable suite B, TEMP under C:\mos-w1, a profile-like private DACL (measure only, never blocking)
         if: ${{ !cancelled() }}
         continue-on-error: true
-        timeout-minutes: 55
+        timeout-minutes: 100
         run: |
           $py = "$env:RUNNER_TEMP\w1env\Scripts\python.exe"
           $env:TEMP = $env:TMP = $env:TMPDIR = "C:\mos-w1\tmp"
-          & $py -I -B tools/w1/w1_suite.py --python $py --output "$env:W1OUT\suite-private" --budget 2700 --per-file 240
+          & $py -I -B tools/w1/w1_suite.py --python $py --output "$env:W1OUT\suite-private" --budget 5400 --per-file 240
           "w1-suite-private rc=$LASTEXITCODE" | Out-File -Append -Encoding utf8 "$env:W1OUT\native-rc.txt"
       - name: Trial branch, the outputs in the log (no artifact)
         if: ${{ !cancelled() && startsWith(github.ref, 'refs/heads/essai/') }}

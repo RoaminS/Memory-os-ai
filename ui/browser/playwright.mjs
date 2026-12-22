@@ -16,13 +16,16 @@ async function open(browser, url, bypassCSP) {
   const context = await browser.newContext({bypassCSP, viewport: {width: 1280, height: 720}, colorScheme: "light"});
   const tab = await context.newPage();
   const problems = [];
-  tab.on("console", (message) => { if (message.type() === "error") problems.push(message.text()); });
+  // Firefox itself looks for /favicon.ico, and the CSP of the page refuses it, as it must: this one message is not a defect.
+  const favicon = (text) => text.includes("FaviconLoader.sys.mjs") && text.includes("(img-src) at " + new URL(url).origin + "/favicon.ico ");
+  tab.on("console", (message) => { if (message.type() === "error" && !favicon(message.text())) problems.push(message.text()); });
   tab.on("pageerror", (error) => problems.push("exception: " + error.message));
   const frame = () => tab.frames().find((f) => f !== tab.mainFrame());
   await tab.goto(url);
   return {
     problems,
-    view: (fn, arg) => frame().evaluate(fn, arg),
+    // async: before the page is there, a refused promise (what `until` waits through), never an exception.
+    view: async (fn, arg) => frame().evaluate(fn, arg),
     host: (fn, arg) => tab.evaluate(fn, arg),
     async press(key, times = 1) {
       for (let i = 0; i < times; i += 1) await tab.keyboard.press(key);

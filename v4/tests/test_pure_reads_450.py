@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import ast
 from collections import Counter
+import contextlib
 import dataclasses
 import hashlib
 import json
@@ -27,6 +28,7 @@ import random
 import re
 import shutil
 import sqlite3
+import sys
 import threading
 import time
 
@@ -42,6 +44,8 @@ from memory_os_v4.tool_annotations import TOOL_ANNOTATIONS
 
 FIXTURE = Path(__file__).resolve().parent / "fixtures" / "pure_reads" / "reference_441_v1.json"
 FIXTURE_SHA256 = "3fdca4e13c64d2781c2b3ce1efcd67c051184ecfe1249bd7a959db7dd8e34b1d"
+PORTABLE = FIXTURE.with_name("reference_441_portable_v1.json")
+PORTABLE_SHA256 = "1d336c2e55fbad2ce99f8325f7420e1686464dfd68f4804fd97dc0482cde8dbc"
 PATHS_441 = FIXTURE.with_name("paths_441_v1.json")
 PATHS_441_SHA256 = "d58f865c48dca0d8eb53f2d45dd2ebadb74ede697de2cd8ba9106655fd0f9563"
 RANKING = FIXTURE.with_name("ranking_441_v1.json")
@@ -351,17 +355,24 @@ def test_a_damaged_access_count_never_passes_for_a_valid_one(opened, backend):
 
 
 # ----------------------------------------------------------------------------------------- the results of 4.4.1
-def test_consolidate_and_the_ranking_are_those_of_441(tmp_path, backend):
-    data = FIXTURE.read_bytes()
-    assert hashlib.sha256(data).hexdigest() == FIXTURE_SHA256
+@pytest.mark.parametrize("maths", ["decimal", "c-library"] if sys.platform == "darwin" else ["decimal"])
+def test_consolidate_and_the_ranking_are_those_of_441(tmp_path, backend, maths):
+    """To the last bit, on every system, under functions of ``math`` that are the same everywhere; under those of the C
+    library too on macOS, where the first document was sealed."""
+    portable = maths == "decimal"
+    data = (PORTABLE if portable else FIXTURE).read_bytes()
+    assert hashlib.sha256(data).hexdigest() == (PORTABLE_SHA256 if portable else FIXTURE_SHA256)
     sealed = json.loads(data)
+    assert sealed.get("math") == ("decimal" if portable else None)
     assert golden.fixture_bytes(sealed) == data
     assert (sealed["base"], sealed["seed"], sealed["steps"]) == ("f34b852", golden.SEED, golden.STEPS)
     expected = sealed["backends"][backend]
     # The sequence is worth something: the maintenance changed items, accesses counted, mutations failed, restarts.
     assert len(expected["applied"]) >= 8 and min(expected["applied"]) > 0 and expected["accesses"] > 500
     assert expected["failed"] >= 3 and expected["restarts"] >= 3
-    actual = golden.reference(tmp_path, backend)
+    with golden.DecimalMath() if portable else contextlib.nullcontext() as functions:
+        actual = golden.reference(tmp_path, backend)
+    assert not portable or min(functions.calls.values()) > 0, functions.calls      # they were really those of the engine
     for step, (found, wanted) in enumerate(zip(actual["trace"], expected["trace"], strict=True)):
         assert found == wanted, f"step {step}"
     assert json.loads(json.dumps(actual)) == expected

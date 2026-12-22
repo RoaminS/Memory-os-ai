@@ -47,7 +47,7 @@ WINDOWS = os.name == "nt"
 HOME_NAME = "Données de Zoé Łódź"
 
 
-def measure(name, **values):
+def measure(name, /, **values):
     print("L7-MEASURE " + json.dumps({"measure": name, **values}, sort_keys=True, default=str), flush=True)
 
 
@@ -329,7 +329,7 @@ def test_windows_start_restart_stop_and_remove_leave_no_process(make):
     code, uninstall, _ = it.admin("uninstall")
     assert code == 1 and "uninstall_logon_task_present" in uninstall["blocker_codes"]
     code, checks, _ = it.admin("doctor", "--json")
-    service = next(check for check in checks if check["name"] == "service")
+    service = next(check for check in checks if check["area"] == "service")
     measure("doctor", service=service)
     assert service["status"] == "PASS" and "experimental" in service["detail"]
     code, restarted = it.task("restart", "--apply")
@@ -502,6 +502,44 @@ def test_windows_a_program_is_judged_by_its_real_rights(tmp_path):
     measure("programs", usual=usual, program_files={str(installed): judge(installed)}, junction=junction, refused=refused, restored=restored)
     assert junction is None and restored is None and not any(usual.values()), (usual, junction, restored)
     assert all(text and "S-1-1-0" in text and "another account may change it" in text for text in refused.values()), refused
+
+
+def test_windows_the_state_folder_may_be_read_by_others_never_written(tmp_path):
+    """Romain, 2026-12-22, against real descriptors: a state folder that inherits its rights (as 4.4.1 left it) or that others
+    may read is accepted; any right to write, even by inheritance only, and a junction are refused; ``logs`` stays strictly
+    private; ``new_journal`` creates the missing folders private and changes the rights of no existing one."""
+    import _winapi
+    from memory_os_v4.ops import quickstart
+    machine, home = sw.Machine(), tmp_path / "home"
+    state = home / "memory-os"
+    state.mkdir(parents=True)
+
+    def granted(judge, target, grant):
+        subprocess.run(["icacls", str(target), "/grant", "*S-1-1-0:" + grant], check=True, capture_output=True)
+        answer = judge(target)
+        subprocess.run(["icacls", str(target), "/remove", "*S-1-1-0"], check=True, capture_output=True)
+        return answer
+    accepted = {"inherited": machine.unsafe_container(state),
+                "read": granted(machine.unsafe_container, state, "(OI)(CI)(RX)")}
+    refused = {grant: granted(machine.unsafe_container, state, grant) for grant in (
+        "(WD)", "(AD)", "(DC)", "(DE)", "(WA)", "(WEA)", "(WDAC)", "(WO)", "(OI)(CI)(M)", "(OI)(CI)(IO)(W)")}
+    link = home / "junction"
+    _winapi.CreateJunction(str(state), str(link))
+    junction = machine.unsafe_container(link)
+    rights = {path: _winfs.security_of(path=path) for path in (tmp_path, home, state)}
+    fresh = home / "fresh" / quickstart.JOURNAL_SUBDIR
+    for root in (state / "quickstart", fresh):
+        assert quickstart._private(quickstart.new_journal(root), 0o700, directory=True)
+    unchanged = all(_winfs.security_of(path=path) == before for path, before in rights.items())
+    _winfs.makedirs_private(state / "logs")
+    logs = {"private": machine.unsafe_directory(state / "logs"),
+            "readable": granted(machine.unsafe_directory, state / "logs", "(R)")}
+    new = {str(path.relative_to(home)): machine.unsafe_directory(path) for path in (fresh, fresh.parent, fresh.parent.parent)}
+    measure("state_folder", accepted=accepted, refused=refused, junction=junction, unchanged=unchanged, logs=logs, new=new,
+            aces=rights[state]["aces"], owner=rights[state]["owner"])
+    assert not any(accepted.values()) and unchanged and not any(new.values()), (accepted, new)
+    assert all(text and "S-1-1-0" in text and "another account may write to it" in text for text in refused.values()), refused
+    assert "a link, a junction" in junction and logs["private"] is None and logs["readable"]
 
 
 STANDARD = r"""

@@ -1171,7 +1171,10 @@ def apply_clients(plan: dict, *, home: Path, python: str, env: dict[str, str], j
 def new_journal(root: Path) -> Path:
     if any(_winfs.is_link(p) for p in [root, *root.parents]):
         raise QuickstartError("Symlink journal path refused")
-    root.mkdir(parents=True, exist_ok=True, mode=0o700)
+    # 4.5.0: on Windows every MISSING folder down to the journals is created private, so the operations directory of a new
+    # installation is private from the start; the ACL of an existing one is never changed. POSIX: the same ``mkdir`` as
+    # before. The ``chmod`` of the journals' own folder is that of 4.4.x (on Windows: its read-only attribute, no right).
+    _winfs.makedirs_private(root)
     root.chmod(0o700)
     path = root / (time.strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex)
     _winfs.mkdir_private(path)  # exclusive creation: a fresh directory nobody else has (Windows: private DACL)

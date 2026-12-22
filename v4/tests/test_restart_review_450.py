@@ -430,6 +430,7 @@ def test_what_a_killed_copy_left_is_removed_by_the_next_start_only_if_its_server
 WARNED = ("indexes_not_ready", "retrieval_unavailable", "retrieval_loading", "model_not_loaded", "store_ready")
 
 
+@pytest.mark.posix_only("launchd-sim")
 @pytest.mark.parametrize("ready,health,reason", [
     *(((503, warned, True), 200, warned) for warned in WARNED),
     # v5 (finding 4 of the review): a reason of the list proves nothing alone; the answer must say it proved the store.
@@ -481,6 +482,7 @@ def test_every_reason_of_ready_is_classified_for_the_backup():
     assert raised == engine_errors.STORE_REFUSALS and not backup.READY_WARNINGS & engine_errors.STORE_REFUSALS
 
 
+@pytest.mark.posix_only("launchd-sim")
 def test_a_backup_never_takes_another_process_for_the_service_put_back(settings, monkeypatch):
     backup.create_backup_key(settings.backup_key)
     test_ops._no_service(monkeypatch, loaded=True)
@@ -510,6 +512,20 @@ def test_the_relay_never_imports_the_engine_before_the_handshake():
             "from memory_os_v4 import MemoryV4, MemoryItem, SearchHit; print(MemoryV4.__module__)")
     made = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=120)
     assert made.stdout.split("\n")[:2] == ["[]", "memory_os_v4.memory"], made.stderr
+
+
+def test_a_stdio_server_has_its_engine_before_it_reads_standard_input():
+    """Trial r1: imported by the thread of the first call, numpy never came back on Windows while another thread waited on
+    standard input. Nothing here can hang on macOS or Linux: the order is what is checked."""
+    import subprocess
+    import sys
+    code = ("import asyncio, sys; from memory_os_v4 import server\n"
+            "before = 'numpy' in sys.modules\n"
+            "def run(coroutine):\n"
+            "    coroutine.close(); print([before, *(n in sys.modules for n in ('numpy', 'memory_os_v4.memory'))])\n"
+            "asyncio.run = run; sys.argv = ['server']; server.run()")
+    made = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=120)
+    assert made.stdout.split("\n")[0] == "[False, True, True]", made.stderr
 
 
 def test_the_server_module_is_imported_without_the_engine():
@@ -1585,9 +1601,13 @@ def test_v8_an_answer_to_no_request_that_waits_is_closed_before_any_verified_ser
 @pytest.mark.parametrize("form", list(MISTAKEN))
 def test_v8_after_a_verified_server_such_an_answer_is_never_taken_for_ours(environment, monkeypatch, quick, form, order):
     """The session stays; a read says it was interrupted, an executed mutation that its outcome is uncertain, sent once;
-    nothing is tried in the background (a closed failure), and the next call is served."""
+    nothing is tried in the background (a closed failure), and the next call is served.
+
+    The bounds are short while the peer is mistaken: they are what orders the two clocks. A busy machine (trial r1) neither
+    connects nor connects again within them, which is not what is tested: the first connection may take several calls, and the
+    last one has bounds of its own. Nothing is ever played twice."""
     started.lexical(monkeypatch)
-    bounds(monkeypatch, order)
+    bounds(monkeypatch, order, 0.8)
     as_events = (list(MISTAKEN).index(form) + ORDERS.index(order)) % 2 == 0
     arguments = {"name": "project_state", "text": "t", "project": "p", "request_id": "m"}
     with started.serving() as running:
@@ -1595,7 +1615,9 @@ def test_v8_after_a_verified_server_such_an_answer_is_never_taken_for_ours(envir
         front = Front(running.port)
 
         async def scenario(client, told, init):
-            assert not (await client.call_tool("memory_status", {})).isError
+            with anyio.fail_after(started.WAIT_S):
+                while (await client.call_tool("memory_status", {})).isError:
+                    await anyio.sleep(0.05)
             front.instead = lambda seen: mistaken(form, as_events) if seen in (MUTATION, "memory_status") else None
             made = await client.call_tool(MUTATION, arguments)
             assert made.isError and "outcome uncertain" in made.content[0].text, made
@@ -1605,6 +1627,7 @@ def test_v8_after_a_verified_server_such_an_answer_is_never_taken_for_ours(envir
             read = await client.call_tool("memory_status", {})
             assert read.isError, read
             front.instead = lambda seen: None
+            bounds(monkeypatch, order, 10.0)
             assert not (await client.call_tool("memory_status", {})).isError
             assert not (await client.call_tool(MUTATION, arguments)).isError            # its receipt
         try:

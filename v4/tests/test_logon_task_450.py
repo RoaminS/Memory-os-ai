@@ -139,6 +139,9 @@ class FakeMachine(sw.Machine):
     def unsafe_directory(self, path):
         return self.unsafe.get(str(path))
 
+    def unsafe_container(self, path):
+        return self.unsafe.get("container")
+
     def unsafe_program(self, path, closed):
         self.closed = [str(folder) for folder in closed]
         self.asked.append(str(path))
@@ -367,6 +370,60 @@ def test_every_unsafe_place_or_changed_plan_blocks_before_any_write(place):
     assert codes == ["logon_task_interpreter_missing", "logon_task_program_unsafe"]
     del before["venv/Scripts/pythonw.exe"]
     assert files(place.root) == before and place.scheduler.calls == []
+
+
+def test_the_state_folder_has_its_own_rule_and_what_it_holds_the_strict_one(place):
+    """Romain, 2026-12-22: only ``ops_dir`` itself may be readable by others; ``logs`` and ``logon-task.removed`` may not."""
+    ops = place.settings.ops_dir
+    for name in ("logs", sw.REMOVED):
+        (ops / name).mkdir(parents=True)
+    before = files(place.root)
+    strict = "not a private directory of this user only"
+    place.machine.unsafe[str(ops)] = strict                               # asked for the folder itself, it would refuse
+    assert sw.preview_create(place.settings, machine=place.machine)[0]["blockers"] == []
+    for key, said in (("container", "C:\\x: another account may write to it"), (str(ops / "logs"), strict),
+                      (str(ops / sw.REMOVED), strict)):
+        place.machine.unsafe[key] = said
+        report = sw.create(place.settings, machine=place.machine)
+        assert [b["code"] for b in report["blockers"]] == ["private_directory_unsafe"]
+        assert said in report["blockers"][0]["message"]
+        del place.machine.unsafe[key]
+    assert files(place.root) == before and place.scheduler.calls == []
+
+
+def test_a_state_folder_found_unsafe_after_the_preview_stops_the_creation(place, monkeypatch):
+    real = _winfs.makedirs_private
+
+    def makedirs_private(path, **kwargs):
+        real(path, **kwargs)
+        place.machine.unsafe["container"] = "C:\\x: another account may write to it"
+    monkeypatch.setattr(_winfs, "makedirs_private", makedirs_private)
+    exc = refusal(sw.create, place.settings, machine=place.machine)
+    assert exc.code == "private_directory_unsafe" and "nothing written" in str(exc)
+    assert not place.definition.exists() and not (place.settings.ops_dir / "logs").exists() and place.scheduler.calls == []
+
+
+def test_a_removal_never_puts_the_definition_in_a_folder_others_may_read(place):
+    created(place)
+    folder = place.settings.ops_dir / sw.REMOVED
+    folder.mkdir()
+    place.machine.unsafe[str(folder)] = "not a private directory of this user only"
+    before = files(place.root)
+    exc = refusal(sw.remove, place.settings, machine=place.machine)
+    assert exc.code == "private_directory_unsafe" and "nothing removed" in str(exc)
+    assert files(place.root) == before and place.scheduler.calls == [] and place.name in place.scheduler.tasks
+    folder.rename(folder.with_name("aside"))                              # what the message says to do
+    assert sw.remove(place.settings, machine=place.machine)["stage"] == "removed" and folder.is_dir()
+
+
+def test_the_journal_creates_every_missing_folder_through_the_private_call(tmp_path, monkeypatch):
+    """A new Windows installation has a private operations directory from its first file; an existing one is left alone."""
+    from memory_os_v4.ops import quickstart
+    asked, real = [], _winfs.makedirs_private
+    monkeypatch.setattr(_winfs, "makedirs_private", lambda path, **kwargs: (asked.append(path), real(path, **kwargs))[1])
+    root = tmp_path.resolve() / "home" / quickstart.JOURNAL_SUBDIR
+    journal = quickstart.new_journal(root)
+    assert asked == [root] and journal.parent == root and quickstart._private(journal, 0o700, directory=True)
 
 
 @pytest.mark.parametrize("bad", ["100%PATH%", "a$(Arg0)b", 'a"b', "a\nb"])
@@ -840,6 +897,74 @@ def test_a_place_another_account_may_change_is_refused_with_its_own_reason(path,
     problem = judge(path, disk(tree={item: change}))
     assert problem and problem.startswith(item + ": ") and said in problem, problem
     assert ("may change" in problem) is (said == "another account may change it")          # never a false motive
+
+
+STATE = HOME + "\\.local\\state\\memory-os"
+
+
+def contained(path=STATE, **changes):
+    """``container_problem`` on a usual profile whose folders inherit its rights, as an installation of 4.4.1 left them."""
+    tree = disk(tree={**{STATE.rsplit("\\", up)[0]: ("directory", SID, MINE) for up in range(3)}, **changes.pop("tree", {})})
+
+    def facts(item):
+        if item not in tree:
+            raise FileNotFoundError(item)
+        if isinstance(tree[item], OSError):
+            raise tree[item]
+        return dict(zip(("kind", "owner", "aces"), tree[item]))
+    return sw.container_problem(path, sid=SID, mine={SID, *changes.pop("mine", ())}, facts=facts)
+
+
+@pytest.mark.parametrize("owner, aces", [
+    (SID, [(0, 0, ALL, SID)]), (SID, MINE), (SYSTEM, MINE), (ADMINS, MINE),
+    (SID, [*MINE, (0, 3, READ, USERS), (0, 0, READ, EVERYONE), (0, 0xB, 0x80000000, OTHER)]),       # others may read
+    (SID, [*MINE, (0, 0xB, 0x10000000, "S-1-3-0"), (0, 0, ALL, "S-1-3-4")]),                       # creator, owner
+    (SID, [*MINE, (1, 0, ALL, OTHER)]), (SID, [])])                                                # a denial gives nothing
+def test_a_state_folder_others_may_only_read_is_accepted(owner, aces):
+    assert contained(tree={STATE: ("directory", owner, aces)}) is None
+
+
+WRITES = {"add a file": 0x2, "add a folder": 0x4, "extended attributes": 0x10, "delete a child": 0x40, "attributes": 0x100,
+          "delete": 0x10000, "change the rights": 0x40000, "take the ownership": 0x80000, "maximum": 0x2000000,
+          "generic all": 0x10000000, "generic write": 0x40000000, "modify": MODIFY}
+
+
+@pytest.mark.parametrize("flags", [0, 0x3, 0xB], ids=["here", "inherited", "inherit-only"])
+@pytest.mark.parametrize("right", sorted(WRITES))
+def test_a_state_folder_another_account_may_change_is_refused(right, flags):
+    for who in (OTHER, USERS, EVERYONE, AUTHENTICATED, INSTALLER, "S-1-3-1"):
+        problem = contained(tree={STATE: ("directory", SID, [*MINE, (0, flags, WRITES[right], who)])})
+        assert problem and problem.startswith(f"{STATE}: another account may write to it") and who in problem, problem
+
+
+@pytest.mark.parametrize("item, change, said", [
+    (STATE, ("link", SID, MINE), "a link, a junction or not a folder"),
+    (STATE, ("file", SID, MINE), "a link, a junction or not a folder"),
+    (STATE, ("directory", OTHER, MINE), "belongs to another account"),
+    (STATE, ("directory", INSTALLER, MINE), "belongs to another account"),                         # three owners, no fourth
+    (STATE, ("directory", SID, None), "may write to it"),                                          # no DACL: everyone
+    (STATE, ("directory", SID, [*MINE, (17, 0, None, None)]), "may write to it"),                  # not interpreted
+    (STATE, PermissionError("x"), "cannot be read"),
+    (HOME + "\\.local", ("link", SID, MINE), "a link, a junction or not a folder"),
+    (HOME + "\\.local", ("directory", SID, [*MINE, (0, 0, 0x4, USERS)]), "may change it"),
+    (HOME + "\\.local", ("directory", OTHER, MINE), "belongs to another account"),
+    ("C:\\Users", ("directory", SYSTEM, [*SYSTEM_ACES, (0, 0, 0x40, USERS)]), "may change it"),
+    ("C:\\", ("directory", INSTALLER, [*ROOT_ACES, (0, 0, MODIFY, AUTHENTICATED)]), "may change it"),
+])
+def test_a_state_folder_reached_or_owned_by_another_is_refused(item, change, said):
+    problem = contained(tree={item: change})
+    assert problem and problem.startswith(item + ": ") and said in problem, problem
+
+
+@pytest.mark.parametrize("path", ["state", "\\state", "C:state", "C:\\a\\..\\b", "C:/a/../b", ""])
+def test_a_state_folder_without_an_absolute_path_is_refused(path):
+    assert "not an absolute path" in contained(path)
+
+
+def test_another_group_as_the_default_owner_of_this_process_is_not_this_user():
+    """``mine`` holds the token's default owner too; for the folder itself only the user, SYSTEM and Administrators count."""
+    assert "belongs to another account" in contained(tree={STATE: ("directory", OTHER, MINE)}, mine=[OTHER])
+    assert "may write to it" in contained(tree={STATE: ("directory", SID, [*MINE, (0, 0, ALL, OTHER)])}, mine=[OTHER])
 
 
 @pytest.mark.parametrize("folder", ["", "\\Lib", "\\Lib\\site-packages", "\\Lib\\site-packages\\memory_os_v4"])

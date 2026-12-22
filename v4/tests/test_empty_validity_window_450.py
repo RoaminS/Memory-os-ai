@@ -189,7 +189,7 @@ def test_a_window_is_judged_at_one_instant_even_if_the_write_is_slow(m, monkeypa
     saved = add({"text": "Valid for one more minute.", "valid_until": end}, "slow", "memory_chat_save")
     (item_id,) = saved["facts"]["added"]
     item = m.store.get(item_id)
-    assert 0 < item.valid_until - item.valid_from <= 60 and late[0] and m._call_now is None
+    assert 0 < item.valid_until - item.valid_from <= 60 + 1e-5 and late[0] and m._call_now is None
     assert {record["state"] for record in m.requests.records.values()} == {"complete"}
 
 

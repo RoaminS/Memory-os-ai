@@ -314,7 +314,7 @@ def test_a_client_behind_a_real_relay_is_told_the_cause_the_remedy_and_then_serv
             local = await ask("memory_request_status", {})
             assert local["unresolved_count"] == 0
             # The operator does it; the same client session goes on, without a restart.
-            process.terminate()
+            fx.ask_to_stop(process)
             await anyio.to_thread.run_sync(lambda: process.communicate(timeout=WAIT_S))
             assert (await anyio.to_thread.run_sync(lambda: fx.apply(forbidden, resume=True)))["ok"]
             process, _ = fx.start_server(forbidden, forbidden.store_dir, "--warm", port=port)

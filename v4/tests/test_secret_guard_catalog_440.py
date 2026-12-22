@@ -12,6 +12,7 @@ import json
 import logging
 import random
 import re
+import sys
 import time
 import uuid
 from pathlib import Path
@@ -349,8 +350,9 @@ ADVERSARIAL = {
 
 
 # 4.5.0 (Lot 0): the processor time of THIS thread, not the wall clock: what another process takes is not counted. A
-# system whose thread clock is too coarse to see a small scan (Windows: 15.6 ms) keeps the wall clock.
-_CLOCK = time.thread_time if time.get_clock_info("thread_time").resolution <= 1e-6 else time.perf_counter
+# system whose thread clock is too coarse to see a small scan keeps the wall clock: Windows, which announces 100 ns and
+# moves by 15.6 ms (trial r1: a small scan took 0 s).
+_CLOCK = time.perf_counter if sys.platform == "win32" else time.thread_time
 # 4.5.0 (Lot 0): sizes 16 times apart. Linear: 16; quadratic: 256. The bound is four times away from both, where the
 # former one (N and 2N, 2 against 4, refused above 3) left a quarter to the noise: 3.35 stopped the run c2a-440-v2.
 SPREAD, GROWTH_LIMIT = 16, 64.0

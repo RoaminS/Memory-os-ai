@@ -255,7 +255,8 @@ def test_a_resume_makes_a_backup_unless_the_store_is_the_one_already_backed_up(s
         (settings.backup_dir / first).unlink()
     elif change == "archive_damaged":
         path = settings.backup_dir / first
-        path.write_bytes(path.read_bytes()[:-1] + b"\0")
+        raw = path.read_bytes()
+        path.write_bytes(raw[:-1] + bytes([raw[-1] ^ 1]))       # another byte, always: that of the seal is random
     seen = fx.preview(settings, resume=True)
     assert seen["backup_before"]["needed"] is (change != "nothing") and seen["backup_before"]["reason"]
     done = purge_mod.purge(settings, resume=True, apply=True, confirm=seen["confirm"])
@@ -535,7 +536,7 @@ def ready_answer(settings, store_dir, *options):
             except OSError:
                 time.sleep(0.05)
     finally:
-        process.terminate()
+        fx.ask_to_stop(process)
         output = process.communicate(timeout=30)[0].decode()
     return process.returncode, answer, output
 

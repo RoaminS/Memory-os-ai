@@ -397,9 +397,9 @@ def test_the_tables_of_the_routes_and_of_the_operations_are_these():
 def http_app(engine, tmp_path, monkeypatch):
     """The real application of the HTTP transport, with ``/metrics``; no port (ASGI in this process)."""
     from memory_os_v4 import telemetry
+    from memory_os_v4.ops.auth import write_secret_file
     token = tmp_path / "token"
-    token.write_text(TOKEN + "\n")
-    token.chmod(0o600)
+    write_secret_file(token, (TOKEN + "\n").encode())        # private on Windows too
     monkeypatch.setenv("MEMORY_V4_TOKEN_FILE", str(token))
     monkeypatch.setenv(telemetry.METRICS_ENV, "1")
     monkeypatch.setattr(server, "_metrics", None)       # set again by the build, given back after the test

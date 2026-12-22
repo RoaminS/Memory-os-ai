@@ -12,14 +12,23 @@ is never rewritten; ``test_pure_reads_450`` plays the sequence on the tree under
 
     PYTHONPATH=<f34b852>/v4/src python -B v4/tests/access_reference_450.py write <scratch dir> <out.json>
 
+``portable``, from ``f34b852`` too, seals the same sequence under :class:`DecimalMath`
+(``fixtures/pure_reads/reference_441_portable_v1.json``): the importance and the ranking go through ``exp``, ``log`` and
+``log1p``, whose last bit belongs to the C library (trial r1: the first maintenance differs on Linux). Computed in decimal
+and rounded once, they are the same everywhere: the document is required to the last bit on every system, without any
+tolerance. The first document, under the C library of macOS, where it was sealed, is required there as well.
+
 ``rankings`` (decision of Romain of 2026-12-21) is the ranking of 4.4.1 under the three fusions, for queries whose raw
 scores all differ in every channel, and the example of Codex, where they are equal. Sealed the same way, never rewritten
 either (``rankings`` instead of ``write``): ``fixtures/pure_reads/ranking_441_v1.json``.
 """
 from __future__ import annotations
 
+import decimal
+from functools import lru_cache
 import hashlib
 import json
+import math
 from pathlib import Path
 import random
 import sys
@@ -45,6 +54,39 @@ class Clock:
 
     def __exit__(self, *_):
         time.time = self.real
+
+
+class DecimalMath:
+    """``math.exp``, ``log`` and ``log1p`` without the C library: 60 decimal digits, then the nearest float. What they refuse
+    is left to the real ones, with their errors; any other function of ``math`` is exact or not used by what is sealed."""
+    NAMES = ("exp", "log", "log1p")
+
+    def __init__(self):
+        self.real, context = {name: getattr(math, name) for name in self.NAMES}, decimal.Context(prec=60)
+        self.calls = dict.fromkeys(self.NAMES, 0)
+        self.made = {"exp": lambda x: context.exp(decimal.Decimal(x)), "log": lambda x: context.ln(decimal.Decimal(x)),
+                     "log1p": lambda x: context.ln(context.add(1, decimal.Decimal(x)))}
+
+    def __enter__(self):
+        for name in self.NAMES:
+            setattr(math, name, self._function(name))
+        return self
+
+    def __exit__(self, *_):
+        for name, real in self.real.items():
+            setattr(math, name, real)
+
+    def _function(self, name):
+        @lru_cache(maxsize=None)
+        def exact(x):
+            return float(self.made[name](x))
+
+        def call(x, *base):
+            self.calls[name] += 1
+            if base or not math.isfinite(x) or x <= {"exp": -math.inf, "log": 0, "log1p": -1}[name]:
+                return self.real[name](x, *base)
+            return exact(float(x))
+        return call
 
 
 def config(directory: Path, backend: str):
@@ -243,14 +285,20 @@ def document(scratch: Path) -> dict:
             "backends": {backend: reference(scratch, backend) for backend in BACKENDS}}
 
 
+def portable_document(scratch: Path) -> dict:
+    with DecimalMath():
+        return {**document(scratch), "math": "decimal"}
+
+
 def fixture_bytes(value: dict, indent: int | None = 1) -> bytes:
     return (json.dumps(value, indent=indent, sort_keys=True, ensure_ascii=True) + "\n").encode("ascii")
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 4 or sys.argv[1] not in ("write", "rankings"):
-        sys.exit("usage: access_reference_450.py write|rankings <scratch dir> <out.json>")
-    written = (fixture_bytes(document(Path(sys.argv[2]))) if sys.argv[1] == "write" else
+    if len(sys.argv) != 4 or sys.argv[1] not in ("write", "portable", "rankings"):
+        sys.exit("usage: access_reference_450.py write|portable|rankings <scratch dir> <out.json>")
+    written = (fixture_bytes({"write": document, "portable": portable_document}[sys.argv[1]](Path(sys.argv[2])))
+               if sys.argv[1] != "rankings" else
                fixture_bytes(ranking_document(Path(sys.argv[2])), None))
     Path(sys.argv[3]).write_bytes(written)
     print(hashlib.sha256(written).hexdigest())

@@ -22,6 +22,7 @@ def operator_home():
 
 
 PRODUCTION_PORT = 8765
+DARWIN = sys.platform == 'darwin'        # the real system: a test may present another one
 
 
 class ProductionPortGuard:
@@ -58,7 +59,7 @@ class HomeWriteGuard:
 
     @staticmethod
     def fd_path(fd):
-        if sys.platform == 'darwin':
+        if DARWIN:
             import fcntl
             return os.fsdecode(fcntl.fcntl(fd, 50, bytes(1024)).split(b'\0')[0])
         return os.readlink(f'/proc/self/fd/{fd}')
