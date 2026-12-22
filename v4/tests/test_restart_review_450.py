@@ -1485,6 +1485,9 @@ def test_v7_a_token_that_cannot_be_used_is_refused_at_once_whoever_listens(envir
 @pytest.mark.parametrize("how", ["absent", "malformed"])
 def test_v7_a_token_spoiled_while_nobody_listens_ends_the_session_that_never_had_a_server(environment, monkeypatch, capsys,
                                                                                           quick, how):
+    # Windows takes about 2 s to refuse a connection to a closed port: the short bounds of ``quick`` would end first (trial r3).
+    for name in ("CONNECT_TIMEOUT_S", "CONTROL_TIMEOUT_S"):
+        monkeypatch.setattr(relay, name, started.WAIT_S)
     port = started.ui.free_port()
     settings_ = dataclasses.replace(OpsSettings.from_env(), url=f"http://127.0.0.1:{port}/mcp/")
 
@@ -1697,8 +1700,13 @@ def test_v8_an_answer_cut_by_a_restart_stays_a_cut(environment, monkeypatch, qui
         front = Front(running.port, lambda seen: answer if seen == kind and cut[0] else None)
 
         async def scenario(client, told, init):
-            assert (await client.call_tool("memory_status", {})).isError and front.count(kind) >= 2
+            assert (await client.call_tool("memory_status", {})).isError
+            with anyio.fail_after(started.WAIT_S):               # asked again; not always before the call above has ended
+                while front.count(kind) < 2:
+                    await anyio.sleep(0.02)
             cut[0] = False
+            for name in ("CONNECT_TIMEOUT_S", "CONTROL_TIMEOUT_S"):      # the return itself: not under the bounds of ``quick``
+                monkeypatch.setattr(relay, name, 5.0)
             with anyio.fail_after(started.WAIT_S):
                 while (await client.call_tool("memory_status", {})).isError:
                     await anyio.sleep(0.05)

@@ -1102,7 +1102,8 @@ def test_no_mutation_is_ever_executed_twice_whatever_the_faults(world, monkeypat
             for seed in range(200):
                 await one(seed)
 
-    CLOCK.run(main)
+    # 200 sessions, their journals on disk: 0.5 s on a Mac, 6.6 s on the Windows of trial r3.
+    VirtualClock(real_s=60).run(main)
 
 
 def test_local_report_needs_no_upstream_request(world, monkeypatch):

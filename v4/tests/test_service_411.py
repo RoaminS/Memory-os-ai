@@ -2142,6 +2142,7 @@ def test_there_is_no_manual_way_into_the_backup_attestation():
 
 def test_backup_falls_back_to_launchd_where_no_manager_exists(monkeypatch):
     monkeypatch.setattr(managers, "host_manager", lambda: None)
+    monkeypatch.setattr(backup._winfs, "WINDOWS", False)      # Windows refuses: test_backup_never_falls_back_to_launchd_on_windows
     assert isinstance(backup._manager(), managers.Launchd)
 
 
