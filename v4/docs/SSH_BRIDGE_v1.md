@@ -48,14 +48,17 @@ the operator's ssh credentials. The token is shared by every client: it is not a
 Declared limits (section 9): on macOS the listener is not inspected, so a process of another local user that listens
 on the port first and imitates the guard's HTTP 401 would receive the token (not covered); on Linux, a legitimate
 listener owned by another account (a Docker userland proxy, for example) is refused (a false refusal by design, never
-a leak). Only `verify` inspects the listener and waits for the guard before it sends the token, and only before its
-first authenticated request (its identity read reconnects without checking them again): the relays of the clients
-send the token at every (re)connection and with every HTTP request of a session (the `initialize`, its notification,
-each probe, each request, the closing `DELETE`), to whatever listens on 127.0.0.1:P, before any identity check. When
+a leak). Only `verify` inspects the listener, and only before its first authenticated request (its identity read
+reconnects without checking the listener nor the guard again): the relays of the clients send the token at every
+(re)connection and with every HTTP request of a session (the `initialize`, its notification, each probe, each request,
+the closing `DELETE`), before any identity check. Since 4.5.0 a relay first sends `GET /health` without the token,
+before every connection attempt and every new TCP connection, and goes on only if the answer is the one of a memory
+server's guard (HTTP 401 `Bearer`). It is a filter, not a proof of identity: it keeps the token from a service that
+merely took the port, not from a process that imitates the guard. When
 the tunnel goes (with `-L`, ssh ends about 45 s after the link is lost, a sleep of the machine included; with `-R`,
 when the sshd of DEST drops the session, section 3), P is free; on a machine shared with other accounts (the VPS of
-direction `-R`, typically), another account can bind it and collect the token from the next relay request (not
-covered; as for any local relay since 4.3.x, but the tunnel makes it common). On such a machine, stop the clients
+direction `-R`, typically), another account can bind it, imitate the guard and collect the token from the next relay
+connection (not covered; a relay before 4.5.0 sends it to whatever listens there). On such a machine, stop the clients
 while the tunnel is down. A listener that holds the token may send it back: `verify` refuses a received value that
 holds 24 consecutive characters of it in order, case ignored, whatever lies between them (never printed): a whole copy,
 a truncated, prefixed or upper-cased one, one cut into pieces or interleaved with any other characters (a dot, a space,
@@ -305,8 +308,8 @@ Notices (a successful report may carry them):
   reconnected elsewhere, another server on the port) is applied THERE and journaled `completed` under the verified
   identity; the relay locks at its next request (`identity_changed`). Never switch the target of a tunnel under
   running clients; closing this window needs the server (4.5.0).
-- The token and the relays: see section 2 (sent with every HTTP request of the relays to whatever listens on P; only
-  `verify` inspects the listener, before its first authenticated request; `verify` reads the token file once and sends
+- The token and the relays: see section 2 (sent with every HTTP request of the relays, on a connection opened since 4.5.0
+  only after a guard answered on P without the token, which a local process can imitate; only `verify` inspects the listener, before its first authenticated request; `verify` reads the token file once and sends
   that one token with all its authenticated requests (the unauthenticated probe sends none), so a rotation during `verify` is seen by the next one; a received value that
   holds 24 consecutive
   characters of the token in order, case ignored, whatever lies between them, is refused; not recognized, Point B: a

@@ -62,7 +62,7 @@
 - Interblocage de la 4.4.1 publiée corrigé, sans 4.4.2 : un moteur abandonné sans `close()`, ramassé par Python pendant
   que le même fil ouvrait ou fermait un autre magasin, pouvait bloquer le programme pour toujours.
 - Inchangés : schéma SQLite (v8), `mcp` 1.30.x, fermeture lexicale (36 paquets), sept verrous, `embed.py`, Granite du
-  profil PyTorch ; classement inchangé dès que les scores bruts de chaque canal diffèrent.
+  profil PyTorch ; classement inchangé dès que les scores bruts de chaque canal diffèrent (exceptions dans les notes).
 
 ## 4.4.1 — code d'erreur JSON du tableau de bord identique sous chaque Python, plugin Antigravity sous Python 3.11, icône Cube 3D
 

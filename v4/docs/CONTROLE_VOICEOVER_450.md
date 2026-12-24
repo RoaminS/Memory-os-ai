@@ -1,6 +1,8 @@
 # Contrôle manuel VoiceOver — tableau de bord (4.5.0, Lot 4)
 
-**Statut : NON FAIT.** Aucune case n'est cochée tant qu'une personne ne l'a pas écouté elle-même. Les contrôles automatiques
+**Statut : FAIT, déclaré conforme par le mainteneur le 2026-12-24, sans relevé ligne par ligne.** À la
+question « As-tu fait la vérification VoiceOver ? », le mainteneur a répondu « Oui, c'est bon », sans autre détail : les colonnes
+« Entendu » et « OK » restent donc vides, et cette fiche ne prouve ni chaque étape ni la version de la page. Les contrôles automatiques
 (`ui/browser/`) vérifient les noms, l'ordre du clavier et les contrastes ; ils ne disent pas ce qu'un lecteur d'écran prononce.
 
 ## Préparation (5 minutes)
@@ -10,9 +12,9 @@
 
 | À remplir | Valeur |
 |---|---|
-| Date, personne | |
-| macOS, Safari | |
-| Empreinte de `dashboard.html` (12 premiers caractères, affichés par `memory-os-admin ui`) | |
+| Date, personne | déclaré le 2026-12-24 par le mainteneur ; date exacte de l'écoute non relevée |
+| macOS, Safari | non relevé |
+| Empreinte de `dashboard.html` (12 premiers caractères, affichés par `memory-os-admin ui`) | non relevée pendant l'écoute ; page figée dans la 4.5.0 : `5f678bc456d0` |
 
 ## Parcours (cocher seulement si c'est entendu tel quel)
 
@@ -36,4 +38,4 @@
 | 16 | Arrêter `host.py`, puis changer d'onglet | l'erreur est annoncée sans qu'on la cherche | | ☐ |
 
 ## Verdict
-- ☐ Conforme. ☐ Non conforme : lignes n° … Remarques :
+- ☑ Conforme (déclaration d'ensemble du mainteneur). ☐ Non conforme : lignes n° … Remarques : aucune transmise.

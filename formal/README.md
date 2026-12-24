@@ -190,9 +190,9 @@ every unused byte: whether the proofs hold is Lean's own verdict (`leanchecker`)
   `.lean` file that is not compiled is refused. This comes first: while a source is refused, nothing is compiled, neither by
   `check_formal.py` nor by `conformance/run.py`.
 
-With a full Lean, as in the CI job, Lean itself also reads `implemented_by` and `extern` again (`import Lean`). **That second
-reading has not run yet**: the local copy used to write these proofs cannot import Lean, and the job has never run on GitHub.
-The tests play it with a stand-in. No Mathlib.
+With a full Lean, as in the CI job, Lean itself also reads `implemented_by` and `extern` again (`import Lean`). That second
+reading has run on GitHub only: the local copy used to write these proofs cannot import Lean, and the tests play it with a
+stand-in. No Mathlib.
 
 ## Running it
 

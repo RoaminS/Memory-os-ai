@@ -5,7 +5,7 @@ proof that `quickstart --apply` makes with a temporary server. Nothing here runs
 creates the task.
 
 **Status: experimental, not qualified.** The decisions are tested on every system with a simulated Task Scheduler. The
-native tests (`.github/workflows/windows-task.yml`) had not run yet when this page was written. Whatever their result,
+16 native tests (`.github/workflows/windows-task.yml`) passed on a Windows machine of GitHub, which qualifies nothing:
 a hosted runner cannot show a real logon, a sign-out, a shutdown, battery, a group policy, an endpoint protection,
 Windows 10 or Windows 11.
 

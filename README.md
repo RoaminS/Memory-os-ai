@@ -655,8 +655,10 @@ synchronized or merged. macOS and Linux on both ends; refused on Windows (`bridg
   request: another store behind the port locks them (`identity_changed`: restart the client). Since 4.4.0 a relay refuses
   to start against a server that cannot attest its store (a server older than 4.0.5, or another service on the
   port).
-- The relays send the token with their requests to whatever listens on the port: on a machine shared with other
-  accounts, stop the clients while the tunnel is down.
+- The relays send the token with their requests. Since 4.5.0 they first ask `GET /health` without it, before each
+  connection, and go on only if a memory server's guard answers: a filter, not a proof of identity. A local process that
+  imitates the guard would receive the token: on a machine shared with other accounts, stop the clients while the tunnel
+  is down.
 
 Details: `v4/docs/SSH_BRIDGE_v1.md` and [docs/CLIENTS.md](docs/CLIENTS.md) ("Remote clients through the SSH bridge").
 
@@ -756,17 +758,19 @@ Details: `v4/docs/SSH_BRIDGE_v1.md` and [docs/CLIENTS.md](docs/CLIENTS.md) ("Rem
   - Local HTTP server: a process that has the token and keeps about 200 connections busy leaves the other clients
     nothing (they all share one token and one address; a token per client comes with 5.0.0); a local process can fill
     the listen queue of the system before any program sees a connection.
-  - Dashboard: axe-core and the keyboard path on three browser engines are not established; the checks ran on Chrome
-    only, and the VoiceOver check is left to a person (`v4/docs/CONTROLE_VOICEOVER_450.md`).
+  - Dashboard: axe-core and the keyboard path pass on the Chromium, Firefox and WebKit engines of Playwright, on Linux;
+    there is no automatic check in the released Safari and Firefox. The maintainer declared the manual VoiceOver check conform,
+    without a line-by-line record (`v4/docs/CONTROLE_VOICEOVER_450.md`); no other screen reader was tried.
   - Physical purge: SQLite only; the backups made before it keep the data until they expire (7 days and 4 weeks); SSD
     blocks, APFS snapshots, Time Machine, Markdown exports and a former JSONL store are not covered; without the purge
     registry, no purge nor restoration of an archive is possible any more.
   - ONNX encoder: experimental, measured on one Apple M4 only, no qualified lock, its vectors differ from those of
     PyTorch, every start encodes the whole store again ([measures and limits](v4/docs/ONNX_ENCODER_v1.md)).
-  - Windows logon task: experimental, not qualified; none of its native tests has run on Windows.
+  - Windows logon task: experimental, not qualified; its 16 native tests passed on a Windows machine of GitHub only, and no
+    real logon was tried.
   - Lean models: the model is proved, the Python code is compared with it on shared traces; the Python code is not
-    proved, and the full regular expressions stay outside the proof (`formal/README.md`). The complete Lean has never
-    been run on them, locally nor on GitHub.
+    proved, and the full regular expressions stay outside the proof (`formal/README.md`). The complete Lean has run on
+    them on GitHub only, never locally.
   - Agent framework examples: only `run_example.py` removes the token from what it shows; an example started by hand shows
     everything that the framework and the relay write ([docs/LOCAL_STACKS.md](docs/LOCAL_STACKS.md)).
 - Legacy package: since 4.1.3 the wheel no longer ships the legacy v3 package `memory_os_ai` nor its command

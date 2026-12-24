@@ -77,8 +77,8 @@ about 50 s for 1,000 memories, 8 min for 10,000); `doctor` says it too (`encoder
 
 ### Windows: start at logon (4.5.0, experimental, not qualified)
 `memory-os-admin logon-task` creates, on request only, a scheduled task that starts the service at the logon of your account,
-with your own token, least privilege and no administrator right; the qualified mode on Windows stays the foreground `memory-os-admin serve`. None of its
-native tests has run on Windows yet. `backup` never falls back to launchd on Windows (`service_manager_unavailable`).
+with your own token, least privilege and no administrator right; the qualified mode on Windows stays the foreground `memory-os-admin serve`. Its
+16 native tests passed on a Windows machine of GitHub only; no real logon was tried. `backup` never falls back to launchd on Windows (`service_manager_unavailable`).
 Preview, creation, state, stop and removal: [`docs/WINDOWS_LOGON_TASK.md`](../../docs/WINDOWS_LOGON_TASK.md).
 
 ## 2. Installation (macOS)
