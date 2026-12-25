@@ -1631,7 +1631,10 @@ def test_v8_after_a_verified_server_such_an_answer_is_never_taken_for_ours(envir
             assert read.isError, read
             front.instead = lambda seen: None
             bounds(monkeypatch, order, 10.0)
-            assert not (await client.call_tool("memory_status", {})).isError
+            with anyio.fail_after(started.WAIT_S):      # J0: a connection begun within the short bounds keeps them, and may
+                while (again := await client.call_tool("memory_status", {})).isError:       # still fail on a busy machine:
+                    assert "nothing was sent" in again.content[0].text, again               # a refusal, then served
+                    await anyio.sleep(0.05)
             assert not (await client.call_tool(MUTATION, arguments)).isError            # its receipt
         try:
             session(front.world(), monkeypatch, scenario)

@@ -130,7 +130,10 @@ def serving(*, warm=True, wait=True):
         deadline = time.monotonic() + WAIT_S
         while wait:
             try:
-                with socket.create_connection(("127.0.0.1", port), timeout=1):
+                with socket.create_connection(("127.0.0.1", port), timeout=1) as probe:
+                    probe.settimeout(WAIT_S)
+                    probe.shutdown(socket.SHUT_WR)
+                    assert probe.recv(1) == b""         # closed by the server too: a late loop no longer counts it
                     break
             except OSError:
                 assert thread.is_alive() and time.monotonic() < deadline, running.error
