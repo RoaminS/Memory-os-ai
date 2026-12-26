@@ -20,6 +20,8 @@ the guard (``http_security.LocalHTTPGuard``) has said yes. The guard sees reques
 - Windows: a connection reset before it is accepted fails the accept (winerror 64), and asyncio's proactor loop then CLOSES
   the listening socket: the process lives on and serves nobody any more, whoever sent that reset, without any token (CPython
   3.11, ``proactor_events._start_serving``; met by the second CI trial of 4.5.0). ``KEEPING_LOOP`` accepts the next one.
+- Elsewhere ``KEEPING_LOOP`` is asyncio's own loop, never uvicorn's "auto", which takes uvloop where it is installed: what is
+  said above of a stranger (its reads, its bytes looked at in the system, one batch of accepts) is said of asyncio's.
 """
 from __future__ import annotations
 
@@ -124,7 +126,7 @@ def about_a_lost_accept(context) -> bool:
     return lost(context.get("exception")) and getattr(coroutine, "__name__", "") == "accept_coro"
 
 
-KEEPING_LOOP = "auto"                                   # uvicorn's own choice
+KEEPING_LOOP = "asyncio"                                # never uvloop, installed or not: its transport has no ``max_size``
 if sys.platform == "win32":
     class _KeepingProactor(asyncio.IocpProactor):
         def accept(self, listener):
@@ -198,7 +200,7 @@ class GuardedProtocol(H11Protocol):
         if self._strangers.pop(self, None) is not None:
             if self._expiry is not None:
                 self._expiry.cancel()
-            if "max_size" in vars(self.transport):
+            if "max_size" in getattr(self.transport, "__dict__", ()):       # uvloop's transport has none
                 del self.transport.max_size
 
     def known(self) -> None:

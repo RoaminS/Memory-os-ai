@@ -13,6 +13,7 @@ import socket
 import sys
 import time
 import tracemalloc
+import types
 
 import anyio
 import pytest
@@ -949,15 +950,21 @@ def test_only_the_task_that_nobody_reads_of_a_lost_accept_is_left_unsaid():
     asyncio.run(scenario())
 
 
-def test_the_server_runs_on_the_loop_that_keeps_its_listener():
-    """Windows: the loop itself; elsewhere uvicorn's own choice, unchanged."""
+def test_the_server_runs_on_the_loop_that_keeps_its_listener(monkeypatch):
+    """Windows: the loop itself; elsewhere asyncio's own, even where uvloop is installed (uvicorn's "auto" would take it):
+    the bound of a stranger's reads is a setting of asyncio's transport."""
     import inspect
+    from uvicorn import Config
     assert "loop=KEEPING_LOOP" in inspect.getsource(server._serve_http)
     if sys.platform != "win32":
-        assert http_protocol.KEEPING_LOOP == "auto"
+        taken, adapter = object(), types.ModuleType("uvicorn.loops.uvloop")
+        adapter.uvloop_loop_factory = lambda use_subprocess=False: taken
+        monkeypatch.setitem(sys.modules, "uvloop", types.ModuleType("uvloop"))          # installed, whatever this machine has;
+        monkeypatch.setitem(sys.modules, "uvicorn.loops.uvloop", adapter)               # nothing of it stays after the test
+        assert Config(None, loop="auto", log_config=None).get_loop_factory() is taken   # the control of this test
+        assert Config(None, loop=http_protocol.KEEPING_LOOP, log_config=None).get_loop_factory() is asyncio.SelectorEventLoop
         return
-    from uvicorn import Config
-    loop = Config(None, loop=http_protocol.KEEPING_LOOP).get_loop_factory()()
+    loop = Config(None, loop=http_protocol.KEEPING_LOOP, log_config=None).get_loop_factory()()
     try:
         assert isinstance(loop, asyncio.ProactorEventLoop) and isinstance(loop._proactor, http_protocol._KeepingProactor)
     finally:
@@ -1391,6 +1398,59 @@ def test_a_connection_that_waits_in_the_system_counts_as_having_spoken():
     one.transport = object()                                    # another transport: nothing to look at
     one._spoke = False
     assert one.spoken() is False
+
+
+class BareTransport:
+    """What a transport written in C shows (uvloop's): the methods of asyncio, no ``__dict__``, no ``max_size``, no ``_sock``."""
+    __slots__ = ("sent", "closed", "paused")
+
+    def __init__(self):
+        self.sent, self.closed, self.paused = b"", False, False
+
+    def get_extra_info(self, name, default=None):
+        return default
+
+    def write(self, data):
+        self.sent += data
+
+    def is_closing(self):
+        return self.closed
+
+    def close(self):
+        self.closed = True
+
+    abort = close
+
+    def pause_reading(self):
+        self.paused = True
+
+    def resume_reading(self):
+        self.paused = False
+
+
+def test_a_transport_without_a_dict_is_served_like_any_other():
+    """The first P2 of 4.5.0: with uvloop installed, ``vars(transport)`` raised at the first head and nobody was answered."""
+    from uvicorn import Config
+    from uvicorn.server import ServerState
+    with pytest.raises(TypeError):
+        vars(BareTransport())                               # the control of this test
+
+    async def scenario():
+        app, transport = App(), BareTransport()
+        one = http_protocol.GuardedProtocol(Config(app, lifespan="off", log_config=None), ServerState(), {},
+                                            _loop=asyncio.get_running_loop())
+        one.connection_made(transport)
+        assert one in one._strangers
+        for number in (1, 2):                               # the connection is kept: a second request on it
+            one.data_received(b"POST /mcp HTTP/1.1\r\nHost: x\r\nContent-Length: 4\r\n\r\nbody")
+            deadline = time.monotonic() + WAIT_S
+            while transport.sent.count(b"served") < number or transport.paused:
+                assert time.monotonic() < deadline and not transport.closed, transport.sent
+                await asyncio.sleep(0.001)
+            assert one not in one._strangers and app.bodies == [b"body"] * number
+        assert transport.sent.count(b"HTTP/1.1 200 OK") == 2
+        one.connection_lost(None)
+    asyncio.run(scenario())
 
 
 def test_the_server_listens_with_a_small_backlog_and_the_guarded_protocol(monkeypatch):
