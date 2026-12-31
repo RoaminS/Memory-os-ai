@@ -786,10 +786,10 @@ def test_sqlite_plist_really_enables_private_task_api(install_context, monkeypat
     assert cfg.store_backend == 'sqlite_s1' and cfg.work_state is True
     with MemoryV4(config=cfg) as engine:
         monkeypatch.setattr(server, '_engine', engine)
-        result = server.dispatch('memory_task_create', {'project': 'synthetic', 'title': 'Private install proof',
+        result = server.local_call('memory_task_create', {'project': 'synthetic', 'title': 'Private install proof',
                                                        'request_id': 'new-task'})
         assert result['ok'], result
-        listed = server.dispatch('memory_task_list', {'project': 'synthetic', 'limit': 1})
+        listed = server.local_call('memory_task_list', {'project': 'synthetic', 'limit': 1})
         assert listed['ok'] and listed['count'] == 1
         assert listed['tasks'][0]['title'] == 'Private install proof'
     assert (c.settings.store_dir / 'store.sqlite3').is_file()
@@ -810,3 +810,14 @@ def test_a_linked_server_log_is_refused_like_server_err_before_any_write(install
         installation(c)
     assert tree(c.home) == before and outside.read_text() == 'foreign'
     assert not any(a[1] in ('bootstrap', 'bootout') for a in c.calls)
+
+
+def test_a_tool_played_here_without_a_word_is_refused():
+    """4.5.0, Lot 4 (Codex, r3): a file like any other, which asks for nothing. Nobody is named: an entry of the product that a
+    test calls here gets no caller from the tests, and one that forgets to name its own fails."""
+    import anyio
+    from memory_os_v4 import authorization, server
+    assert authorization._caller_refusal(None)["code"] == "caller_undefined"
+    assert server.dispatch("memory_status", {})["code"] == "caller_undefined"
+    [answer] = anyio.run(server.call_tool, "memory_status", {})
+    assert json.loads(answer.text)["code"] == "caller_undefined"

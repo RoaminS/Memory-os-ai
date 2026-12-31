@@ -129,8 +129,9 @@ class ToolClient:
 
     async def call(self, name: str, payload: dict) -> dict:
         if self.transport == "dispatch":
-            from memory_os_v4.server import dispatch
-            out = dispatch(name, payload)
+            from memory_os_v4 import server
+            # 4.5.0: the caller is named (``local_call``); a frozen engine older than that has none to name.
+            out = getattr(server, "local_call", server.dispatch)(name, payload)
         else:
             result = await self.session.call_tool(name, payload)
             if result.isError:

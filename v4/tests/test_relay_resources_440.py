@@ -32,12 +32,16 @@ from mcp.shared.exceptions import McpError
 from mcp.shared.message import SessionMessage
 
 import ui_client_440 as ui
+from virtual_clock_450 import VirtualClock
 from memory_os_v4 import mcp_app
 from memory_os_v4.idempotency import raw_args_sha256
 from memory_os_v4.ops import relay
 from memory_os_v4.ops.auth import SecretFileError, create_token, read_token
 from memory_os_v4.ops.durable_relay import MUTATIONS, READS, response
 from memory_os_v4.ops.settings import OpsSettings
+
+# 4.5.0 (Lot 0): in this process, on in-memory streams: the bounds are read on a VIRTUAL clock, never on the pace of the machine.
+CLOCK = VirtualClock()
 
 # ------------------------------------------------------------------------------------------- the upstream data
 UI_EXTENSION, UI_MIME, DASHBOARD_URI = mcp_app.UI_EXTENSION, mcp_app.UI_MIME, mcp_app.DASHBOARD_URI
@@ -146,7 +150,8 @@ class Upstream:
         return Faulty(session, self, number), init
 
     def build(self, number, version):
-        server, upstream = Server("memory-os-v4", version=version), self
+        name, _, version = version.rpartition("@")
+        server, upstream = Server(name or "memory-os-v4", version=version), self
 
         @server.list_tools()
         async def list_tools() -> list[types.Tool]:
@@ -189,7 +194,7 @@ class Upstream:
             capabilities["extensions"] = copy.deepcopy(self.extensions)
         if self.experimental:
             capabilities["experimental"] = copy.deepcopy(self.experimental)
-        return server, InitializationOptions(server_name="memory-os-v4", server_version=version,
+        return server, InitializationOptions(server_name=server.name, server_version=version,
                                              capabilities=types.ServerCapabilities.model_validate(capabilities))
 
     async def tool(self, name, args):
@@ -282,6 +287,10 @@ def run(monkeypatch, settings, upstream, scenario, *, ui_caps=True):
     monkeypatch.setattr(relay, "_port_alive", alive)
     monkeypatch.setattr(relay, "probe_store_identity", probe)
 
+    async def guarded(_settings, **_):          # 4.5.0 (Lot 2, v5): the guard of this upstream, asked before the token
+        return None
+    monkeypatch.setattr(relay, "_require_memory_server", guarded)
+
     async def main():
         to_relay, relay_in = anyio.create_memory_object_stream[SessionMessage | Exception](32)
         relay_out, from_relay = anyio.create_memory_object_stream[SessionMessage](32)
@@ -302,7 +311,7 @@ def run(monkeypatch, settings, upstream, scenario, *, ui_caps=True):
                         await scenario(client, init, made)
         return made
 
-    return anyio.run(main)
+    return CLOCK.run(main)
 
 
 async def read_error(awaitable):
@@ -422,7 +431,7 @@ def test_catalog_helpers_still_read_the_unfiltered_snapshot():
             assert replay
             return types.ListToolsResult(tools=[*APP_CATALOG[2:4], hidden_save, hidden_brief])
 
-    anyio.run(catalog.prefetch, Transport())
+    CLOCK.run(catalog.prefetch, Transport())
     assert [item.name for item in catalog.tools()] == ["memory_request_status"]            # closed by default
     assert [item.name for item in catalog.tools(True)] == [mcp_app.OPEN_DASHBOARD, mcp_app.LIST_ITEMS,
                                                            "memory_chat_save", "memory_session_brief",
@@ -577,7 +586,8 @@ def test_token_and_identity_errors_on_reads_are_read_failures(monkeypatch, setti
         upstream.opens[1] = httpx.HTTPStatusError("401", request=httpx.Request("POST", settings.url),
                                                   response=httpx.Response(401))
     if code == "identity_changed":
-        upstream.opens[1] = "4.4.1"                       # the server announces another version at reconnection
+        # 4.5.0 (Lot 2, D4): another version on the same store is served again; another server name still locks.
+        upstream.opens[1] = "another-server@4.4.0"
 
     async def scenario(client, init, made):
         os.remove(settings.token_file)                    # a missing or rotated token: reconnect, nothing sent

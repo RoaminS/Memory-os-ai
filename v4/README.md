@@ -1,4 +1,4 @@
-# Memory OS v4
+# Memory OS ai, engine v4
 
 Local-first long-term memory engine for LLM agents. Clean rewrite under `v4/src/memory_os_v4`;
 does not import the legacy `memory_os_ai` package. See `docs/ARCHITECTURE.md` for the binding

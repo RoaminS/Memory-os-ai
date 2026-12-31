@@ -138,3 +138,26 @@ def test_recency_weight_half_life():
     assert recency_weight(0, 30) == 1.0
     assert abs(recency_weight(30, 30) - 0.5) < 1e-9
     assert recency_weight(300, 30) < 0.01
+
+
+def test_a_date_before_1970_is_given_where_the_system_refuses_it(monkeypatch):
+    """Windows: ``fromtimestamp`` of a negative number is an OSError, and a memory about 1953 made a whole brief fail."""
+    from datetime import datetime, timezone
+
+    from memory_os_v4 import corrections, server, temporal, text
+    known = {-531_057_599.75: datetime(1953, 3, 4, 12, 0, 0, 250_000, timezone.utc),       # written, never asked of the system
+             -1.0: datetime(1969, 12, 31, 23, 59, 59, 0, timezone.utc), 0.0: datetime(1970, 1, 1, tzinfo=timezone.utc),
+             1_700_000_000.5: datetime(2023, 11, 14, 22, 13, 20, 500_000, timezone.utc)}
+
+    class Windows(datetime):
+        @classmethod
+        def fromtimestamp(cls, ts, tz=None):
+            if ts < 0:
+                raise OSError(22, "Invalid argument")
+            return datetime.fromtimestamp(ts, tz=tz)
+    for module in (server, temporal):
+        monkeypatch.setattr(module, "datetime", Windows)
+    for ts, expected in known.items():
+        assert temporal.utc_datetime(ts) == expected and text.date_str(ts) == expected.strftime("%Y-%m-%d")
+        assert datetime.fromisoformat(server._iso(ts)) == expected
+    assert corrections.utc_datetime is temporal.utc_datetime

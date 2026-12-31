@@ -93,7 +93,7 @@ def engine(request, tmp_path, monkeypatch):
 
 
 def call(tool, **args):
-    result = server.dispatch(tool, args)
+    result = server.local_call(tool, args)
     assert result.get("ok") is not False, result
     return result
 
@@ -124,14 +124,14 @@ def test_writes_canonical_receipt_scope_and_unknown_refusal(engine):
     assert call("memory_block_get", project="alpha-clone")["blocks"]["project_state"] == "canonical"
     for name, arguments in (("memory_search", {"query": "telescope"}),
                             ("memory_block_set", {"name": "project_state", "text": "bad"})):
-        result = server.dispatch(name, {**arguments, "project": "unapproved"})
+        result = server.local_call(name, {**arguments, "project": "unapproved"})
         assert result["ok"] is False and "project_unknown" in result["error"]
     assert engine.blocks.get("project_state", project="unapproved") == ""
 
 
 def test_conflicting_alias_blocks_fail_closed_then_canonical_override(engine):
     engine.blocks.set("working_rules", "conflict", project="alpha-clone")
-    result = server.dispatch("memory_block_get", {"project": "prj_alpha"})
+    result = server.local_call("memory_block_get", {"project": "prj_alpha"})
     assert "project_alias_block_conflict" in result["error"]
     call("memory_block_set", project="prj_alpha", name="working_rules", text="approved")
     assert call("memory_block_get", project="old-alpha")["blocks"]["working_rules"] == "approved"
@@ -139,7 +139,7 @@ def test_conflicting_alias_blocks_fail_closed_then_canonical_override(engine):
 
 
 def test_scoped_forget_cannot_cross_project(engine):
-    assert server.dispatch("memory_forget", {"project": "prj_alpha", "item_id": "fork", "reason": "test"})["ok"] is False
+    assert server.local_call("memory_forget", {"project": "prj_alpha", "item_id": "fork", "reason": "test"})["ok"] is False
     call("memory_forget", project="prj_alpha", item_id="old-alpha", reason="test")
     assert engine.store.get("old-alpha").deleted and not engine.store.get("fork").deleted
 

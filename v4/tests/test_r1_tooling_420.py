@@ -9,7 +9,7 @@ import importlib.util
 import io
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 import subprocess
 import sys
 
@@ -17,8 +17,16 @@ import pytest
 
 from bench.e2e import beam, beam_h2, guard, r1_acquire, r1_guard, r1_runtime, r1_verify
 from bench.e2e.guard import ResourceStop
+from operator_account_450 import fake_account
 
 ROOT = Path(__file__).resolve().parents[2]
+
+
+@pytest.fixture(autouse=True)
+def system_account(tmp_path_factory):
+    """4.5.0 (Lot 0): the guard protects a FAKE account; the operator's own directories are never looked at."""
+    with pytest.MonkeyPatch.context() as patch:              # its own patch: a test may undo the other one
+        yield fake_account(patch, tmp_path_factory)
 
 
 def sha(data: bytes) -> str:
@@ -49,10 +57,28 @@ def opener_for(payloads: dict):
 @pytest.mark.parametrize("relative", [".memory-os-v4/store", "Memory-os-ai/v4/bench/data", "memory-os-ai/x",
                                       ".memory-os-runtime/venv-4.0.8/bin/python", ".config/memory-os/http.token",
                                       ".local/state/memory-os/x", "Library/LaunchAgents/x.plist",
-                                      ".cache/huggingface/hub/models--x", ".CACHE/HuggingFace/hub"])
+                                      ".cache/huggingface/hub/models--x", ".CACHE/HuggingFace/hub",
+                                      ".local/share/memory-os/models/hf-cache/models--x", ".local/share/memory-os/store",
+                                      ".LOCAL/Share/Memory-OS/Models/HF-Cache"])
 def test_every_production_root_is_refused_whatever_the_case(tmp_path, relative):
     with pytest.raises(ValueError, match="production path"):
         r1_guard.refuse_production(tmp_path / relative, what="x", home=tmp_path)
+
+
+def test_the_owned_model_cache_is_the_one_the_product_uses_and_is_protected(tmp_path):
+    from memory_os_v4.ops import provision
+    owned = provision.private_cache(tmp_path)
+    with pytest.raises(ValueError, match="production path"):
+        r1_guard.refuse_production(owned / "models--x", what="x", home=tmp_path)
+    with pytest.raises(ValueError, match="contains the production path"):
+        r1_guard.refuse_tree_containing_production(tmp_path / ".local/share", what="x", home=tmp_path)
+    assert r1_guard.refuse_production(tmp_path / ".local/share/other", what="x", home=tmp_path)
+
+
+def test_the_roots_are_compared_by_folder_names_on_windows_paths_too():
+    root = PureWindowsPath(r"C:\Users\me") / ".local/share/memory-os"
+    assert r1_guard._under(PureWindowsPath(r"c:\users\ME\.LOCAL\Share\memory-os\models\hf-cache"), root)
+    assert not r1_guard._under(PureWindowsPath(r"C:\Users\me\.local\share\memory-os-other"), root)
 
 
 def test_a_link_into_production_is_refused(tmp_path):
@@ -104,15 +130,22 @@ def test_confined_files_and_trees_hold_no_link_at_all(tmp_path):
         r1_guard.confined_file(tmp_path / "alias" / "beam.jsonl", what="x", home=tmp_path)
 
 
-def test_a_private_home_never_hides_the_real_production_roots(tmp_path, monkeypatch):
-    monkeypatch.setenv("HOME", str(tmp_path))
+def test_a_private_home_never_hides_the_real_production_roots(tmp_path, monkeypatch, system_account):
+    """Whatever HOME says (private, empty, absent, the account itself): the roots of the system account stay protected."""
     real = r1_guard.operator_home()
-    roots = r1_guard.production_roots(tmp_path)
-    assert real / ".memory-os-v4" in roots and tmp_path / ".memory-os-v4" in roots
-    with pytest.raises(ValueError, match="production path"):
-        r1_guard.refuse_production(real / ".cache" / "huggingface" / "hub", what="x", home=tmp_path)
-    monkeypatch.delenv("HOME")
-    assert real / ".memory-os-runtime" in r1_guard.production_roots()
+    assert real == system_account and not system_account.is_relative_to(tmp_path) and system_account != Path.home()
+    for said in (str(tmp_path), "", None, "relative", str(system_account)):
+        if said is None:
+            monkeypatch.delenv("HOME")
+        else:
+            monkeypatch.setenv("HOME", said)
+        assert r1_guard.operator_home() == real
+        for home in (tmp_path, "", None):
+            roots = r1_guard.production_roots(home)
+            assert {real / root for root in r1_guard.PRODUCTION_ROOTS} <= set(roots), (said, home)
+            with pytest.raises(ValueError, match="production path"):
+                r1_guard.refuse_production(real / ".cache" / "huggingface" / "hub", what="x", home=home)
+        assert tmp_path / ".memory-os-v4" in r1_guard.production_roots(tmp_path)
 
 
 def test_the_launcher_never_uses_an_inherited_tmpdir():

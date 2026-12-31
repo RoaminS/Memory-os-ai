@@ -3,7 +3,8 @@ on the operator's resource thresholds before any download or heavy write.
 
 Production, for this machine (Romain, 2026-11-29): the 4.0.7 store and service (``~/.memory-os-v4``, its clone
 ``~/Memory-os-ai``, its runtimes ``~/.memory-os-runtime``, its configuration and state, its launchd agents) and the
-shared Hugging Face cache that the production runtime reads (``~/.cache/huggingface``). Comparisons ignore case, as
+shared Hugging Face cache that the production runtime reads (``~/.cache/huggingface``). Since the owned model cache:
+the data folder of every installation (``~/.local/share/memory-os``: its store, its models). Comparisons ignore case, as
 the default APFS volume does, and are made on the path as given AND on the real path of EVERY existing prefix of it
 (a link at any level cannot lead into production). A path with a ``..`` component is refused outright: once a link
 precedes it, its lexical and real meanings differ, so it is never "validated" under one meaning and opened under the
@@ -19,11 +20,15 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
-import pwd
 import stat
 
+try:
+    import pwd
+except ImportError:         # Windows: no password database; the profile folder is the home
+    pwd = None
+
 PRODUCTION_ROOTS = (".memory-os-v4", "Memory-os-ai", ".memory-os-runtime", ".config/memory-os",
-                    ".local/state/memory-os", "Library/LaunchAgents", ".cache/huggingface")
+                    ".local/state/memory-os", ".local/share/memory-os", "Library/LaunchAgents", ".cache/huggingface")
 
 
 class ConfinementRefused(ValueError):
@@ -32,7 +37,7 @@ class ConfinementRefused(ValueError):
 
 def operator_home() -> Path:
     """The REAL home of the running user (password database), whatever HOME says."""
-    return Path(pwd.getpwuid(os.getuid()).pw_dir)
+    return Path(pwd.getpwuid(os.getuid()).pw_dir) if pwd else Path(os.path.expanduser("~"))
 
 
 def production_roots(home: Path | None = None) -> tuple[Path, ...]:

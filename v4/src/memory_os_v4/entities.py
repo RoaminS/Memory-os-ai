@@ -15,6 +15,7 @@ import math
 import re
 from pathlib import Path
 
+from .opening import each
 from .text import STOPWORDS, split_sentences, strip_accents
 
 # Adversarial review, 2026-09-12: a single-word capitalized span whose
@@ -200,8 +201,8 @@ class EntityIndex:
     @classmethod
     def from_dict(cls, d: dict) -> "EntityIndex":
         idx = cls()
-        idx.postings = {e: set(ids) for e, ids in d.get("postings", {}).items()}
-        idx.doc_entities = {k: list(v) for k, v in d.get("doc_entities", {}).items()}
+        idx.postings = {e: set(ids) for e, ids in each(d.get("postings", {}).items())}
+        idx.doc_entities = {k: list(v) for k, v in each(d.get("doc_entities", {}).items())}
         return idx
 
     def save(self, path: Path) -> None:

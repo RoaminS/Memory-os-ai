@@ -75,7 +75,7 @@ def test_api_refuses_before_constructing_engine_or_receipt(monkeypatch, tool):
         payload.update(project_label='P', messages=[{'role': 'assistant', 'content': 'Synthetic summary.'}])
     else:
         payload['project'] = 'P'
-    result = server.dispatch(tool, payload)
+    result = server.local_call(tool, payload)
     assert result['ok'] is False and 'generic_single_identity' in result['error']
 
 

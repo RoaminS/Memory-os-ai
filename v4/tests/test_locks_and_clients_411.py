@@ -1720,7 +1720,7 @@ def test_classifiers_declare_python_312_313_and_linux():
            " only" in readme
     assert "# \"Operating System" not in text     # no commented-out classifier left behind
     import memory_os_v4
-    assert project["version"] == memory_os_v4.__version__ == "4.4.1"   # 4.1.3 (D2): no legacy v3 package
+    assert project["version"] == memory_os_v4.__version__ == "4.5.0"   # 4.1.3 (D2): no legacy v3 package
 
 
 # ===================================================================== 8. Codex E3-gel-r1: wheels bound to the cell

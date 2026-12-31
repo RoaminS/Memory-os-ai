@@ -37,7 +37,7 @@ def test_interface_persistence_history_metadata_and_required_settings(store, tmp
     store.touch("one", t=200)
     store.flush_access()
     assert store.get("one").access_count == 1
-    assert len(store.history("one")) == 3
+    assert len(store.history("one")) == 2           # 4.5.0 (Lot 3): an access is not a version (3 before)
     assert not (tmp_path / "items.jsonl").exists() and not (tmp_path / "meta.json").exists()
     assert store._connection.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
     assert store._connection.execute("PRAGMA synchronous").fetchone()[0] == 2

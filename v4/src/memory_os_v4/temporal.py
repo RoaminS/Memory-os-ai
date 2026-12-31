@@ -86,6 +86,15 @@ def end_time_notices(token) -> list[dict]:
     return [dict(NAIVE_TIME_NOTICE)] if seen else []
 
 
+def utc_datetime(ts: float) -> datetime:
+    """4.5.0: ``ts`` in UTC, before 1970 too: ``fromtimestamp`` refuses a negative number on Windows (OSError), and one
+    memory about 1953 made a whole brief or search fail there."""
+    try:
+        return datetime.fromtimestamp(ts, tz=timezone.utc)
+    except OSError:
+        return datetime(1970, 1, 1, tzinfo=timezone.utc) + timedelta(seconds=ts)
+
+
 def _utc_timestamp(dt: datetime) -> float:
     """THE single conversion of a datetime to a unix timestamp: a naive value means UTC."""
     if dt.tzinfo is None:
@@ -182,7 +191,7 @@ def parse_dates(text: str, reference_time: float) -> list[float]:
     """
     if not text:
         return []
-    ref = datetime.fromtimestamp(reference_time, tz=timezone.utc)
+    ref = utc_datetime(reference_time)
     lower = text.lower()
     results: list[float] = list(parse_absolute_dates(text))
 
@@ -225,6 +234,11 @@ def _shift(ref: datetime, n: int, unit: str) -> datetime:
     if unit.startswith(("month", "mois")):
         return _add_months(ref, n)
     return ref
+
+
+def empty_window(valid_from: float, valid_until: float | None) -> bool:
+    """A half-open window ``[valid_from, valid_until)`` that holds no instant (:func:`is_valid_at`)."""
+    return valid_until is not None and valid_until <= valid_from
 
 
 def is_valid_at(item: "MemoryItem", t: float) -> bool:

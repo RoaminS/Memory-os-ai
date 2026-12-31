@@ -106,11 +106,12 @@ def test_serve_hands_the_log_variables_to_the_server_as_a_declared_exception(ins
     home, _ = installation
     create_token(home / "token")
     values = {"MEMORY_V4_LOG_LEVEL": "INFO", "MEMORY_V4_LOG_FILE": "-", "MEMORY_V4_LOG_MAX_BYTES": "65536",
-              "MEMORY_V4_LOG_BACKUPS": "2"}
+              "MEMORY_V4_LOG_BACKUPS": "2", "MEMORY_V4_LOG_FORMAT": "json",
+              "MEMORY_V4_METRICS": "1", "MEMORY_V4_OTLP_ENDPOINT": "http://127.0.0.1:4318"}     # 4.5.0 (Lot 4)
     for key in values:
         monkeypatch.delenv(key, raising=False)
     plain = serve.plan(settings(), profile="lexical", allow_unqualified=True, home=home, detected=UNRETAINED)
-    assert not [key for key in (*plain["env"], *plain["server_env"]) if key.startswith("MEMORY_V4_LOG_")]
+    assert not [key for key in (*plain["env"], *plain["server_env"]) if key in values]
     for key, value in values.items():
         monkeypatch.setenv(key, value)
     monkeypatch.setenv("MEMORY_V4_HOST", "0.0.0.0")

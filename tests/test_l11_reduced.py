@@ -375,7 +375,7 @@ def test_seed_api_real_sqlite_hash_facts_blocks_tasks_etags(tmp_path, monkeypatc
         async def initialize(self):
             pass
         async def call_tool(self, name, arguments):
-            value = server.dispatch(name, arguments)
+            value = server.local_call(name, arguments)
             return types.CallToolResult(content=[types.TextContent(type='text', text=json.dumps(value))])
     monkeypatch.setattr(mcp, 'ClientSession', Session)
     monkeypatch.setattr(mcp.client.streamable_http, 'streamable_http_client', transport)
@@ -390,10 +390,10 @@ def test_seed_api_real_sqlite_hash_facts_blocks_tasks_etags(tmp_path, monkeypatc
         names = [c['tool'] for c in status['l11_seed_calls']]
         assert names == ['memory_add_facts', 'memory_block_compare_and_set', 'memory_task_create',
                          'memory_task_update', 'memory_search', 'memory_status']
-        tasks = server.dispatch('memory_task_list', {'project': case['project']})
+        tasks = server.local_call('memory_task_list', {'project': case['project']})
         assert tasks['tasks'][0]['status'] == 'blocked'
         assert tasks['tasks'][0]['blocked_reason'] == 'Wait for operator'
-        assert server.dispatch('memory_block_get', {'project': case['project'], 'scope': 'project',
+        assert server.local_call('memory_block_get', {'project': case['project'], 'scope': 'project',
                                                   'name': 'project_state'})['blocks']['project_state'] == 'Synthetic state'
         assert status['total'] == 1
     shutil.rmtree(tmp_path)

@@ -1961,7 +1961,7 @@ def _ingest(tmp_path, monkeypatch, home: Path, path: Path):
     try:
         monkeypatch.setattr(server, "get_engine", lambda: engine)
         monkeypatch.setattr(server, "_engine", engine)
-        result = server.dispatch("memory_ingest", {"path": str(path), "project": "p1"})
+        result = server.local_call("memory_ingest", {"path": str(path), "project": "p1"})
         refs = sorted(item.doc_ref for item in engine.store.all(include_deleted=False) if item.kind == "doc")
     finally:
         engine.close()

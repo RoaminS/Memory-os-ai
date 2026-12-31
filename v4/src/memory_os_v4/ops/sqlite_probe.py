@@ -13,6 +13,7 @@ import time
 
 from .. import __version__
 from ..store import MemoryItem
+from ..telemetry import PRIVATE_SERVER_DROPS
 from ..temporal import is_valid_at
 from .auth import create_token, http_get, call_tool
 from .. import _winfs
@@ -65,12 +66,14 @@ def probe(root: Path, settings, recovery, *, guard=lambda: None):
            # 4.4.0 (I9): its whole log stays in private-server.log below (no private-ops/logs, no rotated file, and
            # inherited MEMORY_V4_LOG_MAX_BYTES/BACKUPS are never validated in this mode).
            'MEMORY_V4_LOG_FILE': '-'}
+    for name in PRIVATE_SERVER_DROPS:
+        env.pop(name, None)
     env.pop('MEMORY_V4_PROJECT_REGISTRY', None)  # Current production registry is inactive; no external alias rewrite.
     start = time.monotonic()
     log_path = root.parent / 'private-server.log'
     fd = _winfs.open(log_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(fd, 'wb') as log:
-        proc = subprocess.Popen([sys.executable, '-B', '-m', 'memory_os_v4.server', '--transport', 'http',
+        proc = subprocess.Popen([sys.executable, '-B', '-m', 'memory_os_v4.server', '--transport', 'http',  # noqa: S603 - this interpreter, no shell
                                  '--host', '127.0.0.1', '--port', str(port), '--warm', '--read-only'],
                                 env=env, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
     try:
@@ -82,6 +85,12 @@ def probe(root: Path, settings, recovery, *, guard=lambda: None):
             if status == 200:
                 ready = json.loads(body)
                 break
+            try:                        # 4.5.0 (Lot 2): the server stays up without its model; it will not be ready
+                unavailable = status == 503 and json.loads(body).get('reason') == 'retrieval_unavailable'
+            except (ValueError, AttributeError):
+                unavailable = False
+            if unavailable:
+                raise BackupError('Private restore server cannot load its retrieval model; log preserved')
             time.sleep(0.1)
         else:
             raise BackupError('Private restore ready exceeded 240 s')
@@ -93,7 +102,9 @@ def probe(root: Path, settings, recovery, *, guard=lambda: None):
         async def checks():
             with anyio.fail_after(30):
                 status = await call_tool('memory_status', {'project': '*'}, private)
-                if status.get('total') != len(live) or status.get('embedding_cache', {}).get('misses') != 0:
+                # 4.5.0 (Lot 5): a purge empties the vector cache of the copy, so its vectors are computed again.
+                emptied = bool((recovery.get('purge') or {}).get('embedding_cache_emptied'))
+                if status.get('total') != len(live) or (status.get('embedding_cache', {}).get('misses') != 0 and not emptied):
                     raise BackupError('Private restore count/cache mismatch; rebuild requires a separate qualification')
                 witnesses = []
                 for item in (i for i in live if is_valid_at(i, time.time()) and not i.invalidated_by):

@@ -1,6 +1,16 @@
 """Hybrid retrieval: dense + BM25 + entity candidates, configurable fusion,
 recency/importance weighting, validity filtering, optional cross-encoder
 rerank, and MMR diversification.
+
+Ties (4.5.0, Lot 3, decision of Romain on 2026-12-21): what a score ranks breaks its ties by id, best score first, in each
+channel BEFORE the fusion (BM25 and entities since 4.4.1, now the dense channel, which followed the order of the FAISS
+index) and in the final ranking. When the raw scores of every channel differ, over all the vectors of the store (other
+projects and chunks included: a tie at the cut decides which candidates enter), the ranking is that of 4.4.1.
+``ranking_paths_450`` plays every way to a ranking, and the exceptions. When two raw scores are equal in a channel, that
+fixed order can give them different final scores: with ``rrf``, which reads ranks, at any tie, and with the min-max and
+z-score fusions when a whole channel is tied (``_rank_fallback``). The lists taken in
+the order of the store follow another key, ``store.item_order``; the neighbours of a document (an option, off by default)
+follow a third one, their date then their first write (``_doc_ref_order``).
 """
 
 from __future__ import annotations
@@ -98,7 +108,7 @@ def _rank_fallback(values: dict[str, float]) -> dict[str, float]:
     rank order from the signal that produced them. Relies on `values`
     insertion order matching that original best-first rank order (true for
     every caller here: `_raw_scores` builds a dict from an already-ranked
-    list). A single candidate has nothing to rank against and keeps 1.0.
+    list, whose equal scores are in id order in every channel since 4.5.0). A single candidate has nothing to rank against and keeps 1.0.
     """
     n = len(values)
     if n <= 1:
@@ -312,7 +322,7 @@ class HybridRetriever:
         self.facet_index = facet_index if facet_index is not None else FacetIndex()
         self._reranker: CrossEncoderReranker | None = None
         # E3 neighbor_expansion cache: doc_ref -> [item_id, ...] ordered by
-        # (event_time, insertion order). Rebuilt lazily, invalidated whenever
+        # (event_time, first write). Rebuilt lazily, invalidated whenever
         # the store's item count changes (see `_doc_ref_order`).
         self._nbr_cache: dict[str, list[str]] | None = None
         self._nbr_cache_n: int = -1
@@ -387,10 +397,12 @@ class HybridRetriever:
         the MAX score per item (the ablation's specified pooling rule).
         """
         if not self.config.multi_vector:
-            return self.vector_index.search(qvec, n)
+            # 4.5.0 (Lot 3): equal scores in id order, as in every channel, never in the order of the index (which a
+            # restart rebuilds in the order of the store), before the cut at ``n`` too (``VectorIndex.search``).
+            return sorted(self.vector_index.search(qvec, n), key=lambda kv: (-kv[1], kv[0]))
         mult = max(1, self.config.multi_vector_candidate_mult)
-        raw = self.vector_index.search(qvec, n * mult)
         owner = self.store.chunk_owner
+        raw = self.vector_index.search(qvec, n * mult, owner=owner)    # a tie at the raw cut: by item, then chunk id
         best: dict[str, float] = {}
         for cid, score in raw:
             item_id = owner.get(cid, cid)
@@ -472,22 +484,27 @@ class HybridRetriever:
 
     # ------------------------------------------------------ E3 neighbor_expansion
     def _doc_ref_order(self) -> dict[str, list[str]]:
-        """doc_ref -> item ids ordered by (event_time, insertion order).
+        """doc_ref -> item ids ordered by (event_time, first write).
 
-        ``self.store.items`` is a plain dict populated in insertion order
-        (Store.append_many), so enumerating its values gives a stable
-        insertion-order tiebreak for free without adding any field to
-        MemoryItem.
+        The chunks of a document that 4.4.1 ingested have one date and one
+        creation time: only the rank of their first write
+        (``Store.written``) tells which one comes before which. A document
+        with an item of unknown rank follows the order of the store as a
+        whole (``self.store.items`` is held in ``store.item_order``, and the
+        sort is stable), never a mix of the two.
         """
         n = len(self.store.items)
         if self._nbr_cache is not None and self._nbr_cache_n == n:
             return self._nbr_cache
-        groups: dict[str, list[tuple[float, int, str]]] = defaultdict(list)
-        for idx, it in enumerate(self.store.items.values()):
-            if it.deleted or not it.doc_ref:
-                continue
-            groups[it.doc_ref].append((it.event_time, idx, it.id))
-        ordered = {doc_ref: [iid for _, _, iid in sorted(entries)] for doc_ref, entries in groups.items()}
+        groups: dict[str, list[MemoryItem]] = defaultdict(list)
+        for it in self.store.items.values():
+            if not it.deleted and it.doc_ref:
+                groups[it.doc_ref].append(it)
+        written, ordered = self.store.written, {}
+        for doc_ref, group in groups.items():
+            known = all(it.id in written for it in group)
+            group.sort(key=lambda it: (it.event_time, written[it.id] if known else 0))
+            ordered[doc_ref] = [it.id for it in group]
         self._nbr_cache = ordered
         self._nbr_cache_n = n
         return ordered

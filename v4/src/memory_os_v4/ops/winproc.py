@@ -271,7 +271,7 @@ def cli_refusal(resolution: dict, arguments, *, paste: str) -> CliRefused | None
                           "client_cli_missing")
     if kind == "powershell-only":
         return CliRefused(f"client_cli_powershell_only: only {resolution['path']} was found (no claude.exe nor "
-                          "claude.cmd before it); a PowerShell script is not run by Memory OS, nothing written. Run it "
+                          "claude.cmd before it); a PowerShell script is not run by Memory OS ai, nothing written. Run it "
                           f"yourself:\n{paste}", "client_cli_powershell_only")
     if kind == "other":
         return CliRefused(f"client_cli_unsupported: {resolution['path']} is not an .exe nor a .cmd; nothing run, "

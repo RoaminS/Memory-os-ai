@@ -16,26 +16,26 @@ def engine(path):
     return MemoryV4(config=Config(data_dir=str(path),store_backend='sqlite_s1',embed_model='hash',hash_dim=16))
 
 
-def seed(directory):
-    with engine(directory) as m:
-        server._engine=m
+def seed(directory,monkeypatch):
+    with engine(directory) as m,monkeypatch.context() as patched:
+        patched.setattr(server,'_engine',m)       # left there, monkeypatch would give this closed engine to the next test
         m.add_facts([{'item_id':'old','text':'Synthetic correct state.','event_time':time.time()-120}],project='P')
         rev=revision(m.store.get('old'),m.store)
-        r=server.dispatch('memory_add_facts',{'project':'P','facts':[{'item_id':'new','text':'Synthetic incorrect state.','replaces':['old'],'event_time':datetime.fromtimestamp(time.time()-60,timezone.utc).isoformat()}],'expected_revisions':{'old':rev},'reason':'Synthetic incorrect update.','request_id':'correction'})
-        p=server.dispatch('memory_add_facts',{'project':'P','facts':[{'item_id':'restored','text':'Synthetic correct state.','replaces':['new'],'compensates':{'audit_id':r['audits'][0]['audit_id'],'restore_id':'old','restore_revision':rev}}],'mode':'preview','reason':'Synthetic compensation.'})
+        r=server.local_call('memory_add_facts',{'project':'P','facts':[{'item_id':'new','text':'Synthetic incorrect state.','replaces':['old'],'event_time':datetime.fromtimestamp(time.time()-60,timezone.utc).isoformat()}],'expected_revisions':{'old':rev},'reason':'Synthetic incorrect update.','request_id':'correction'})
+        p=server.local_call('memory_add_facts',{'project':'P','facts':[{'item_id':'restored','text':'Synthetic correct state.','replaces':['new'],'compensates':{'audit_id':r['audits'][0]['audit_id'],'restore_id':'old','restore_revision':rev}}],'mode':'preview','reason':'Synthetic compensation.'})
         args={'project':'P','facts':p['prepared_facts'],'reason':'Synthetic compensation.','expected_revisions':p['expected_revisions'],'preview_digest':p['preview_digest'],'confirmed_impacts':['new'],'request_id':'compensation','mode':'apply'}
         return args,m.store.get('old').to_dict()
 
 
 def test_every_compensation_frontier_survives_physical_exit(tmp_path,monkeypatch):
-    original=tmp_path/'base';args,old=seed(original)
+    original=tmp_path/'base';args,old=seed(original,monkeypatch)
     args_file=tmp_path/'arguments.json';args_file.write_text(json.dumps(args))
     probe=tmp_path/'probe';shutil.copytree(original,probe)
     points=[]
     with engine(probe) as m:
         monkeypatch.setattr(server,'_engine',m)
         m.store.fault_hook=points.append
-        result=server.dispatch('memory_add_facts',args)
+        result=server.local_call('memory_add_facts',args)
         m.store.fault_hook=None
         assert result['added']==['restored']
     assert {'before_change_event','after_change_event','before_receipt','after_receipt','before_commit','after_commit'}<=set(points)
@@ -52,7 +52,7 @@ def fault(p):
   calls+=1
   if calls==occurrence: os._exit(91)
 m.store.fault_hook=fault
-r=server.dispatch('memory_add_facts',args)
+r=server.local_call('memory_add_facts',args)
 print('ACK',json.dumps(r),flush=True)
 os._exit(92)
 '''
@@ -79,4 +79,3 @@ os._exit(92)
                 assert reopened.store._connection.execute('SELECT count(*) FROM change_events').fetchone()[0]==2
         shutil.rmtree(target)
     (tmp_path/'matrix.json').write_text(json.dumps({'frontiers':len(points),'points':dict(occurrences),'acknowledged_lost':0,'partial_success':0,'replay_count':0},indent=2))
-    server._engine=None

@@ -1,6 +1,6 @@
 """4.3.0, W7 (contract 4.3.0 D18): the worker of P8-B-W, run by an INSTALLED artifact, never by the checkout.
 
-* ``create``: run by the published 4.4.0 wheel (Linux, ``p8bw_create.py``): a brand-new lexical store on the FIXED
+* ``create``: run by the published 4.4.1 wheel (Linux, ``p8bw_create.py``): a brand-new lexical store on the FIXED
   data of P6 (``p6_worker.LEXICAL_FACTS`` / ``LEXICAL_QUERIES``), closed, reopened, its rankings, facts and identity
   recorded. The store is made on Linux (D18, kept: in 4.3.0 the base 4.2.0 refused Windows): the SQLite format
   is portable.

@@ -81,8 +81,8 @@ BRIDGE_HOST_NOTIFICATIONS = ("ui/notifications/tool-input", "ui/notifications/to
 # Exactly the files of ``resources/ui/`` and their sha256 (A9, A10). Written by the UI build (``ui/build.mjs``),
 # updated here in the same change; a file whose bytes differ is never served.
 UI_FILES = {
-    "dashboard.html": "2c519a522712102fb4fe680b7c1f7c2a168175df9eb98df76d04e06db6e66646",
-    "admin_host.html": "45c28e8cd7cb769f578abbc2328876a6d42dde30b6303a25a81684e336979506",
+    "dashboard.html": "5f678bc456d0b20517c8f27e09a2ef05b841178a67082e5cf05dd5ed2192c862",
+    "admin_host.html": "7706182805c2cd68d28a94637a98288d9ab59fce01c7c5fe2452dca787ee763f",
 }
 DASHBOARD_FILE = "dashboard.html"
 ADMIN_HOST_FILE = "admin_host.html"
@@ -153,8 +153,8 @@ def present_tools(tools, ui: bool) -> list:
 def dashboard_resource() -> Resource:
     """The dashboard as listed: constant, no ``_meta`` (the host's strictest default CSP applies), no ``size`` (listing
     reads no file)."""
-    return Resource(uri=DASHBOARD_URI, name="memory-os-dashboard", title="Memory OS dashboard", mimeType=UI_MIME,
-                    description="Local Memory OS dashboard (MCP App): facts, tasks and timeline. Self-contained HTML "
+    return Resource(uri=DASHBOARD_URI, name="memory-os-dashboard", title="Memory OS ai dashboard", mimeType=UI_MIME,
+                    description="Local Memory OS ai dashboard (MCP App): facts, tasks and timeline. Self-contained HTML "
                                 "without data; data come only from tool calls.")
 
 
@@ -215,7 +215,7 @@ def dashboard_html() -> str:
 # --------------------------------------------------------------------------------------------- the bootstrap
 def fallback_text(project: str, view: str) -> str:
     """The readable fallback of ``memory_open_dashboard`` (English, deterministic, D24)."""
-    return (f"Memory OS dashboard ({DASHBOARD_URI}), view {view}, project {project}. "
+    return (f"Memory OS ai dashboard ({DASHBOARD_URI}), view {view}, project {project}. "
             "If your client does not display it, run `memory-os-admin ui` in a terminal to open it in a local browser. "
             "Text equivalents: memory_search (facts), memory_task_list (tasks), memory_timeline with view=changes "
             "(timeline).")

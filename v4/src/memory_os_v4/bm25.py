@@ -11,6 +11,8 @@ import math
 from collections import Counter
 from pathlib import Path
 
+from .opening import each
+
 
 class BM25Index:
     """Okapi BM25 (k1=1.2, b=0.75 by default)."""
@@ -158,9 +160,9 @@ class BM25Index:
     @classmethod
     def from_dict(cls, d: dict) -> "BM25Index":
         idx = cls(k1=d.get("k1", 1.2), b=d.get("b", 0.75))
-        idx.postings = {tok: dict(bucket) for tok, bucket in d.get("postings", {}).items()}
+        idx.postings = {tok: dict(bucket) for tok, bucket in each(d.get("postings", {}).items())}
         idx.doc_len = dict(d.get("doc_len", {}))
-        idx.doc_term_freqs = {k: dict(v) for k, v in d.get("doc_term_freqs", {}).items()}
+        idx.doc_term_freqs = {k: dict(v) for k, v in each(d.get("doc_term_freqs", {}).items())}
         idx._total_len = sum(idx.doc_len.values())
         return idx
 

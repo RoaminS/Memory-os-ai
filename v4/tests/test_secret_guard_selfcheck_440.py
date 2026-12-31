@@ -17,10 +17,12 @@ import json
 import os
 from pathlib import Path
 import re
+import subprocess
+import sys
 
 import pytest
 
-from memory_os_v4 import Config, MemoryV4, server
+from memory_os_v4 import Config, MemoryV4, authorization, server
 from memory_os_v4.idempotency import raw_args_sha256
 
 GH = "gh" + "p_" + "Synth3ticTestValue0nly" + "AbCdEfGh12"
@@ -110,21 +112,61 @@ def migrate_case(home):
 @pytest.mark.parametrize("case", [ingest_case, migrate_case], ids=["ingest", "migrate_v3"])
 def test_on_jsonl_a_refused_read_leaves_no_pending_receipt_and_the_request_id_stays_usable(engine, case):
     engine, home = engine
-    seed = server.dispatch("memory_add_facts", {"facts": [{"text": "Seed fact."}], "project": "p", "request_id": "s"})
+    seed = server.local_call("memory_add_facts", {"facts": [{"text": "Seed fact."}], "project": "p", "request_id": "s"})
     assert seed["added"]
     tool, args, finding, clean = case(home)
     before = snapshot(engine)
-    result = server.dispatch(tool, args)
+    result = server.local_call(tool, args)
     assert result["code"] == "secret_detected" and result["findings"] == [finding]
-    assert server.dispatch("memory_request_status", {"operation": tool, "arguments": args}) == result
+    assert server.local_call("memory_request_status", {"operation": tool, "arguments": args}) == result
     assert snapshot(engine) == before
     records = [json.loads(line) for line in (engine.data_dir / "requests.jsonl").read_text().splitlines()]
     assert records and args["request_id"] not in {record["request_id"] for record in records}
     clean()
-    attested = server.dispatch("memory_request_status", {"operation": tool, "arguments": args})
+    attested = server.local_call("memory_request_status", {"operation": tool, "arguments": args})
     query = {"request_id": args["request_id"], "scope": attested["scope"], "operation": tool,
              "store_instance_id": attested["store_instance_id"], "raw_args_sha256": raw_args_sha256(args)}
-    assert server.dispatch("memory_request_status", query)["status"] == "not_found"
-    done = server.dispatch(tool, args)                                      # the same request_id, cleaned files
+    assert server.local_call("memory_request_status", query)["status"] == "not_found"
+    done = server.local_call(tool, args)                                      # the same request_id, cleaned files
     assert done.get("ok") is not False, done
-    assert server.dispatch("memory_request_status", query)["status"] == "completed"
+    assert server.local_call("memory_request_status", query)["status"] == "completed"
+
+
+# =================================================================================== 4.5.0, Lot 4 (Codex, r2): who calls
+# ``dispatch`` names nobody: an entry without a transport that forgets to say who calls is refused everything. The owner once
+# given to every test hid exactly that in ``--selfcheck``; no test has one now unless it says so in its own call.
+ROOT = Path(server.__file__).resolve().parents[3]
+
+
+@pytest.mark.parametrize("module", ["memory_os_v4.server", "memory_os_v4"])
+def test_the_real_selfcheck_passes_in_a_process_of_its_own(tmp_path, module):
+    """The command of the documentation, of ``scripts/package_smoke.py`` and of an operator: a new process, no fixture."""
+    env = {name: value for name, value in os.environ.items() if not name.startswith("MEMORY_")}
+    env.update(HOME=str(tmp_path), USERPROFILE=str(tmp_path), PYTHONPATH=str(ROOT / "v4/src"), MEMORY_WORKSPACE=str(ROOT))
+    done = subprocess.run([sys.executable, "-B", "-m", module, "--selfcheck"], env=env, capture_output=True, text=True, timeout=120)
+    assert done.returncode == 0, done.stdout[-3000:] + done.stderr[-3000:]
+    rows = dict(line.split(None, 1) for line in done.stdout.splitlines() if line.startswith("  "))
+    assert "RESULT: PASS" in done.stdout and "caller_undefined" not in done.stdout and "No caller" not in done.stdout
+    assert set(rows) == set(server.TOOL_MODELS) | {"dashboard_resource", "secret_guard"}
+    assert {answer.split()[0] for answer in rows.values()} == {"ok"}
+
+
+def test_the_selfcheck_names_its_owner_for_its_own_calls_only(capsys):
+    assert authorization.principal.get() is None
+    assert server._selfcheck() == 0 and "RESULT: PASS" in capsys.readouterr().out
+    assert authorization.principal.get() is None
+
+
+def test_the_diagnostic_client_of_the_benches_is_served_without_a_transport(tmp_path, monkeypatch):
+    """``v4/bench/e2e/run.py --transport dispatch``: the calls of the bench, in its own process."""
+    import asyncio
+    if not (ROOT / "v4/bench/e2e/client.py").is_file():
+        return
+    monkeypatch.syspath_prepend(str(ROOT / "v4"))
+    from bench.e2e.client import ToolClient
+
+    async def main():
+        async with ToolClient(tmp_path / "run", "hash", transport="dispatch") as client:
+            await client.call("memory_add_facts", {"facts": [{"text": "Synthetic fact."}], "project": "p"})
+            return await client.call("memory_status", {})
+    assert asyncio.run(main()).get("code") is None

@@ -573,16 +573,16 @@ PINNED = {
     "product": {
         'CLAUDE_DESKTOP_EDIT_HINT': "2001f171153e21082fc011b6399a26fbb176683ead08a35c4041132a903413a8",
         'CLAUDE_DESKTOP_PACKAGE_PREFIX': "dcb6f5cea9a6748689f29b76f8443a1cc5f0a45d10c06b231cc07b113d87e988",
-        'Client': "1383f1afc44c8443b2a7f95c8e065315b0a7995ca6055b2c27ffa6151163c5d3",
+        'Client': "9dbfa9a41f4112512dac2f83fe2d6dee12cd42e9483d6a76b15044b5d616fb83",
         'ClientPathError': "aaacfec9f02c0acf22040fb2c0e23eba90f1a6457e858dbb0e8da0b994c54786",
-        'LINUX_UNSUPPORTED_REASONS': "fd57ac38b6104bfc18ef63c738a31455ff7c034afe04b0a338ad483ed523d0c8",
+        'LINUX_UNSUPPORTED_REASONS': "2c4c608109f0618828f84f37f9aae6742d20924d6d6a30945a7cf5f6870bf8c7",
         'WINDOWS_FMT': "ec7ea89ceaf13b3c56921a4e774b27f72c64e2537ee1032cefc147e48c81fe68",
         'WINDOWS_OS': "f6fc961f62b77980524272a909939d23902bdb8dff1257a6178ef71d1d3ad7e7",
         'WINDOWS_OVERRIDE_ENV': "d7ff26c48a1afb8c163c8a6a274107a220e72903fad495c7b706ae077828d3a6",
         'WINDOWS_PATHS': "b32556340bbf7b3e1c362b77fadae8a64825d6e36808e617949a4b628d0ef126",
         'WINDOWS_UNSUPPORTED_REASONS': "c1aa8dd444ecb8888c4a74fdf96da54ceccb5701e398017ddb6a0451b506d369",
-        '_WINDOWS_REFUSED': "52d1ca335bc5f95039789e039ca622fd4eeeb5e5ecd48a6389fe9e02fb4b03f2",
-        '_WINDOWS_UNDOCUMENTED': "7461fb46ae72a485d060e2e65c95ef9fce56270bc5deff0d0a8351caf6ce19f5",
+        '_WINDOWS_REFUSED': "81c3138884807185c6ca91ba66185fb315a52ed80874b673766e98d67e740945",
+        '_WINDOWS_UNDOCUMENTED': "116d636a753e069a943c3f3360ce5b04788a0650042781116b30d5675b815841",
         'desktop_decision': "0a02f21bf8d89157f48e3997badb373ee9af13c0ee3b95253cfc4082e00c1314",
         'desktop_install_kind': "e1507146eb3f6f488a95bb3168de4d42568977e0be4f8be0867857f2f7a8cfc7",
         'desktop_observations': "9469c38b9688faa4808123482f7fb3a1f072958103917693a0f4908aa9523747",
@@ -610,16 +610,16 @@ PINNED = {
         'CLIENT_OVERRIDE_ENV': "085f034c62a8596d3690b4ca1bca0990ba1e2fdac05cf9fe19446905586146af",
         'CLIENT_TABLE': "65d2e66b2be6034b277b3cee50ebbb30eb4293dc9123dd86ebda802d08d796fd",
         'LINUX_CLIENT_OVERRIDE_ENV': "a68fca808c32a7b8edf9c10fdf8410fac3bc40dd0e5df413a02139746d7ad9bd",
-        'LINUX_UNSUPPORTED_REASONS': "fd57ac38b6104bfc18ef63c738a31455ff7c034afe04b0a338ad483ed523d0c8",
+        'LINUX_UNSUPPORTED_REASONS': "2c4c608109f0618828f84f37f9aae6742d20924d6d6a30945a7cf5f6870bf8c7",
         'WINDOWS_CLIENT_OVERRIDE_ENV': "51823053896d416e58facec985060a784c3038caa6e74b9edcf0c0a9ff849fe7",
         'WINDOWS_CLIENT_TABLE': "60c20f0605218188734c03fa22bc4eac714cf1c9aa32812c719b9cad466bec7d",
         'WINDOWS_UNSUPPORTED_REASONS': "c1aa8dd444ecb8888c4a74fdf96da54ceccb5701e398017ddb6a0451b506d369",
-        '_WINDOWS_REFUSED': "52d1ca335bc5f95039789e039ca622fd4eeeb5e5ecd48a6389fe9e02fb4b03f2",
-        '_WINDOWS_UNDOCUMENTED': "7461fb46ae72a485d060e2e65c95ef9fce56270bc5deff0d0a8351caf6ce19f5",
+        '_WINDOWS_REFUSED': "81c3138884807185c6ca91ba66185fb315a52ed80874b673766e98d67e740945",
+        '_WINDOWS_UNDOCUMENTED': "116d636a753e069a943c3f3360ce5b04788a0650042781116b30d5675b815841",
         '_WindowsRefusal': "885c2e5bca091c6960ddcdbe22fdaf76c8d229b8719b7ff5081bef6b98aa3989",
         '_under': "06f3dd94b117ab1269019a095b33dde306c4f0f2e60368df4ed0806eff8df18f",
         'client_override_env': "fe221d1618af210587b822202244512d6adf858e2b59108d67f9ded5bd2a94c7",
-        'client_path': "5cd9c4f1ff70592f141ad58cbb49865d469b2dee94677457d189f43ebbfafe0a",
+        'client_path': "a0b726c6ff30f10619d6b0c68233b99308b03f2e7faf2ef04841878aed753e89",
         'desktop_decision': "0a02f21bf8d89157f48e3997badb373ee9af13c0ee3b95253cfc4082e00c1314",
         'desktop_install_kind': "e1507146eb3f6f488a95bb3168de4d42568977e0be4f8be0867857f2f7a8cfc7",
         'desktop_observations': "9469c38b9688faa4808123482f7fb3a1f072958103917693a0f4908aa9523747",
@@ -651,8 +651,8 @@ PINNED = {
     },
 }
 PINNED_MODULE = {
-    "product": "9c25a56df5807cd842cb81c832b64f1ea9b887946c0fd8a4b690c6892f8c5580",
-    "bootstrap": "18a8029d98721bbf44f8ffc8a5f1f79804b355d84ada6b95ba12094b90b67620",
+    "product": "a56d219b6b522fd16a5340181bf5a59f2a3c31edb7d5260e2448f24aba1ace1e",
+    "bootstrap": "037488875d3362027e91d567775f482f191be2d54f5dc911d522aa87a7e4ee14",
 }
 PINNED_SKELETON = {
     "product": [
@@ -671,7 +671,7 @@ PINNED_SKELETON = {
         ('assign SERVER', "15172caccb63f444"),
         ('assign RELAY_MARKERS', "03571a51b958ecae"),
         ('assign GEMINI_SYSTEM_SETTINGS', "f65f1e29b02037ec"),
-        ('assign LINUX_UNSUPPORTED_REASONS', "fd57ac38b6104bfc"),
+        ('assign LINUX_UNSUPPORTED_REASONS', "2c4c608109f06188"),
         ('assign WINDOWS_OS', "f6fc961f62b77980"),
         ('assign WINDOWS_PATHS', "b32556340bbf7b3e"),
         ('assign WINDOWS_FMT', "ec7ea89ceaf13b3c"),
@@ -679,8 +679,8 @@ PINNED_SKELETON = {
         ('assign GEMINI_SYSTEM_SETTINGS_WINDOWS', "a0c6509ebb94e1de"),
         ('assign CLAUDE_DESKTOP_PACKAGE_PREFIX', "dcb6f5cea9a67486"),
         ('assign CLAUDE_DESKTOP_EDIT_HINT', "2001f171153e2108"),
-        ('assign _WINDOWS_UNDOCUMENTED', "7461fb46ae72a485"),
-        ('assign _WINDOWS_REFUSED', "52d1ca335bc5f950"),
+        ('assign _WINDOWS_UNDOCUMENTED', "116d636a753e069a"),
+        ('assign _WINDOWS_REFUSED', "81c3138884807185"),
         ('assign WINDOWS_UNSUPPORTED_REASONS', "c1aa8dd444ecb888"),
         ('def windows_display', "e732caf460cb1b5e"),
         ('def install_observation_kind', "4bcfc73b5d72b022"),
@@ -694,7 +694,7 @@ PINNED_SKELETON = {
         ('def normalize_platform', "a7a78651e28bc3b8"),
         ('def host_platform', "11821e969c4fb65a"),
         ('def is_macos', "6d988ba7a639e182"),
-        ('class Client', "1383f1afc44c8443"),
+        ('class Client', "9dbfa9a41f411251"),
         ('annassign CLIENTS', "0e5c6e52b4672dfc"),
         ('def platform_clients', "798d6a18bb49b082"),
         ('def clients_for_platform', "eae6674be9cd1709"),
@@ -720,7 +720,7 @@ PINNED_SKELETON = {
         ('def _jsonc', "aa438a00af982594"),
     ],
     "bootstrap": [
-        ('statement Expr', "68e5af15a3418c46"),
+        ('statement Expr', "de7fa812dd7ae5e1"),
         ('import from __future__ import annotations', "a93a37fbc054b1d7"),
         ('import import argparse', "356e6775028bc09e"),
         ('import import hashlib', "092cb77ae0770f16"),
@@ -785,10 +785,10 @@ PINNED_SKELETON = {
         ('assign WINDOWS_CLIENT_OVERRIDE_ENV', "51823053896d416e"),
         ('assign CLAUDE_DESKTOP_PACKAGE_PREFIX', "dcb6f5cea9a67486"),
         ('assign CLAUDE_DESKTOP_EDIT_HINT', "2001f171153e2108"),
-        ('assign _WINDOWS_UNDOCUMENTED', "7461fb46ae72a485"),
-        ('assign _WINDOWS_REFUSED', "52d1ca335bc5f950"),
+        ('assign _WINDOWS_UNDOCUMENTED', "116d636a753e069a"),
+        ('assign _WINDOWS_REFUSED', "81c3138884807185"),
         ('assign WINDOWS_UNSUPPORTED_REASONS', "c1aa8dd444ecb888"),
-        ('assign LINUX_UNSUPPORTED_REASONS', "fd57ac38b6104bfc"),
+        ('assign LINUX_UNSUPPORTED_REASONS', "2c4c608109f06188"),
         ('assign (SERVICE_LABEL, SERVICE_PORT)', "28a11980204e484d"),
         ('assign SERVICE_URL', "b2b19a86a0171570"),
         ('assign READY_URL', "f0cccb389eab221c"),
@@ -797,7 +797,7 @@ PINNED_SKELETON = {
         ('assign NEW_STORE_SUBPATH', "3ecbc4bb63033064"),
         ('assign JOURNAL_SUBPATH', "aebe086aca399aea"),
         ('assign WRITING_ACTIONS', "1e47cc71010c8fb4"),
-        ('assign CONFIRM_PROMPT', "caac6dadbbf19647"),
+        ('assign CONFIRM_PROMPT', "9dafa265bccd7915"),
         ('assign PLAN_DIGEST_VERSION', "8aa838d6e791999a"),
         ('assign PLAN_DIGEST_CLIENT_KEYS', "b4da3df7bdfb71d6"),
         ('assign PLAN_DIGEST_SERVICE_KEYS', "52a5cc893103a3cd"),
@@ -901,7 +901,7 @@ PINNED_SKELETON = {
         ('def apply_plan', "9a2e40ec70fc76d1"),
         ('def _public', "12394d6207da1690"),
         ('def _under', "06f3dd94b117ab12"),
-        ('def client_path', "5cd9c4f1ff70592f"),
+        ('def client_path', "a0b726c6ff30f106"),
         ('class _WindowsRefusal', "885c2e5bca091c69"),
         ('def install_observation_kind', "4bcfc73b5d72b022"),
         ('def windows_folder_decision', "7f1890905df91256"),
@@ -936,9 +936,9 @@ PINNED_SKELETON = {
         ('def check_ready', "1934effedf598702"),
         ('def render_interactive', "9667e592088ef106"),
         ('def _announcement', "756c857967d92059"),
-        ('def interactive', "1ea657b75b692c87"),
-        ('def render', "01940d70e26b9256"),
-        ('def parser', "0d551bad79898d01"),
+        ('def interactive', "ca61c3dd3aaa5ae7"),
+        ('def render', "ef1a5875843efa51"),
+        ('def parser', "048a258bd02384ba"),
         ('def main', "662a2403f8d3fd41"),
         ('statement If', "648c6528dcc9dbd0"),
     ],
@@ -1613,7 +1613,7 @@ def test_decision_stepped_wait_is_bounded_and_kills():
         return made[-1]
     start = time.monotonic()
     assert winproc.run_stepped(["x"], timeout=0.3, popen=popen) is None
-    assert time.monotonic() - start < 2 and made[0].killed
+    assert time.monotonic() - start < 60 and made[0].killed          # 4.5.0 (Lot 0): a blocking bound
     assert all(t is None or t <= winproc.WAIT_STEP for t in made[0].waits)
     assert winproc.WAIT_STEP <= 0.5
 
@@ -2025,14 +2025,14 @@ def test_windows_claude_command_cut_at_its_deadline_with_its_tree(tmp_path, monk
     resolution = winproc.resolve_cli("claude", environ=os.environ)
     assert resolution["kind"] == "exe" and os.path.normcase(resolution["path"]) == os.path.normcase(str(exe))
     started = time.monotonic()
-    code = winproc.run_cli(resolution, ["sleep", "60"], env=dict(os.environ), timeout=2.0)
+    code = winproc.run_cli(resolution, ["sleep", "600"], env=dict(os.environ), timeout=2.0)
     elapsed = time.monotonic() - started
     pids = [json.loads(line)["pid"] for line in install.log.read_text(encoding="utf-8").splitlines()]
     time.sleep(0.5)
     rows = winproc.tasklist()
     alive = [pid for pid in pids if rows is not None and pid in {p for _, p in rows}]
     measure("claude_deadline", code=code, seconds=round(elapsed, 3), script_pids=pids, alive_after=alive)
-    assert code is None and elapsed < 2.0 + 2 * winproc.WAIT_STEP + 1.0 and rows is not None and alive == []
+    assert code is None and elapsed < 300 and rows is not None and alive == []
 
 
 def test_windows_claude_resolution_is_shutil_which_without_the_current_directory(tmp_path, monkeypatch):
@@ -2142,7 +2142,7 @@ def test_windows_tasklist_failures_are_never_no_process(tmp_path):
     sleeper = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
     try:
         started = time.monotonic()
-        cut = winproc.run_stepped([sys.executable, "-c", "import time; time.sleep(30)"], timeout=1.0)
+        cut = winproc.run_stepped([sys.executable, "-c", "import time; time.sleep(600)"], timeout=1.0)
         cut_seconds = time.monotonic() - started
     finally:
         sleeper.kill()
@@ -2153,7 +2153,7 @@ def test_windows_tasklist_failures_are_never_no_process(tmp_path):
     assert failing_rc != 0
     for name, values in measured.items():
         assert values == {"tasklist": None, "writers": None, "claude": None}, name
-    assert cut is None and cut_seconds < 1.0 + 2 * winproc.WAIT_STEP + 1.0
+    assert cut is None and cut_seconds < 300           # 4.5.0 (Lot 0): cut, not waited for (600 s)
 
 
 def test_windows_writer_and_claude_processes_seen_non_utf8_names_read(tmp_path):

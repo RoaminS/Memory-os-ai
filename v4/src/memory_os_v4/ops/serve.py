@@ -66,7 +66,7 @@ STOP_MARGIN_SECONDS = 3.0         # E5: the stop ends within WAL_WAIT_SECONDS + 
 CREATE_NEW_PROCESS_GROUP = 0x0000_0200   # Win32 process creation flag (subprocess.CREATE_NEW_PROCESS_GROUP)
 
 UNQUALIFIED_ENV = "MEMORY_V4_PLATFORM_UNQUALIFIED"
-UNQUALIFIED_WARNING = ("WARNING: unqualified platform ({label}): Memory OS AI makes no qualification claim here; "
+UNQUALIFIED_WARNING = ("WARNING: unqualified platform ({label}): Memory OS ai makes no qualification claim here; "
                        "lexical profile, foreground `serve` only, no service installed. Report problems with the "
                        "platform named.")
 
@@ -139,7 +139,16 @@ def plan(settings, *, profile=None, allow_unqualified=False, home=None, environ=
     if token is None:
         raise ServeRefused("token_missing", f"no token file at {settings.token_file}; create it first with "
                            "`memory-os-admin token create` (serve never creates one)")
-    resources = provision.plan(resources=("cl100k",)) if effective == "lexical" else provision.plan()
+    try:
+        resources = provision.plan(resources=("cl100k",)) if effective == "lexical" else provision.plan()
+        if (effective == "semantic" and not resources["ready"] and not resources["download_bytes"]
+                and resources["cache_source"] == "private"):
+            # A verified local model: the server copies it into its own cache when it starts (``own_local_model``).
+            source = resources["local_copy_from"]
+            resources = {**resources, "ready": True,
+                         "env": {**resources["env"], **({"HF_HUB_CACHE": source} if source else {})}}
+    except provision.ProvisionError as exc:
+        raise ServeRefused("resources_refused", str(exc)) from None
     if not resources["ready"]:
         raise ServeRefused("resources_missing", "provision the resources of the profile first "
                            "(`memory-os-admin provision`); serve downloads nothing")
@@ -148,10 +157,17 @@ def plan(settings, *, profile=None, allow_unqualified=False, home=None, environ=
                                            profile=effective, manager=None)
     except quickstart.QuickstartError as exc:
         raise ServeRefused(getattr(exc, "code", None) or "serve_refused", str(exc)) from None
+    from .. import onnx_embed
+    if effective == "semantic" and onnx_embed.named(environ.get("MEMORY_V4_EMBED_MODEL")):
+        notices.append("WARNING: MEMORY_V4_EMBED_MODEL names the experimental ONNX encoder, which serve does not start: "
+                       "the PyTorch encoder is used, and a store written with ONNX is encoded again "
+                       "(v4/docs/ONNX_ENCODER_v1.md)")
     env = {key: value for key, value in environ.items() if not key.startswith("MEMORY_V4_")}
     env.update(service["env"])
     from ..logfile import ENV_NAMES as LOG_ENV_NAMES
-    log_env = {key: environ[key] for key in LOG_ENV_NAMES if key in environ}   # 4.4.0 (I9, R5): declared exception
+    from ..telemetry import ENV_NAMES as TELEMETRY_ENV_NAMES        # 4.5.0 (Lot 4)
+    log_env = {key: environ[key] for key in (*LOG_ENV_NAMES, *TELEMETRY_ENV_NAMES)
+               if key in environ}   # 4.4.0 (I9, R5): declared exception
     env.update(log_env)
     argv = list(service["argv"])
     if unqualified:
@@ -161,7 +177,7 @@ def plan(settings, *, profile=None, allow_unqualified=False, home=None, environ=
         # 127.0.0.1:<same port>, Host/Origin stay restricted to loopback authorities, the token file stays 0600.
         from ..http_security import CONTAINER_LISTEN_ENV
         env[CONTAINER_LISTEN_ENV] = "1"
-        argv[argv.index("--host") + 1] = "0.0.0.0"
+        argv[argv.index("--host") + 1] = "0.0.0.0"  # noqa: S104 - inside a container only, explicit option
         notices.append("container: listening on 0.0.0.0 inside the container only; publish it on the host as "
                        f"127.0.0.1:{settings.port}:{settings.port} (Host/Origin stay restricted to loopback)")
     return {"ok": True, "profile": effective, "cell": detected.get("cell_id"), "cell_label": detected.get("label"),
@@ -215,7 +231,7 @@ def main(args, settings) -> int:
     sys.stderr.flush()
     if _winfs.WINDOWS:
         return run_foreground_windows(result["argv"], result["env"])
-    os.execve(result["argv"][0], result["argv"], result["env"])   # never returns
+    os.execve(result["argv"][0], result["argv"], result["env"])   # noqa: S606 - the argv of our own plan, no shell; never returns
     return 1  # pragma: no cover
 
 

@@ -216,7 +216,7 @@ def test_hash_search_brief_timeline_unchanged_on_comparison_copy(tmp_path, monke
             with monkeypatch.context() as patch:
                 patch.setattr(server, "_engine", engine)
                 patch.setattr(server, "get_engine", lambda: engine)
-                data = server.dispatch("memory_session_brief", {"project": "A", "wire_format": "compact_v2"})
+                data = server.local_call("memory_session_brief", {"project": "A", "wire_format": "compact_v2"})
                 assert "change_journal" not in wire.serialized(data)
                 size, tokens = wire.measures(data)
                 assert size <= 6000 and tokens <= 1500

@@ -42,6 +42,19 @@ def guarded():
     return resource_sample(True)
 
 
+async def local_call(server, name, arguments):
+    """Call a tool in process AS the local owner, the caller the stdio transport names (4.5.0, Lot 4: an undefined
+    caller is refused). A source older than 4.5.0 has no caller to name and is called as before."""
+    authorization = getattr(server, 'authorization', None)
+    if authorization is None:
+        return await server.call_tool(name, arguments)
+    token = authorization.principal.set(authorization.LOCAL_OWNER)
+    try:
+        return await server.call_tool(name, arguments)
+    finally:
+        authorization.principal.reset(token)
+
+
 def query(index):
     # Frozen same query order and scope for both sources; not validation gold.
     return {'project':'P', 'focus_query':f'review synthetic topic {index % 10}',
@@ -168,7 +181,7 @@ def worker(source, directory, protocol):
             for index in range(protocol['performance']['warmups']+protocol['performance']['sequential_calls']):
                 sample=guarded()
                 started=time.perf_counter()
-                result=anyio.run(server.call_tool,'memory_session_brief',query(index))
+                result=anyio.run(local_call,server,'memory_session_brief',query(index))
                 ms=(time.perf_counter()-started)*1000
                 row=measure_result(result,count)
                 if index>=protocol['performance']['warmups']:

@@ -196,6 +196,9 @@ Avant remise en service d'une sauvegarde ancienne, réappliquer le registre de p
 conservé indépendamment du magasin restauré. Documenter rétention, destruction ou
 inaccessibilité des anciennes copies chiffrées ; jamais de réintroduction silencieuse.
 
+*Réalisé en 4.5.0 (Lot 5) sans changer le schéma 8 : `memory-os-admin purge`, OPERATIONS.md, « Physical purge ». La table
+`purge_tombstones` ci-dessus n'existe pas : le registre est un fichier hors du magasin, que `store_metadata` atteste.*
+
 ## Qualification obligatoire (preuves, pas promesses)
 
 | Critère | Méthode et livrable |

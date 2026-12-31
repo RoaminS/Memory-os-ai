@@ -28,7 +28,7 @@ from pathlib import Path
 import pytest
 
 import ui_client_440 as ui
-from memory_os_v4 import __version__, mcp_app
+from memory_os_v4 import __version__, mcp_app, models
 from memory_os_v4.config import LEXICAL_MARKER
 from memory_os_v4.idempotency import raw_args_sha256
 from memory_os_v4.ops.auth import read_token
@@ -133,8 +133,10 @@ STORE_FILES = ["store.sqlite3", "writer.lock"]
 SIDE_FILES = frozenset({"store.sqlite3-wal", "store.sqlite3-shm"})   # SQLite's, left by a stop without a clean close
 FORMAT_PRAGMAS = ("application_id", "user_version", "journal_mode", "page_size", "auto_vacuum", "encoding")
 INTERNAL_TABLES = frozenset({"schema_migrations", "store_metadata", "receipt_counter", "request_receipts"})
-FLUSH_PROBE = ("memory_status", {"project": "*"})       # a status read: the SQLite engine's own flush, as a close's
-FLUSH_PROBE_SCOPE = json.dumps(["project", "*"])
+# A mutation without any effect: the SQLite engine's own flush, as a close's. 4.5.0 (Lot 3): no read flushes any more
+# (it was ``memory_status``).
+FLUSH_PROBE = ("memory_ingest", {"project": "flush", "path": "~", "extensions": [".none"]})       # reads no file
+FLUSH_PROBE_SCOPE = json.dumps(["project", "flush"])
 
 
 def _drawn(value, digits: int) -> str:
@@ -221,10 +223,11 @@ def close_receipt(sequence: int) -> list:
 
 def probe_receipt(sequence: int) -> list:
     """The receipt (``marked``) of ``FLUSH_PROBE``: ``execute_request`` -> ``_sql_mutation``, the implicit receipt of
-    a read, attested (``raw_args_sha256`` and ``store_instance_id``), no result."""
+    a mutation sent without ``request_id``, attested (``raw_args_sha256`` and ``store_instance_id``), no result."""
     name, arguments = FLUSH_PROBE
+    payload = models.IngestIn(**arguments).model_dump(mode="json", exclude={"request_id", "client_provenance"})
     return [sequence, FLUSH_PROBE_SCOPE, DRAWN, {
-        "committed_at": CLOCK, "explicit": False, "fingerprint": fingerprint(name, arguments), "operation": name,
+        "committed_at": CLOCK, "explicit": False, "fingerprint": fingerprint(name, payload), "operation": name,
         "raw_args_sha256": raw_args_sha256(arguments), "request_id": DRAWN, "scope": FLUSH_PROBE_SCOPE,
         "sequence": sequence, "state": "complete", "store_instance_id": DRAWN}]
 
@@ -328,6 +331,8 @@ def test_non_ui_client_through_a_real_relay_sees_what_a_direct_stdio_server_show
         assert tools[name] == stdio[name] == shared_gate[name], name
     assert not any(set(tool.get("_meta") or {}) & {"ui", mcp_app.ANTIGRAVITY_UI} for tool in tools.values())
     assert initialized["capabilities"]["extensions"] == {mcp_app.UI_EXTENSION: {}}     # static declaration
+    assert [icon["sizes"] for icon in initialized["serverInfo"]["icons"]] == [["128x128"], ["64x64"]]      # 4.5.0: the logo
+    assert not any("icons" in tool for tool in tools.values())                         # on the server only
     assert resources["result"] == {"resources": []}                                    # A2
     [content] = read["result"]["contents"]                                             # still served
     assert sha256_text(content["text"]) == mcp_app.UI_FILES["dashboard.html"]
@@ -365,6 +370,7 @@ def test_relay_resource_reads_never_write_the_store_nor_the_relay_journal(tmp_pa
             if flushed:
                 result = direct(env, token, "tools/call", {"name": FLUSH_PROBE[0], "arguments": FLUSH_PROBE[1]})
                 assert result.get("isError") is not True, result
+                assert json.loads(result["content"][0]["text"]) == {"documents": 0, "chunks": 0, "skipped": []}
             code = stop(clean=flushed)
         assert [("error" in answer) for answer in answers] == [False, False, False, False, True][:len(requests)]
         assert tree(base / "relay") == {}                                           # reads are never journaled

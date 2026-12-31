@@ -27,7 +27,7 @@ Groups, as in the other 4.3.0 Windows modules:
   a console of the test's own (``CREATE_NEW_CONSOLE``: a console event reaches only the processes of the sender's
   console), stopped by ``CTRL_BREAK_EVENT``; a second ``CTRL_BREAK_EVENT`` is sent while a TEST-SIDE wait point holds
   the process (the product carries no instrumentation: the wait points are installed by the test's launcher around
-  ``MemoryV4.close``, ``MemoryV4.ensure_retrieval`` and a module torn down by ``Py_FinalizeEx``) during the engine
+  ``MemoryV4.close``, ``server._serve_http`` (4.5.0) and a module torn down by ``Py_FinalizeEx``) during the engine
   close of the lifespan, during the engine close of ``run``'s ``finally`` (first stop during the warm-up), during
   ``Py_FinalizeEx`` (after ``_PySignal_Fini``), and as a flood until the process has ended (the rest of the
   finalization and the exit of the C runtime). Each prints its measures on a line starting ``W7FIX4-MEASURE``.
@@ -400,7 +400,7 @@ def actions(_signal=_crt_signal):
     return " ".join(words)
 
 from memory_os_v4 import memory, server
-real_close, real_warm, seen = memory.MemoryV4.close, memory.MemoryV4.ensure_retrieval, []
+real_close, seen = memory.MemoryV4.close, []
 
 def close(self):
     first = not seen
@@ -420,19 +420,27 @@ def close(self):
         put("close.done")
 memory.MemoryV4.close = close
 
+# 4.5.0 (Lot 2): the port is bound before the engine opens, so the lifespan of uvicorn always closes the engine first. The
+# two windows of ``run``'s ``finally`` still guard it (the engine left open by whatever ended the transport): the engine
+# is opened here in the main thread, in the place of uvicorn, as the start of 4.3.0 did.
+def opened_then(action):
+    def serve_http(app, host, port, on_bound):
+        server._open_engine(lambda: False)
+        action()
+    server._serve_http = serve_http
+
 if window == "close_finally":
-    def ensure_retrieval(self, *args, **kwargs):
+    def warming():
         put("warm.enter")
         wait("warm.release", 30)
-        return real_warm(self, *args, **kwargs)
-    memory.MemoryV4.ensure_retrieval = ensure_retrieval
+    opened_then(warming)
 
 if window == "finally_entry":
     # Codex W7-FIX4 r1: an error after the engine opened (run's finally then closes it), and a wait point at the
     # entry of the call that run's finally makes (before its first signal.signal), where the Ctrl+Break is handled.
-    def failing_warm(self, *args, **kwargs):
+    def failing_warm():
         raise RuntimeError("w7fix4 probe: a startup error after the engine opened")
-    memory.MemoryV4.ensure_retrieval = failing_warm
+    opened_then(failing_warm)
     real_ignore, seen_from_run = getattr(server, "_ignore_further_stops_windows", None), []
     if real_ignore is not None:
         def ignore_further_stops(_frame=sys._getframe):
@@ -529,7 +537,9 @@ def server_pid(port):
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     try:
         with opener.open(request, timeout=1) as response:
-            return json.load(response).get("pid")
+            answer = json.load(response)
+            # 4.5.0 (Lot 2): the port answers before the engine is open
+            return answer.get("pid") if answer.get("engine_state") in (None, "ready") else None
     except Exception:
         return None
 
@@ -610,7 +620,7 @@ def one_iteration(task):
             r["ready"] = isinstance(pid, int) and not isinstance(pid, bool)
             r["server_pid"] = pid if r["ready"] else None
         else:
-            r["ready"] = bool(wait_for(lambda: listening(port) or gone(), 120, 0.02)) and listening(port)
+            r["ready"] = bool(wait_for(lambda: server_pid(port) or gone(), 120, 0.02)) and bool(server_pid(port))
         r["ready_seconds"] = round(time.monotonic() - started, 3)
         if not r["ready"]:
             r["status"] = "not_ready"

@@ -411,7 +411,7 @@ def test_corrections_receipts_and_block_cas_work_without_vector_access(tmp_path,
     from memory_os_v4.ops.relay import task_owner_arguments
 
     def cas(arguments):
-        return server.dispatch("memory_block_compare_and_set", task_owner_arguments(
+        return server.local_call("memory_block_compare_and_set", task_owner_arguments(
             arguments, Implementation(name="codex", version="synthetic-v1"), creation=False))
 
     with MemoryV4(config=lexical_config(tmp_path, work_state=True)) as engine:
@@ -445,7 +445,7 @@ def test_corrections_receipts_and_block_cas_work_without_vector_access(tmp_path,
         updated = cas({**block, "text": "v2", "expected_etag": created["etag"], "reason": "update",
                        "request_id": "block-3"})
         assert updated["ok"] is True and updated["revision"] == 2
-        current = server.dispatch("memory_block_get", {"project": "corr", "name": "project_state"})
+        current = server.local_call("memory_block_get", {"project": "corr", "name": "project_state"})
         assert current["blocks"]["project_state"] == "v2" and current["etags"]["project_state"] == updated["etag"]
         engine.store.fault_hook = None
         assert points and assert_no_vector_sql(statements, points) is None

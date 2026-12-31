@@ -391,7 +391,7 @@ def test_guard_install_ps1_is_fail_closed_by_construction():
                          "$SumLines = @(& $Curl -q -fsSL --proto $CurlProto --proto-redir $CurlProto --tlsv1.2 -o - "
                          "\"$ReleaseBase/$Sums\")"]                       # r3: SHA256SUMS read into memory only
     assert "    $CurlProto = '=https'" in lines and "$Curl = Join-Path $SystemRoot 'System32\\curl.exe'" in body
-    assert ps1_tag(text) == "v4.4.1"
+    assert ps1_tag(text) == "v4.5.0"
     assert "    $ReleaseBase = \"https://github.com/RoaminS/Memory-os-ai/releases/download/$ReleaseTag\"" in lines
     first_curl = body.index("& $Curl")
     assert body.index("Remove-Item -LiteralPath 'Env:SSLKEYLOGFILE'") < first_curl
@@ -451,7 +451,7 @@ def test_guard_the_readme_command_is_the_d16_text():
     for forbidden in ("irm", "iex", "Invoke-Expression", "Invoke-RestMethod", "Invoke-WebRequest", "Set-ExecutionPolicy"):
         assert re.search(r"(?<![\w-])" + re.escape(forbidden) + r"(?![\w-])", command, re.I) is None, forbidden
     urls = RELEASE_URL.findall(command)
-    assert urls == [ps1_tag(INSTALL_PS1.read_text(encoding="utf-8"))] == ["v4.4.1"]
+    assert urls == [ps1_tag(INSTALL_PS1.read_text(encoding="utf-8"))] == ["v4.5.0"]
 
 
 # --------------------------------------------------------------------------------------------- Windows: helpers
@@ -1163,7 +1163,7 @@ def test_windows_install_ps1_truncated_never_runs_and_never_exits_zero(tmp_path)
             rows.append({"cut": cut, "rc": done.returncode, "requests": len(server.log),
                          "stderr": done.stderr.strip().splitlines()[:1]})
             assert done.returncode != 0 and server.log == [] and leftovers(profile["temp"]) == [], rows[-1]
-            assert not (case / "probe.json").exists() and "Memory OS AI" not in done.stdout, rows[-1]
+            assert not (case / "probe.json").exists() and "Memory OS ai" not in done.stdout, rows[-1]
         results[shell_name(shell)] = rows
     measure("install_ps1_truncated", size=INSTALL_PS1.stat().st_size, **results)
 
@@ -1841,7 +1841,7 @@ README_CANDIDATE = (
     "$a.AreAccessRulesProtected -or @($a.Access).Count -ne 1) { throw \"$d is not private\" }; $f = Join-Path $d "
     "'install.ps1'; Remove-Item -LiteralPath Env:SSLKEYLOGFILE -ErrorAction SilentlyContinue; curl.exe -q -fsSL "
     "--proto '=https' --proto-redir '=https' --tlsv1.2 -o $f "
-    "https://github.com/RoaminS/Memory-os-ai/releases/download/v4.4.1/install.ps1; if ($LASTEXITCODE -eq 0) { "
+    "https://github.com/RoaminS/Memory-os-ai/releases/download/v4.5.0/install.ps1; if ($LASTEXITCODE -eq 0) { "
     "powershell -NoProfile -ExecutionPolicy Bypass -File $f } } finally { Remove-Item -LiteralPath $d -Recurse -Force "
     "-ErrorAction SilentlyContinue }")
 
@@ -4284,7 +4284,7 @@ def test_windows_f7_install_ps1_after_y_applies_exactly_the_announced_plan_and_a
     del secrets
     said = first["output"][-4000:]
     assert first["prompt_seen_s"] is not None and first["returncode"] == 0, said
-    assert "Memory OS AI is installed" in _p1b_flat(first["output"]), said
+    assert "Memory OS ai is installed" in _p1b_flat(first["output"]), said
     # ---- every step in order, exactly the announced clients, the apply bound to the preview's own digest
     assert all(event["argv"][0] in (uv, python) for event in children), [e["argv"][0] for e in children]
     assert verbs == [["--version"], ["--version"], ["python", "install"], ["venv", "--no-config"],

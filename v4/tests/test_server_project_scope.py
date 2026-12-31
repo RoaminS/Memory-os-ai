@@ -18,7 +18,7 @@ def engine(tmp_path, monkeypatch):
 
 
 def _save(project, text):
-    return srv.dispatch("memory_chat_save", {
+    return srv.local_call("memory_chat_save", {
         "messages": [{"role": "user", "content": text}], "project_label": project})
 
 
@@ -42,16 +42,16 @@ def test_star_reads_across_projects(engine, monkeypatch):
     _save("alpha", "Le serveur VPS de Londres est chez OVH")
     _save("beta", "Le moteur Kraken Futures est a Londres chez Equinix")
 
-    hits = srv.dispatch("memory_search", {"query": "Londres"})
+    hits = srv.local_call("memory_search", {"query": "Londres"})
     assert {h["project"] for h in hits["hits"]} == {"alpha", "beta"}
 
-    only_alpha = srv.dispatch("memory_search", {"query": "Londres", "project": "alpha"})
+    only_alpha = srv.local_call("memory_search", {"query": "Londres", "project": "alpha"})
     assert {h["project"] for h in only_alpha["hits"]} == {"alpha"}
 
-    occ = srv.dispatch("memory_search_occurrences", {"keyword": "Londres"})
+    occ = srv.local_call("memory_search_occurrences", {"keyword": "Londres"})
     assert occ["count"] == 2
 
-    brief = srv.dispatch("memory_session_brief", {"mode": "detailed", })
+    brief = srv.local_call("memory_session_brief", {"mode": "detailed", })
     assert len(brief["recent_episodes"]) == 2
 
 

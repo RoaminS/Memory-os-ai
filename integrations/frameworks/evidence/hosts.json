@@ -1,0 +1,64 @@
+{
+ "subject": "hosts",
+ "date": "2026-12-21",
+ "memory_os_ai": "4.4.1",
+ "system": "Darwin arm64",
+ "transport": "stdio, through the relay",
+ "model": "none",
+ "outbound_network": "blocked: tcp, udp, name resolution",
+ "code_sha256": {
+  "client_fragments.py": "ff0a5b78dd714539a00a317de4d5982837cec7b44696b824d6cf79d81b0c4424",
+  "host_formats.py": "83648a84086e4254a35a2af3860779e266695fa2410d564d8381e73f7c8469c1",
+  "run_example.py": "a2916e056e932ad5640a0669937754892964cae933ccb6ec14b05027da6d4b79"
+ },
+ "entries": {
+  "librechat": {
+   "tools_listed": 23,
+   "calls": [
+    "memory_status",
+    "memory_search"
+   ],
+   "fact_found": true
+  },
+  "anythingllm": {
+   "tools_listed": 23,
+   "calls": [
+    "memory_status",
+    "memory_search"
+   ],
+   "fact_found": true
+  },
+  "lm-studio": {
+   "tools_listed": 23,
+   "calls": [
+    "memory_status",
+    "memory_search"
+   ],
+   "fact_found": true
+  },
+  "jan": {
+   "tools_listed": 23,
+   "calls": [
+    "memory_status",
+    "memory_search"
+   ],
+   "fact_found": true
+  },
+  "cherry-studio": {
+   "tools_listed": 23,
+   "calls": [
+    "memory_status",
+    "memory_search"
+   ],
+   "fact_found": true
+  },
+  "llama-cpp": {
+   "tools_listed": 23,
+   "calls": [
+    "memory_status",
+    "memory_search"
+   ],
+   "fact_found": true
+  }
+ }
+}

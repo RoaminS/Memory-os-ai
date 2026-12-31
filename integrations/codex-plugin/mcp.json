@@ -8,7 +8,7 @@
         "--python",
         "3.11",
         "--from",
-        "memory-os-ai[ops,brief]==4.4.1",
+        "memory-os-ai[ops,brief]==4.5.0",
         "memory-os-ai",
         "--transport",
         "stdio"

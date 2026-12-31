@@ -148,7 +148,7 @@ def explicit_supersessions(store: Path, ids: list[str], *, now: float | None = N
             created = records[records[i]["invalidated_by"]].get("created_at")
             if not isinstance(created, (int, float)) or created > now - 86400:
                 recent.add(i)  # unknown creation time counts as recent (conservative)
-        except Exception:
+        except Exception:  # noqa: S112 - an unreadable chain is never counted as explained
             continue
     return explicit, recent
 
@@ -444,8 +444,8 @@ def notify(r: dict) -> None:
     if not r["anomalies"] or shutil.which("osascript") is None:
         return
     msg = "; ".join(r["anomalies"])[:200].replace('"', "'").replace("\\", "/")
-    subprocess.run(
-        ["osascript", "-e", f'display notification "{msg}" with title "memory-os anomaly"'],
+    subprocess.run(  # noqa: S603 - fixed command, the quotes of msg removed, no shell
+        ["osascript", "-e", f'display notification "{msg}" with title "memory-os anomaly"'],  # noqa: S607 - system tool, from the PATH of the user
         capture_output=True,
         check=False,
     )

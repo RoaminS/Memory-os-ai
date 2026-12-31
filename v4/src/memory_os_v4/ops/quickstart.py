@@ -414,7 +414,7 @@ def preview(*, home: Path, python: str, env: dict[str, str], clients: tuple[str,
                               code="client_consent_unselected")
     journal_root = journal_root or home / JOURNAL_SUBDIR
     token_file = token_file or home / ".config/memory-os/http.token"
-    token_state = "absent"
+    token_state = "absent"  # noqa: S105 - a state, not a credential
     if _winfs.WINDOWS:   # 4.3.0 W7-FIX: no mode bits on Windows; the token is judged by its private DACL
         token_state = windows_token_state(token_file)
     elif token_file.exists():
@@ -1171,7 +1171,10 @@ def apply_clients(plan: dict, *, home: Path, python: str, env: dict[str, str], j
 def new_journal(root: Path) -> Path:
     if any(_winfs.is_link(p) for p in [root, *root.parents]):
         raise QuickstartError("Symlink journal path refused")
-    root.mkdir(parents=True, exist_ok=True, mode=0o700)
+    # 4.5.0: on Windows every MISSING folder down to the journals is created private, so the operations directory of a new
+    # installation is private from the start; the ACL of an existing one is never changed. POSIX: the same ``mkdir`` as
+    # before. The ``chmod`` of the journals' own folder is that of 4.4.x (on Windows: its read-only attribute, no right).
+    _winfs.makedirs_private(root)
     root.chmod(0o700)
     path = root / (time.strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex)
     _winfs.mkdir_private(path)  # exclusive creation: a fresh directory nobody else has (Windows: private DACL)
@@ -1784,7 +1787,7 @@ PROFILES = ('lexical', 'semantic')
 NEW_INSTALL_DEFAULT_PROFILE = None
 # Encoder settings a lexical service must not carry (Config.validate_retrieval_profile refuses them).
 ENCODER_ENV = ('MEMORY_V4_EMBED_MODEL', 'MEMORY_V4_EMBED_MAX_SEQ_LENGTH', 'MEMORY_V4_DEVICE',
-               'MEMORY_V4_EMBED_DTYPE', 'MEMORY_V4_EMBED_BATCH_SIZE', 'HF_HUB_CACHE')
+               'MEMORY_V4_EMBED_DTYPE', 'MEMORY_V4_EMBED_BATCH_SIZE', 'HF_HUB_CACHE', 'MEMORY_V4_MODEL_CACHE')
 PROFILE_INSTALL = {
     'lexical': ('memory-os-ai[ops,brief]', 'qualified_runtime_constraints_lexical_v1.txt'),
     'semantic': ('memory-os-ai[ops,brief,semantic]', 'qualified_runtime_constraints_v1.txt'),
@@ -1859,6 +1862,32 @@ def _service_plan(settings, home, python, resource_env, *, backend=None, profile
     state = manager.state(path, xml)
     return {"label": label, "path": str(path), "argv": argv, "env": env, manager.text_key: xml,
             "state": state, "sha256": _sha(path), **manager.plan_extras(label)}
+
+
+def adopt_model_cache(settings, home, python, service, resource_env, *, backend=None, profile='semantic',
+                      manager=_HOST):
+    """``(service, cache)``: a definition that differs from ours ONLY by its model cache is still ours when it declares
+    one of ``provision.known_caches()`` (a closed list: the owned cache, the configured ones, the Hugging Face defaults
+    that releases up to 4.4.1 wrote). Otherwise ``(service, None)``, unchanged. The model files are not looked at."""
+    from . import provision
+    if manager is _HOST:
+        manager = managers.host_manager()
+    if manager is None or profile == 'lexical' or service['state'] != 'foreign-or-different':
+        return service, None
+    try:
+        definition = manager.read_environment(Path(service['path']))
+        declared, chosen = definition.get('HF_HUB_CACHE'), definition.get(provision.MODEL_CACHE_ENV)
+    except (OSError, ValueError, AttributeError):
+        return service, None
+    cache = next((known for known in provision.known_caches() if str(known) == declared), None)
+    if cache is None:
+        return service, None
+    env = {key: value for key, value in resource_env.items() if key != provision.MODEL_CACHE_ENV}
+    if chosen == declared:
+        env[provision.MODEL_CACHE_ENV] = chosen
+    ours = _service_plan(settings, home, python, {**env, 'HF_HUB_CACHE': declared}, backend=backend, profile=profile,
+                         manager=manager)
+    return (ours, cache) if ours['state'] == 'owned' else (service, None)
 
 
 def _installed_profile(settings, home):
@@ -2011,14 +2040,41 @@ def prepare(settings, *, clients=DEFAULT_CLIENTS, home=None, python=None, backen
 
     def resources_for(name):
         return provision.plan(resources=('cl100k',)) if name == 'lexical' else provision.plan()
-    resource_plan = resources_for(effective)
-    service = _service_plan(settings, home, python, resource_plan['env'], backend=backend, profile=effective,
-                            manager=manager)
+
+    def planned(name):
+        """``(resource plan, service, adopted cache)``. The definition is recognised whatever the state of any cache. The
+        model goes into the cache of Memory OS ai, also for an installation that declares another one (read, never
+        written; its definition is not changed). When that cache is damaged, an installation whose own cache is intact
+        goes on with it."""
+        refusal = None
+        try:
+            wanted = resources_for(name)
+            env = wanted['env']
+        except provision.ProvisionError as exc:
+            if name == 'lexical':
+                raise
+            refusal, wanted, env = exc, None, provision.service_env()
+        found = _service_plan(settings, home, python, env, backend=backend, profile=name, manager=manager)
+        found, cache = adopt_model_cache(settings, home, python, found, env, backend=backend, profile=name,
+                                         manager=manager)
+        if refusal is not None:
+            wanted = None if cache is None else provision.plan(cache_dir=cache, cache_source='definition')
+            if wanted is None or not wanted['ready']:
+                raise refusal
+        return wanted, found, cache
+    resource_plan, service, adopted = planned(effective)
+    wish = os.environ.get(provision.MODEL_CACHE_ENV)
+    if effective == 'semantic' and adopted is not None and wish is not None:
+        kept = service['env'].get(provision.MODEL_CACHE_ENV)
+        if kept is None or not wish or not provision.same_path(kept, Path(wish).expanduser()):
+            # The definition is kept as it is: the service would never use the folder filled for it.
+            block('model_cache_conflict', f'model_cache_conflict: {provision.MODEL_CACHE_ENV} is set here, but the '
+                  'installed service does not declare that folder and would not use it: unset the variable to keep the '
+                  f'service as it is, or write the folder in both HF_HUB_CACHE and {provision.MODEL_CACHE_ENV} of '
+                  f"{service['path']}, then load that definition again")
     if service['state'] == 'foreign-or-different' and installed and installed != effective:
         # The existing definition may be ours under ITS profile: a conversion request, not a foreign service.
-        other_plan = resources_for(installed)
-        other = _service_plan(settings, home, python, other_plan['env'], backend=backend, profile=installed,
-                              manager=manager)
+        other_plan, other, _ = planned(installed)
         if other['state'] == 'owned':
             block('setup_profile_conflict', f'setup_profile_conflict: this installation is {installed}; '
                   f'--profile {effective} is refused (a profile is read, never converted)')
@@ -2178,6 +2234,9 @@ def prepare(settings, *, clients=DEFAULT_CLIENTS, home=None, python=None, backen
         block('backup_key_unsafe', f"backup_key_unsafe: {settings.backup_key} is not a valid 0600 key file of this "
               f"user ({key_plan['state']}); it is never overwritten: fix or move it, then re-preview")
     notices = []
+    if adopted is not None and not provision.same_path(adopted, provision.private_cache()):
+        notices.append('model_cache_shared: the service definition names a cache that other projects may empty; it is '
+                       'only read and the definition is kept, and the model is loaded from the cache of Memory OS ai')
     if backend == 'sqlite' and key_plan['state'] == 'absent' and key_plan['action'] == 'none':
         notices.append(f'backup_key_missing: {settings.backup_key} is absent on this existing installation; a '
                        'reconfiguration never creates it: restore your copy, or run memory-os-admin backup-key create')
@@ -2219,6 +2278,9 @@ def _ready(settings, identity, *, backend='sqlite', profile='semantic'):
     if response.get('commit') != identity['commit'] or response.get('version') != identity['version']:
         raise QuickstartError('Service build identity differs; no client config written')
     if status != 200:
+        if response.get('reason') == 'retrieval_unavailable':    # 4.5.0 (Lot 2): the server stays up without its model
+            raise QuickstartError('The service runs but cannot load its retrieval model; no client config written',
+                                  code='service_startup_failed')
         return None
     mismatch = 'service_profile_mismatch'
     if response.get('ready') is not True or response.get('reason') != 'ready':

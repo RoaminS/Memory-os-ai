@@ -120,9 +120,9 @@ def test_task_eligible_count_not_limited_by_page_and_expansion_is_scoped(tmp_pat
         monkeypatch.setattr(server,'get_engine',lambda:e)
         monkeypatch.setattr(server,'_engine',e)
         for i in range(12):
-            assert server.dispatch('memory_task_create',{'project':'P','request_id':'create-'+str(i),
+            assert server.local_call('memory_task_create',{'project':'P','request_id':'create-'+str(i),
                                    'title':'Task '+str(i),'next_action':'Review evidence'})['ok']
-        server.dispatch('memory_task_create',{'project':'Q','request_id':'other','title':'Foreign','next_action':'Wait'})
+        server.local_call('memory_task_create',{'project':'Q','request_id':'other','title':'Foreign','next_action':'Wait'})
         out=brief.build(e,'P',wire_format='compact_v2')
         assert totals(out)['eligible']==12 and totals(out)['pool']==10
         assert out['coverage']['by_kind']['task']['eligible']==12

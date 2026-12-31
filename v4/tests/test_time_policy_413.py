@@ -78,10 +78,10 @@ def test_only_an_accepted_naive_date_time_produces_a_notice():
 
 
 def _status(args, first):
-    pre = server.dispatch("memory_request_status", {"operation": "memory_add_facts", "arguments": args})
+    pre = server.local_call("memory_request_status", {"operation": "memory_add_facts", "arguments": args})
     query = {"request_id": args["request_id"], **{k: pre[k] for k in
              ("scope", "operation", "raw_args_sha256", "store_instance_id")}}
-    return server.dispatch("memory_request_status", query)
+    return server.local_call("memory_request_status", query)
 
 
 @pytest.mark.posix_only("tzset-d17")
@@ -91,42 +91,42 @@ def test_notice_lives_in_the_receipt_replay_status_reorder_restart(tmp_path, mon
             "facts": [{"text": "Synthetic decision.", "event_time": "2026-11-26T10:00"}]}
     with MemoryV4(config=config) as m:
         monkeypatch.setattr(server, "_engine", m)
-        first = server.dispatch("memory_add_facts", args)
+        first = server.local_call("memory_add_facts", args)
         assert first["added"] and first["time_notices"] == [NAIVE_TIME_NOTICE]
         assert m.store.get(first["added"][0]).event_time == TEN_UTC
-        assert server.dispatch("memory_add_facts", args) == first                       # direct replay
+        assert server.local_call("memory_add_facts", args) == first                       # direct replay
         reordered = {"facts": args["facts"], "request_id": args["request_id"], "project": "P"}
-        assert server.dispatch("memory_add_facts", reordered) == first                  # key order
+        assert server.local_call("memory_add_facts", reordered) == first                  # key order
         status = _status(args, first)
         assert status["status"] == "completed" and status["result"] == first            # what the relay replays
     with MemoryV4(config=config) as m:                                                  # restart
         monkeypatch.setattr(server, "_engine", m)
-        assert server.dispatch("memory_add_facts", args) == first
+        assert server.local_call("memory_add_facts", args) == first
         assert _status(args, first)["result"] == first
     dated = {"project": "P", "facts": [{"text": "Another synthetic decision.", "event_time": "2026-11-26"}]}
     with MemoryV4(config=config) as m:
         monkeypatch.setattr(server, "_engine", m)
-        result = server.dispatch("memory_add_facts", dated)
+        result = server.local_call("memory_add_facts", dated)
         assert result["added"] and "time_notices" not in result
         assert m.store.get(result["added"][0]).event_time == MIDNIGHT_UTC
 
 
 def test_refused_naive_value_gets_no_notice(memory):
-    result = server.dispatch("memory_search", {"project": "P", "query": "x", "at_time": "2026-11-26T25:00"})
+    result = server.local_call("memory_search", {"project": "P", "query": "x", "at_time": "2026-11-26T25:00"})
     assert result.get("ok") is False and "time_notices" not in result
 
 
 def _anomaly6(memory):
     """The demo412 anomaly 6 sequence: a fact dated 2026-11-26, then same-day replacements."""
-    old = server.dispatch("memory_add_facts", {"project": "pg-demo", "facts": [
+    old = server.local_call("memory_add_facts", {"project": "pg-demo", "facts": [
         {"text": "For pg-demo staging the team chose PostgreSQL 17.", "event_time": "2026-11-26"}]})["added"][0]
-    explicit = server.dispatch("memory_add_facts", {"project": "pg-demo", "mode": "preview", "reason": "Plan change.",
+    explicit = server.local_call("memory_add_facts", {"project": "pg-demo", "mode": "preview", "reason": "Plan change.",
                                                     "facts": [{"text": "Staging stays on PostgreSQL 16.",
                                                                "event_time": "2026-11-26", "replaces": [old]}]})
-    from_text = server.dispatch("memory_add_facts", {"project": "pg-demo", "mode": "preview", "reason": "Plan change.",
+    from_text = server.local_call("memory_add_facts", {"project": "pg-demo", "mode": "preview", "reason": "Plan change.",
                                                      "facts": [{"text": "Staging stays on PostgreSQL 16 after the "
                                                                 "change of plan on 2026-11-26.", "replaces": [old]}]})
-    next_day = server.dispatch("memory_add_facts", {"project": "pg-demo", "mode": "preview", "reason": "Plan change.",
+    next_day = server.local_call("memory_add_facts", {"project": "pg-demo", "mode": "preview", "reason": "Plan change.",
                                                     "facts": [{"text": "Staging stays on PostgreSQL 16.",
                                                                "event_time": "2026-11-27", "replaces": [old]}]})
     return [(r.get("ok"), r.get("code")) for r in (explicit, from_text, next_day)]
@@ -141,10 +141,10 @@ def test_anomaly6_same_day_correction_has_the_same_outcome_in_every_zone(memory,
 
 @pytest.mark.posix_only("tzset-d17")
 def test_at_time_reads_a_naive_value_in_utc(memory, zone):
-    server.dispatch("memory_add_facts", {"project": "P", "facts": [
+    server.local_call("memory_add_facts", {"project": "P", "facts": [
         {"text": "Synthetic orchid fact valid from ten.", "event_time": "2026-11-26T10:00Z"}]})
     def ids(at):
-        found = server.dispatch("memory_search", {"project": "P", "query": "synthetic orchid fact", "at_time": at})
+        found = server.local_call("memory_search", {"project": "P", "query": "synthetic orchid fact", "at_time": at})
         return found, [hit.get("id") or hit.get("item_id") for hit in found.get("results", found.get("hits", []))]
     before, before_ids = ids("2026-11-26T09:30")   # naive = 09:30 UTC in every zone: not yet valid
     after, after_ids = ids("2026-11-26T10:30")     # naive = 10:30 UTC in every zone: valid
@@ -157,10 +157,10 @@ def test_at_time_reads_a_naive_value_in_utc(memory, zone):
 def test_timeline_orders_explicit_and_text_dates_the_same_in_every_zone(memory, zone):
     # Explicit naive 00:30 (UTC) is AFTER the date found in the text (midnight UTC) in every zone; before 4.1.3
     # the explicit value was local, so in Europe/Paris it sorted BEFORE the text date.
-    server.dispatch("memory_add_facts", {"project": "P", "facts": [
+    server.local_call("memory_add_facts", {"project": "P", "facts": [
         {"text": "Zephyr rollout started on 2026-11-26."},
         {"text": "Zephyr rollout reached staging.", "event_time": "2026-11-26T00:30"}]})
-    timeline = server.dispatch("memory_timeline", {"project": "P", "query": "zephyr rollout"})
+    timeline = server.local_call("memory_timeline", {"project": "P", "query": "zephyr rollout"})
     events = [e for e in timeline.get("timeline", timeline.get("items", timeline.get("events", [])))
               if "Zephyr" in e.get("text", "")]
     assert [e["text"] for e in events] == ["Zephyr rollout started on 2026-11-26.",
@@ -170,10 +170,10 @@ def test_timeline_orders_explicit_and_text_dates_the_same_in_every_zone(memory, 
 
 @pytest.mark.posix_only("tzset-d17")
 def test_naive_valid_until_bounds_at_time_in_every_zone(memory, zone):
-    server.dispatch("memory_add_facts", {"project": "P", "facts": [
+    server.local_call("memory_add_facts", {"project": "P", "facts": [
         {"text": "Synthetic quokka window fact.", "valid_from": "2026-11-25", "valid_until": "2026-11-26T12:00"}]})
     def hits(at):
-        found = server.dispatch("memory_search", {"project": "P", "query": "synthetic quokka window", "at_time": at})
+        found = server.local_call("memory_search", {"project": "P", "query": "synthetic quokka window", "at_time": at})
         return len(found.get("results", found.get("hits", [])))
     assert hits("2026-11-26T11:30Z") == 1 and hits("2026-11-26T12:30Z") == 0, zone
 

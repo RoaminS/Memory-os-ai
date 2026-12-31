@@ -104,11 +104,14 @@ def test_p1_lists_are_motivated_and_name_what_exists_in_the_tree(cell):
     for entry in common["deselect"] + own["deselect"]:
         path, _, rest = entry["noeud"].partition("::")
         source = (ROOT / "v4" / path).read_text()
+        # 4.5.0: a module may collect the tests of another one (``from test_x import *``, test_pure_reads_jsonl_450)
+        source += "".join((ROOT / "v4/tests" / f"{name}.py").read_text() for name in re.findall(r"^from (test_\w+) import \*", source, re.M))
         assert f"def {rest.split('::')[-1].split('[')[0]}(" in source, entry["noeud"]
     for entry in listed["sauts_prevus"]:
         assert entry["raison"] in (ROOT / "v4/tests" / entry["fichier"]).read_text(), entry
     # ported 4.1.1 entries and new 4.1.3 / 4.4.0 ones are told apart; dropped v7 entries say why
-    assert {e["origine"] for e in common["ignore"] + common["deselect"] + own["deselect"]} <= {
+    assert {e["origine"] for e in common["ignore"] + common["deselect"] + own["deselect"]
+            if not e["origine"].startswith("4.5.0 (Lot")} <= {          # 4.5.0: judged in test_p1_lists_450.py
         "v7", "v7 (S1 reclassé b)", "4.1.3", "4.1.3 (run CI n° 2)", ORIGIN_440}
     assert all(d["pourquoi"] for d in listed["retirees"])
     assert listed["comptes"]["ignore"] == len(common["ignore"])
@@ -174,13 +177,24 @@ def test_p1_list_check_refuses_unmotivated_or_foreign_entries():
         assert tool.p1_list_problems(bad, "ubuntu2404-arm64-py311"), mutate
 
 
+def test_the_p1_gates_dump_a_stack_after_the_same_900_seconds():
+    """Trial r4: at 60 s, Python ended in the middle of P1 while the stack of a slow test was read."""
+    assert load("linux_cell").P1_STACK_DUMP_S == 900
+    for name in ("linux_cell.py", "windows_cell.py"):
+        text = (ROOT / "tools/qualify413" / name).read_text(encoding="utf-8")
+        assert re.findall(r"faulthandler_timeout=(\{?[\w.]+)", text) == [
+            "{P1_STACK_DUMP_S" if name == "linux_cell.py" else "{lc.P1_STACK_DUMP_S"]
+    for path in sorted((ROOT / "tools/qualify413").glob("p1_deselection_*.json")):
+        assert "faulthandler_timeout=900" in json.loads(path.read_text(encoding="utf-8"))["mode"]
+
+
 def test_p1_command_is_that_of_the_4_1_1_gate(tmp_path):
     tool = load("linux_cell")
     cell = "ubuntu2404-arm64-py311"
     listed = p1_list(cell)
     argv = tool.p1_pytest_argv(Path("py"), listed, cell, tmp_path / "bt", tmp_path / "j.xml")
     assert "v4/tests" in argv and "tests" not in argv and "-rs" in argv
-    assert argv[argv.index("-o") + 1] == "faulthandler_timeout=60" and argv[argv.index("not slow") - 1] == "-m"
+    assert argv[argv.index("-o") + 1] == f"faulthandler_timeout={tool.P1_STACK_DUMP_S}" and argv[argv.index("not slow") - 1] == "-m"
     selection = tool.p1_selection(listed, cell)
     n_common = len(listed["lexicale"]["ignore"]) + len(listed["lexicale"]["deselect"])
     assert len(selection) == n_common + len(listed["par_cellule"][cell]["deselect"])
@@ -302,7 +316,7 @@ def test_the_tz_matrix_jobs():
     aggregate = WORKFLOW.split("\n  tz-aggregate:\n", 1)[1].split("\n  container-arm64:\n", 1)[0]
     assert "needs: tz-matrix" in aggregate and "tools/qualify413/tz_aggregate.py" in aggregate
     assert "pattern: tz-report-*" in aggregate and (ROOT / "tools/qualify413/tz_aggregate.py").is_file()
-    assert "\n  container-x86_64:\n" in WORKFLOW and 'branches: ["feature/4.4.1"]' in WORKFLOW   # 4.4.1 (4.4.0 Lot 6)
+    assert "\n  container-x86_64:\n" in WORKFLOW and 'branches: ["feature/4.5.0", "essai/4.5.0-r*"]' in WORKFLOW
 
 
 def test_tz_selection_readmits_only_the_time_policy_nodes():

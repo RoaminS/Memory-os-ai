@@ -36,8 +36,8 @@ def project_of(cwd: str) -> str:
     if os.path.realpath(cwd) == os.path.realpath(os.path.expanduser("~")):
         return "*"
     try:
-        top = subprocess.run(
-            ["git", "-C", cwd, "rev-parse", "--show-toplevel"], capture_output=True, text=True, timeout=2
+        top = subprocess.run(  # noqa: S603 - fixed command, cwd is the value of -C, no shell
+            ["git", "-C", cwd, "rev-parse", "--show-toplevel"], capture_output=True, text=True, timeout=2  # noqa: S607 - git of the user, from the PATH of the user
         ).stdout.strip()
     except Exception:
         top = ""

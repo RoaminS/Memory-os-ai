@@ -26,7 +26,7 @@ SAVE = "mcp__memory-os-ai__memory_chat_save"
 FACTS = "mcp__memory-os-ai__memory_add_facts"
 GH = "gh" + "p_" + "Synth3ticTestValue0nly" + "AbCdEfGh12"
 REFUSAL = {"ok": False, "code": "secret_detected", "outcome": "not_started", "retryable": False,
-           "catalog": "secret-guard-v1", "findings": [{"field": "messages.0.content", "pattern": "github_token"}],
+           "catalog": "secret-guard-v2", "findings": [{"field": "messages.0.content", "pattern": "github_token"}],
            "findings_truncated": False, "error": secret_guard._MESSAGES["secret_detected"]}
 
 
@@ -107,7 +107,7 @@ def test_the_guard_doc_lists_every_rule_and_exactly_the_closed_placeholders():
     doc = DOC.read_text(encoding="utf-8")
     assert secret_guard.CATALOG_ID in doc
     table = re.findall(r"^\| `([a-z_]+)` \|", doc, flags=re.M)
-    assert table == [rule.id for rule in secret_guard.RULES_V1]
+    assert table == [rule.id for rule in secret_guard.DEFAULT.rules]
     section = doc[doc.index("### Placeholders"):doc.index("### Known blind spots")]
     listed = re.findall(r"^- `([^`]+)`", section, flags=re.M)
     assert listed[:2] == list(secret_guard._PLACEHOLDERS[:2])
@@ -125,7 +125,7 @@ def test_the_guard_doc_states_the_refusal_the_s4_procedure_and_the_append_limit(
                    "this entry stays **`blocked`**", "`absence_is_not_nonexecution`", "a **new** `request_id`",
                    "(`unresolved_request`)", "Do not edit or delete a relay journal by hand",
                    "only the appended text is scanned", "`secret_scan_stale`", "is not counted as a save",
-                   '`write_guards: {"secret_guard": "secret-guard-v1"}`'):
+                   '`write_guards: {"secret_guard": "secret-guard-v2"}`'):
         assert phrase in doc, phrase
 
 

@@ -62,3 +62,4 @@ v4/bench/data/longmemeval_oracle.json
 
 # 4.4.0 (Lot 3, D6): the UI build has no dependency; never commit an npm install of ui/.
 ui/node_modules/
+ui/browser/node_modules/

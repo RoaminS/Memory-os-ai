@@ -7,8 +7,10 @@ function factsToolbar() {
     return [h("span", {class: "count"}, "Search: \u201c" + A.search.query + "\u201d"), h("span", {class: "count"}, found),
       h("span", {class: "spacer"}), button([icon("x"), "Clear search"], clearSearch, {class: "btn small"})];
   }
-  var all = h("button", {type: "button", class: "chip-btn", "aria-pressed": f.tag ? "false" : "true"}, "All");
-  var decisions = h("button", {type: "button", class: "chip-btn", "aria-pressed": f.tag === "decision" ? "true" : "false",
+  var all = h("button", {type: "button", class: "chip-btn", id: "mo-filter-all",
+    "aria-pressed": f.tag ? "false" : "true"}, "All");
+  var decisions = h("button", {type: "button", class: "chip-btn", id: "mo-filter-decisions",
+    "aria-pressed": f.tag === "decision" ? "true" : "false",
     title: "Facts tagged decision"}, "Decisions");
   all.addEventListener("click", function () {
     if (f.tag) {
@@ -75,9 +77,9 @@ function factRow(item, index) {
   var replaced = isReplaced(item, Date.now());
   var main = h("button", {type: "button", class: "row-main", id: "mo-row-" + index},
     h("span", {class: "text clamp2"}, item.text || ""),
-    replaced ? h("span", {class: "sr-only"}, " (replaced)") : null,
     h("span", {class: "meta"},
       h("span", {class: "pill"}, item.kind || "item"),
+      replaced ? h("span", {class: "pill"}, "replaced") : null,
       item.project ? h("span", {class: "badge", title: "Project " + item.project}, item.project) : null,
       item.event_time ? h("time", {class: "mono", datetime: item.event_time}, fmtIso(item.event_time)) : null,
       chipsOf(item.tags, 3)));
@@ -88,7 +90,7 @@ function factRow(item, index) {
   var extra = [];
   if (Array.isArray(item.code_anchors) && item.code_anchors.length) extra = extra.concat(anchorsOf(item, 2));
   if (typeof item.invalidated_by === "string" && item.invalidated_by) {
-    var link = h("button", {type: "button", class: "link", title: "Show the replacing item"},
+    var link = h("button", {type: "button", class: "link", id: "mo-by-" + index, title: "Show the replacing item"},
       "Replaced by " + id8(item.invalidated_by), icon("arrowRight"));
     link.addEventListener("click", function () { showItem(item.invalidated_by); });
     extra.push(link);

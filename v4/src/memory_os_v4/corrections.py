@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 from copy import deepcopy
-from datetime import datetime, timezone
 import hashlib
 import json
 import math
@@ -11,6 +10,7 @@ import uuid
 
 from .code_anchors import normalize as normalize_anchors, restorable as restorable_anchors
 from .extract import normalize_client_facts, _coerce_time
+from .temporal import utc_datetime
 from .fact_updates import duplicate_compatible, equivalent_assertions, replacement_sweep, validate_replacements
 
 
@@ -75,7 +75,7 @@ def prepare(engine, facts, project, parent_ids=None, event_time=None, source='cl
     """Prepared identities/times make preview/apply stable; never encode or append."""
     normalized = normalize_client_facts(facts)
     prepared = []
-    now = time.time()
+    now = time.time() if engine._call_now is None else engine._call_now
     shadow = Shadow(engine.store)
     initial = {it.id: revision(it, engine.store) for it in engine.store.all(True)}
     impacts = []
@@ -99,7 +99,7 @@ def prepare(engine, facts, project, parent_ids=None, event_time=None, source='cl
         p['valid_from'] = nf['valid_from'] if nf['valid_from'] is not None else p['event_time']
         for key in ('event_time', 'valid_from', 'valid_until'):
             if p.get(key) is not None:
-                p[key] = datetime.fromtimestamp(p[key], timezone.utc).isoformat()
+                p[key] = utc_datetime(p[key]).isoformat()
         for key in ('keywords', 'facets'):
             if raw.get(key) is not None:
                 p[key] = deepcopy(raw[key])
@@ -124,8 +124,10 @@ def prepare(engine, facts, project, parent_ids=None, event_time=None, source='cl
         item = engine._build_items([spec], kind=p['kind'])[0]
         try:
             validate_replacements(item, shadow)
+        except CorrectionError as exc:   # 4.5.0: ``empty_validity_window`` keeps its own code
+            raise CorrectionError(exc.code, str(exc), details={'fact_indexes': [len(prepared) - 1]}) from None
         except ValueError as exc:
-            code = 'invalid_correction_time' if 'strictly after' in str(exc) or 'valid_until must' in str(exc) else 'invalid_target'
+            code = 'invalid_correction_time' if 'strictly after' in str(exc) else 'invalid_target'
             raise CorrectionError(code, str(exc)) from exc
         if any(duplicate_compatible(old, item) and equivalent_assertions(old, item) for old in shadow.all(False)):
             continue

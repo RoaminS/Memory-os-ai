@@ -21,10 +21,65 @@ Install the ops extra: `pip install 'memory-os-ai[ops]'` (adds `cryptography` fo
 | `MEMORY_V4_LOG_FILE` | `$OPS/logs/server.log` (HTTP server with `MEMORY_V4_OPS_DIR` set) | 4.4.0: the shared HTTP server's own log, rotated by size; `-` keeps it on standard error; an explicit value must be absolute. Without `MEMORY_V4_OPS_DIR` (a manual `--transport http`), standard error (code `no_ops_dir`). stdio servers always log to standard error |
 | `MEMORY_V4_LOG_MAX_BYTES` | `10485760` (10 MiB) | 4.4.0: size that triggers a rotation, 65536 to 1073741824 |
 | `MEMORY_V4_LOG_BACKUPS` | `5` | 4.4.0: archives kept (`server.log.1` … `.N`), 1 to 20 |
+| `MEMORY_V4_LOG_FORMAT` | `text` | 4.5.0: `json` writes one JSON object per line, under the same rules |
+| `MEMORY_V4_METRICS` | `0` | 4.5.0: `1` adds `GET /metrics` (Prometheus), with the token; otherwise the route does not exist (404) |
+| `MEMORY_V4_OTLP_ENDPOINT` | unset | 4.5.0: `http://127.0.0.1:<port>` of an OpenTelemetry collector of THIS machine (OTLP/HTTP, JSON); any other address refuses the start |
 | `MEMORY_V4_SERVICE_LABEL` | unset | launchd label; required for consistent (server-stopped) backups |
 | `MEMORY_V4_SUPERSEDE_COS` | `0.80` | Set to `1.01` to confine automatic fact supersession (INC-001) |
 | `MEMORY_V4_DEDUP_COS` | `0.92` | Set to `1.01` to confine similarity deduplication on 4.0.0 servers (INC-002) |
 | `MEMORY_NUDGE_THRESHOLD` | `20` | Tool calls without a save before the Stop hook asks for one |
+
+### Model cache
+
+Semantic profile only. The catalogue model (Granite, pinned revision) lives in a cache owned by Memory OS ai, on every
+system: `~/.local/share/memory-os/models/hf-cache`. It is never the Hugging Face cache of your other projects, which
+any of them, or a cleaner of `~/.cache`, may empty or move to another revision.
+
+| Priority | Where the model goes | Notes |
+|---|---|---|
+| 1 | `memory-os-admin provision --cache-dir <folder>` | absolute, no `..`; on Windows on a local drive |
+| 2 | `MEMORY_V4_MODEL_CACHE` | same rules; refused when set but empty; written into the service definition |
+| 3 | the owned cache | not moved by `HF_HUB_CACHE`, `HF_HOME`, `XDG_DATA_HOME` or `LOCALAPPDATA` |
+
+**`HF_HUB_CACHE` is only read**, wherever it points: nothing tells a dedicated folder from a shared one. It is a source
+of a verified copy, and what the services of 4.1 to 4.4.1 load from until they have their own copy.
+
+- `quickstart` and `setup` always write the absolute folder into the service (`HF_HUB_CACHE`, also read by older
+  releases).
+- An installed service keeps its definition. If `MEMORY_V4_MODEL_CACHE` names a folder that this definition does not
+  declare, `quickstart` refuses (`model_cache_conflict`) instead of filling a folder that the service would not use.
+- **Local copy.** When the model is missing, it is looked for in the Hugging Face caches (`HF_HUB_CACHE`, `$HF_HOME/hub`,
+  `~/.cache/huggingface/hub`), read-only. A copy is used only if its `refs/main` is the pinned revision, no link leaves
+  the model folder, and the size and SHA-256 of all 10 files match. Files are copied, never linked, and checked again
+  while copied; no network, no `--download-approved`. Anything else is ignored and left as is.
+- **Older installations.** `quickstart`, `provision`, or simply the next start of the server makes that copy (about
+  220 MB); the service definition is not changed. If the copy is not possible (disk full, for example), the server starts
+  from the old cache as before, with the same checks and a warning.
+- **Which one is loaded:** a chosen cache (1, 2) is the only one ever used. Else the owned cache; while it is not in
+  place (no `refs/main`), the old one; and when it is damaged, the one that the service itself declares, if that one is
+  intact. Otherwise the start is refused.
+- **`doctor`, area `model-cache`:** PASS on a verified owned or chosen cache; WARN when the model is loaded from a cache
+  that other projects may empty, or when the chosen one is shared; FAIL when the next start would not find the model. The
+  printed commands never write into a shared cache.
+- Other models chosen by the operator (`MEMORY_V4_RERANK_MODEL`…) stay in the Hugging Face cache.
+- `uninstall` keeps the model: remove `~/.local/share/memory-os/models` by hand if you no longer want it (about 210 MB).
+
+### Experimental: the ONNX encoder (4.5.0)
+`memory-os-ai[onnx]` computes the vectors of the semantic profile with onnxruntime on the CPU, without PyTorch. It is
+**experimental**: measured on one Mac only, no qualified package lock, vectors that differ from those of PyTorch. It is
+chosen only by its exact name in `MEMORY_V4_EMBED_MODEL`, never installed by `quickstart` nor started by `serve`, and
+its files (`provision --resources granite-onnx`) sit in their own folder of the model cache. onnxruntime sends telemetry
+by default: the product sets `ORT_DISABLE_TELEMETRY=1` before it loads and accepts onnxruntime 1.32.0 only; this was
+checked on macOS, not on Linux nor Windows. A store written with one encoder and opened with the other has its vectors
+computed again, never mixed. **Every start encodes the whole store again** (extrapolated from one Mac, not measured:
+about 50 s for 1,000 memories, 8 min for 10,000); `doctor` says it too (`encoder-runtime`). Everything else:
+`ONNX_ENCODER_v1.md`.
+
+### Windows: start at logon (4.5.0, experimental, not qualified)
+`memory-os-admin logon-task` creates, on request only, a scheduled task that starts the service at the logon of your account,
+with your own token, least privilege and no administrator right; the qualified mode on Windows stays the foreground `memory-os-admin serve`. Its
+16 native tests passed on a Windows machine of GitHub only; no real logon was tried. `backup` never falls back to launchd on Windows (`service_manager_unavailable`).
+Preview, creation, state, stop and removal: [`docs/WINDOWS_LOGON_TASK.md`](../../docs/WINDOWS_LOGON_TASK.md).
 
 ## 2. Installation (macOS)
 ```bash
@@ -39,7 +94,7 @@ and the build identity, the launchd job, the strict structure of the store, the 
 known AI client configuration (Claude Code, Claude Desktop, Codex, VS Code / GitHub Copilot, Cursor, Antigravity,
 Gemini CLI, Grok CLI, Windsurf): `relay` is OK; `direct-http` will get 401 from a secured server; `legacy-v3` is a
 separate old memory. `--json` gives machine-readable output.
-Clients configured by hand from a fragment (below: Hermes Agent, Goose, OpenCode, Cline, any stdio client) are neither
+Clients configured by hand from a fragment (below: Hermes Agent, Goose, OpenCode, Cline, the hosts of 4.5.0, any stdio client) are neither
 checked by `doctor` nor removed by `uninstall` (which names them as `fragment-clients`, to remove by hand).
 
 `setup` prints the client configuration. All clients go through the relay (stdio,
@@ -52,8 +107,10 @@ file itself, so no secret is ever written into a client configuration:
   (each points to the same relay).
 - **Codex** → `codex mcp add memory-os-ai -- <python> -m memory_os_v4.ops.relay`; optionally
   `default_tools_approval_mode = "approve"` under `[mcp_servers.memory-os-ai]` to skip per-call approval.
-- **Hermes Agent, Goose, OpenCode, Cline, any stdio client** (4.4.0) → fragment only, pasted by hand:
-  `memory-os-admin snippet hermes|goose|opencode|cline|stdio` (also section `1b` of `setup`); nothing is read or
+- **Hermes Agent, Goose, OpenCode, Cline, any stdio client** (4.4.0), **LibreChat, AnythingLLM, LM Studio, Jan, Cherry
+  Studio, llama.cpp** (4.5.0) → fragment only, pasted by hand:
+  `memory-os-admin snippet hermes|goose|opencode|cline|librechat|anythingllm|lm-studio|jan|cherry-studio|llama-cpp|stdio`
+  (also section `1b` of `setup`); nothing is read or
   written and the token stays in its file. **Antigravity on Windows**: fragment printed by `setup` (no documented
   Windows path). Where each client reads it: `docs/CLIENTS.md`.
 - **Claude Code hooks, optional** (printed by `setup`; merge them by hand into `~/.claude/settings.json`, no installer
@@ -69,7 +126,115 @@ file itself, so no secret is ever written into a client configuration:
 The relay never replays a tool call after a connection loss: the result is reported as *uncertain* (the server may
 already have applied it). Do not repeat a mutation until its status is resolved.
 
+### Restarting or updating the server while clients are open (4.5.0)
+A restart of the service no longer disconnects anyone, and an update no longer needs every client to be restarted.
+
+**The server** (`--transport http --warm`, what every installed service uses) binds its port first, then opens its store,
+then loads its model. `/health` answers 200 from the first moment; `engine_state` (in `/health` and `/ready`) says where
+it is, and `/ready` answers 503 with a `reason` until everything is served:
+
+| `engine_state` | `/ready` | What is served |
+|---|---|---|
+| `starting` | 503 `starting` | `tools/list`, resources; every tool call is refused at once |
+| `store_ready`, `retrieval_loading` | 503 (the same word) | also everything that needs no model: tasks, blocks, documents, occurrences, status, the compact brief, the dashboard's reads, the timeline of changes |
+| `ready` | 200 `ready` | everything (the lexical profile comes here at once) |
+| `failed` | 503 `retrieval_unavailable` | the model could not be loaded: the process stays up, the operations without a model are served; a call that needs the model starts another load, at most one every 30 s |
+| `failed` | 503 `purge_registry_...` | nothing: a purge forbids this store (section "Physical purge"). The process stays up and says so in `/ready`, in its log and in every answer, instead of being started again for ever. It never tries to open that store again, with or without `--warm`: finish the purge, then restart the service |
+| null | 503 `engine_not_loaded` | a server started WITHOUT `--warm`: nothing is loading, the first call opens the engine and waits for it, as before. A refusal of a purge, seen at the start or by that first opening, makes it `failed`, as above |
+
+- A refused call says `{"ok": false, "code": "engine_initializing", "outcome": "not_started", "retryable": true}`:
+  this call was not executed, no receipt was written. With a failed model the code is `retrieval_unavailable`.
+- **A mutation with a `request_id` is never refused over its own receipt.** As soon as the store is open, a request that
+  was already executed gives its recorded result back, while the model loads or after it failed. Before that, nobody can
+  tell: the answer says `outcome: "unknown"`, `same_request_id: true`, and asks to try again with the SAME `request_id`.
+  Never change the identifier after such an answer: it could write twice. Through the relay the answer carries that
+  `request_id`, which the relay makes up when the client gave none.
+- A store that cannot be opened still ends the process with its error (the service manager starts it again), except the
+  store that a purge forbids (`purge_registry_...`, above). Until it has ended, its calls are refused with
+  `store_failed`. These refusals say `"retryable": false`, the cause and the remedy: waiting changes nothing.
+- A stop signal is served at every phase: the store is closed and its writer lease released, and a model being loaded
+  is not waited for. The first copy of the model into its own cache stops at its next block and removes what it wrote;
+  if the process had to be killed, the next start removes it (only what a starting server left, and only once that
+  server is dead). A store being opened gives up at once,
+  whatever it is doing, on both backends: its files are read line by line, its indexes built item by item and its SQL
+  statements interrupted (its connections are then closed, and its lease released last). The same holds for the
+  indexes that a loaded model installs. The JSONL store loads its model before it takes its lease: a stop during that
+  load ends the process at once, with nothing of the store open. Declared limit, waited for: a single native call, that
+  is the reading of one derived file or record, a sort, the gathering of the vectors in one array, the end of a SQLite
+  connection, and the vectors that a JSONL store has to compute again.
+- The JSONL store loads its model while it opens: it goes from `starting` to `ready`, and a model it cannot load is a
+  start that fails. The direct stdio transport is unchanged: `initialize` and `tools/list` never waited for the engine,
+  and its only client waits for the first call that opens it. A store that a purge forbids is refused there too for the
+  life of the process: after the purge, restart the client.
+- `memory-os-admin backup` waits for `/ready` after it restarted the service (older servers are judged as before). If the
+  service came back but `/ready` still answers 503 after that wait, the backup is a SUCCESS with a warning in its report
+  (`warnings`, `service_ready_reason`): the archive is not concerned. `doctor` and `health` keep reporting the 503. Only
+  these reasons warn: `store_ready`, `retrieval_loading`, `retrieval_unavailable`, `model_not_loaded`,
+  `indexes_not_ready`, and only when the same answer says `store_checked: true` (it proved the writer lease and the
+  integrity of the store, its blocks and its receipts). Every other one is a failure (the store refusals,
+  `purge_registry_...` included, `starting`, `store_transaction_active`, `engine_busy`, a reason this version does not
+  know), and so are a store not proved, a closed port and another process. While the model loads or after it failed,
+  `/ready` checks the store at each answer: a defect of the store is said with its own reason (`store_integrity`...),
+  never as the state of the model.
+
+**The relay** (`memory-os-relay`) keeps its stdio session open while the server is away:
+
+- Without a server, `initialize` is answered at once, with the name, the instructions and the tools of this installation
+  (`tools.listChanged` true). A tool call first tries the bounded sequence below, then answers an error with its code
+  (`upstream_unavailable`, `connect_timeout`, `control_timeout`, `upstream_not_ready` while the store is being opened...)
+  and "nothing was sent". "Unreachable" means that nobody answered; a server that answers with an HTTP error is said so,
+  with its status (`http_status`, also in `connection.last_error`). `memory_request_status` without ID works throughout.
+- A server that does not serve its store until an operator acts (`purge_registry_...`, `store_failed`) is never called
+  "starting": reads, mutations and the session brief give that code, `"retryable": false`, the cause and the remedy in one
+  line. The relay stays alive, keeps trying by itself, and serves the same session as soon as the server is sound.
+- Meanwhile the relay tries again by itself, one attempt at a time, after growing pauses (0.5 s doubled up to 15 s, with
+  jitter; not configurable). A call never waits for those pauses: it connects at once, unless the server asked its
+  clients to wait (`Retry-After`, respected up to 60 s: the call is then answered `rate_limited` or
+  `upstream_unavailable`, nothing sent). Every failure has its pause, whatever its step. When the server is back, the
+  relay verifies it and sends `notifications/tools/list_changed`, only if the server had been away or its tools differ.
+- A server that does not list its tools does not cost the session its calls: the relay shows the last known tools, else
+  those of this installation, and asks for the list again later.
+- **The token and the port of a stopped server.** Before every connection attempt (the first one, those in the
+  background and those a call asks for), and before every new TCP connection that its HTTP client opens by itself
+  (when the server closed the previous one), the relay first sends `GET /health` WITHOUT the token and goes on only if
+  the answer is the one of a memory server's guard (HTTP 401 `Bearer`). This is a filter, not a proof of identity: it keeps
+  the token from a service that merely took the port, not from a local process that imitates the guard. Declared limit:
+  on a machine shared with people you do not trust, stop the clients while the server is stopped. Another service on
+  the port of a server already verified in this session is looked at again later; before any verified server, it is
+  closed (below). `memory-os-admin ui` and `bridge verify` do not use this filter (unchanged since 4.4.0).
+- **Another version of the server on the same store** is verified again entirely (name, then the store), then served.
+  Another store, or another server name, still locks the session (`identity_changed`).
+- Only TRANSIENT failures are outlived: nobody listens, a lost connection, no answer within a bound, HTTP 429 and every
+  5xx however long it lasts, a server that is starting or does not serve its store, a connection cut before its
+  answer. Everything else is closed as before, a malformed HTTP answer included, and an answer that is not the
+  JSON-RPC one expected. A redirect is never followed, not even to the same address: a mutation is posted once.
+  At the start: exit 1 (no token or an invalid one, whether somebody listens or not: the file is judged first, at every
+  attempt; 401, 403, the Host check, an answer that does not attest a store, another service that answers on the port).
+  The same holds for a session started without a server, as long as no server was verified in it: the first such failure
+  ends it (exit 1, the same line on standard error). In a session whose server was verified: a definitive refusal, and
+  no attempt in the background until the next call.
+- A mutation that finds no server is answered "nothing was sent"; if the journals hold an earlier attempt of its
+  `request_id`, the answer also says `logical_status_required: true` and is not `retryable`: read its status first.
+- `memory-os-admin ui` and `memory-os-admin bridge verify` keep the fail-closed start of 4.4.0, and lock on another version.
+- **Mutations** are never replayed, as before. A mutation that its server says it did not execute is final, never
+  "uncertain", and its `request_id` can be used again (always the same one: an earlier attempt, perhaps of another relay,
+  may have been executed, and its receipt is then given back): an HTTP 429 (`rate_limited`) or 413 (`payload_too_large`) of that
+  very request, or an answer with `outcome: not_started` confirmed by the absence of a receipt in the same store. It is
+  journaled `blocked`, the state of 4.4.0, with a fixed `result_sha256` (no new state, no new file), and shown with
+  `outcome: not_started` in `recent_completed`. A relay or a `doctor` of 4.4.x that reads these journals ignores that
+  field: for it the attempt stays uncertain, as it always was after a refusal, and never resolves another attempt of the
+  same request. Any other answer, or none, leaves the entry unresolved.
+- **Expected store.** The mutation carries the header `Memory-OS-Expected-Store` (the SHA-256 of the verified
+  `store_instance_id`). A server of 4.5.0 that serves another store refuses it before any execution (HTTP 412; 400 for a
+  malformed header), which closes the window between the preflight and the mutation described below. An older server
+  ignores the header: `connection.expected_store` in the local status says `enforced` or `not_offered_upstream`.
+
 ### Relay reconnection, identity and timing (4.4.0)
+What follows still holds in 4.5.0, except, for `memory-os-relay` only, what the section above changes: the fail-closed
+start and the absence of a background loop (for transient failures), and the lock on another version of the server.
+One more change, for every relay: a mutation that the server refused after it was sent is no longer always "uncertain"
+(previous section, "Mutations").
+
 Every relay (`memory-os-relay`, `memory-os-admin ui`, the identity read of `memory-os-admin bridge verify`) uses one
 wiring and these six variables of its own process. They are not client settings: `setup`, `snippet` and `quickstart`
 never write them, and a client entry that carries one becomes a hand-edited entry for `quickstart` (never replaced on
@@ -191,7 +356,10 @@ its own, `client_entry_conflict`).
   (`ready`, `unavailable`, `identity_changed`), the verified `identity`, `observed_identity`, `last_sequence`
   (attempts, code, pauses), `verifications`, `timing`; `control_deadline_s` is the bound in effect. A mutation refused
   by its preflight says "No mutation sent on this attempt" (`attempt_outcome` `not_sent`: `preflight_unavailable`, a
-  preflight not handed over, not answered or answered with a coded answer included, `upstream_not_ready`, `legacy_unattested`, `preflight_invalid`,
+  preflight not handed over, not answered or answered with a coded answer included, `upstream_not_ready`, a store that is
+  not served until an operator acts (`store_failed`, `purge_registry_not_applied`, `purge_registry_altered`,
+  `purge_registry_missing`, `purge_registry_busy`, `purge_registry_full`, `purge_registry_unsynced`,
+  `purge_registry_shared`, `purge_registry_conflict`), `legacy_unattested`, `preflight_invalid`,
   `maintenance_window`, `invalid_arguments`, `backend_unsupported`, `capability_disabled`, `authentication_rejected`,
   `token_*`, `identity_changed`); one refused after its preflight, before it was sent, says "mutation not sent on this
   attempt" (journal integrity, request conflict, an unresolved earlier attempt of the same `request_id`, journal not
@@ -202,7 +370,8 @@ The command prints one text on standard output and does nothing else: no file is
 token is never read (a fragment names only the path of its file) and no connection is opened.
 - `agents-md`: the rules block above. It reads no setting at all: it works without a service, even with an invalid
   `MEMORY_V4_URL`.
-- `hermes`, `goose`, `opencode`, `cline`, `stdio`: the MCP entry of a client configured by hand, **for this machine**
+- `hermes`, `goose`, `opencode`, `cline`, `librechat`, `anythingllm`, `lm-studio`, `jan`, `cherry-studio`,
+  `llama-cpp`, `stdio`: the MCP entry of a client configured by hand, **for this machine**
   (the absolute path of the running Python, then `MEMORY_V4_CLIENT_ID` = the target, `MEMORY_V4_URL`,
   `MEMORY_V4_TOKEN_FILE` and `MEMORY_V4_OPS_DIR` of the current settings): run it where the client runs. The fragment
   alone goes to standard output; where to paste it, why it is not automatic and the merge notes go to standard error
@@ -240,6 +409,8 @@ memory-os-admin backup-key create   # creates the 0600 key if missing; prints it
   size). A key replaced between the preview and the apply stops the apply (`backup_key_failed` or
   `preflight_changed`), and the file found is left as it is.
 - The SQLite backup (`backup --backend sqlite --online --apply`) never creates the key; it refuses while it is missing.
+  It also refuses a store that the server would refuse to open because of a purge (`purge_registry_...`, section "Physical
+  purge"), server running or not: no archive, no clear copy. Finish the purge, then back up.
 - On a SQLite store, the JSONL backup (`memory-os-admin backup` without `--backend sqlite`) refuses with
   `sqlite_store_needs_s4` **before** creating any key or stopping any service.
 
@@ -264,6 +435,97 @@ The health report flags: `/health` or `/ready` not OK (404 on a 4.0.0 server is 
 truncated log, **new** fact supersessions while confined, no verified qualified backup (present, unchanged) in
 26 h, free disk under 5 GiB.
 
+### Pure reads, access counts and tool annotations (4.5.0)
+- **A read writes nothing**, in every write mode and on both backends: no transaction, no receipt, no metadata, no item
+  version, no write lock. Until 4.4.1 each search of a SQLite store wrote a receipt and one full version of every item it
+  returned. Tested: 100 calls of every tool marked `readOnlyHint: true` leave `total_changes`, the rows of each table and
+  the content of the store unchanged. What remains is not the read itself: the first call to a cold server opens the
+  store; the relay keeps its own local journal. When a read loads the encoder of a SQLite store whose vector cache is
+  incomplete, the vectors it computes serve the read and wait in memory: the next mutation, or a clean stop, stores
+  them (a sudden stop only costs computing them again).
+- **The accesses still count.** The number of times an item was returned feeds `consolidate` (its importance, hence the
+  ranking). It is kept in memory, then stored by the next mutation, or by a clean stop, apart from the versions: one
+  `access:<item id>` row of `store_metadata` per item (schema 8 unchanged), or `access.json` in a JSONL store. The
+  scores and the ranking are those of 4.4.1 for the same calls as soon as the raw scores of each channel differ (next
+  points), except after a sudden stop (below): the accesses it loses were written by 4.4.1 with each read, so a later
+  importance may be lower.
+- **Ties: two fixed orders**, on both backends, whatever the history of the store (restart, reads, rollback, `VACUUM`,
+  purge of another item):
+  1. **What a score ranks: by id.** `memory_search` (sub-queries, hypotheses and facets included), `memory_get_context`,
+     `memory_timeline` (by date, then by rank in the search), the compact brief (the default) and the `focus` of the
+     detailed one. The order holds in each channel (dense, BM25, entities) before the fusion, and again in the final
+     ranking.
+  2. **What is taken in the order of the store: creation time of the item, then time of its event, then id.** The 6
+     procedures and the 6 pending items (`todo`, `pending`) of the detailed brief, the ties of date of its recent episodes
+     and of value of its key facts, the ties of date of `memory_search_occurrences`, the name of a document in
+     `memory_list_documents` (the tag of its first chunk), the existing duplicate a new fact is attached to, the 20 `todo`
+     items proposed by `memory_task_preview` with `import_todos`, the ties of creation time of the deduplication of
+     `consolidate` and its episode clusters, titles included (semantic profile). The detailed brief may therefore show
+     other procedures than 4.4.1 on the same store.
+
+  Three lists follow neither, as in 4.4.1: `memory_list_items` and `export-md` (by date, then id), and the items asked for
+  with `expand` (by id). The neighbours of a document (`MEMORY_V4_NEIGHBOR_EXPANSION`, off by default) follow their date,
+  then **the order of their first write**, whatever wrote them again: reads, `consolidate`, restart, purge of another item,
+  export, migration to SQLite, backup and recovery. In SQLite that is the order of the rows of `item_versions`: SQLite puts
+  a new row after the others; that `VACUUM` keeps their order is tested, not promised by SQLite.
+- **Equal raw scores in a channel.** The ranking is unchanged since 4.4.1 as soon as the raw scores of each channel
+  differ, but for the exceptions of the next point. All the vectors of the store count, those of other projects and of the
+  chunks (`multi_vector`) included, because a tie at the cut decides which candidates enter. When two items have the same
+  raw score in a channel, the order by id comes before the fusion, so it can give them different final scores: with
+  `MEMORY_V4_FUSION=rrf`, which reads ranks, or with `cc` (min-max, the default) and `dbsf` (z-score) when the whole channel
+  is tied. BM25 and the entities already followed that rule in 4.4.1; the dense channel followed the order of the index,
+  hence of the writes and, in SQLite, of the reads. Two items with the same indexed text have the same dense score; two
+  different vectors can have it too. The candidates tied at the cut of the dense channel are kept in id order (by item,
+  then chunk, with `multi_vector`). No gain of recall is claimed.
+- **What can rank otherwise than 4.4.1 although no raw scores are equal:**
+  - **the neighbours of a document, in a SQLite store that 4.4.1 had read** (`MEMORY_V4_NEIGHBOR_EXPANSION`, off by default,
+    refused by the lexical profile). The option adds the chunks before and after a result. `memory_ingest` of 4.4.1 gave one
+    date to all the chunks of a document, and wrote a chunk again each time it was read or consolidated: at the next restart
+    it came after the others, and the neighbours added were no longer the chunks before and after. 4.5.0 adds these again,
+    as 4.4.1 did for a document not written again since, and always in JSONL;
+  - a ranking after an applied `consolidate` that met two duplicates of one creation time: the one it keeps may be the
+    other one, ranked with its own date and importance;
+  - a ranking after a sudden stop (below), through the importance.
+
+  Every other option, cut and stage that ranks again was compared with 4.4.1, on a synthetic store and with the hash
+  encoder: the same ids and the same final scores. The real model was not compared.
+- **The order of the store.** Until 4.4.1 it followed the history (in SQLite, the last version written, which every read
+  changed; in JSONL, the order of the writes). A new item is created strictly after every item of the store (by a
+  microsecond at least), so the items of one call, the messages of one conversation, keep their order. A creation date
+  more than 60 s ahead of the clock (a clock that was ahead once) is not followed: new items take the time of the clock
+  again; the items written while the clock was ahead keep their date, so they come after the newer ones in this order
+  until they are written again. Whether that date is followed is decided once per call, before its first item: the dates
+  of one call are strictly increasing whatever the clock does meanwhile. Items that 4.4.1 wrote in one call share their
+  creation time: they follow the time of their event, then their id (not their order in the call), so `consolidate` may
+  keep the other one of two such duplicates. Limit: an item without a creation time (written before 4.0) counts as
+  created at 0.
+- **A sudden stop loses the accesses counted since the last mutation, and nothing else.** A read-only window
+  (`MEMORY_V4_WRITE_MODE=read_only`) keeps none. A mutation that fails does not lose those of the reads before it.
+- **Upgrade and rollback.** The counts that 4.4.1 stored in the versions are taken over as they are. 4.4.1 opens a store
+  used by 4.5.0, ignores the separate counts and sees those it had written itself: importances already computed stay,
+  later ones may be lower. Back to 4.5.0, both are added; nothing is counted twice.
+- **Annotations.** Every tool carries `readOnlyHint`, `destructiveHint` and `openWorldHint: false` (the memory is a closed
+  local domain); the writes also carry `idempotentHint`. `memory_chat_save` and `memory_add_facts` say
+  `destructiveHint: true`: `replaces` and a `single` identity close an existing fact, so a client may ask for a
+  confirmation before saving. `memory_ingest`, `memory_task_create` and `memory_migrate_v3` only add. A hint informs the
+  client; it authorizes nothing (the policies above do).
+- **`memory_request_status` and projects.** With `project`, a receipt of another project (or of the whole store) gets the
+  answer of a receipt that does not exist. Through the relay, whose local journals hold the calls of every client and
+  project, an identifier alone tells what became of a call of an earlier session, without its result
+  (`project_required_for_result`): add `project` (its id or an alias, which the relay has the server resolve) or
+  `scope`. The calls of the current session need neither; with another `project`, they get the answer of an unknown
+  identifier too. If the server cannot resolve the project now (unknown
+  project, read-only window, no server), the answer says so (`project_unresolved` and its code), never `unknown`. A
+  direct HTTP caller must give the `scope`, which names the project.
+- **Limit (threat 6).** The token gives everything, so this filter protects a client from a mistake, not from another
+  holder of the token. Without `project`, a direct caller that gives the scope, the exact digest of the arguments and the
+  store id still gets the result; the relay's inventory without an identifier lists the identifiers and scopes of the
+  calls of every client, so that two calls are enough. With a wrong digest the answer is `conflict` (or `purged`, for a
+  receipt purged by Lot 5) when the receipt exists and `not_found` otherwise. Separate principals come with 5.0.0.
+- **A damaged access count** (a row that is not `{count >= 1, last}`) is a damaged store: the integrity check (`/ready`)
+  and the backup refuse it, as the reopening does. A purge removes the counts of the purged items, and the next mutation
+  removes any count left by an item that no longer exists: an item created again under that id starts from nothing.
+
 ### Server log (4.4.0, I9)
 The shared HTTP server writes its own log, `$OPS/logs/server.log` (`0600`, directory of this user that nobody else may
 write), and rotates it itself by size into `server.log.1` … `server.log.5` (10 MiB each by default: about 60 MiB, up
@@ -281,6 +543,82 @@ and is never touched by the product; when it is large, stop the service, move it
 container, `MEMORY_V4_LOG_FILE=-` keeps the log in `docker logs` (`serve` passes the `MEMORY_V4_LOG_*` variables to
 the server); the image of the repository's `Dockerfile` sets it, and `-e MEMORY_V4_LOG_FILE=<absolute path>` at
 `docker run` writes the rotated file there instead.
+
+### JSON log, metrics and OpenTelemetry (4.5.0, off by default)
+`MEMORY_V4_LOG_FORMAT=json` keeps the file, its rights, its rotation and what is withheld; each line is one object: `time`,
+`level`, `logger`, `pid`, `message`, and during a call `request_id` (made by the server: the caller's own `request_id` is
+never written), `tool`, `client` with `client_declared: true` (one of the known clients, else `other`: what the caller says,
+never an authentication). At `MEMORY_V4_LOG_LEVEL=INFO`, each call adds one line `tool call` with `outcome` (`ok`, `refused`:
+nothing was executed, `error`) and `duration_ms`.
+
+`/metrics` and the export give the same counters since the start of the process: calls and durations per tool, HTTP answers per
+route and status, refusals of the guard per reason, requests being served, state of the start. Every label comes from a closed
+list. No query, project, request id, client name, unknown tool name nor error text is ever a label. The export goes every 60 s
+to a collector of this machine, which decides what leaves it; a collector that is away costs one log line.
+`memory-os-admin serve` hands these three variables to the server; the installed service definitions do not set them.
+
+### Limits of the HTTP server (4.5.0)
+Constants of the product (`http_security.Limits`), above what several clients of one person do. Every refusal is decided
+before the tool: nothing was executed.
+
+| Bound | Value | Beyond | Why this value |
+|---|---|---|---|
+| Body of a request | 8 MiB | 413 `payload_too_large` | the transport library stopped at 4 MiB until 4.4.1; a save of 7.9 MiB was served in 3.7 to 4.8 s (lexical profile, one Mac); the dashboard never sends more than 1 MiB |
+| All the bodies being received | 128 MiB | 429 | 64 bodies of 8 MiB would hold 512 MiB |
+| Time for a body to arrive | 120 s | 408, connection closed | a client that stalls would keep a place |
+| Requests, all clients | 200 per second, reserve of 1000 | the request WAITS its turn, up to 1 s; then 429 `rate_limited`, itself sent after 1 s | measured with real relays: 5 requests to start, 2 per call. Ten clients at one call per second: 20 per second |
+| Requests, one connection | 100 per second, reserve of 200 | the same | a client in a loop slows itself down before it meets the others; one relay in a loop: about 80 |
+| Requests served at once | 64; 128 standing `GET /mcp` streams | a place is waited for, up to 1 s, first come first served; then 429 | a relay has one request in flight; tool calls run on 40 threads |
+| Callers without the token | 20 answers per second, reserve of 50 | the answer (401, 400, 403, 421) waits up to 1 s; never a 429 | an old token is told that it is refused |
+| Connections without a whole head | a quarter of the file descriptors, 8 to 1 024; 5 s each | the oldest that sent nothing is closed, else the oldest | the server raises its soft limit of descriptors at start, up to the hard one (never a service file); 256 descriptors leave 64 |
+| Fragments of one body | 16 384 | 400 | parsing 1 MiB in fragments of one byte took 4.5 s of the whole server in 4.4.1 |
+
+`/health` and `/ready` are never limited. A connection carries one request at a time: every connection has the same share,
+and one that asks again at once gets nothing earlier. Measured on one Mac (`v4/bench/hostile_450.py`): a process with the token that asks again at once over
+1, 4 or 64 connections, kept or made anew: ten real relays next to it, one call per second each, 120 calls served out of 120
+in every case (median 0.03 s, 0.11 s with 4 connections, 0.74 s with 64); with 4.5.0 before this correction, 0 out of 32.
+Processes WITHOUT the token sending endless bodies in fragments of one byte: a search kept its median of 12 to 19 ms
+(4.4.1: 4.6 s with one such process).
+One process WITHOUT the token keeping 1 100 connections open and silent, and opening again every one that is closed (about
+6 000 connections a second): with 256 or 1 024 descriptors, `/health` 15 times out of 15; ten relays 113 calls of 118 and
+110 of 120, the others refused by the full listen queue of the system ("unreachable", "nothing was sent"). Such a flood
+fills what the system queues before any program sees a connection: no setting of the server removes that.
+**Limit, measured**: with 256 descriptors (soft limit equal to the hard one, so that nothing could be raised), the same flood
+still exhausted the descriptors for an instant, once in each run of about 22 s (30 000 to 190 000 connections): one
+"Too many open files" in the log of the server, whatever the listen backlog (64 to 2 048); `/health` 10 times out of 10 and
+the relays 100 calls of 100 meanwhile, with the backlog of 64. With 1 024 descriptors: never seen.
+**Limit, measured**: a process that HAS the token and keeps about 200 connections asking again at once leaves the other clients
+nothing (0 calls of 30 served; 100 connections are still shared). Every client shows the same token from the same address:
+nothing tells them apart, and whoever holds the token can erase the memory anyway. A token per client (5.0.0) will. Such a
+process can also hold the places with bodies that do not end. Through the relay, a
+refused write says `refused_before_execution` or `not_sent`, is never repeated automatically, and can be sent again with
+the SAME `request_id`.
+
+**Refused by default.** Behind the token, every tool, MCP operation and HTTP route has a class (read, write,
+administration). What has none, or a call whose caller nobody established, is refused before anything runs:
+`tool_unclassified`, `operation_unclassified`, `route_unclassified` (HTTP 404), `caller_undefined`. The class belongs to
+the route and to the handler that the server registered, not to their path or name: a route added later on a known path
+has none. Nothing changes for the clients: the user of this machine is the one caller of 4.5.0 and holds every class.
+Python code that calls the tools inside the process goes through `server.local_call`, as `--selfcheck` does on its
+throwaway store; a direct `server.dispatch` is refused. A resource added later would share the class of
+`resources/read`: today there is one, the page of the dashboard.
+
+### Measures under load (4.5.0)
+One Mac with an Apple M4 and 16 GB (macOS 15.3), lexical profile, a store of 1 000 items, agents over HTTP with one request in flight each,
+the server and the agents on the same machine, other work running. Measures, not thresholds (`v4/bench/load_450.py`):
+
+| 2026-12-18, load average 2.5 | 50 agents | 200 agents |
+|---|---|---|
+| Writes acknowledged / lost / executed twice / left uncertain | 300 / 0 / 0 / 0 | 1 200 / 0 / 0 / 0 |
+| "database is locked" (answers and exception types) | 0 | 0 |
+| Answers 429, all asked again with the same `request_id` | 0 | 77 |
+| Write P50 / P95 / P99 | 0.20 / 0.81 / 1.41 s | 1.29 / 3.39 / 4.24 s |
+| Search P50 / P95 / P99 | 0.26 / 0.61 / 0.86 s | 1.31 / 2.54 / 3.55 s |
+| Including the waits of the 429, P50 / P95 / P99 | 0.23 / 0.70 / 1.33 s | 1.29 / 3.49 / 5.99 s |
+
+Before the run, two witnesses: a server that executes some writes twice and one that meets a locked database once; the bench
+saw both. The largest accepted save (7.9 MiB) took 3.0 s; 1 GiB in fragments was refused after 9.6 MiB, 6.6 MiB of memory
+gained.
 
 ### Local dashboard (4.4.0): `memory-os-admin ui`
 `memory-os-admin ui [--no-open] [--project P]` shows the local dashboard (the MCP App `ui://memory-os/dashboard.html`:
@@ -373,6 +711,100 @@ replacement is not previewed: on a previous export the preview answers `target_e
 compare the `sha256` of the report. Windows: refused in 4.4.0 (`readonly_open_unqualified_platform`). Format, codes
 and limits: `EXPORT_MD_v1.md`.
 
+### Physical purge (4.5.0): `memory-os-admin purge`
+`memory_forget` hides an item and keeps every version of it. `memory-os-admin purge` erases, for an operator, in a
+**SQLite** store whose **server is stopped** (it takes the writer lease for the whole run, or refuses:
+`store_in_use`). It is not an MCP tool. Run it as the user who owns the store (`not_store_owner`). A JSONL store is
+refused (`backend_unsupported`).
+
+```
+memory-os-admin purge --item ID [--include ID]... [--keep ID]...     # preview: writes nothing
+memory-os-admin purge --project LABEL [--exact-label]                # preview; '*' is refused
+nice -n 15 memory-os-admin purge <same selection> --apply --confirm <the preview's "confirm">
+memory-os-admin purge --resume                                       # an older copy put back, or a purge that was cut
+```
+
+- **Preview.** One JSON report: identifiers and counts per support, never a text. Read its `notices`. `confirm` binds the
+  apply to this selection AND to this exact store content: if anything was written since, the apply is refused
+  (`preview_stale`; no new digest is given: preview again).
+- **`--item`** follows the provenance: the item, its source episodes, and the summaries of the same sources (`closure`).
+  A source or summary that something kept still cites is listed in `held` and **stays**: it may repeat the information,
+  so add it with `--include`, or spare one with `--keep`. Tasks and blocks are purged with their project only; one chunk
+  of a document is one item.
+- **`--project`** takes facts, episodes, summaries, documents, blocks, tasks, change events with their `reason`, and
+  receipts of one project, under every name a project registry gives it. Set `MEMORY_V4_PROJECT_REGISTRY` as the server
+  has it: without it the report warns, and a `prj_...` identifier is refused (`project_registry_required`) unless
+  `--exact-label` is given. Global blocks are never touched.
+- **What stays elsewhere.** `same_text_elsewhere` names the kept records (any project, global blocks, receipts) that hold
+  the whole text of something purged, word for word (case, accents, spacing and punctuation ignored); an extract or a
+  rewording is not found.
+  `cited_by` names what points to a purged item: its reference will lead nowhere.
+- **What an apply does.** A verified encrypted backup first (nice 15 and the backup key, as for any SQLite backup), or
+  a refusal (`backup_required`, without leaving its clear copy). Then a private copy of the database, next to it (about 3
+  times its size is needed for a moment), is purged in one transaction, rewritten without free pages (`VACUUM`), and
+  checked: integrity, schema 8 unchanged, every other record identical. One atomic rename publishes it. It erases all
+  versions, the result and fingerprints of the receipts, the JSONL files a migration archived in the store when they hold
+  the selection (they mix every project: all of them go, and `export --original` is no longer possible), the WAL and the
+  free pages, and empties the whole vector cache, which the server computes again at its next start.
+- **A purge that was cut** (crash, kill, power) leaves the store as before or as after. Run **the same command** again: it
+  removes the interrupted copies, then finishes, or answers `already_purged`. `clear_copies_left` names every clear copy
+  still around, including those of an ordinary backup or drill, which are yours to delete. If the cut came just before
+  the publication, the purge is already recorded and **the server refuses to open the store**
+  (`purge_registry_not_applied`, in `/ready` and in the server log) until that command, or `--resume`, has run; then
+  restart the service, which does not try again by itself. A report
+  `purge_not_finished` says the same of a disk error at that moment, with the exact command in `finish_with`.
+- **The report says what was done, not which step failed.** `store_modified` and `purge_ids` are the truth about the
+  store: a purge that was published and whose closing step then failed (the last inventory of the copies, the release of
+  the lease) is still `ok: true`, with that step in `warnings`. A process that is killed gives no report: the registry
+  and `--resume` tell.
+- **Receipts** are kept, emptied: an old `request_id` is refused with `request_purged`, it inserts nothing again.
+  `memory_request_status` answers `purged` (applied, then its content was erased). Calls without a `request_id` have
+  receipts without a result: those of the project, of the engine and of calls on every project lose their fingerprint. The
+  receipt of a call on every project is emptied only if its result names a purged item (`shared_receipts_emptied`).
+- **ETags and task cursors** issued before a purge are all refused after it (`revision_conflict`, `cursor_stale`), in
+  every project: read again. An object made again after a purge can therefore never be overwritten by an older client.
+- **The purge registry**, `<MEMORY_V4_OPS_DIR>/purge-registry/<store>-<id>.json`, is kept outside the store. It names each
+  purged row, version by version, by a salted digest of its identifier, revision and time of writing, never of its text,
+  and lists the directories where a store that contains these purges was purged or opened. `restore-drill
+  --reconcile-forgets` applies it to an older archive before reopening it, and refuses (`purge_registry_missing`,
+  `purge_registry_altered`) without it. **Copy this directory wherever you copy the backup key**: without it, no purge and
+  no reconciliation of an older archive is possible any more. A registry that would exceed 256 MiB is refused before
+  anything is changed (`purge_registry_full`). Servers and purges write it one at a time, under a lock
+  (`registry.lock`, never to be deleted): a purge that cannot get it within 10 s is refused and changes nothing
+  (`purge_registry_busy`); a server starts and logs that it could not record its directory.
+- **An older copy put back in the same directory** is refused (`purge_registry_not_applied`) while the service's
+  `MEMORY_V4_OPS_DIR` holds the registry. `purge --resume` is a preview: `will_erase` lists what it ERASES for good, the
+  versions the registry names. It keeps, and lists, everything written since (`kept_not_in_registry`), and keeps **whole**
+  an item, a task, a block or a document that has changed since, the purged content included, with the events and receipts
+  that name it (`kept_because_changed`): only a new `purge`, with its own preview and backup, erases those. It makes a
+  verified backup first, or refuses; it does without only if the store is, row for row, the one the purge was decided on
+  and the backup made then is intact (`backup_before` says which, and why). Several purges are published one by one,
+  each atomically: if one fails after others were published, the report says `resume_incomplete`, `store_modified: true`,
+  the purges published (`purge_ids`) and those that were not (`not_applied`); the server refuses the store until a new
+  `--resume` (its preview, then its apply) has finished them.
+- **Trying a purge on a copy.** Copy the store to another directory, with the server stopped, and point `MEMORY_V4_DIR` at
+  the copy. That purge binds the copy only: the original keeps starting, and its reports name the other copy
+  (`purges_of_other_copies`). Give the trial its own `MEMORY_V4_BACKUP_DIR` too: the rotation keeps one archive per day,
+  whichever copy it comes from. If the purged copy then takes the place of the original, that directory is recorded at
+  its first start: the former original is refused there.
+
+**Limits, declared.** The backup made just before the purge, and the older ones, still contain the data until they
+expire (7 days and 4 weeks). SSD blocks, APFS snapshots, Time Machine, Markdown exports and a former JSONL store are not
+covered. Also: the project label stays in the scope of the emptied receipts, with their `request_id`; a kept record that
+cites a purged item keeps its identifier and, for a correction, its `reason` and a digest of the corrected record; the
+relay journals (outside the store) keep their unsalted digest of the arguments of each call; with `--item`, the receipt
+of a call that names no purged identifier in its result (a refused correction, for example) keeps its fingerprint;
+`migration.json` keeps the SHA-256 of each whole original file. The registry's salt is in its file: an identifier that
+the v3 migration computed from a text (`v3ep-`, `v3sum-`) can be guessed by somebody who holds the registry and knows
+nearly all of that text. The startup check needs `MEMORY_V4_OPS_DIR`, knows a store by its
+directory (an older copy opened in a directory where no purged store was ever purged nor opened is not refused: a renamed
+directory, a symbolic link turned to another copy; while such a store holds something that purge named, the server log and
+the `notices` of `/ready` say `purge_decided_on_another_copy`; the original of a purged trial copy gets it too: nothing to
+do there, and it stops once the original is purged of the same things), exists
+from 4.5.0 on (a 4.4.1 server opens an older
+copy, and accepts an ETag from before a purge), and does not detect a store and its registry put back together to an
+earlier state. A purge does not prevent the same content from being saved again later.
+
 ## 4. Runbooks
 Base commands: `U=gui/$(id -u)`; stop `launchctl bootout $U/<label>`; start `launchctl bootstrap $U <plist>`.
 **After editing a plist, `launchctl kickstart -k` does NOT reload it: use bootout + bootstrap, then check the
@@ -385,7 +817,7 @@ process environment** (`ps eww -p <pid> | tr ' ' '\n' | grep MEMORY_V4_`).
   memory pressure. Fix, bootout + bootstrap, `memory-os-admin health`; restart the client app if the relay gave up.
 - **RB-02 Inconsistent index** — compare `total`, `bm25_docs`, `vector_count` in `memory_status`. Stop, back up,
   move the derived index files (`embeddings.npy`, `ids.json`, `bm25.json`, `entities.json`, `chunk_map.json`) aside,
-  restart (they are rebuilt). Never touch `items.jsonl`.
+  restart (they are rebuilt). Never touch `items.jsonl`. `access.json` (4.5.0) is not derived: leave it.
 - **RB-03 Disk almost full** — never delete the store or the last valid backup; free space elsewhere; check that
   `items.jsonl` ends with a newline (otherwise RB-08).
 - **RB-04 Backup / restore** — drill: `memory-os-admin restore-drill` (temp dir + temp server on port 8799; use
@@ -399,11 +831,17 @@ process environment** (`ps eww -p <pid> | tr ' ' '\n' | grep MEMORY_V4_`).
   lock, trace), never by rewriting the log.
 - **RB-06 Version rollback** — consistent backup first; point the service back to the previous release; for a
   storage-format change follow ADR-001's rollback (never reopen newer data with older software without
-  reconciliation). Then restart every client: a 4.4.0 relay that reconnects to a server whose version changed during
-  its session refuses it (`identity_changed`), and one that stayed connected compares the version only at its next
-  reconnection.
-- **RB-07 Secret stored in memory** — `memory_forget` immediately; physical purge with the purge tool when available;
-  **rotate the secret at its source** (the only certain protection); check the next backup does not reintroduce it.
+  reconciliation). The relays of 4.5.0 accept another version of the server on the SAME store without a restart of the
+  clients (section 2). Restart every client whose relay is older (a 4.4.x relay that reconnects to a server whose
+  version changed during its session refuses it, `identity_changed`), and every client after a restore (another
+  `store_instance_id`).
+- **RB-07 Secret stored in memory** — (1) **rotate the secret at its source**: the only certain protection. (2)
+  `memory_forget` immediately: it stops being served, but its text stays in the store. (3) SQLite store: stop the
+  server, then erase it with `memory-os-admin purge` (section "Physical purge" above): preview, read `notices`, `held`
+  and `same_text_elsewhere`, include what must go too, preview again, `--apply --confirm`. (4) Start the server, then
+  make a backup. (5) Delete by hand what the purge does not cover if the case requires it: older archives, partial
+  copies it names, Markdown exports, a former JSONL store, Time Machine. Keep the purge registry: without it no older
+  archive can be reconciled.
 - **RB-08 Truncated log / interrupted migration** — a truncated line means an **uncertain result**, not
   necessarily an unacknowledged write: freeze all writers, preserve a full copy of the store with its hashes,
   compare with the clients' witness logs / request receipts, then run an authorised recovery. Never delete or
@@ -518,7 +956,8 @@ lectures restent possibles. Ne pas substituer le relais candidat à la productio
 4.0.3 avant qualification sur copie et GO. Une rotation de jeton ne rejoue jamais
 une mutation ; les contrôles de permissions 0600 restent obligatoires.
 **4.4.0 (amendement P5)** : un relais 4.4.0 ne démarre plus devant un serveur sans
-`l3-v2`, lectures comprises (`identity_unverified`, sortie 1) ; voir « Relay
+`l3-v2`, lectures comprises (`identity_unverified`, sortie 1 ; 4.5.0 : sans changement,
+seule une absence transitoire du serveur ne ferme plus le relais) ; voir « Relay
 reconnection, identity and timing » (section 2) et `CONTRACTS_L3_L4_v2.md`, § 4.
 
 Après une réponse incertaine : **ne pas répéter la mutation**, même si une recherche

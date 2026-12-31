@@ -13,6 +13,7 @@ import json
 import math
 from pathlib import Path
 
+from ..opening import checkpoint
 from ..store import VALID_KINDS, MemoryItem
 
 TEMPORAL_FIELDS = ("created_at", "event_time", "valid_from", "valid_until", "last_accessed")
@@ -23,6 +24,7 @@ class StoreCheckError(ValueError):
 
 
 def _no_dup(pairs):
+    checkpoint()                        # 4.5.0 (Lot 2): the registry of purges is read by an opening, which may be stopped
     keys = [k for k, _ in pairs]
     if len(keys) != len(set(keys)):
         raise StoreCheckError("duplicate JSON key")

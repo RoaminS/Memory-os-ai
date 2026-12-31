@@ -41,7 +41,7 @@ def pool_fixture(tmp_path):
             assert Path(self.config.data_dir).exists()  # close BEFORE cleanup
             closed.append(self.config.data_dir)
     memory.MemoryV4 = Engine
-    server = SimpleNamespace(engine=None, TOOL_MODELS={}, dispatch=lambda n, a: {'ordinary': n})
+    server = SimpleNamespace(engine=None, TOOL_MODELS={}, TOOL_ANNOTATIONS={}, dispatch=lambda n, a: {'ordinary': n})
     def set_engine(e):
         if server.engine is not None:
             server.engine.close()

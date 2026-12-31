@@ -33,7 +33,7 @@ def server_engine(engine, monkeypatch):
 
 
 def call(name: str, payload: dict) -> dict:
-    return server.dispatch(name, payload)
+    return server.local_call(name, payload)
 
 
 # --------------------------------------------------------------- dispatch --
@@ -619,7 +619,7 @@ def test_list_items_on_a_cold_semantic_server_defers_retrieval(tmp_path, monkeyp
     monkeypatch.delenv("MEMORY_V4_WORK_STATE", raising=False)
     monkeypatch.setenv("MEMORY_V4_EMBED_MODEL", "BAAI/bge-small-en-v1.5")
     try:
-        result = server.dispatch("memory_list_items", {"project": "P"})
+        result = server.local_call("memory_list_items", {"project": "P"})
         assert result["ok"] is True and result["items"] == []
         assert server._engine is not None and server._engine._retrieval_ready is False
     finally:

@@ -676,16 +676,23 @@ def store_logical(store_dir):
                 elif table == COUNTER_TABLE:
                     counter_rows.append(dict(zip(names, row)))
             table_digests[table] = own.hexdigest()
-        identity = None
-        for row in connection.execute("SELECT * FROM store_metadata"):
+        identity, others, access = None, hashlib.sha256(), []
+        for row in connection.execute("SELECT * FROM store_metadata ORDER BY rowid"):
             if row and row[0] == "metadata":
                 identity = json.loads(row[1]).get("store_instance_id")
+            if isinstance(row[0], str) and row[0].startswith(ACCESS_KEY):
+                item_id = row[0][len(ACCESS_KEY):]
+                access.append([item_id, row[1], bool(connection.execute(
+                    "SELECT 1 FROM items WHERE id=?", (item_id,)).fetchone()) if "items" in tables else False])
+            else:
+                others.update(repr(row).encode())
         counter = counter_rows[0].get("value") if len(counter_rows) == 1 and counter_rows[0].get("id") == 1 else None
         # ``logical_sha256`` is the raw digest of every row of every table (unchanged definition). The
         # per-table digests and the receipt lines let ``store_compare`` tell WHICH rows differ.
         return {"store_instance_id": identity, "logical_sha256": digest.hexdigest(), "tables": counts,
                 "user_version": connection.execute("PRAGMA user_version").fetchone()[0],
                 "table_sha256": table_digests, "request_receipts": receipts, "receipt_counter": counter,
+                "access_counts": access, "metadata_without_access_sha256": others.hexdigest(),
                 "product_receipts": product_receipts(connection)}
     finally:
         connection.close()
@@ -769,6 +776,52 @@ def _integer(value):
     return type(value) is int
 
 
+ACCESS_KEY, ACCESS_TABLE = "access:", "store_metadata"  # 4.5.0 (Lot 3): sqlite_store.py ``ACCESS_KEY``
+
+
+def access_document(text):
+    """``{"count", "last"}`` of one access row, or None if it is not exactly what the engine writes (``flush_access``)."""
+    try:
+        value = json.loads(text, object_pairs_hook=_unique_keys)
+        if not (isinstance(value, dict) and set(value) == {"count", "last"} and canonical_json(value) == text
+                and _integer(value["count"]) and value["count"] >= 1 and (value["last"] is None or _number(value["last"]))):
+            return None
+    except (TypeError, ValueError, RecursionError):
+        return None
+    return value
+
+
+def access_counts_advanced(before, after):
+    """4.5.0: a read writes nothing; its access count, one ``access:<item id>`` row of ``store_metadata``, is written by the
+    next mutation or by the flush of the stop. ``(rows, None)`` or ``([], reason)``. Admitted in that table: such rows added
+    or advanced (more accesses, never an earlier last one), of items that are in the store; every other row identical, no
+    row of an item removed. Only next to the receipt of that flush (``engine_flush_receipts``)."""
+    refused = [], "table changed: " + ACCESS_TABLE
+    digest = "metadata_without_access_sha256"
+    if not (isinstance(before.get(digest), str) and before[digest] == after.get(digest)
+            and all(isinstance(side.get("access_counts"), list) for side in (before, after))):
+        return refused
+    sides = []
+    for side in (before, after):
+        rows = {item_id: (access_document(text), known) for item_id, text, known in side["access_counts"]}
+        if len(rows) != len(side["access_counts"]) or any(value is None for value, _ in rows.values()):
+            return refused
+        sides.append(rows)
+    old, new = sides
+    if set(old) - set(new):
+        return refused
+    advanced = []
+    for item_id, (value, known) in new.items():
+        was = old[item_id][0] if item_id in old else {"count": 0, "last": None}
+        if value == was:
+            continue
+        if not (known is True and value["count"] > was["count"] and value["last"] is not None
+                and (was["last"] is None or value["last"] >= was["last"])):
+            return refused
+        advanced.append({"item_id": item_id, "count": [was["count"], value["count"]], "last": value["last"]})
+    return (advanced, None) if advanced else refused
+
+
 def engine_flush_receipts(before, after):
     """The ONLY store difference admitted across the stop of the service: ``(rows, None)`` or ``([], reason)``.
 
@@ -777,6 +830,9 @@ def engine_flush_receipts(before, after):
     lines APPENDED to ``request_receipts`` (sequences right after the counter of before, above every earlier
     sequence), every earlier line unchanged and in the same order, the counter advanced by exactly that
     number, every other table identical row for row. Anything else is a data modification.
+
+    4.5.0: that same flush also writes the access counts of what was read (``access_counts_advanced``), none of them
+    later than the receipt.
     """
     for side in (before, after):
         if not (isinstance(side.get("tables"), dict) and isinstance(side.get("table_sha256"), dict)
@@ -788,8 +844,13 @@ def engine_flush_receipts(before, after):
             return [], "per-table evidence missing or inconsistent"
     if set(before["tables"]) != set(after["tables"]):
         return [], "set of tables changed"
+    accesses = []
     for table in sorted(before["tables"]):
-        if table not in (RECEIPTS_TABLE, COUNTER_TABLE) and (
+        if table == ACCESS_TABLE and before["table_sha256"][table] != after["table_sha256"][table]:
+            accesses, reason = access_counts_advanced(before, after)
+            if reason:
+                return [], reason
+        elif table not in (RECEIPTS_TABLE, COUNTER_TABLE) and (
                 before["tables"][table] != after["tables"][table]
                 or before["table_sha256"][table] != after["table_sha256"][table]):
             return [], "table changed: " + table
@@ -829,6 +890,8 @@ def engine_flush_receipts(before, after):
                      "record_sha256": row["record_sha256"]})
     if after["receipt_counter"] != before["receipt_counter"] + len(added):
         return [], "receipt counter does not match the appended receipts"
+    if any(access["last"] > latest for access in accesses):
+        return [], "an access count is later than the flush that would have written it"
     return rows, None
 
 
@@ -837,7 +900,8 @@ def store_compare(before, after):
 
     ``store_logical_unchanged`` is true when the raw digests are equal, or when the only difference is the
     engine's own flush receipt(s) of the stop (``engine_flush_receipts``), listed in
-    ``store_tolerated_engine_receipts``. ``user_version`` must be equal in both cases.
+    ``store_tolerated_engine_receipts``. ``user_version`` must be equal in both cases. The access counts that flush
+    wrote (4.5.0) are listed in ``store_tolerated_access_counts``, a key that is there only then.
     """
     row = {"store_logical_unchanged": False, "store_raw_hash_identical": False,
            "store_tolerated_engine_receipts": [], "store_comparison_refusal": None}
@@ -851,6 +915,8 @@ def store_compare(before, after):
     if row["store_raw_hash_identical"]:
         return {**row, "store_logical_unchanged": True}
     tolerated, reason = engine_flush_receipts(before, after)
+    if reason is None and before["table_sha256"][ACCESS_TABLE] != after["table_sha256"][ACCESS_TABLE]:
+        row["store_tolerated_access_counts"] = access_counts_advanced(before, after)[0]
     return {**row, "store_logical_unchanged": reason is None, "store_tolerated_engine_receipts": tolerated,
             "store_comparison_refusal": reason}
 

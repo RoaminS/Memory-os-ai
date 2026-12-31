@@ -94,6 +94,18 @@ unknown. Un appel direct au serveur doit fournir ID, scope, opération,
 raw_args_sha256 et store_instance_id. Le serveur seul ne voit jamais les journaux
 locaux : sans ID ni arguments de prévalidation, il expose seulement ses capacités.
 
+**Amendement 4.5.0 (Lot 3).** Argument facultatif `project` : un reçu d'un autre
+projet, ou de tout le magasin, reçoit la réponse d'un reçu absent (serveur :
+`not_found` ; relais : `unknown`), quel que soit son état. Sans lui, rien ne change
+pour un appel direct, dont le `scope` nomme le projet, donc pour un relais 4.4.x. Via un relais
+4.5.0, l'ID seul d'un appel d'une autre session donne son statut sans son
+résultat (`project_required_for_result`) ; `project` ou `scope` le donne. Le relais
+compare `project` à la valeur inscrite au journal ; sinon (un alias) il la fait
+résoudre par le serveur (prévalidation d'un `memory_forget` jamais envoyé) et ne
+l'envoie jamais telle quelle en amont. Non résolue : `project_unresolved` et son code.
+Les appels de la session restent les siens, quel que soit `project`. Un reçu implicite dont les arguments concordent : `unknown`,
+`implicit_receipt_without_result` (une erreur interne jusqu'à la 4.4.1).
+
 | Statut | Preuve / action |
 | --- | --- |
 | completed | Reçu final durable correspondant ; résultat original, sans nouvel effet. |
@@ -117,6 +129,27 @@ une seule reconnexion pour rotation répétée, jamais de coupure intentionnelle
 pour rejouer une mutation. Fichier absent/invalide : refus explicite.
 Liste d'outils et lectures reconnues peuvent être reprises au plus une fois.
 Les mutations, même après 401/coupure, ne sont jamais reprises automatiquement.
+**Amendement 4.5.0 (Lot 2, D4) : P5 abrogé pour les seules indisponibilités
+transitoires, dans `memory-os-relay` seulement.** Port fermé, connexion perdue,
+absence de réponse dans une borne, HTTP 429 et toute erreur 5xx, serveur dont le magasin
+n'est pas encore ouvert (`engine_initializing`, vu comme `upstream_not_ready`) :
+la session stdio s'ouvre et reste ouverte, un appel répond une erreur avec son
+code et « nothing was sent », et le relais se reconnecte en tâche de fond par
+tentatives uniques, aux pauses croissantes et plafonnées. Même magasin et autre
+version du serveur : revérification complète (nom, sonde du magasin), puis
+reprise. Tout le reste de l'amendement P5 ci-dessous est conservé : réponse qui
+n'atteste pas `l3-v2`, jeton, authentification, `host_rejected`, autre service
+qui répond, autre magasin. La fenêtre résiduelle entre la prévalidation et la
+mutation est fermée par l'en-tête `Memory-OS-Expected-Store` quand le serveur
+l'annonce (en-tête de réponse `Memory-OS-Expected-Store-Contract: sha256-v1` ; le
+corps `l3-v2` ne change pas) ;
+un serveur antérieur l'ignore et la fenêtre demeure. Une réponse `ok: false`,
+`outcome: not_started` à une mutation envoyée, confirmée par l'absence de reçu
+dans le même magasin, clôt l'entrée du journal (`blocked`, l'état de la 4.4.0, avec
+une empreinte fixe que seul un lecteur 4.5.0 lit : pour un lecteur 4.4.x, elle reste
+incertaine) ; un reçu présent l'emporte sur la réponse. Magasin pas encore ouvert : `outcome:
+unknown`, rien n'est clos, réessayer avec le même `request_id`.
+
 **Amendement 4.4.0 (Lot 5, P5) : fail-closed.** Un relais 4.4.0 ne sert rien à
 un amont qui n'atteste pas `l3-v2` : il refuse de démarrer après sa séquence de
 reconnexion bornée (`identity_unverified`, sortie 1), lectures comprises.

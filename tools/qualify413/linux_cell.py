@@ -178,10 +178,16 @@ def p1_workdir(root: Path, name: str):
     return free / name, free / f"{name}-junit.xml"
 
 
+# pytest writes the stack of a test after this time. The thread that writes it reads the frames of the running one without the GIL:
+# at 60 s it did so in tests that were only slow, and it is the suspected cause of the end of Python in trial r4 (Windows P1, access
+# violation in the middle of a dump). Later is rarer, not safe; a test stuck near the time limit of the suite leaves no stack.
+P1_STACK_DUMP_S = 900
+
+
 def p1_pytest_argv(python: Path, listed, cell, basetemp: Path, junit: Path, selection=None, plugins=()) -> list:
     return [str(python), "-B", "-m", "pytest", "-c", "pyproject.toml", "-q", "-p", "no:cacheprovider",
             *(arg for plugin in plugins for arg in ("-p", plugin)),
-            "-o", "faulthandler_timeout=60", f"--basetemp={basetemp}", f"--junitxml={junit}", "-rs", "v4/tests",
+            "-o", f"faulthandler_timeout={P1_STACK_DUMP_S}", f"--basetemp={basetemp}", f"--junitxml={junit}", "-rs", "v4/tests",
             "-m", "not slow", *(p1_selection(listed, cell) if selection is None else selection)]
 
 
@@ -360,6 +366,9 @@ class Run:
         self.check("artifacts match SHA256SUMS of the build job",
                    all(declared.get(name) == digest for name, digest in self.report["artifacts"].items()),
                    {"declared": declared, "measured": self.report["artifacts"]})
+        rebuilt = self.dist / "TRIAL-BUILD.json"      # 4.5.0 (Lot 0): trial_ci.py, trial branch, no artifact
+        if rebuilt.exists():
+            self.report["rebuilt_in_this_job"] = json.loads(rebuilt.read_text())
         self.version = self.wheel.name.split("-")[1]
         self.uv = shutil.which("uv")
         rc, out = self.step("uv-version", [self.uv, "--version"])
@@ -976,7 +985,8 @@ class Run:
         finally:
             self.report["logs"] = {p.name: sha256(p) for p in sorted((self.output / "logs").iterdir())}
             (self.output / "report.json").write_text(json.dumps(self.report, indent=1, sort_keys=True, default=str) + "\n")
-            print(json.dumps({k: self.report.get(k) for k in ("cell", "commit", "ok", "error")}, indent=1))
+            print(json.dumps({k: self.report.get(k) for k in ("cell", "commit", "ok", "error")}, indent=1)
+                  .replace("#", "\\u0023"))                       # 4.5.0: the same JSON, where no ``##[command]`` of a log can form
         return 0 if self.report["ok"] else 1
 
 

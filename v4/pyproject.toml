@@ -1,7 +1,7 @@
 [project]
 name = "memory-os-v4"
-version = "4.4.1"
-description = "Memory OS v4: a local-first long-term memory engine for LLM agents."
+version = "4.5.0"
+description = "Memory OS ai: a local-first long-term memory engine for LLM agents."
 requires-python = ">=3.11"
 
 [tool.pytest.ini_options]
@@ -19,6 +19,11 @@ target-version = "py311"
 
 [tool.ruff.lint]
 select = ["E", "F"]
+
+[tool.ruff.lint.per-file-ignores]
+# 4.5.0 (Lot 4): ``ruff check v4/src --select S``; every other exception is on its line, with its reason. Here only because
+# embed.py is kept identical to the byte: the md5 gives the buckets of the test encoder ``hash``, nothing of security.
+"src/memory_os_v4/embed.py" = ["S324"]
 
 [tool.setuptools.packages.find]
 where = ["src"]

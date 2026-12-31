@@ -11,6 +11,7 @@ from memory_os_v4.idempotency import raw_args_sha256
 from memory_os_v4.ops import request_journal as ledger
 from memory_os_v4.ops.durable_relay import DurableRelay, response
 from memory_os_v4.ops.settings import OpsSettings
+from virtual_clock_450 import VirtualClock
 
 
 @pytest.fixture
@@ -220,7 +221,7 @@ def test_C12_two_processes_and_independent_instances(tmp_path):
         assert report["active_journals"] == 2 and report["entries"] == []
     finally:
         for p in processes:
-            p.communicate("\n", timeout=5)
+            p.communicate("\n", timeout=60)
             assert p.returncode == 0
     report = ledger.scan(path)
     assert len(report["entries"]) == 2 and len({r["request_id"] for r in report["entries"]}) == 2
@@ -300,7 +301,7 @@ def test_C08_cancellation_leaves_durable_uncertainty(settings):
             await relay.call("memory_block_set", {"request_id": "cancel", "name": "x", "text": "x"})
         assert scope.cancel_called
     try:
-        anyio.run(cancel)
+        VirtualClock().run(cancel)      # 4.5.0 (Lot 0): 20 ms of virtual time: the disk of the journal takes none
         assert session.effects == 1
         assert relay.journal.status()["unresolved_count"] == 1
         assert list(relay.journal.records.values())[0]["state"] == "sending"
@@ -348,7 +349,8 @@ def test_C02_completed_before_stdio_delivery_remains_discoverable(settings):
         assert report["unresolved_count"] == 0
         entries = report["recent_completed"]
         assert len(entries) == 1
-        value = call(next_relay, "memory_request_status", {"request_id": entries[0]["request_id"]}).structuredContent
+        value = call(next_relay, "memory_request_status",
+                     {"request_id": entries[0]["request_id"], "project": "p"}).structuredContent       # 4.5.0 (Lot 3)
         assert value["status"] == "completed" and value["result"] == {"effect": 1}
         assert session.effects == 1
     finally:
@@ -373,5 +375,39 @@ def test_unknown_project_preflight_preserves_code_without_preparing_mutation(set
         result = anyio.run(relay.call, "memory_block_set", {"project": "unknown", "name": "project_state", "text": "bad"})
         assert result.structuredContent["code"] == "project_unknown"
         assert relay.ledger().records == {}
+    finally:
+        relay.close()
+
+
+# ---- 4.5.0 (Lot 5): a request applied, then physically purged ----
+@pytest.mark.parametrize("known", [True, False], ids=["sent_before", "unknown_to_this_relay"])
+def test_a_purged_request_is_resolved_honestly_and_never_sent_again(settings, known):
+    class Purged(Session):
+        purged = False
+
+        async def call_tool(self, name, args):
+            if self.purged and name == "memory_block_set":
+                self.refused = True
+                return response({"ok": False, "code": "request_purged", "outcome": "not_started"})
+            return await super().call_tool(name, args)
+    session = Purged("after" if known else None)
+    relay = DurableRelay(Transport(session), settings)
+    try:
+        if known:
+            with pytest.raises(RuntimeError, match="outcome uncertain"):
+                call(relay)
+            assert relay.journal.status()["unresolved_count"] == 1
+        session.purged, session.receipts["id"] = True, {"status": "purged", "reason": "applied_then_content_purged"}
+        effects = session.effects
+        if known:
+            report = call(relay, "memory_request_status", {"request_id": "id"}).structuredContent
+            assert report["status"] == "purged" and report["replay_permitted"] is False and "result" not in report
+            assert relay.journal.status()["unresolved_count"] == 0
+            with pytest.raises(RuntimeError, match="code=request_purged; mutation not sent on this attempt"):
+                call(relay)
+            assert not hasattr(session, "refused")
+        else:
+            assert call(relay).structuredContent["code"] == "request_purged" and session.refused
+        assert session.effects == effects and relay.journal.status()["unresolved_count"] == 0
     finally:
         relay.close()

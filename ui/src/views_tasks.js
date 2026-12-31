@@ -24,9 +24,18 @@ function replaceTask(task) {
   }
 }
 
+// The row of a task becomes the selected one; with `focus`, it also gets the focus.
+function selectTask(taskId, focus) {
+  A.rowData.forEach(function (entry, i) {
+    if (entry.type === "task" && entry.value.task_id === taskId) select(i, focus);
+  });
+}
+
 function cancelForm() {
+  var taskId = A.tasks.form.task_id;
   A.tasks.form = null;
   renderPanel();
+  selectTask(taskId, true);
 }
 
 function reloadTask(taskId) {
@@ -47,6 +56,7 @@ function reloadTask(taskId) {
 }
 
 function startTransition(task, transition) {
+  if (A.view === "tasks") selectTask(task.task_id, false);
   if (!transition.form) {
     submitTransition(task, transition.to, {});
     return;
@@ -198,7 +208,7 @@ function taskRow(task, index) {
 
 function renderTasks() {
   var t = A.tasks;
-  var refresh = button([icon("refresh"), "Refresh"], function () { loadTasks(true); }, {class: "btn small"});
+  var refresh = button([icon("refresh"), "Refresh"], function () { loadTasks(true); }, {class: "btn small", id: "mo-refresh"});
   fill(A.el.toolbar, tasksReady() ? [h("span", {class: "count"}, t.status === "ready" ? plural(t.items.length, "task", "tasks")
     + (t.more ? "+" : "") : ""), h("span", {class: "spacer"}), refresh] : null);
   A.rowData = [];
@@ -229,7 +239,8 @@ function renderTasks() {
   function section(label, tasks, collapsible) {
     if (!tasks.length) return;
     if (collapsible) {
-      var toggle = h("button", {type: "button", class: "section-head", "aria-expanded": t.showDone ? "true" : "false"},
+      var toggle = h("button", {type: "button", class: "section-head", id: "mo-done",
+        "aria-expanded": t.showDone ? "true" : "false"},
         icon(t.showDone ? "chevronDown" : "chevronRight"), label + " \u00b7 " + tasks.length);
       toggle.addEventListener("click", function () {
         t.showDone = !t.showDone;

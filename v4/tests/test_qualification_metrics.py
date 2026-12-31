@@ -5,6 +5,7 @@ import pytest
 
 from memory_os_v4 import Config, MemoryV4, server
 from memory_os_v4.qualification import QualificationMetrics, enabled_from_env, result_text
+from local_owner_450 import call_tool_as_owner
 
 
 def test_default_off_and_strict_opt_in(monkeypatch):
@@ -51,16 +52,16 @@ def test_dispatch_outcomes_metrics_do_not_write_store_or_change_ack(tmp_path, mo
     monkeypatch.setattr(server, "_qualification", m)
     with MemoryV4(config=Config(data_dir=str(tmp_path), embed_model="hash")) as engine:
         monkeypatch.setattr(server, "_engine", engine)
-        server.dispatch("memory_search", {"query": ""})
-        server.dispatch("memory_compact", {})
-        server.dispatch("memory_session_brief", {"mode": "detailed", "max_tokens": 1000})
-        snap = server.dispatch("memory_status", {})["qualification"]
+        server.local_call("memory_search", {"query": ""})
+        server.local_call("memory_compact", {})
+        server.local_call("memory_session_brief", {"mode": "detailed", "max_tokens": 1000})
+        snap = server.local_call("memory_status", {})["qualification"]
         assert snap["tools"]["memory_search"]["errors"] == 1
         assert snap["tools"]["memory_compact"]["maintenance_denied"] == 1
         assert "memory_status" not in snap["tools"]
         assert not list(tmp_path.glob("*qualification*"))
         monkeypatch.setattr(m, "record", lambda *a: (_ for _ in ()).throw(ValueError("metrics failed")))
-        result = server.dispatch("memory_add_facts", {
+        result = server.local_call("memory_add_facts", {
             "facts": [{"text": "Synthetic acknowledged fact"}], "request_id": "ack"})
         assert len(result["added"]) == 1 and "error" not in result
         assert m.snapshot()["observation_failures"] == 1
@@ -72,6 +73,6 @@ async def test_transport_text_matches_byte_counter(tmp_path, monkeypatch):
     monkeypatch.setattr(server, "_qualification", m)
     with MemoryV4(config=Config(data_dir=str(tmp_path), embed_model="hash")) as engine:
         monkeypatch.setattr(server, "_engine", engine)
-        content = await server.call_tool("memory_session_brief", {"mode": "detailed", "max_tokens": 1000})
+        content = await call_tool_as_owner("memory_session_brief", {"mode": "detailed", "max_tokens": 1000})
         row = m.snapshot()["tools"]["memory_session_brief"]
         assert row["content_text_utf8_bytes_sum"] == len(content[0].text.encode("utf-8"))

@@ -18,7 +18,7 @@ import time
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'scripts'))
-from qualify_brief_v5_performance import export_arm, guarded, run_guarded, sealed_protocol, without_project_registry  # noqa: E402
+from qualify_brief_v5_performance import export_arm, guarded, local_call, run_guarded, sealed_protocol, without_project_registry  # noqa: E402
 
 BASELINE = 'fdd60cb0c9fee95f2f32471e93d77a2873a3d946'
 CANDIDATE = '324aa68b905e491129549f8a289c64e04b61ec27'
@@ -277,12 +277,12 @@ def collect_case(case, directory, amendment):
                 TaskCreateIn.model_validate(payload)
                 dated = timestamp(source.get('dated_fixture', case['now']))
                 with wall_clock(dated):
-                    created = server.dispatch('memory_task_create', payload)
+                    created = getattr(server, 'local_call', server.dispatch)('memory_task_create', payload)
                 if created.get('ok') is not True:
                     raise ValueError('Fixture task create failed: ' + encoded(created))
                 if 'update' in source:
                     with wall_clock(dated):
-                        updated = server.dispatch('memory_task_update', {**source['update'],
+                        updated = getattr(server, 'local_call', server.dispatch)('memory_task_update', {**source['update'],
                             'project': payload['project'], 'task_id': created['task_id'],
                             'expected_etag': created['etag']})
                     if updated.get('ok') is not True:
@@ -307,13 +307,13 @@ def collect_case(case, directory, amendment):
                     class Session:
                         async def call_tool(self, name, args):
                             transmitted.append(dict(args))
-                            return await server.call_tool(name, args)
+                            return await local_call(server, name, args)
                     return await operation(Session())
             relay = DurableRelay(Transport(), None)
             relay.journal = Ledger()
             relay.brief_wire_formats, relay.brief_budget_supported = catalog.brief_contract()
             relay.brief_client_supported = supports_client
-            direct = anyio.run(server.call_tool, 'memory_session_brief', direct_args)
+            direct = anyio.run(local_call, server, 'memory_session_brief', direct_args)
             relayed = anyio.run(relay.call, 'memory_session_brief', dict(direct_args))
             return {'server': {**observation(direct, count), 'arguments_sent': direct_args},
                     'relay': {**observation(relayed, count), 'arguments_sent': transmitted[-1] if transmitted else None},

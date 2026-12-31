@@ -32,7 +32,7 @@ def test_relay_and_hook_both_persist_at_write_and_consolidation(engine, kind):
 def test_mcp_relay_hook_and_same_identity_different_value_are_not_deduped(engine, monkeypatch):
     monkeypatch.setattr(server, "get_engine", lambda: engine)
     for i, text in enumerate((RELAY, HOOK)):
-        result = server.dispatch("memory_add_facts", {"project": "INC-002", "request_id": f"capture-{i}",
+        result = server.local_call("memory_add_facts", {"project": "INC-002", "request_id": f"capture-{i}",
                                  "facts": [{"text": text, "entities": ["Claude"]}]})
         assert len(result["added"]) == 1 and result["deduped"] == []
     identity = {"subject_id": "user:synthetic", "predicate": "residence", "cardinality": "single"}

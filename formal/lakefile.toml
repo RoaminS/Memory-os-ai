@@ -1,0 +1,6 @@
+# 4.5.0, Lot 8. No dependency: no Mathlib, nothing to download beside the pinned toolchain.
+name = "memoryos-formal"
+defaultTargets = ["MemoryOS"]
+
+[[lean_lib]]
+name = "MemoryOS"

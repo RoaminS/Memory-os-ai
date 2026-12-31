@@ -3,12 +3,16 @@
 Pure Python, no engine, no file system beyond the sealed fixture: portable (every cell, lexical included). Every
 credential-shaped value is built by concatenation at run time (the sealed fixture stores positives as ``parts``), so
 that no such string is ever committed.
+
+4.5.0: the server applies ``secret-guard-v2`` (``test_secret_guard_catalog_450``); everything here holds for it too, on
+the text as it is (``scan_text``: one view), and the definition of v1 stays pinned as the floor.
 """
 import hashlib
 import json
 import logging
 import random
 import re
+import sys
 import time
 import uuid
 from pathlib import Path
@@ -16,7 +20,7 @@ from pathlib import Path
 import pytest
 
 from memory_os_v4 import models, secret_guard
-from memory_os_v4.secret_guard import (CATALOG_ID, CATALOG_SHA256, DEFAULT, Finding, Guard, Rule, SecretRefused,
+from memory_os_v4.secret_guard import (CATALOG_ID, CATALOG_V1_ID, CATALOG_V1_SHA256, DEFAULT, Finding, Guard, Rule, SecretRefused,
                                        catalog_digest, is_placeholder)
 
 FIXTURE = Path(__file__).resolve().parent / "fixtures" / "secret_guard" / "catalog_v1.json"
@@ -58,10 +62,10 @@ def test_fixture_is_sealed_and_pins_the_catalog_definition():
     seal = FIXTURE.with_suffix(".sha256").read_text(encoding="ascii").split()
     assert seal == [hashlib.sha256(FIXTURE.read_bytes()).hexdigest(), FIXTURE.name]
     data = fixture()
-    assert data["id"] == CATALOG_ID == "secret-guard-v1" and data["synthetic_only"] is True
+    assert data["id"] == CATALOG_V1_ID == "secret-guard-v1" and data["synthetic_only"] is True
     # Any change of a pattern, a flag, an acceptance, a mask mode or a placeholder changes the digest: a new
     # catalog id and a new sealed fixture are then required (never a silent change of secret-guard-v1).
-    assert data["catalog_sha256"] == CATALOG_SHA256 == catalog_digest()
+    assert data["catalog_sha256"] == CATALOG_V1_SHA256 == catalog_digest(secret_guard.RULES_V1, CATALOG_V1_ID)
     assert [rule.id for rule in secret_guard.RULES_V1] == RULE_IDS
     assert all(re.fullmatch(r"[a-z_]{1,40}", rule_id) for rule_id in RULE_IDS)
 
@@ -345,16 +349,25 @@ ADVERSARIAL = {
 }
 
 
-def _seconds(text):
-    started = time.perf_counter()
-    DEFAULT.scan_text(text)
-    return time.perf_counter() - started
+# 4.5.0 (Lot 0): the processor time of THIS thread, not the wall clock: what another process takes is not counted. A
+# system whose thread clock is too coarse to see a small scan keeps the wall clock: Windows, which announces 100 ns and
+# moves by 15.6 ms (trial r1: a small scan took 0 s).
+_CLOCK = time.perf_counter if sys.platform == "win32" else time.thread_time
+# 4.5.0 (Lot 0): sizes 16 times apart. Linear: 16; quadratic: 256. The bound is four times away from both, where the
+# former one (N and 2N, 2 against 4, refused above 3) left a quarter to the noise: 3.35 stopped the run c2a-440-v2.
+SPREAD, GROWTH_LIMIT = 16, 64.0
 
 
-def _growth(measure, small, large, runs=24):
+def _seconds(text, guard=DEFAULT):
+    started = _CLOCK()
+    guard.scan_text(text)
+    return _CLOCK() - started
+
+
+def _growth(measure, small, large, runs=8):
     """The ratio of the best times of ``large`` and ``small``, measured alternately. A busy machine only ever adds
     time, so the best times get closer to the real ones with more runs. Always ``runs`` of each: a favourable ratio never
-    stops the measure early, since noise on ``small`` alone would excuse a quadratic scan (ratio 4; Codex r1)."""
+    stops the measure early, since noise on ``small`` alone would excuse a quadratic scan (Codex r1)."""
     best_small = best_large = float("inf")
     for _ in range(runs):
         best_small, best_large = min(best_small, measure(small)), min(best_large, measure(large))
@@ -363,10 +376,19 @@ def _growth(measure, small, large, runs=24):
 
 @pytest.mark.parametrize("name", sorted(ADVERSARIAL))
 def test_adversarial_inputs_scan_in_linear_time(name):
-    # An N versus 2N ratio, not an absolute bound (critique 1.h: runners differ): linear doubles, quadratic quadruples.
+    # An N versus 16 N ratio, not an absolute bound (critique 1.h: runners differ).
     build = ADVERSARIAL[name]
     _seconds(build(1 << 14))
-    assert _growth(_seconds, build(1 << 17), build(1 << 18)) < 3.0, name
+    assert _growth(_seconds, build(1 << 15), build(SPREAD << 15)) < GROWTH_LIMIT, name
+
+
+def test_a_really_quadratic_rule_is_refused_by_the_same_measure():
+    """4.5.0 (Lot 0), the negative control of the bound above, on the real engine: a rule that rescans the rest of the
+    text from each label (no boundary before the label, a missing end) is far above the limit."""
+    text = ADVERSARIAL["password"]
+    quadratic = Guard([Rule.compile("quadratic_rule", r"(?:password=)++\(", secret_guard.not_placeholder, "match")],
+                      catalog="test-only")
+    assert _growth(lambda value: _seconds(value, quadratic), text(1 << 11), text(SPREAD << 11)) > GROWTH_LIMIT
 
 
 def test_the_growth_measure_survives_a_busy_machine_and_still_refuses_a_quadratic_scan():
@@ -379,14 +401,18 @@ def test_the_growth_measure_survives_a_busy_machine_and_still_refuses_a_quadrati
             return size ** power * (factor if calls[size] <= slow[size] else 1.0)
         return measure
 
-    assert _growth(machine(1, 0), 1, 2) == 2.0
-    assert _growth(machine(1, 10), 1, 2) == 2.0                       # 10 runs lost to the noise, then the real ratio
+    assert _growth(machine(1, 0), 1, 2, runs=24) == 2.0
+    assert _growth(machine(1, 10), 1, 2, runs=24) == 2.0              # 10 runs lost to the noise, then the real ratio
     assert _growth(machine(1, 10), 1, 2, runs=3) == 10.0              # what three runs measured
-    assert _growth(machine(2, 0), 1, 2) == 4.0
-    assert _growth(machine(2, 10), 1, 2) == 4.0                       # never excused by more runs
+    assert _growth(machine(2, 0), 1, 2, runs=24) == 4.0
+    assert _growth(machine(2, 10), 1, 2, runs=24) == 4.0              # never excused by more runs
     # Codex r1: the noise ends on ``large`` first. Stopped there, a quadratic scan had a ratio of 2.
     assert _growth(machine(2, 3, 6, factor=2.0), 1, 2, runs=6) == 2.0
-    assert _growth(machine(2, 3, 6, factor=2.0), 1, 2) == 4.0
+    assert _growth(machine(2, 3, 6, factor=2.0), 1, 2, runs=24) == 4.0
+    # 4.5.0 (Lot 0): with the sizes of the real measure, EVERY run of ``large`` (then of ``small``) may be slowed down
+    # almost four times: a linear scan is still accepted, a quadratic one still refused.
+    assert _growth(machine(1, 99, factor=3.9), 1, 2, runs=8) * SPREAD / 2 < GROWTH_LIMIT
+    assert SPREAD ** 2 / _growth(lambda size: 3.9 if size == 2 else 1.0, 1, 2) > GROWTH_LIMIT
 
 
 # -------------------------------------------------------------------------------------------------- D10

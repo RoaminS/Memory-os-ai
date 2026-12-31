@@ -8,6 +8,10 @@ import pytest
 
 from memory_os_v4.ops import relay
 from memory_os_v4.ops.auth import SecretFileError
+from virtual_clock_450 import VirtualClock
+
+# 4.5.0 (Lot 0): in this process, on in-memory streams: the bounds are read on a VIRTUAL clock, never on the pace of the machine.
+CLOCK = VirtualClock()
 
 
 @pytest.mark.parametrize("exc,code", [
@@ -15,7 +19,9 @@ from memory_os_v4.ops.auth import SecretFileError
     (SecretFileError("unsafe"), "token_invalid"),
     (TimeoutError(), "control_timeout"),
     (ConnectionError("SECRET must not escape"), "upstream_unavailable"),
-    (RuntimeError("identity_changed: stop"), "identity_changed"),
+    # 4.5.0 (Lot 2): recognised by its type; a text that a server sent back never reads as a change of identity.
+    (relay.IdentityChanged("stop"), "identity_changed"),
+    (RuntimeError("identity_changed: said by someone else"), "upstream_unavailable"),
     (httpx.HTTPStatusError("SECRET", request=httpx.Request("GET", "http://localhost"),
                            response=httpx.Response(401)), "authentication_rejected"),
 ])
@@ -50,7 +56,7 @@ def run_owner(monkeypatch, scenario, versions=("current", "current")):
             await scenario(relay.Relay(send), calls)
             await send.aclose()
         assert opened == closed
-    anyio.run(main)
+    CLOCK.run(main)
     return opened
 
 

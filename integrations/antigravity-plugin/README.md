@@ -1,4 +1,4 @@
-# Memory OS AI — Antigravity Plugin
+# Memory OS ai — Antigravity Plugin
 
 **Local-only SQLite project memory for AI assistants — dated decisions, bi-temporal recall (`at_time`), and compare-and-set (CAS) work tasks.**
 
@@ -18,10 +18,10 @@
 | Component | Path | Purpose |
 |---|---|---|
 | Manifest | `plugin.json` | Metadata, logo, and starter prompts |
-| MCP Server | `mcp_config.json` | Local `stdio` server (`uvx --python 3.11 --from memory-os-ai[ops,brief]==4.4.1 memory-os-ai --transport stdio`): lexical profile, SQLite with work state, project `*`, store in `${PLUGIN_DATA}/store` |
+| MCP Server | `mcp_config.json` | Local `stdio` server (`uvx --python 3.11 --from memory-os-ai[ops,brief]==4.5.0 memory-os-ai --transport stdio`): lexical profile, SQLite with work state, project `*`, store in `${PLUGIN_DATA}/store` |
 | Always-on Rules | `rules/AGENTS.md` | The shared-memory block printed by `memory-os-admin snippet agents-md`, and what differs in this plugin |
 | Workflow Skill | `skills/memory-os-workflow/SKILL.md` | Runbook for `at_time` queries, `replaces` supersession, CAS tasks, the local dashboard, and sharing one store with other assistants |
-| Logo | `assets/logo.svg` | 512×512 square vector icon (the Memory OS AI cube) |
+| Logo | `assets/logo.svg` | 512×512 square vector icon (the Memory OS ai cube) |
 
 ## Try It in 30 Seconds
 
@@ -46,13 +46,13 @@ Out of the box, this plugin runs a self-contained local `stdio` server whose sto
 
 To share **one local memory store** across Antigravity, Claude Code, Codex, Cursor, and VS Code Copilot:
 
-1. Install the authenticated loopback service with the one-command installer of the [latest Memory OS AI release](https://github.com/RoaminS/Memory-os-ai/releases/latest) (`install.sh` on macOS Apple Silicon / Ubuntu 24.04, `install.ps1` on Windows `x86_64`); both show the complete plan before a single `[y/N]` question.
+1. Install the authenticated loopback service with the one-command installer of the [latest Memory OS ai release](https://github.com/RoaminS/Memory-os-ai/releases/latest) (`install.sh` on macOS Apple Silicon / Ubuntu 24.04, `install.ps1` on Windows `x86_64`); both show the complete plan before a single `[y/N]` question.
 2. Connect Antigravity through `memory-os-relay`, as the main README describes, with `MEMORY_V4_URL` and `MEMORY_V4_TOKEN_FILE` (the token stays in its private file, never in plain-text config). On Windows, the Antigravity entry is a fragment to paste. The relay passes the dashboard through as well.
 3. Keep one memory server active: disable this plugin's server or the global entry.
 
 ## Status & Links
 
-- **Status:** Alpha (`memory-os-ai 4.4.1` on PyPI; GitHub Immutable Releases).
+- **Status:** Alpha (`memory-os-ai 4.5.0` on PyPI; GitHub Immutable Releases).
 - **Source & Issues:** [github.com/RoaminS/Memory-os-ai](https://github.com/RoaminS/Memory-os-ai)
 - **PyPI:** [pypi.org/project/memory-os-ai](https://pypi.org/project/memory-os-ai/)
 - **License:** LGPL-3.0-or-later AND MIT

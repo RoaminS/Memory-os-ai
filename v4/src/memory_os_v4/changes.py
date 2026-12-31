@@ -10,6 +10,7 @@ import time
 import uuid
 
 from .corrections import CorrectionError
+from .opening import each
 from .sqlite_store import _json
 
 ALERT_BYTES = 10 * 1024 * 1024
@@ -39,7 +40,7 @@ def state(store):
 
 def cut(store):
     con = store._connection
-    return {table: con.execute(f'SELECT COALESCE(MAX(rowid),0) FROM {table}').fetchone()[0]
+    return {table: con.execute(f'SELECT COALESCE(MAX(rowid),0) FROM {table}').fetchone()[0]  # noqa: S608 - table names of the tuple below
             for table in ('item_versions', 'block_versions', 'task_versions')}
 
 
@@ -48,7 +49,7 @@ def record(engine, operation, payload, result, before):
         return None
     groups = {}
     for table, kind in [('item_versions',None),('block_versions','block'),('task_versions','task')]:
-        for (raw,) in engine.store._connection.execute(f'SELECT record_json FROM {table} WHERE rowid>? ORDER BY rowid', (before[table],)):
+        for (raw,) in engine.store._connection.execute(f'SELECT record_json FROM {table} WHERE rowid>? ORDER BY rowid', (before[table],)):  # noqa: S608 - table names of the list above
             row = json.loads(raw)
             if kind is None:
                 previous = engine.store._connection.execute('SELECT record_json FROM item_versions WHERE item_id=? AND rowid<=? ORDER BY revision DESC LIMIT 1', (row['id'], before[table])).fetchone()
@@ -165,13 +166,20 @@ def listing(engine, project, cursor=None, limit=30):
                 raise CorrectionError('cursor_invalid') from None
         placeholders = ','.join('?' for _ in labels)
         rows = engine.store._connection.execute(
-            f'SELECT record_json FROM change_events WHERE project IN ({placeholders}) AND sequence>? ORDER BY sequence LIMIT ?',
+            f'SELECT record_json FROM change_events WHERE project IN ({placeholders}) AND sequence>? ORDER BY sequence LIMIT ?',  # noqa: S608 - only ``?`` marks are built
             (*('project:'+label for label in labels),after,limit+1)).fetchall()
         events = [_shown(json.loads(row[0])) for row in rows[:limit]]
         next_seq = events[-1]['sequence'] if events else after
         return {'ok':True,'events':events,'next_cursor':_encode({**binding,'sequence':next_seq},journal['key']),
                 'has_more':len(rows)>limit,'coverage_start':journal['coverage_start'], 'coverage':'prospective',
-                'notices':['historical_changes_not_observable'], 'store_instance_id':binding['store']}
+                'notices':['historical_changes_not_observable', *_purge_notice(engine.store)], 'store_instance_id':binding['store']}
+
+
+def _purge_notice(store):
+    """4.5.0 (Lot 5): a physical purge removes events (their sequence numbers are never reused): say so, once purged."""
+    from .purge_registry import METADATA_KEY
+    row = store._connection.execute('SELECT 1 FROM store_metadata WHERE key=?', (METADATA_KEY,)).fetchone()
+    return ['purged_changes_removed'] if row else []
 
 
 def statistics(con):
@@ -208,7 +216,7 @@ def check_integrity(store):
             or type(journal.get('floor')) is not int or type(journal.get('high')) is not int
             or not 0<=journal['floor']<=journal['high']):
         raise ValueError('Invalid journal state')
-    for seq,event_id,op,scope,raw,checksum,at in store._connection.execute('SELECT * FROM change_events'):
+    for seq,event_id,op,scope,raw,checksum,at in each(store._connection.execute('SELECT * FROM change_events')):
         obj=json.loads(raw)
         key='global' if obj['project'] is None else 'project:'+obj['project']
         if (hashlib.sha256(raw.encode()).hexdigest()!=checksum or

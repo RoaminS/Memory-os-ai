@@ -8,8 +8,8 @@ read, scanned by the single guard call of ``server._dispatch`` before any write.
   line, never the value (S3). The relay's preflight scans the same files and gets the same verdict.
 - ``memory_migrate_v3``: every string of every record of the v3 log is scanned as decoded text, at its line; a
   finding refuses the whole migration; the write pass migrates the log only if its bytes are the scanned ones (S5).
-- S4: a file changed between the relay's preflight and the call is refused after sending: the relay entry stays
-  ``blocked``, nothing is stored, the server answers ``not_found`` by ID, a new call with a new ID is the way out.
+- S4 (revised in 4.5.0): a file changed between the relay's preflight and the call is refused after sending: nothing is
+  stored, the server answers ``not_found`` by ID, which closes the relay entry; without that answer it stays ``blocked``.
 
 Lexical engines (``Config.lexical``): the lexical cells, Windows included, run this module (T1). The Windows natives
 (``test_windows_*``: junctions, the release of the confined root) are not collected elsewhere, never skipped: they are
@@ -31,6 +31,7 @@ import pytest
 from memory_os_v4 import Config, MemoryV4, _winfs, migrate, models, secret_guard, server
 from memory_os_v4.idempotency import raw_args_sha256
 from memory_os_v4.ops.durable_relay import DurableRelay
+from memory_os_v4.ops.request_journal import NOT_EXECUTED
 from memory_os_v4.ops.settings import OpsSettings
 from memory_os_v4.qualification import result_text
 
@@ -96,12 +97,12 @@ def disk(root: Path):
 
 def refused(findings, truncated=False):
     return {"ok": False, "code": "secret_detected", "outcome": "not_started", "retryable": False,
-            "catalog": "secret-guard-v1", "findings": findings, "findings_truncated": truncated,
+            "catalog": "secret-guard-v2", "findings": findings, "findings_truncated": truncated,
             "error": secret_guard._MESSAGES["secret_detected"]}
 
 
 def preflight(operation, arguments):
-    return server.dispatch("memory_request_status", {"operation": operation, "arguments": arguments})
+    return server.local_call("memory_request_status", {"operation": operation, "arguments": arguments})
 
 
 def stored_docs(engine):
@@ -138,19 +139,19 @@ def test_a_secret_in_one_file_refuses_the_whole_folder_stores_nothing_and_keeps_
     args = {"path": str(docs), "project": "p", "request_id": "ingest-1"}
     before, files_before = state(engine), disk(engine.data_dir)
     expected = refused([{"field": "files.1", "pattern": "github_token", "file": "sub/b.md", "line": 3}])
-    assert server.dispatch("memory_ingest", args) == expected
+    assert server.local_call("memory_ingest", args) == expected
     assert preflight("memory_ingest", args) == expected                       # the relay's preflight agrees
     assert state(engine) == before and disk(engine.data_dir) == files_before   # the clean a.txt is NOT stored
-    assert server.dispatch("memory_list_documents", {"project": "p"})["documents"] == []
+    assert server.local_call("memory_list_documents", {"project": "p"})["documents"] == []
     attested = preflight("memory_ingest", {**args, "path": str(docs / "a.txt")})
     query = {"request_id": "ingest-1", "scope": attested["scope"], "operation": "memory_ingest",
              "store_instance_id": attested["store_instance_id"], "raw_args_sha256": raw_args_sha256(args)}
-    status = server.dispatch("memory_request_status", query)
+    status = server.local_call("memory_request_status", query)
     assert status["status"] == "not_found" and status["replay_permitted"] is False
     write(docs / "sub" / "b.md", "# Notes\nDeploy notes.\nUse <TOKEN> for the bot.\n")
-    done = server.dispatch("memory_ingest", args)                             # the same ID, corrected files
+    done = server.local_call("memory_ingest", args)                             # the same ID, corrected files
     assert done["documents"] == 2 and done["skipped"] == [], done
-    assert server.dispatch("memory_request_status", query)["status"] == "completed"
+    assert server.local_call("memory_request_status", query)["status"] == "completed"
     assert {ref for ref, _text in stored_docs(engine)} == {str(docs / "a.txt"), str(docs / "sub" / "b.md")}
 
 
@@ -163,7 +164,7 @@ def test_every_eligible_file_is_scanned_and_each_finding_names_its_file_and_line
     write(docs / "e.cfg", "token " + GH + "\n")                                         # not eligible: not read
     write(docs / (GH + ".txt"), "Clean content, dirty name.\n")
     before = state(engine)
-    result = server.dispatch("memory_ingest", {"path": str(docs), "project": "p"})
+    result = server.local_call("memory_ingest", {"path": str(docs), "project": "p"})
     assert result == refused([
         {"field": "files.1", "pattern": "aws_access_key_id", "file": "b.txt", "line": 2},
         {"field": "files.2", "pattern": "credential_assignment", "file": "c.md", "line": 4},
@@ -171,14 +172,14 @@ def test_every_eligible_file_is_scanned_and_each_finding_names_its_file_and_line
         {"field": "files.4.name", "pattern": "github_token"},                 # a dirty name is never echoed
     ])
     assert GH not in json.dumps(result) and AWS_ID not in json.dumps(result)
-    assert server.dispatch("memory_ingest", {"path": str(docs), "project": "p", "extensions": [".cfg"]}) == refused(
+    assert server.local_call("memory_ingest", {"path": str(docs), "project": "p", "extensions": [".cfg"]}) == refused(
         [{"field": "files.0", "pattern": "github_token", "file": "e.cfg", "line": 1}])
     assert state(engine) == before
 
 
 def test_a_single_file_is_named_by_its_own_name(engine, home):
     notes = write(home / "work" / "notes.txt", "Line one.\nLine two.\nThe key is " + AWS_ID + ".\n")
-    assert server.dispatch("memory_ingest", {"path": str(notes), "project": "p"}) == refused(
+    assert server.local_call("memory_ingest", {"path": str(notes), "project": "p"}) == refused(
         [{"field": "files.0", "pattern": "aws_access_key_id", "file": "notes.txt", "line": 3}])
 
 
@@ -187,7 +188,7 @@ def test_crlf_and_lone_cr_newlines_count_each_line_once(engine, home):
     (docs / "crlf.txt").parent.mkdir(parents=True)
     (docs / "crlf.txt").write_bytes(b"one\r\ntwo\r\n" + GH.encode() + b"\r\n")
     (docs / "cr.txt").write_bytes(b"one\rtwo\rthree\r" + AWS_ID.encode() + b"\r")
-    assert server.dispatch("memory_ingest", {"path": str(docs), "project": "p"}) == refused([
+    assert server.local_call("memory_ingest", {"path": str(docs), "project": "p"}) == refused([
         {"field": "files.0", "pattern": "aws_access_key_id", "file": "cr.txt", "line": 4},
         {"field": "files.1", "pattern": "github_token", "file": "crlf.txt", "line": 3},
     ])
@@ -207,7 +208,7 @@ def test_a_utf16_or_utf32_file_is_scanned_without_its_nuls_and_refused(engine, h
         {"field": "files.0", "pattern": "credential_assignment", "file": "deploy.log", "line": 2},
         {"field": "files.1", "pattern": "aws_access_key_id", "file": "notes.txt", "line": 2},
     ])
-    assert server.dispatch("memory_ingest", {"path": str(docs), "project": "p"}) == expected
+    assert server.local_call("memory_ingest", {"path": str(docs), "project": "p"}) == expected
     assert preflight("memory_ingest", {"path": str(docs), "project": "p"}) == expected
     assert state(engine) == before and disk(engine.data_dir) == files_before and stored_docs(engine) == []
 
@@ -222,12 +223,12 @@ def test_the_notes_of_unread_files_are_scanned_as_names(engine, home, monkeypatc
     write(docs / (AWS_ID + ".pdf"), "Unread PDF.")
     args = {"path": str(docs), "project": "p", "request_id": "ingest-notes"}
     before = state(engine)
-    result = server.dispatch("memory_ingest", args)
+    result = server.local_call("memory_ingest", args)
     assert result == refused([{"field": "files.1.name", "pattern": "aws_access_key_id"}])
     assert AWS_ID not in json.dumps(result) and state(engine) == before
     assert preflight("memory_ingest", args) == result
     (docs / (AWS_ID + ".pdf")).rename(docs / "report.pdf")
-    done = server.dispatch("memory_ingest", args)
+    done = server.local_call("memory_ingest", args)
     assert done["documents"] == 1 and len(done["skipped"]) == 1 and "report.pdf: pdf skipped" in done["skipped"][0]
 
 
@@ -237,7 +238,7 @@ def test_posix_the_whole_path_of_a_file_is_scanned_as_its_name(engine, home):
     target = home / ("vault-" + GH) / "docs"
     write(target / "a.txt", "Clean alpha document.\n")
     os.symlink(target, home / "docs")
-    result = server.dispatch("memory_ingest", {"path": str(home / "docs"), "project": "p"})
+    result = server.local_call("memory_ingest", {"path": str(home / "docs"), "project": "p"})
     assert result == refused([{"field": "files.0.name", "pattern": "github_token"}])
     assert GH not in json.dumps(result) and stored_docs(engine) == []
 
@@ -273,12 +274,12 @@ def test_the_text_of_a_pdf_is_scanned_through_fitz(engine, home, monkeypatch):
     docs = home / "docs"
     write(docs / "clean.pdf", "Page one is clean.\fPage two is clean too.")
     write(docs / "report.pdf", "Page one is clean.\fPage two\nkey " + AWS_ID)
-    assert server.dispatch("memory_ingest", {"path": str(docs), "project": "p"}) == refused(
+    assert server.local_call("memory_ingest", {"path": str(docs), "project": "p"}) == refused(
         [{"field": "files.1", "pattern": "aws_access_key_id", "file": "report.pdf", "line": 3}])
     assert opened == ["stream" if WINDOWS else "path", "closed"] * 2                # each PDF opened once
     (docs / "report.pdf").unlink()
     opened.clear()
-    done = server.dispatch("memory_ingest", {"path": str(docs), "project": "p"})
+    done = server.local_call("memory_ingest", {"path": str(docs), "project": "p"})
     assert done["documents"] == 1 and opened == ["stream" if WINDOWS else "path", "closed"]
     assert any("Page two is clean too." in text for _ref, text in stored_docs(engine))
 
@@ -299,13 +300,13 @@ def test_nothing_is_written_before_every_file_is_scanned_and_each_file_is_read_o
     monkeypatch.setattr(engine, "add_document",
                         lambda name, text, **kw: events.append(("write", name)) or real_add(name, text, **kw))
     seen = spy_reads(monkeypatch)
-    assert server.dispatch("memory_ingest", {"path": str(docs), "project": "p"})["documents"] == 3
+    assert server.local_call("memory_ingest", {"path": str(docs), "project": "p"})["documents"] == 3
     assert events == [("read", "a.txt"), ("read", "b.txt"), ("read", "c.txt"),
                       ("write", "a.txt"), ("write", "b.txt"), ("write", "c.txt")]
     assert sorted(Path(p).name for p in seen if Path(p).parent.name == "docs") == ["a.txt", "b.txt", "c.txt"]
     events.clear()
     write(docs / "c.txt", "The last file holds " + GH + ".\n")
-    assert server.dispatch("memory_ingest", {"path": str(docs), "project": "p"})["code"] == "secret_detected"
+    assert server.local_call("memory_ingest", {"path": str(docs), "project": "p"})["code"] == "secret_detected"
     assert events == [("read", "a.txt"), ("read", "b.txt"), ("read", "c.txt")]   # every file scanned, no write
 
 
@@ -323,7 +324,7 @@ def test_what_is_stored_is_what_was_scanned_never_a_second_read(engine, home, mo
         return real_add(name, text, **kwargs)
     monkeypatch.setattr(engine, "add_document", add)
     seen = spy_reads(monkeypatch)
-    assert server.dispatch("memory_ingest", {"path": str(docs), "project": "p"})["documents"] == 2
+    assert server.local_call("memory_ingest", {"path": str(docs), "project": "p"})["documents"] == 2
     assert changed and [Path(p).name for p in seen if Path(p).name == "b.txt"] == ["b.txt"]   # read once
     texts = [text for _ref, text in stored_docs(engine)]
     assert any("scanned before the write" in text for text in texts) and not any(GH in text for text in texts)
@@ -336,22 +337,22 @@ def test_the_preflight_scans_the_same_files_and_otherwise_attests_as_before(engi
     assert clean["ok"] is True and set(clean) == ATTESTATION and clean["operation"] == "memory_ingest"
     missing = preflight("memory_ingest", {"path": str(home / "nope"), "project": "p"})
     assert missing["ok"] is True and set(missing) == ATTESTATION          # as in 4.3.1: paths are the call's
-    assert server.dispatch("memory_list_documents", {"project": "p"})["documents"] == []
+    assert server.local_call("memory_list_documents", {"project": "p"})["documents"] == []
     write(docs / "b.txt", URL + "\n")
     assert preflight("memory_ingest", {"path": str(docs), "project": "p"}) == refused(
         [{"field": "files.1", "pattern": "url_credentials", "file": "b.txt", "line": 1}])
-    by_id = server.dispatch("memory_request_status", {"request_id": "x", "operation": "memory_ingest",
+    by_id = server.local_call("memory_request_status", {"request_id": "x", "operation": "memory_ingest",
                                                       "arguments": {"path": str(docs)}})
     assert by_id.get("code") != "secret_detected"                       # a status read by ID scans nothing
 
 
 def test_path_errors_are_those_of_4_3_1(engine, home, outside):
     missing = str(home / "nope.txt")
-    assert server.dispatch("memory_ingest", {"path": missing}) == {"ok": False, "error": f"path not found: {missing}"}
+    assert server.local_call("memory_ingest", {"path": missing}) == {"ok": False, "error": f"path not found: {missing}"}
     outside = write(outside / "a.txt", "Outside document " + GH + "\n")
     with pytest.raises(ValueError) as caught:
         migrate.resolve_under_home(str(outside))
-    assert server.dispatch("memory_ingest", {"path": str(outside)}) == {"ok": False, "error": str(caught.value)}
+    assert server.local_call("memory_ingest", {"path": str(outside)}) == {"ok": False, "error": str(caught.value)}
     assert "traversal" in str(caught.value)                             # refused, never read nor scanned
 
 
@@ -369,7 +370,7 @@ def test_the_write_pass_comes_from_tool_handlers_and_needs_the_scan_pass(engine,
         received.append((type(scanned).__name__, [(f.name, text) for f, text in scanned.texts]))
         return {"documents": 0, "chunks": 0, "skipped": []}
     monkeypatch.setitem(server.TOOL_HANDLERS, "memory_ingest", handler)
-    assert server.dispatch("memory_ingest", {"path": str(docs), "project": "p"})["documents"] == 0
+    assert server.local_call("memory_ingest", {"path": str(docs), "project": "p"})["documents"] == 0
     assert received == [("_ScanPass", [("a.txt", "Clean alpha document.\n")])]
 
 
@@ -378,7 +379,7 @@ def test_the_log_names_the_field_and_the_rule_never_the_file_the_line_or_the_val
     docs = home / "docs"
     write(docs / "a.txt", "Clean alpha document.\n")
     write(docs / "sub" / "b.md", "x\n" + GH + "\n")
-    server.dispatch("memory_ingest", {"path": str(docs), "project": "p"})
+    server.local_call("memory_ingest", {"path": str(docs), "project": "p"})
     preflight("memory_ingest", {"path": str(docs), "project": "p"})
     lines = [r.getMessage() for r in caplog.records if r.getMessage().startswith("secret_guard")]
     assert lines == ["secret_guard refused tool memory_ingest: secret_detected [files.1:github_token]",
@@ -401,7 +402,7 @@ def test_findings_stop_at_the_limit_and_the_remaining_files_are_never_read(engin
             read.append(item[1])
             yield item
     monkeypatch.setattr(server, "_ingest_reads", reads)
-    result = server.dispatch("memory_ingest", {"path": str(docs), "project": "p"})
+    result = server.local_call("memory_ingest", {"path": str(docs), "project": "p"})
     assert result["findings_truncated"] is True and len(result["findings"]) == 32
     assert result["findings"][31] == {"field": "files.31", "pattern": "github_token", "file": "f31.txt", "line": 1}
     assert read == [f"f{i:02d}.txt" for i in range(33)]                 # the 33rd stops the scan
@@ -446,12 +447,12 @@ def test_a_secret_in_the_v3_log_refuses_the_whole_migration(engine, home):
     args = {"log_path": str(log)}
     before, files_before = state(engine), disk(engine.data_dir)
     expected = refused([{"field": "files.0", "pattern": "github_token", "file": LOG_NAME, "line": 2}])
-    assert server.dispatch("memory_migrate_v3", args) == expected
+    assert server.local_call("memory_migrate_v3", args) == expected
     assert preflight("memory_migrate_v3", args) == expected
     assert state(engine) == before and disk(engine.data_dir) == files_before   # not even the clean records
     write(log, "\n".join([record(summary="First session.", content="Hello."), record(content="Deploy with <TOKEN>"),
                           record(content="Bye.")]) + "\n")
-    done = server.dispatch("memory_migrate_v3", args)
+    done = server.local_call("memory_migrate_v3", args)
     assert {key: done[key] for key in ("episodes", "summaries", "skipped")} == {"episodes": 3, "summaries": 1,
                                                                                  "skipped": 0}, done
 
@@ -466,7 +467,7 @@ def test_the_v3_log_is_scanned_as_the_decoded_texts_it_stores(engine, home):
     ]
     log = write(home / LOG_NAME, "\n".join(lines) + "\n")
     assert "\\u00e9" in log.read_text(encoding="utf-8") and "\\n" + GH in log.read_text(encoding="utf-8")
-    assert server.dispatch("memory_migrate_v3", {"log_path": str(log)}) == refused([
+    assert server.local_call("memory_migrate_v3", {"log_path": str(log)}) == refused([
         {"field": "files.0", "pattern": "github_token", "file": LOG_NAME, "line": 1},
         {"field": "files.0", "pattern": "credential_assignment", "file": LOG_NAME, "line": 2},
         {"field": "files.0", "pattern": "aws_access_key_id", "file": LOG_NAME, "line": 3},
@@ -484,29 +485,29 @@ def test_only_the_scanned_log_is_migrated(engine, home, monkeypatch):
     monkeypatch.setattr(engine, "migrate_v3", racing)
     before = state(engine)
     write(log, record(content="Clean when scanned.") + "\n")
-    assert server.dispatch("memory_migrate_v3", {"log_path": str(log)}) == {"ok": False, "error": migrate.SCAN_STALE}
+    assert server.local_call("memory_migrate_v3", {"log_path": str(log)}) == {"ok": False, "error": migrate.SCAN_STALE}
     log.unlink()                         # absent at the scan, present at the write
-    assert server.dispatch("memory_migrate_v3", {"log_path": str(log)}) == {"ok": False, "error": migrate.SCAN_STALE}
+    assert server.local_call("memory_migrate_v3", {"log_path": str(log)}) == {"ok": False, "error": migrate.SCAN_STALE}
     assert state(engine) == before
 
 
 def test_migrate_errors_are_those_of_4_3_1(engine, home, outside):
     missing = str(home / "nope.jsonl")
-    assert server.dispatch("memory_migrate_v3", {"log_path": missing}) == {"episodes": 0, "summaries": 0, "skipped": 0}
+    assert server.local_call("memory_migrate_v3", {"log_path": missing}) == {"episodes": 0, "summaries": 0, "skipped": 0}
     outside = write(outside / LOG_NAME, record(content=GH) + "\n")
     with pytest.raises(ValueError) as caught:
         migrate.resolve_under_home(str(outside))
-    assert server.dispatch("memory_migrate_v3", {"log_path": str(outside)}) == {"ok": False, "error": str(caught.value)}
+    assert server.local_call("memory_migrate_v3", {"log_path": str(outside)}) == {"ok": False, "error": str(caught.value)}
     bad = home / "bad.jsonl"
     bad.write_bytes(record(content="Clean.").encode() + b"\n\xff\xfe\n")
     with pytest.raises(UnicodeDecodeError) as decoding:
         migrate.read_v3_log(str(bad), {})                                  # the read of 4.3.1
-    assert server.dispatch("memory_migrate_v3", {"log_path": str(bad)}) == {"ok": False, "error": str(decoding.value)}
+    assert server.local_call("memory_migrate_v3", {"log_path": str(bad)}) == {"ok": False, "error": str(decoding.value)}
     folder = home / "folder.jsonl"
     folder.mkdir()
     with pytest.raises(OSError) as opening:
         migrate.read_v3_log(str(folder), {})
-    assert server.dispatch("memory_migrate_v3", {"log_path": str(folder)}) == {"ok": False, "error": str(opening.value)}
+    assert server.local_call("memory_migrate_v3", {"log_path": str(folder)}) == {"ok": False, "error": str(opening.value)}
     assert stored_docs(engine) == [] and engine.store.all(include_deleted=True) == []
 
 
@@ -567,7 +568,7 @@ class Direct:
 
     async def call_tool(self, name, args):
         self.calls.append(name)
-        result = server.dispatch(name, args)
+        result = server.local_call(name, args)
         if name == "memory_request_status" and "arguments" in args and self.after_preflight is not None:
             self.after_preflight, run = None, self.after_preflight
             run()
@@ -596,10 +597,12 @@ def test_the_relay_refuses_an_ingest_at_its_preflight_and_never_sends_it(engine,
         relay.close()
 
 
-def test_a_file_changed_after_the_preflight_leaves_the_request_blocked_and_nothing_stored(engine, home, settings):
-    """Arbitrage S4 and its operator procedure (``v4/docs/SECRET_GUARD_v1.md``): the call is refused after sending;
-    the entry stays ``blocked``; the server, read by ID, has no receipt; the same ID is never replayed; a new call
-    with a new ID, after the file is cleaned, completes; the blocked entry stays."""
+@pytest.mark.parametrize("again", ["race-1", "race-2"], ids=["same-id", "new-id"])
+def test_a_file_changed_after_the_preflight_is_refused_once_stored_nowhere_and_closed(engine, home, settings, again):
+    """Arbitrage S4, revised in 4.5.0 (Lot 2), and its operator procedure (``v4/docs/SECRET_GUARD_v1.md``), on the real
+    dispatch: the call is refused after sending, its answer given back as it is, nothing is stored; the server, read by
+    ID, has no receipt, which closes the attempt; once the file is cleaned, the call completes with the same ID or a new
+    one."""
     docs = home / "docs"
     write(docs / "a.txt", "Clean alpha document.\n")
     write(docs / "b.txt", "Clean beta document.\n")
@@ -610,17 +613,50 @@ def test_a_file_changed_after_the_preflight_leaves_the_request_blocked_and_nothi
         result = relay_call(relay, "memory_ingest", args)
         answer = json.loads(result.content[0].text)
         assert answer == refused([{"field": "files.1", "pattern": "github_token", "file": "b.txt", "line": 1}])
-        assert session.calls == ["memory_request_status", "memory_ingest"]
-        assert [r["state"] for r in relay.journal.records.values()] == ["blocked"]
-        assert relay.journal.status()["unresolved_count"] == 1 and stored_docs(engine) == []
+        # One mutation; the second status call is the reading of its receipt.
+        assert session.calls == ["memory_request_status", "memory_ingest", "memory_request_status"]
+        # v5: ``blocked`` with the mark "not executed" (a relay of 4.4.x keeps it uncertain).
+        assert [(r["state"], r.get("result_sha256")) for r in relay.journal.records.values()] == [("blocked", NOT_EXECUTED)]
+        assert relay.journal.status()["unresolved_count"] == 0 and stored_docs(engine) == []
+        [row] = relay_call(relay, "memory_request_status", {}).structuredContent["recent_completed"]
+        assert (row["request_id"], row["outcome"]) == ("race-1", "not_started")
         status = relay_call(relay, "memory_request_status", {"request_id": "race-1"}).structuredContent
         assert status["status"] == "not_found" and status["reason"] == "absence_is_not_nonexecution"
         write(docs / "b.txt", "Pasted later: <TOKEN>\n")
-        with pytest.raises(RuntimeError, match="code=unresolved_request"):
-            relay_call(relay, "memory_ingest", args)                            # the same ID: never replayed
-        assert stored_docs(engine) == []
-        done = relay_call(relay, "memory_ingest", {"path": str(docs), "project": "p", "request_id": "race-2"})
-        assert json.loads(done.content[0].text)["documents"] == 2
+        done = relay_call(relay, "memory_ingest", {**args, "request_id": again})
+        assert json.loads(done.content[0].text)["documents"] == 2 and len(stored_docs(engine)) == 2
+        assert session.calls.count("memory_ingest") == 2                        # the refused one, then the caller's own
+        assert relay.journal.status()["unresolved_count"] == 0
+        status = relay_call(relay, "memory_request_status", {"request_id": again}).structuredContent
+        assert status["status"] == "completed"
+    finally:
+        relay.close()
+
+
+def test_a_file_changed_after_the_preflight_stays_blocked_when_the_receipt_cannot_be_read(engine, home, settings):
+    """The rule of 4.4.0 where the confirmation is missing: nothing stored either, but nothing proves it here; the same
+    ID is never sent again, a new one completes, and the blocked entry stays."""
+    docs = home / "docs"
+    write(docs / "a.txt", "Clean alpha document.\n")
+
+    class Unread(Direct):
+        async def call_tool(self, name, args):
+            if name == "memory_request_status" and "arguments" not in args:
+                self.calls.append("receipt")
+                raise ConnectionError("cut while the receipt was being read")
+            return await super().call_tool(name, args)
+    session = Unread(after_preflight=lambda: write(docs / "a.txt", "Pasted later: " + GH + "\n"))
+    relay = DurableRelay(Transport(session), settings)
+    args = {"path": str(docs), "project": "p", "request_id": "race-1"}
+    try:
+        assert json.loads(relay_call(relay, "memory_ingest", args).content[0].text)["code"] == "secret_detected"
+        assert [r["state"] for r in relay.journal.records.values()] == ["blocked"] and stored_docs(engine) == []
+        write(docs / "a.txt", "Pasted later: <TOKEN>\n")
+        with pytest.raises(RuntimeError):
+            relay_call(relay, "memory_ingest", args)
+        assert session.calls.count("memory_ingest") == 1 and stored_docs(engine) == []
+        done = relay_call(relay, "memory_ingest", {**args, "request_id": "race-2"})
+        assert json.loads(done.content[0].text)["documents"] == 1
         assert sorted(r["state"] for r in relay.journal.records.values()) == ["blocked", "completed"]
         assert relay.journal.status()["unresolved_count"] == 1                  # the blocked entry stays
     finally:
@@ -641,11 +677,11 @@ def test_windows_a_junction_to_an_outside_secret_is_neither_read_nor_refused(eng
     try:
         real_outside = _winfs.directory_final_path(outside)
         seen = spy_reads(monkeypatch)
-        result = server.dispatch("memory_ingest", {"path": str(docs), "project": "p"})
+        result = server.local_call("memory_ingest", {"path": str(docs), "project": "p"})
         assert result.get("ok") is not False and result["documents"] == 1, result
         assert not [p for p in seen if p.startswith(real_outside) or p.startswith(str(outside))], seen
         write(docs / "sub" / "b.txt", "Line one.\r\nInside " + GH + "\r\n")
-        assert server.dispatch("memory_ingest", {"path": str(docs), "project": "p"}) == refused(
+        assert server.local_call("memory_ingest", {"path": str(docs), "project": "p"}) == refused(
             [{"field": "files.1", "pattern": "github_token", "file": "sub/b.txt", "line": 2}])
         assert not [p for p in seen if p.startswith(real_outside) or p.startswith(str(outside))], seen
     finally:
@@ -663,12 +699,12 @@ def test_windows_the_confined_root_is_released_after_a_refusal_and_after_the_fin
         assert held.final
         with pytest.raises(OSError):
             os.rename(docs, renamed)
-    assert server.dispatch("memory_ingest", {"path": str(docs), "project": "p"})["code"] == "secret_detected"
+    assert server.local_call("memory_ingest", {"path": str(docs), "project": "p"})["code"] == "secret_detected"
     os.rename(docs, renamed)
     os.rename(renamed, docs)
     for i in range(40):
         write(docs / f"f{i:02d}.txt", "Token " + GH + "\n")
-    result = server.dispatch("memory_ingest", {"path": str(docs), "project": "p"})
+    result = server.local_call("memory_ingest", {"path": str(docs), "project": "p"})
     assert result["findings_truncated"] is True and len(result["findings"]) == 32
     os.rename(docs, renamed)
     os.rename(renamed, docs)

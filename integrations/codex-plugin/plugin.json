@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "memory-os-ai",
-  "version": "4.4.1",
+  "version": "4.5.0",
   "description": "Local-only SQLite project memory: dated decisions, bi-temporal recall (at_time), compare-and-set tasks across sessions. No cloud, no internal LLM.",
   "author": {
     "name": "Romain Kocupyr",
@@ -21,9 +21,9 @@
   "extensions": {
     "com.openai": {
       "interface": {
-        "displayName": "Memory OS AI",
+        "displayName": "Memory OS ai",
         "shortDescription": "Dated, local project memory",
-        "longDescription": "Memory OS AI gives your coding assistant a project memory that stays on your computer. It records dated decisions, replaces them explicitly instead of overwriting them, answers what was true on a given date, and tracks tasks by compare-and-set so that two sessions never overwrite each other.\n\nIt is meant for developers who resume the same project over many sessions. The server runs locally over standard input and output, on SQLite with lexical search: no account, no telemetry, no model download, no LLM inside the server. Credential-like content is refused before any write.\n\nLimits: desktop only, it needs uv on the PATH, and it downloads the pinned package from PyPI at the first start. It stores only what the assistant saves through its tools. Status: alpha.",
+        "longDescription": "Memory OS ai gives your coding assistant a project memory that stays on your computer. It records dated decisions, replaces them explicitly instead of overwriting them, answers what was true on a given date, and tracks tasks by compare-and-set so that two sessions never overwrite each other.\n\nIt is meant for developers who resume the same project over many sessions. The server runs locally over standard input and output, on SQLite with lexical search: no account, no telemetry, no model download, no LLM inside the server. Credential-like content is refused before any write.\n\nLimits: desktop only, it needs uv on the PATH, and it downloads the pinned package from PyPI at the first start. It stores only what the assistant saves through its tools. Status: alpha.",
         "developerName": "Romain Kocupyr",
         "category": "Developer Tools",
         "capabilities": [
@@ -98,7 +98,7 @@
         "commerce": false
       },
       "publication": {
-        "release_notes": "First plugin release, with Memory OS AI 4.4.1: dated decisions, point-in-time recall, tracked tasks, write guard, and a local dashboard in hosts that support MCP Apps."
+        "release_notes": "Memory OS ai 4.5.0: reads write nothing, every tool carries MCP annotations, the write guard also refuses a secret hidden by a URL or JSON encoding, and a new fact that would end before it begins is refused."
       }
     }
   }

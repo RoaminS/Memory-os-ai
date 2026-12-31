@@ -15,6 +15,13 @@ Why a fragment only (contract 4.4.0, rule D14 of 4.3.0: a path is written only w
 - Cline: only the path of the Cline CLI is documented, not the one of the VS Code extension (D23);
 - ``stdio``: the universal fragment (``mcpServers``) for any other stdio client. Roo Code is not covered (D21).
 
+4.5.0 (Lot 9): the self-hosted and local hosts LibreChat, AnythingLLM, LM Studio, Jan, Cherry Studio and llama.cpp
+(``llama-server``), as fragments too. Their formats were read in the official documentation, or in the source of the
+application where the documentation is silent; the pages, the dates and what was really run are recorded in
+``integrations/frameworks/status.json`` of the repository. LibreChat replaces ``${NAME}`` and ``{{NAME}}`` inside the
+values of an entry: a value holding one of these openings is refused for this target only. Jan takes one more key,
+``active``.
+
 Antigravity on Windows (D23) stays in ``clients`` (refusal ``client_unsupported_on_os`` with its fragment).
 
 What a fragment holds (C4): the relay, ``<absolute python> -m memory_os_v4.ops.relay`` (``clients.relay_command``, as
@@ -23,7 +30,7 @@ followed by ``ENV_KEYS``; together a subset of ``quickstart.RELAY_ENV``, the one
 form. Never the token: only the path of its file, which the relay reads. A fragment is generated on the machine of
 the client (its interpreter, its paths).
 
-Values (one rule for the five targets, refused as a whole, never echoed): a non-empty string of at most
+Values (one rule for every target, refused as a whole, never echoed): a non-empty string of at most
 ``MAX_VALUE_CHARS`` characters, in the Basic Multilingual Plane, outside ``FORBIDDEN_RANGES`` (controls, invisible and
 bidirectional formatting characters, surrogates, BOM, non-characters). The ranges are explicit, not ``unicodedata``,
 whose tables change between Python versions; :func:`forbidden_character` is the shared check (export-md). The
@@ -46,7 +53,7 @@ Refusal codes (``FragmentError.code``): ``fragment_target_unknown``, ``fragment_
 token or the environment, writes anything or runs a program; :func:`render` and :func:`setup_section` read
 ``sys.executable`` and, when no platform is given, the host platform (``clients.normalize_platform``).
 
-Extension (4.5.0): one more ``mcpServers`` client (Kilo Code, D21) is one more line of ``FRAGMENTS``; promoting a
+Extension: one more ``mcpServers`` client (Kilo Code, D21) is one more line of ``FRAGMENTS``; promoting a
 fragment to an automatic write stays an explicit decision (an entry in ``clients.CLIENTS``, a new W5 pin, P5W, README).
 """
 from __future__ import annotations
@@ -62,7 +69,8 @@ import sys
 
 from .clients import SERVER, WINDOWS_OS, relay_command
 
-KEYS = ("hermes", "goose", "opencode", "cline", "stdio")
+KEYS = ("hermes", "goose", "opencode", "cline", "librechat", "anythingllm", "lm-studio", "jan", "cherry-studio",
+        "llama-cpp", "stdio")
 CLIENT_ID = "MEMORY_V4_CLIENT_ID"
 # The non-secret settings of the relay, in the order of quickstart (``prepare``: ``client_env``); with CLIENT_ID they
 # must stay within ``quickstart.RELAY_ENV`` (checked at each render and by the tests).
@@ -111,13 +119,21 @@ class Fragment:
     where_posix: str       # documented location on macOS and Linux (and any non-Windows platform)
     where_windows: str     # documented location on Windows, or what to do without one (nothing guessed)
     notes: tuple = ()      # target-specific lines (merge rule, schema V1, extension...)
+    where_macos: str = ""  # documented location on macOS when it is not the one of the other POSIX systems
 
     def where(self, platform: str) -> str:
+        if platform == "darwin" and self.where_macos:
+            return self.where_macos
         return self.where_windows if platform == WINDOWS_OS else self.where_posix
 
 
 _YAML_MERGE = ("merge: if the file already has a top-level {key} key, paste only the memory-os-ai block under it; "
                "a second top-level {key} key would replace the first (your other servers would be dropped)")
+_JSON_MERGE = ("merge: if the file already has mcpServers, add only the memory-os-ai entry to it (keep your other "
+               "servers)")
+_LIBRECHAT_FILE = "librechat.yaml of your LibreChat server"
+_LLAMA_FILE = "--mcp-servers-config FILE of llama-server: save the fragment as a file of your own and pass its path"
+_CHERRY_MENU = "Settings > MCP > MCP Servers > Add > Import from JSON"
 FRAGMENTS = (
     Fragment("hermes", "Hermes Agent", "hermes-yaml", "YAML is never read nor written (D15)",
              "~/.hermes/config.yaml",
@@ -141,6 +157,39 @@ FRAGMENTS = (
              ("merge: if the file already has mcpServers, add only the memory-os-ai entry to it",
               "VS Code extension: open its MCP settings from Cline and paste the entry there (its file location is "
               "not documented: nothing guessed)")),
+    Fragment("librechat", "LibreChat", "librechat-yaml", "YAML is never read nor written (D15)",
+             _LIBRECHAT_FILE, _LIBRECHAT_FILE,
+             (_YAML_MERGE.format(key="mcpServers"),
+              "LibreChat launches this command where its server runs, and a restart applies the change: a LibreChat in "
+              "a container has neither this Python nor this token file")),
+    Fragment("anythingllm", "AnythingLLM", "mcpservers-json",
+             "the storage folder can be moved in the application: its file is never written",
+             "~/.config/anythingllm-desktop/storage/plugins/anythingllm_mcp_servers.json",
+             "%APPDATA%\\anythingllm-desktop\\storage\\plugins\\anythingllm_mcp_servers.json",
+             (_JSON_MERGE, "then refresh the MCP servers on the Agent Skills page; a server image in a container has "
+              "neither this Python nor this token file"),
+             where_macos="~/Library/Application Support/anythingllm-desktop/storage/plugins/"
+                         "anythingllm_mcp_servers.json"),
+    Fragment("lm-studio", "LM Studio", "mcpservers-json",
+             "the application edits this file itself (Install > Edit mcp.json)",
+             "~/.lmstudio/mcp.json", "%USERPROFILE%\\.lmstudio\\mcp.json",
+             (_JSON_MERGE,
+              "LM Studio 0.3.17 or later; safest in the application: Program tab, Install > Edit mcp.json")),
+    Fragment("jan", "Jan", "jan-json", "the data folder can be moved in the application: its file is never written",
+             "~/.local/share/Jan/data/mcp_config.json", "%APPDATA%\\Jan\\data\\mcp_config.json",
+             ("merge: the file also holds mcpSettings and other servers: quit Jan, then add only the memory-os-ai "
+              "entry under mcpServers",
+              "without editing the file: Settings > MCP Servers > + takes the same command, arguments and variables"),
+             where_macos="~/Library/Application Support/Jan/data/mcp_config.json"),
+    Fragment("cherry-studio", "Cherry Studio", "mcpservers-json",
+             "the servers are kept by the application, not in a documented file",
+             _CHERRY_MENU, _CHERRY_MENU,
+             ("after the import, check that the server is on, then enable it for the agent that uses it",)),
+    Fragment("llama-cpp", "llama.cpp", "mcpservers-json",
+             "the file is an argument of llama-server: there is no fixed location",
+             _LLAMA_FILE, _LLAMA_FILE,
+             ("experimental in llama.cpp, stdio only: keep llama-server on loopback, anyone who reaches it can call "
+              "the tools",)),
     Fragment("stdio", "Any stdio MCP client", "mcpservers-json",
              "a client outside the registry: none of its files is known",
              "the MCP configuration of your client, for any client that launches stdio servers",
@@ -273,6 +322,15 @@ def _json(document: dict) -> str:
     return json.dumps(document, indent=1, ensure_ascii=True) + "\n"
 
 
+def _librechat(command: str, args: list, env: dict) -> str:
+    for field, value in (("python", command), *env.items()):
+        if "${" in value or "{{" in value:
+            raise FragmentError("fragment_value_refused", f"{field}: holds a LibreChat placeholder opening")
+    lines = ["mcpServers:", f"  {SERVER}:", "    type: stdio", f"    command: {_scalar(command)}",
+             f"    args: {_flow(args)}", "    env:", *_yaml_env(env)]
+    return "\n".join(lines) + "\n"
+
+
 def _opencode(command: str, args: list, env: dict) -> str:
     return _json({"mcp": {"servers": {SERVER: {"type": "local", "command": [command, *args], "environment": env}}}})
 
@@ -281,8 +339,12 @@ def _mcp_servers(command: str, args: list, env: dict) -> str:
     return _json({"mcpServers": {SERVER: {"command": command, "args": args, "env": env}}})
 
 
+def _jan(command: str, args: list, env: dict) -> str:
+    return _json({"mcpServers": {SERVER: {"command": command, "args": args, "env": env, "active": True}}})
+
+
 _RENDERERS = {"hermes-yaml": _hermes, "goose-yaml": _goose, "opencode-json": _opencode,
-              "mcpservers-json": _mcp_servers}
+              "mcpservers-json": _mcp_servers, "librechat-yaml": _librechat, "jan-json": _jan}
 
 
 # ---------------------------------------------------------------------------------------------------------- API

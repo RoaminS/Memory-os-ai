@@ -466,6 +466,7 @@ def test_facet_pool_respects_at_time_validity_filter(tmp_path):
             {
                 "text": "Ann has a pet.",
                 "facets": [{"subject": "Ann", "predicate": "pet"}],
+                "event_time": 500.0,       # 4.5.0: without a start, it would be now, after the end (refused)
                 "valid_until": 1000.0,
             }
         ],
@@ -592,7 +593,7 @@ def server_engine(engine, monkeypatch):
 
 
 def _call(name: str, payload: dict) -> dict:
-    return server.dispatch(name, payload)
+    return server.local_call(name, payload)
 
 
 def test_chat_save_handler_stores_facets_on_message_and_fact(server_engine):

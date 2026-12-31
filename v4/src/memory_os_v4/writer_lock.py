@@ -19,11 +19,14 @@ from __future__ import annotations
 import errno
 import os
 from pathlib import Path
-from threading import Lock
+from threading import RLock
 
 from . import _winfs
 
-_registry_lock = Lock()
+# Reentrant (4.5.0): the garbage collector may run ANYWHERE in a thread, so also between the lines below. An engine that nobody
+# closed is then released by its finalizer (``memory._EngineRelease``), which closes its own lease here, in the same thread: with a
+# plain lock it waited for ever for the frame it had interrupted. That release only takes out what its own engine put in.
+_registry_lock = RLock()
 _owned: set[Path] = set()
 # 4.1.3: writer.lock paths of the stores a diagnostic reader of THIS process has open (sqlite_store.open_readonly),
 # with their count. An engine never starts under such a reader: the reader's held side-file descriptors would

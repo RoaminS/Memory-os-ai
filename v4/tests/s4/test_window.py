@@ -24,12 +24,12 @@ def test_every_mutation_refused_before_receipt(tmp_path, monkeypatch, backend, n
                               store_backend=backend, write_mode='read_only')) as engine:
         monkeypatch.setattr(server, '_engine', engine)
         before = dict(engine.requests.records)
-        result = server.dispatch(name, {**args, 'request_id': 'denied'})
+        result = server.local_call(name, {**args, 'request_id': 'denied'})
         assert result['code'] == 'maintenance_window' and result['outcome'] == 'not_started', result
-        preflight = server.dispatch('memory_request_status', {'operation': name, 'arguments': {**args, 'request_id': 'denied'}})
+        preflight = server.local_call('memory_request_status', {'operation': name, 'arguments': {**args, 'request_id': 'denied'}})
         assert preflight['code'] == 'maintenance_window' and preflight['outcome'] == 'not_started'
         assert engine.requests.records == before and engine.store.all() == []
-        assert server.dispatch('memory_status', {})['total'] == 0
+        assert server.local_call('memory_status', {})['total'] == 0
         with pytest.raises(MaintenanceWindow):
             engine.add_episode('No write', project='p')
         with pytest.raises(MaintenanceWindow):
@@ -46,7 +46,7 @@ def test_cold_window_does_not_open_or_encode(tmp_path, monkeypatch):
     monkeypatch.setattr(server, 'get_engine', lambda: pytest.fail('Cold refusal must not open the engine'))
     monkeypatch.setenv('MEMORY_V4_WRITE_MODE', 'read_only')
     monkeypatch.setenv('MEMORY_V4_DIR', str(tmp_path / 'never-created'))
-    result = server.dispatch('memory_block_set', {'name': 'working_rules', 'text': 'No write'})
+    result = server.local_call('memory_block_set', {'name': 'working_rules', 'text': 'No write'})
     assert result['code'] == 'maintenance_window' and not (tmp_path / 'never-created').exists()
 
 
@@ -68,3 +68,8 @@ def test_jsonl_block_guard_does_not_retain_writer_after_engine_deleted(tmp_path)
         blocks.set('working_rules', 'Stale forbidden write', project='p')
     with MemoryV4(config=cfg) as reopened:
         assert reopened.status()['total'] == 1
+
+
+def test_this_test_began_with_nobody_named(request):
+    """4.5.0 (Lot 4): the check of ``v4/tests/conftest.py`` is in place here too."""
+    assert request.node.begun_as_nobody is True

@@ -69,7 +69,7 @@ async def capture_case(inputs, gold, root, namespace, saved=None, check=lambda: 
     class Client:
         async def call(self, name, payload):
             check()
-            return server.dispatch(name, payload)
+            return server.local_call(name, payload)
     cfg = Config(data_dir=str(root / 'store'), embed_model='hash',
                  use_dense=False, use_entities=False, use_recency=False)
     engine = MemoryV4(config=cfg)

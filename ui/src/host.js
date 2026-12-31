@@ -101,7 +101,7 @@ function hostMain(win, doc) {
     frame = doc.createElement("iframe");
     frame.setAttribute("sandbox", "allow-scripts");
     frame.setAttribute("referrerpolicy", "no-referrer");
-    frame.setAttribute("title", "Memory OS dashboard");
+    frame.setAttribute("title", "Memory OS ai dashboard");
     frame.className = "view";
     frame.addEventListener("load", function () {
       loads += 1;

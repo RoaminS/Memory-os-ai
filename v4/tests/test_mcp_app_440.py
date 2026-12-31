@@ -36,6 +36,7 @@ from mcp.types import ClientCapabilities, ReadResourceRequestParams, Resource, T
 import ui_client_440 as ui
 from memory_os_v4 import changes, maintenance, mcp_app, models, secret_guard, server
 from memory_os_v4.ops import durable_relay
+from local_owner_450 import server_as_owner
 
 ROOT = Path(__file__).resolve().parents[2]
 UI_DIR = ROOT / "v4" / "src" / "memory_os_v4" / "resources" / "ui"
@@ -77,6 +78,14 @@ CODE_ANCHOR_DEFINITION = {
     "title": "CodeAnchorIn",
     "type": "object",
 }
+# 4.5.0, Lot 3: the project a caller of memory_request_status works in.
+STATUS_PROJECT_DELTA = {
+    "anyOf": [{"maxLength": 512, "minLength": 1, "type": "string"}, {"type": "null"}],
+    "default": None,
+    "description": "The project you work in (its id or an alias): a receipt of another project is then answered as "
+                   "if it did not exist.",
+    "title": "Project",
+}
 ANCHORED_FACTS = {"memory_add_facts": "FactAddIn", "memory_chat_save": "FactIn"}
 MUTATIONS_431 = {"memory_chat_save", "memory_add_facts", "memory_block_set", "memory_forget", "memory_ingest",
                  "memory_migrate_v3", "memory_consolidate", "memory_compact", "memory_task_create",
@@ -92,6 +101,11 @@ def without_440_deltas(tools: list) -> list:
     """``tools`` (wire JSON) minus the expected differences, which must be exactly ``FORGET_DELTA`` (Lot 3, A5) and,
     in the two fact-writing tools, ``ANCHORS_DELTA`` with ``CODE_ANCHOR_DEFINITION`` (Lot 4, K5)."""
     tools = copy.deepcopy(tools)
+    assert not any("icons" in tool for tool in tools)                    # 4.5.0: the logo is on the server only
+    # 4.5.0 (Lot 3): the annotations of every tool (their values: test_tool_annotations_450), the project of a status.
+    assert all(tool.pop("annotations")["openWorldHint"] is False for tool in tools)
+    status = next(tool for tool in tools if tool["name"] == "memory_request_status")
+    assert status["inputSchema"]["properties"].pop("project") == STATUS_PROJECT_DELTA
     forget = next(tool for tool in tools if tool["name"] == "memory_forget")
     assert forget["inputSchema"]["properties"].pop("expected_revision") == FORGET_DELTA
     for name, fact in ANCHORED_FACTS.items():
@@ -223,7 +237,7 @@ def test_present_tools_hides_the_ui_tools_as_a_block_and_meta_keeps_its_alias():
     plain, full = catalog(False), catalog(True)
     assert [tool.name for tool in plain] == [tool["name"] for tool in fixture_tools()]
     assert len(plain) == 23 and len(full) == 25
-    assert all(tool.meta is None and tool.annotations is None for tool in plain)
+    assert all(tool.meta is None for tool in plain)
     dumped = json.dumps(wire(full))
     assert '"_meta"' in dumped and '"meta"' not in dumped                     # Tool(meta=...) would leak "meta"
     with_meta = {tool.name: tool for tool in full if tool.meta is not None}
@@ -346,7 +360,7 @@ def test_in_process_ui_client_sees_the_whole_catalog_the_resource_and_the_bootst
     monkeypatch.setattr(server, "_engine", None)
 
     async def main():
-        async with ui.memory_session(server.server, ui=True) as (session, initialized):
+        async with ui.memory_session(server_as_owner, ui=True) as (session, initialized):
             caps = initialized.capabilities.model_dump(mode="json", by_alias=True, exclude_none=True)
             assert caps["extensions"] == {mcp_app.UI_EXTENSION: {}}
             tools = (await session.list_tools()).tools
@@ -375,7 +389,7 @@ def test_in_process_client_without_the_exact_capability_keeps_the_431_catalog(mo
     monkeypatch.setattr(server, "_engine", None)
 
     async def main():
-        async with ui.memory_session(server.server, ui=announcement) as (session, initialized):
+        async with ui.memory_session(server_as_owner, ui=announcement) as (session, initialized):
             tools = (await session.list_tools()).tools
             resources = (await session.list_resources()).resources
             templates = (await session.list_resource_templates()).resourceTemplates
@@ -434,7 +448,7 @@ def test_a_real_stdio_ui_client_sees_the_extension_the_ui_tools_and_the_resource
     assert initialized["capabilities"]["resources"] == {"subscribe": False, "listChanged": False}
     assert listed["tools"] == wire(catalog(True))
     assert resources == {"resources": [{"uri": mcp_app.DASHBOARD_URI, "name": "memory-os-dashboard",
-                                        "title": "Memory OS dashboard", "mimeType": mcp_app.UI_MIME,
+                                        "title": "Memory OS ai dashboard", "mimeType": mcp_app.UI_MIME,
                                         "description": mcp_app.dashboard_resource().description}]}
     assert templates == {"resourceTemplates": []}
     [content] = read["contents"]

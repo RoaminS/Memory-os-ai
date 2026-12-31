@@ -4,10 +4,10 @@ description: >-
   Use this skill when the user asks to recall, record or replace a dated
   decision of the current project, to know what was true on a given date, to
   create or update a tracked task, to open the local memory dashboard, or to
-  share one local Memory OS AI store between several assistants.
+  share one local Memory OS ai store between several assistants.
 ---
 
-# Memory OS AI workflow
+# Memory OS ai workflow
 
 Runbook for project recall, explicit replacement of a decision, tracked tasks, the local dashboard, and sharing one store with other assistants. Everything below uses the tools of this plugin's `memory-os-v4` MCP server.
 
@@ -41,6 +41,6 @@ When the host announces MCP Apps support, the server also lists `memory_open_das
 
 By default this plugin runs its own local server, and its store belongs to Codex alone. When the user wants several assistants to read and write the same store:
 
-1. Point the user to the installer of the [latest Memory OS AI release](https://github.com/RoaminS/Memory-os-ai/releases/latest). It shows its complete plan before a single `[y/N]` question.
+1. Point the user to the installer of the [latest Memory OS ai release](https://github.com/RoaminS/Memory-os-ai/releases/latest). It shows its complete plan before a single `[y/N]` question.
 2. The shared service is then reached through `memory-os-relay`, as the main README describes. The token stays in its private file: never paste it into a configuration or a conversation.
 3. Keep one memory server active: disable this plugin or the other entry.

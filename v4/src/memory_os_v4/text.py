@@ -9,8 +9,9 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from datetime import datetime, timezone
 from typing import TYPE_CHECKING
+
+from .temporal import utc_datetime
 
 if TYPE_CHECKING:
     from .store import MemoryItem
@@ -341,7 +342,7 @@ def chunk_text(text: str, max_tokens: int = 180, overlap: int = 30) -> list[str]
 def date_str(ts: float | None) -> str:
     if ts is None:
         return "unknown-date"
-    return datetime.fromtimestamp(ts, tz=timezone.utc).strftime("%Y-%m-%d")
+    return utc_datetime(ts).strftime("%Y-%m-%d")
 
 
 def contextual_header(item: "MemoryItem") -> str:

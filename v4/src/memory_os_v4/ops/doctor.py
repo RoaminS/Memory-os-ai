@@ -28,9 +28,11 @@ from .clients import (
 )
 from .diagnostics import exception_label
 from .settings import OpsSettings
-from .. import _winfs
+from .. import _winfs, onnx_embed
 
 PROFILES = ("lexical", "semantic")
+ONNX_START_COST = ("every start encodes the whole store again (extrapolated on one Mac, not measured: about 50 s for 1,000 "
+                   "memories, 8 min for 10,000)")
 
 
 @dataclass
@@ -50,7 +52,7 @@ def _secret(path: Path, label: str, *, required: bool, key: bool = False) -> Che
             _check_key_directories(path)
         except SecretFileError as exc:
             return Check(label, "FAIL", str(exc), "inspect the directory named above with icacls (read only); "
-                         "Memory OS AI never changes an ACL")
+                         "Memory OS ai never changes an ACL")
         except OSError as exc:
             return Check(label, "FAIL", f"{path}: the directories of the backup key path cannot be read "
                          f"({type(exc).__name__}); nothing created or changed")
@@ -158,12 +160,17 @@ def _server(settings: OpsSettings) -> list[Check]:
         )
     elif status == 404:
         checks.append(Check("ready", "WARN", "/ready not available (server < 4.0.1)", "upgrade the server"))
+    elif status == 503 and info.get("reason") in ("starting", "store_ready", "retrieval_loading"):
+        checks.append(Check("ready", "WARN", f"/ready → 503 ({info['reason']}): the server is still starting (4.5.0)",
+                            "run the doctor again in a few seconds; if it lasts, see logs/server.log"))
     else:
+        reason = info.get("reason")
+        known = f" ({reason})" if isinstance(reason, str) and re.fullmatch(r"[a-z_]{1,64}", reason) else ""
         checks.append(
             Check(
                 "ready",
                 "FAIL",
-                f"/ready → {status}",
+                f"/ready → {status}{known}",
                 "build_unqualified: reinstall a qualified artifact; an installed descriptor cannot be "
                 "replaced by MEMORY_V4_BUILD_COMMIT. Source checkouts may use a declared release commit; indexes_not_ready: see RB-02",
             )
@@ -180,7 +187,7 @@ def _get_without_token(url: str) -> int:
     from .auth import _OPENER
 
     try:
-        with _OPENER.open(urllib.request.Request(url), timeout=3) as resp:
+        with _OPENER.open(urllib.request.Request(url), timeout=3) as resp:  # noqa: S310 - the server URL of the settings, no proxy, no redirect
             return resp.status
     except urllib.error.HTTPError as exc:
         return exc.code
@@ -194,11 +201,14 @@ def _service(settings: OpsSettings, ready: bool = False) -> Check:
     4.3.0, W4 (contract 4.3.0 D11): Windows has no service manager (``host_manager()`` is None there; a scheduled task
     is deferred until it is measured on a standard account); the service is ``memory-os-admin serve`` in the
     foreground, and its state is the answer of ``/ready`` (``ready``): PASS while it answers ready, WARN otherwise
-    (nothing to repair, never FAIL)."""
+    (nothing to repair, never FAIL). 4.5.0 (Lot 7): when the logon task was created, its state is said first."""
     from . import service as managers
 
     manager = managers.host_manager()
     if manager is None and _winfs.WINDOWS:
+        from . import service_windows
+        if service_windows.opted_in(settings.ops_dir):
+            return _logon_task(settings, ready)
         if ready:
             return Check("service", "PASS", "foreground serve answering /ready (no service manager on Windows, D11)")
         return Check("service", "WARN", "no service manager on Windows (D11) and no server answering /ready",
@@ -234,6 +244,136 @@ def _service(settings: OpsSettings, ready: bool = False) -> Check:
             manager.manual_start(settings.service_label),
         )
     )
+
+
+def _logon_task(settings: OpsSettings, ready: bool) -> Check:
+    """4.5.0 (Lot 7): the Windows logon task of this installation, read only. PASS needs a task read back identical, its
+    interpreter present and ``/ready`` answering; anything else is a WARN that names what to do."""
+    from . import service_windows
+    command = "memory-os-admin logon-task"
+    try:
+        state = service_windows.inspect(settings)
+    except (OSError, ValueError, service_windows.LogonTaskRefused):
+        return Check("service", "WARN", "logon task: state unreadable", f"{command} status")
+    what = f"logon task ({service_windows.QUALIFICATION}) {state['task']}, its server {state['process']}"
+    if state["task"] != "owned":
+        detail = ": " + ", ".join(state["differences"]) if state["differences"] else ""
+        if state["left_behind"]:
+            detail += ("; a task that could not be attested was left in the Task Scheduler at its creation, not changed: "
+                       "unless disabled, it still runs at each logon whatever it holds")
+        return Check("service", "WARN", what + detail, f"{command} status (it is never changed when it is not ours)")
+    if not state["interpreter_present"]:
+        return Check("service", "WARN", what + "; its interpreter no longer exists: it fails at each logon",
+                     f"{command} remove --apply, then create it again from the new environment")
+    if ready:
+        return Check("service", "PASS", what + "; /ready answers")
+    return Check("service", "WARN", what + "; no server answering /ready",
+                 f"{command} start --apply" if state["process"] == "stopped" else "see logs/server.err")
+
+
+def _quoted(value) -> str:
+    """One argument of a printed command: literal in the shell of this system, whatever its characters."""
+    import shlex
+    if _winfs.WINDOWS:
+        from .clients import windows_quote
+        return windows_quote(str(value))
+    return shlex.quote(str(value))
+
+
+def _model_cache(settings: OpsSettings, home: Path, profile: str, source: str) -> Check | None:
+    """Where the semantic service loads its model from, and whether the next start will find it. Read-only.
+
+    The environment is the one of the installed service definition, else of this shell. None: nothing to check (lexical
+    profile, another model than the catalogue's, or no installation to speak of)."""
+    from ..config import Config
+    from . import provision, service as managers
+    manager = managers.host_manager()
+    label = settings.service_label or "local.memory-os-v4"
+    env, where, definition = None, "this shell", None
+    if manager is not None:
+        definition = manager.definition_path(label, home)
+        try:
+            if not _winfs.is_link(definition) and definition.is_file():
+                found = manager.read_environment(definition)
+                if isinstance(found, dict):
+                    env = {name: value for name, value in found.items() if isinstance(value, str)}
+                    where = "the service definition"
+        except (OSError, ValueError):
+            return Check("model-cache", "WARN", "service definition unreadable: model cache unknown")
+    if env is None:
+        if profile != "semantic" or source == "engine-default":
+            return None
+        env, definition = dict(os.environ), None
+    record = provision.catalog()
+    if (env.get("MEMORY_V4_RETRIEVAL_PROFILE", "semantic") == "semantic"
+            and onnx_embed.selected(env.get("MEMORY_V4_EMBED_MODEL"))):
+        return _onnx_files(env, where)
+    if (env.get("MEMORY_V4_RETRIEVAL_PROFILE", "semantic") != "semantic"
+            or env.get("MEMORY_V4_EMBED_MODEL", Config.embed_model) != record["model_id"]):
+        return None
+    restart = ("restart the service" if manager is None or manager.kind != "launchd" or definition is None else
+               f"restart the service: `launchctl kickstart -k {_quoted(f'gui/{os.getuid()}/{label}')}`")
+    reload = restart                  # launchd reads a CHANGED definition only when it is loaded again
+    if manager is not None and manager.kind == "launchd" and definition is not None:
+        reload = (f"`launchctl bootout {_quoted(f'gui/{os.getuid()}/{label}')}` and, once the service has stopped, "
+                  f"`launchctl bootstrap gui/{os.getuid()} {_quoted(definition)}`")
+    try:
+        cache, setting = provision.model_cache_setting(environ=env)
+        declared = provision.declared_hub(env) if setting == "private" else None
+    except provision.ProvisionError as exc:
+        return Check("model-cache", "FAIL", f"{exc} ({where})",
+                     f"correct that value in {_quoted(definition) if definition else where}, then {reload}")
+    state = provision.cache_state(cache, record)
+    kind = "owned" if setting == "private" else "configured"
+    detail = f"{record['model_id']} at {record['revision'][:12]}: {state}; cache {cache} ({kind}, {where})"
+    shared = provision.is_shared(cache, env)
+    if state == "ready" and not shared:
+        return Check("model-cache", "PASS", detail)
+    others = [path for path in provision.shared_caches(env) if provision.cache_state(path, record) == "ready"]
+    # The repair, as it must be typed. ``cache`` passed the checks of --cache-dir: the command accepts it. The source of
+    # the copy is named when only the service definition knows it: the terminal does not have its environment.
+    command = f"{provision.PROVISION_COMMAND} --cache-dir {_quoted(cache)}"
+    if others and not provision.same_path(others[0], Path.home() / ".cache/huggingface/hub"):
+        command = (f"$env:HF_HUB_CACHE = {_quoted(others[0])}; {command}" if _winfs.WINDOWS else
+                   f"HF_HUB_CACHE={_quoted(others[0])} {command}")
+    repair = f"run `{command}`" + ("" if others else " (add --download-approved: no verified local copy exists)")
+    abandoned = (provision.lock_age(cache) or 0) > provision.ABANDONED_S
+    if abandoned:
+        repair = f"remove the abandoned lock {_quoted(cache / provision.LOCK_NAME)} and {repair}"
+    if state in ("damaged", "other-revision"):
+        model = provision.model_dir(cache, record["model_id"])
+        repair = f"move {_quoted(model)} aside (nothing is repaired in place), {repair}"
+    if state == "ready":
+        return Check("model-cache", "WARN", detail + "; it is a cache shared with other projects, which may be emptied or "
+                     "changed at any time", f"remove the link {_quoted(cache)}, {repair}, then {restart}"
+                     if setting == "private" else
+                     f"name a folder of its own in {provision.MODEL_CACHE_ENV}, or remove that variable, then {reload}")
+    if setting == "private" and not provision.in_place(cache, record) and others:
+        theirs = "shared with other projects" if provision.is_shared(others[0], env) else "a Hugging Face cache"
+        alone = "; the next start of the service also copies it" if state == "missing" and not abandoned else ""
+        return Check("model-cache", "WARN", detail + f"; loaded from {others[0]}, {theirs}, which may be emptied or "
+                     "changed at any time", repair + alone)
+    still = (setting == "private" and declared is not None and any(provision.same_path(declared, path) for path in others))
+    end = "; the service still loads " + str(declared) if still else ": the service will not start again with it"
+    return Check("model-cache", "WARN" if still else "FAIL", detail + end, f"{repair}, then {restart}")
+
+
+def _onnx_files(env: dict, where: str) -> Check:
+    """The files of the experimental ONNX encoder: they are never repaired nor replaced here."""
+    from . import provision, provision_onnx
+
+    try:
+        folder, state = provision_onnx.state(env)
+    except provision.ProvisionError as exc:
+        return Check("model-cache", "FAIL", f"{exc} ({where})", f"correct that value in {where}")
+    detail = f"experimental ONNX encoder: {state}; files in {folder} ({where})"
+    if state == "ready":
+        return Check("model-cache", "PASS", detail)
+    repair = (f"run `{provision_onnx.COMMAND} --cache-dir {_quoted(folder.parent)}` (add --download-approved to allow "
+              "the download), then restart the server")
+    if state != "missing":
+        repair = f"move {_quoted(folder)} aside (nothing is repaired in place), {repair}"
+    return Check("model-cache", "FAIL", detail + ": the server will not load this encoder", repair)
 
 
 def _store(settings: OpsSettings) -> Check:
@@ -395,7 +535,7 @@ def _clients(home: Path) -> list[Check]:
             config_path = client.config_path(home)
         except ClientPathError as exc:
             detail = (
-                f"{client.name}: not supported on this OS in 4.4.1 (no path guessed)"
+                f"{client.name}: not supported on this OS in 4.5.0 (no path guessed)"
                 if exc.code == "client_unsupported_on_os"
                 else f"{client.name}: {exc}"
             )
@@ -457,7 +597,11 @@ def run(settings: OpsSettings | None = None, home: Path | None = None) -> list[C
         pass
     # This environment is inspected with the catalog of the INSTALLATION profile, whose source is shown.
     profile, source = installation_profile(deployed_info, os.environ)
-    local_runtime = inspect_current(profile=profile, extras=("ops", "brief"))
+    encoding = deployed_info.get("encoding_profile") if isinstance(deployed_info, dict) else None
+    onnx = onnx_embed.is_onnx_profile(encoding) if source == "deployed" else onnx_embed.selected(
+        os.environ.get("MEMORY_V4_EMBED_MODEL"))
+    catalog_profile = onnx_embed.runtime_catalog(onnx_embed.MODEL_NAME if onnx else None, profile)
+    local_runtime = inspect_current(profile=catalog_profile, extras=("ops", "brief"))
     checks = [
         _secret(settings.token_file, "token", required=True),
         _secret(settings.backup_key, "backup-key", required=False, key=True),
@@ -466,7 +610,8 @@ def run(settings: OpsSettings | None = None, home: Path | None = None) -> list[C
         Check(
             "local-runtime",
             "PASS" if local_runtime["ok"] else "FAIL",
-            f"doctor/relay environment runtime versions (not the server), profile {profile} ({source}): "
+            f"doctor/relay environment runtime versions (not the server), profile {profile} ({source}"
+            + ("; ONNX encoder: core packages only, its own packages have no qualified lock" if onnx else "") + "): "
             + (
                 local_runtime["profile_id"]
                 if local_runtime["ok"]
@@ -478,13 +623,17 @@ def run(settings: OpsSettings | None = None, home: Path | None = None) -> list[C
     checks += _server(settings)
     ready = isinstance(deployed_info, dict) and deployed_info.get("ready") is True
     checks += [_service(settings, ready), _store(settings), _backup(settings), _storage(settings)]
+    model_cache = _model_cache(settings, home, profile, source)
+    if model_cache is not None:
+        checks.append(model_cache)
     if (settings.store_dir / "store.sqlite3").exists():
         checks.append(_backup_capacity(settings))
-    from .request_journal import directory, scan, key, RESOLVED
+    from .request_journal import directory, scan, key, closed, RESOLVED
 
     journal = scan(directory(settings))
+    # As ``RelayJournal.status``: a refusal (4.5.0) closes its own attempt, never an uncertain one of another relay.
     resolved = {key(r) for r in journal["entries"] if r["state"] in RESOLVED}
-    uncertain = {key(r) for r in journal["entries"] if key(r) not in resolved}
+    uncertain = {key(r) for r in journal["entries"] if not closed(r)} - resolved
     checks.append(
         Check(
             "relay-journals",
@@ -625,6 +774,8 @@ def _capabilities(info: dict) -> list[Check]:
         deployed_cell = deployed_runtime.get("cell_id")
         if deployed_cell is None and profile == "semantic":
             deployed_cell = REFERENCE_CELL
+        if onnx_embed.is_onnx_profile(encoder):
+            profile = "lexical"                       # the core packages: the only lock an ONNX server can be compared with
         try:
             proof = compare(deployed_runtime["actual"], extras=("ops", "brief"), profile=profile, cell_id=deployed_cell)
         except ValueError as exc:
@@ -644,6 +795,12 @@ def _capabilities(info: dict) -> list[Check]:
     runtime = encoder.get("runtime") if isinstance(encoder, dict) else None
     if lexical:
         checks.append(Check("encoder-runtime", "PASS", "encoder absent by profile (lexical): nothing to attest"))
+    elif onnx_embed.is_onnx_profile(encoder):
+        versions = ", ".join(f"{name} {version}" for name, version in sorted(runtime.items())) if isinstance(
+            runtime, dict) else "versions unavailable"
+        checks.append(Check("encoder-runtime", "WARN", f"experimental ONNX encoder on {encoder.get('platform')}: no "
+                            f"qualified package lock ({versions}); {ONNX_START_COST}",
+                            "v4/docs/ONNX_ENCODER_v1.md says what was measured"))
     elif isinstance(runtime, dict):
         proof = compare(runtime, encoding_only=True, cell_id=REFERENCE_CELL)
         names = ", ".join(sorted(proof["mismatches"]))

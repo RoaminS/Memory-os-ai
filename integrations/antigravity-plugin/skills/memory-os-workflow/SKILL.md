@@ -4,11 +4,11 @@ description: >-
   Use this skill when managing project memory, recording or superseding dated
   architecture decisions, running bi-temporal (at_time) queries, coordinating
   compare-and-set (CAS) work tasks, explaining the local dashboard, or guiding
-  the user to share the same local Memory OS AI store across Antigravity,
+  the user to share the same local Memory OS ai store across Antigravity,
   Claude Code, Codex, Cursor, and VS Code.
 ---
 
-# Memory OS AI Workflow Guide
+# Memory OS ai Workflow Guide
 
 Use this runbook for structured multi-session recall, explicit decision supersession, CAS task handoffs, the local dashboard, and moving from this plugin's private store to a local store shared with other assistants.
 
@@ -64,6 +64,6 @@ By default, this Antigravity plugin launches a self-contained local `stdio` serv
 
 When the user wants **Antigravity, Claude Code, Codex, Cursor, and VS Code Copilot** to read and write the **same** local store:
 
-1. Direct the user to the one-command installer of the [latest Memory OS AI release](https://github.com/RoaminS/Memory-os-ai/releases/latest) (`install.sh` on macOS Apple Silicon / Ubuntu 24.04, or `install.ps1` on Windows x86_64); both show the complete plan before a single `[y/N]` question.
+1. Direct the user to the one-command installer of the [latest Memory OS ai release](https://github.com/RoaminS/Memory-os-ai/releases/latest) (`install.sh` on macOS Apple Silicon / Ubuntu 24.04, or `install.ps1` on Windows x86_64); both show the complete plan before a single `[y/N]` question.
 2. Once the shared loopback service and its private token file exist, Antigravity connects through the `memory-os-relay` stdio entry described in the main README, with `MEMORY_V4_URL` and `MEMORY_V4_TOKEN_FILE` (never paste the bearer token into JSON). On Windows, the Antigravity entry is a fragment to paste. The relay passes the dashboard through as well.
 3. Keep one memory server active: disable either this plugin's server or the global entry.

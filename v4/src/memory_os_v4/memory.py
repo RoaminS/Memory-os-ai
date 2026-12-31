@@ -5,12 +5,14 @@ index, BM25, entities, retrieval, blocks, and consolidation together.
 from __future__ import annotations
 
 import logging
+import math
 import os
 import re
 import sqlite3
 import time
 import uuid
 import weakref
+from contextlib import contextmanager, nullcontext
 from functools import wraps
 from itertools import chain
 from pathlib import Path
@@ -20,23 +22,26 @@ import numpy as np
 
 from . import code_anchors as anchors_mod
 from . import consolidate as consolidate_mod
+from . import onnx_embed
 from .blocks import BlockStore
 from .bm25 import BM25Index
 from .config import Config, LEXICAL_MARKER, PROFILE_LEXICAL, ProfileError
 from .projects import ProjectRegistry, matches
 from .embed import Embedder, HashEmbedder
+from .engine_errors import OpeningAborted, RetrievalInitializing, RetrievalUnavailable
 from .model_loading import VerifiedEmbedder
 from .entities import EntityIndex, extract_entities
 from .extract import normalize_client_facts
 from .facets import FacetIndex, normalize_facets
 from .fact_updates import (
-    duplicate_compatible, equivalent_assertions, validate_replacements, replacement_sweep,
+    duplicate_compatible, equivalent_assertions, refuse_empty_windows, validate_replacements, replacement_sweep,
 )
 from .llm import LLMClient
 from .idempotency import RequestJournal, sync_sources
 from .maintenance import MaintenancePolicy, WritePolicy, READ_OPERATIONS
 from .writer_lock import WriterLock
 from .migrate import read_v3_log
+from .opening import checkpoint, each, forget, stoppable, stopped, unwatch, watched
 from .retrieval import HybridRetriever, SearchHit, mmr
 from .store import MemoryItem, Store, text_hash
 from .temporal import is_valid_at, recency_weight
@@ -46,9 +51,8 @@ from .vector_index import VectorIndex
 logger = logging.getLogger("memory_os_v4")
 
 
-class RetrievalUnavailable(RuntimeError):
-    code = 'retrieval_unavailable'
-
+# 4.5.0 (Lot 3): how far ahead of the clock a creation date is still followed (``MemoryV4._created``).
+FUTURE_CREATION_S = 60.0
 
 _PENDING_RE = re.compile(r"\bTODO\b|\ba faire\b|\bà faire\b|\bnext step\b|\bprochaine etape\b", re.IGNORECASE)
 
@@ -56,6 +60,9 @@ _PENDING_RE = re.compile(r"\bTODO\b|\ba faire\b|\bà faire\b|\bnext step\b|\bpro
 def _make_embedder(config: Config) -> Embedder | HashEmbedder:
     if config.embed_model == "hash":
         return HashEmbedder(dim=config.hash_dim)
+    if onnx_embed.selected(config.embed_model):  # 4.5.0: experimental, chosen by name, never a fallback
+        return onnx_embed.OnnxEmbedder(config.embed_model, config.device, config.embed_max_seq_length,
+                                       config.embed_batch_size, config.embed_dtype)
     # 4.3.1 (D4 option A): loaded from a verified absolute path only, never a name relative to the cwd.
     return VerifiedEmbedder(config.embed_model, config.device, config.embed_max_seq_length,
                             config.embed_batch_size, config.embed_dtype)
@@ -79,8 +86,11 @@ def _require_semantic_closure(config: Config) -> None:
 
     FAISS is always needed (the vector index exists even with the hash encoder, with
     use_dense=False and with a deferred model); torch, sentence-transformers and transformers
-    unless the encoder is ``hash``. Never called in the lexical profile; never a fallback.
+    unless the encoder is ``hash``. The experimental ONNX encoder has its own list
+    (``onnx_embed.require``). Never called in the lexical profile; never a fallback.
     """
+    if onnx_embed.named(config.embed_model):
+        return onnx_embed.require(config, _module_available)
     modules = ["faiss"] if config.embed_model == "hash" else [
         "faiss", "torch", "sentence_transformers", "transformers"]
     missing = [name for name in modules if not _module_available(name)]
@@ -153,15 +163,18 @@ def _atomic_mutation(method):
     """JSONL keeps its existing semantics; SQLite commits the whole facade call."""
     @wraps(method)
     def guarded(self, *args, **kwargs):
-        if method.__name__ == 'add_facts' and kwargs.get('mode') == 'preview':
-            return method(self, *args, **kwargs)
-        self.require_writes()
-        if self.config.store_backend != "sqlite_s1":
-            return method(self, *args, **kwargs)
-        request_id = kwargs.get('request_id') if method.__name__ == 'add_facts' and not self._mutation_depth else None
-        scope = str(kwargs.get('project', args[1] if len(args) > 1 else 'default')) if request_id else '__engine_internal__'
-        return self._sql_mutation(method.__name__, {"args": args, "kwargs": kwargs},
-                                  lambda: method(self, *args, **kwargs), request_id=request_id, scope=scope)
+        with self._one_creation_clock():    # 4.5.0 (Lot 3): the items of the whole call keep their order
+            if method.__name__ == 'add_facts' and kwargs.get('mode') == 'preview':
+                return method(self, *args, **kwargs)
+            self.require_writes()
+            if self.config.store_backend != "sqlite_s1":
+                return method(self, *args, **kwargs)
+            request_id = (kwargs.get('request_id') if method.__name__ == 'add_facts' and not self._mutation_depth
+                          else None)
+            scope = (str(kwargs.get('project', args[1] if len(args) > 1 else 'default')) if request_id
+                     else '__engine_internal__')
+            return self._sql_mutation(method.__name__, {"args": args, "kwargs": kwargs},
+                                      lambda: method(self, *args, **kwargs), request_id=request_id, scope=scope)
     return guarded
 
 
@@ -267,7 +280,12 @@ def _release_engine(owner_pid: int, stores: list, writer_lock: WriterLock) -> No
 class MemoryV4:
     """Local-first long-term memory engine façade. Thread-safe via a single RLock."""
 
-    def __init__(self, data_dir: str | None = None, config: Config | None = None, *, defer_retrieval=False) -> None:
+    def __init__(self, data_dir: str | None = None, config: Config | None = None, *, defer_retrieval=False,
+                 aborted=None, encoder=None) -> None:
+        # 4.5.0 (Lot 2): ``aborted()`` true, the opening of an existing store ends at its next element, wherever it is
+        # (``opening``), as a failed one does (connections closed, then the lease): OpeningAborted. ``encoder`` (v5): the
+        # encoder of this configuration, already loaded by the caller BEFORE the lease (``server._open_engine``, JSONL),
+        # used instead of loading it here.
         self.config = config or Config.from_env()
         if data_dir is not None:
             self.config.data_dir = data_dir
@@ -299,6 +317,10 @@ class MemoryV4:
 
         self._closed = False
         self._mutation_depth = 0
+        self._call_now: float | None = None       # 4.5.0: see _one_now
+        self._creation_depth = 0                  # 4.5.0 (Lot 3): see _one_creation_clock
+        self._creation_decided = False
+        self._pure_read_depth = 0                 # 4.5.0 (Lot 3): see _pure_read
         self._index_error = False
         self._writer_lock = WriterLock(self.data_dir)
         # The raw descriptor that keeps the lease after a failed release exists BEFORE probe 2 and
@@ -311,6 +333,13 @@ class MemoryV4:
         # a release that failed (lease kept) stays retryable after the finalizer is consumed.
         self._release = _EngineRelease(os.getpid(), self._owned_stores, self._writer_lock)
         self._writer_finalizer = weakref.finalize(self, self._release)
+        # A new SQLite store is never left half made (no identity, no profile): short, it is always finished.
+        existing = probed is None or probed.state != "new"
+        with stoppable(aborted if existing else None):
+            self._open(probed, defer_retrieval, encoder, aborted)
+
+    def _open(self, probed, defer_retrieval, encoder, aborted) -> None:
+        """The opening proper, under the writer lease: whatever fails here closes the connections, then the lease."""
         try:
             if self.config.store_backend == "sqlite_s1":
                 from .sqlite_store import SQLiteStore
@@ -327,6 +356,8 @@ class MemoryV4:
                 # The store registers itself in the owned list as soon as its connection exists:
                 # a constructor that fails with its connection still open keeps the lease too.
                 self.store = SQLiteStore(self.data_dir, owned=self._owned_stores)
+                from .purge_registry import gate
+                gate(self.store)  # 4.5.0 (Lot 5): an older copy of a purged store is refused, never served
                 self.requests = SQLiteRequests(self.store)
                 self.blocks = SQLiteBlocks(self.store, self.config.block_char_limit)
                 self.blocks.mutate = self._sql_mutation
@@ -366,7 +397,10 @@ class MemoryV4:
                 self.config.store_backend == 'sqlite_s1'
                 and (self.config.work_state or defer_retrieval) and self.config.embed_model != 'hash')
             self._retrieval_initializing = False
-            self.embedder = _make_embedder(self.config) if self._retrieval_ready and not self._lexical else None
+            self._retrieval_loading = False     # 4.5.0 (Lot 2): a background load is under way (load_retrieval)
+            self._prefetched: dict = {}         # its vectors, text -> vector, until the indexes are installed
+            self.embedder = ((encoder if encoder is not None else _make_embedder(self.config))
+                             if self._retrieval_ready and not self._lexical else None)
             self._embedding_cache = None
             if self.config.store_backend == "sqlite_s1" and not self._lexical:
                 from .sqlite_embeddings import SQLiteEmbeddings
@@ -400,12 +434,20 @@ class MemoryV4:
                 facet_index=self.facet_index,
             ) if self._retrieval_ready else None
             self.last_consolidated: float | None = self.store.meta.get("last_consolidated")
-        except BaseException:
+            checkpoint()                # the last one: nothing is written on the way out of an opening that was stopped
+            if self.config.store_backend == "sqlite_s1":
+                unwatch(self.store._connection)
+        except BaseException as exc:
             self._closed = True
+            if isinstance(exc, OpeningAborted) or stopped():
+                forget(exc)
             # Connections first, then the lease. If a close fails here the lease stays held until
             # the process ends (nobody holds this engine to retry) and that error propagates.
             self._release()
             self._writer_finalizer.detach()
+            if isinstance(exc, Exception) and not isinstance(exc, OpeningAborted) and aborted is not None and aborted():
+                # A statement interrupted by the stop, or a check that could not end because of it.
+                raise OpeningAborted("stopped while the store was being opened") from exc
             raise
 
     def _probe_store_profile(self, *, under_lease=False):
@@ -428,22 +470,98 @@ class MemoryV4:
             self._ensure_open()
             if self._retrieval_ready:
                 return
-            self._retrieval_initializing = True
+            if self._retrieval_loading:
+                # 4.5.0 (Lot 2): never wait here (the caller may hold a transaction) and never load twice.
+                raise RetrievalInitializing('The retrieval encoder is being loaded; nothing was executed')
+            self._install_retrieval(lambda: _make_embedder(self.config))
+
+    def _install_retrieval(self, encoder) -> None:
+        """Under the facade lock: the encoder (``encoder()``), the indexes, the retriever; all of them or none."""
+        self._retrieval_initializing = True
+        try:
+            self.embedder = encoder()
+            self._init_indexes()
+            self.retriever = HybridRetriever(self.store, self.embedder, self.vector_index,
+                self.bm25, self.entities, self.config, facet_index=self.facet_index)
+            self._retrieval_ready = True
+        except BaseException as exc:
+            self.embedder, self.retriever = None, None
+            if stopped():               # v7: the process ends, this engine is about to be closed: nothing is built again
+                forget(exc)
+                unwatch(self.store._connection)
+                if not self.store._poisoned:
+                    self.store.load_chunk_map()     # as stored: never a part of the new one
+                raise OpeningAborted("stopped while the indexes were being installed") from exc
+            if hasattr(self, '_attested_encoding_profile'):
+                del self._attested_encoding_profile
+            self.vector_index = VectorIndex(self.store.meta.get('dim') or 1)
+            self._rebuild_bm25_entities()
+            if not isinstance(exc, Exception):
+                raise
+            raise RetrievalUnavailable('Configured retrieval model unavailable; work authority remains ready') from exc
+        finally:
+            self._retrieval_initializing = False
+
+    def load_retrieval(self) -> None:
+        """4.5.0 (Lot 2): :meth:`ensure_retrieval` for a background thread: the weights are loaded and the corpus texts
+        missing from the vector cache are encoded WITHOUT the facade lock, which is taken only to read what is missing
+        and to install the indexes. Meanwhile the operations that need no model are served, and the others are refused
+        at once (:class:`RetrievalInitializing`). Same encoder, same grouping of the texts to encode and same cache keys
+        as the synchronous path: the vectors are the same. SQLite with a deferred encoder; otherwise nothing is left to
+        load. Raises :class:`RetrievalUnavailable` when the model cannot be used; the engine stays open. Inside
+        ``opening.stoppable`` (``startup``), a stop ends what is done under the facade lock at its next element, so that the
+        engine can be closed: ``OpeningAborted``."""
+        with self._lock:
+            self._ensure_open()
+            if self._retrieval_ready:
+                return
+            if self._retrieval_loading:
+                raise RetrievalInitializing('The retrieval encoder is being loaded; nothing was executed')
+            self._retrieval_loading = True
+        try:
             try:
-                self.embedder = _make_embedder(self.config)
-                self._init_indexes()
-                self.retriever = HybridRetriever(self.store, self.embedder, self.vector_index,
-                    self.bm25, self.entities, self.config, facet_index=self.facet_index)
-                self._retrieval_ready = True
+                embedder = _make_embedder(self.config)
+                dim, attested = embedder.dim, self._attest_encoder(embedder)      # loads the weights
+                profile = self._vector_cache_profile(embedder, attested)
+                for rows in (self._corpus_texts, self._corpus_chunks):
+                    with self._lock:
+                        self._ensure_open()
+                        missing = self._embedding_cache.missing(
+                            rows(), dim, profile, reverify=not onnx_embed.reused_across_sessions(attested))
+                    if missing:
+                        self._prefetched.update(zip(missing, embedder.encode(missing)))
+            except OpeningAborted:
+                raise
             except Exception as exc:
-                self.embedder, self.retriever = None, None
-                if hasattr(self, '_attested_encoding_profile'):
-                    del self._attested_encoding_profile
-                self.vector_index = VectorIndex(self.store.meta.get('dim') or 1)
-                self._rebuild_bm25_entities()
-                raise RetrievalUnavailable('Configured retrieval model unavailable; work authority remains ready') from exc
-            finally:
-                self._retrieval_initializing = False
+                if self._closed:
+                    raise
+                raise RetrievalUnavailable(
+                    'Configured retrieval model unavailable; work authority remains ready') from exc
+            with self._lock:
+                self._ensure_open()
+                self._attested_encoding_profile = attested
+                with watched(self.store._connection):
+                    self._install_retrieval(lambda: embedder)
+        finally:
+            with self._lock:
+                self._prefetched = {}
+                self._retrieval_loading = False
+
+    def _live(self) -> list[MemoryItem]:
+        """``store.all(include_deleted=False)``, for the opening: the stop is seen at each item (``opening``)."""
+        return [it for it in each(self.store.items.values()) if not it.deleted]
+
+    def _corpus_texts(self) -> list[str]:
+        return [index_text(it, self.config) for it in each(self._live())]
+
+    def _corpus_chunks(self) -> list[str]:
+        return self._chunk_rows(self._live())[1]
+
+    def _encode_missing(self, texts):
+        """The encoder behind the vector cache: the vectors ``load_retrieval`` computed ahead, else the model."""
+        if texts and all(text in self._prefetched for text in each(texts)):
+            return np.stack([self._prefetched[text] for text in each(texts)])
+        return self.embedder.encode(texts)
 
     def _ensure_open(self) -> None:
         self._writer_lock.assert_owner()
@@ -467,7 +585,9 @@ class MemoryV4:
                 self._closed = True
                 return
             try:
-                if not self._closed and self._write_policy.mode == "read_write":
+                # A store whose last transaction was cut by a stop (``load_retrieval``) accepts nothing more.
+                cut = not self._retrieval_ready and getattr(self.store, "_poisoned", False)
+                if not self._closed and self._write_policy.mode == "read_write" and not cut:
                     self.flush()
             finally:
                 self._closed = True
@@ -481,34 +601,69 @@ class MemoryV4:
     def __exit__(self, *exc) -> None:
         self.close()
 
+    @contextmanager
+    def _pure_read(self):
+        """4.5.0 (Lot 3, Codex r1 B6): a read-only call, under the engine's lock. Loading the encoder meanwhile (an
+        engine opened with a deferred encoder) encodes the corpus texts missing from the SQLite vector cache: those
+        vectors serve the read and wait in memory, the next mutation stores them (``SQLiteEmbeddings.deferred``)."""
+        self._pure_read_depth += 1
+        try:
+            yield
+        finally:
+            self._pure_read_depth -= 1
+
+    @contextmanager
+    def _one_now(self):
+        """One instant for a whole call (the outermost one sets it); the engine's lock is held."""
+        previous = self._call_now
+        self._call_now = time.time() if previous is None else previous
+        try:
+            yield self._call_now
+        finally:
+            self._call_now = previous
+
     def execute_request(self, operation: str, scope: str, payload: dict, request_id: str | None,
-                        action, *, raw_args_sha256=None) -> dict:
-        """Serialize the whole MCP handler, including direct block/store access."""
-        with self._lock:
+                        action, *, raw_args_sha256=None, validate=None) -> dict:
+        """Serialize the whole MCP handler, including direct block/store access.
+
+        ``validate(now)`` (4.5.0) may refuse the call by raising: it runs AFTER the lookup of the receipt, so that an
+        accepted request still replays, and BEFORE any reservation or write, so that the ``request_id`` stays free.
+        ``now`` is then the one of the whole call: a slow write never judges the same fact at a later instant."""
+        if validate is not None:
+            judge, validate = validate, lambda: judge(self._call_now)
+        with self._lock, self._one_now() if validate is not None else nullcontext(), self._one_creation_clock():
             self._ensure_open()
-            if self._write_policy.mode == "read_only" and operation in READ_OPERATIONS:
-                # Normal SQLite reads record access/receipts; a frozen window
-                # must serve them without creating those semantic writes.
-                return action()
+            if operation in READ_OPERATIONS:
+                # 4.5.0 (Lot 3): a read is a read in every mode and on both backends: no transaction, no receipt (a
+                # ``request_id`` is not recorded: the read runs again), no metadata, no item version. The lock makes
+                # it see the store between two mutations; what it counts waits in memory (``Store.touch``), and so do
+                # the vectors that loading the encoder computes (``_pure_read``).
+                with self._pure_read():
+                    return action()
             if operation in {"memory_consolidate", "memory_compact"}:
                 dry_run = payload.get("dry_run", True)
                 self.require_maintenance(dry_run)
                 if dry_run:
                     # Preview is read-only: no pending/completed receipt or SQLite transaction.
-                    return action()
+                    with self._pure_read():
+                        return action()
             self.require_writes()
             attestation = ({"raw_args_sha256": raw_args_sha256,
                             "store_instance_id": self.store.meta["store_instance_id"]}
                            if raw_args_sha256 is not None else None)
             if self.config.store_backend == "sqlite_s1":
                 return self._sql_mutation(operation, payload, action, scope=scope, request_id=request_id,
-                                          attestation=attestation)
+                                          attestation=attestation, validate=validate)
             if request_id is None:
+                if validate is not None:
+                    validate()
                 return action()
             return self.requests.execute(scope, request_id, operation, payload, action,
-                                         lambda: sync_sources(self.data_dir), attestation=attestation)
+                                         lambda: sync_sources(self.data_dir), attestation=attestation,
+                                         validate=validate)
 
-    def _sql_mutation(self, operation, payload, action, *, scope="__engine_internal__", request_id=None, attestation=None):
+    def _sql_mutation(self, operation, payload, action, *, scope="__engine_internal__", request_id=None,
+                      attestation=None, validate=None):
         """One outer BEGIN IMMEDIATE, sources + final receipt, then acknowledgement.
 
         Nested facade/handler/block mutations join the same transaction. Low-level
@@ -534,6 +689,8 @@ class MemoryV4:
             found, previous = self.requests.lookup(scope, request_id, operation, payload)
             if found:
                 return previous
+            if validate is not None:
+                validate()
             self._mutation_depth += 1
             self._mutation_failed = False
             try:
@@ -547,13 +704,16 @@ class MemoryV4:
                     record(self, operation, payload, result, before_changes)
                     # This is the final source write; COMMIT must precede return.
                     self.requests.complete(scope, request_id, operation, payload, result, implicit=implicit, attestation=attestation)
+                if getattr(self, "_embedding_cache", None) is not None:
+                    self._embedding_cache.committed()
                 return result
             except BaseException:
+                if getattr(self, "_embedding_cache", None) is not None:
+                    self._embedding_cache.rolled_back()     # the vectors of the reads wait for the next mutation
                 if not self.store._poisoned:
                     try:
                         self.store.load()
                         self.store.load_chunk_map()
-                        self.store._dirty_access.clear()
                         self.blocks.load()
                         self.requests.load()
                         self.last_consolidated = self.store.meta.get("last_consolidated")
@@ -581,6 +741,8 @@ class MemoryV4:
         self.store.flush_access()
         if not self._lexical:  # no vector, hence no chunk map row, in the lexical profile
             self.store.save_chunk_map()
+        if getattr(self, "_embedding_cache", None) is not None:
+            self._embedding_cache.save_deferred()   # 4.5.0 (Lot 3): the vectors encoded during reads
 
     def _rebuild_sql_indexes(self):
         """Rebuild indexes, reusing fingerprint-checked corpus embeddings."""
@@ -608,17 +770,24 @@ class MemoryV4:
             self.retriever._chunk_cache_n = -1
 
     def _encode_index_texts(self, texts):
+        checkpoint()
         if self.config.store_backend != "sqlite_s1":
             return self.embedder.encode(texts)
-        profile = {"model": self.config.embed_model, "dim": self.embedder.dim,
+        profile = self._vector_cache_profile(self.embedder, self._compute_profile())
+        return self._embedding_cache.encode(texts, self._encode_missing, self.embedder.dim, profile,
+                                            reverify=not onnx_embed.reused_across_sessions(profile["attestation"]),
+                                            persist=not self._pure_read_depth)
+
+    def _vector_cache_profile(self, embedder, attestation) -> dict:
+        profile = {"model": self.config.embed_model, "dim": embedder.dim,
                    "max_seq_length": self.config.embed_max_seq_length,
                    "batch_size": self.config.embed_batch_size,
-                   "device": getattr(self.embedder, "device", "hash"),
+                   "device": getattr(embedder, "device", "hash"),
                    "cache_schema": 2, "namespace": self.config.sqlite_embedding_namespace}
         if self.config.embed_dtype != "native":
             profile["dtype"] = self.config.embed_dtype
-        profile["attestation"] = self._compute_profile()
-        return self._embedding_cache.encode(texts, self.embedder.encode, self.embedder.dim, profile)
+        profile["attestation"] = attestation
+        return profile
 
     def _compute_profile(self):
         if self._lexical:
@@ -627,23 +796,25 @@ class MemoryV4:
             old = self.store.meta.get('embed_compute_profile')
             return dict(old) if isinstance(old, dict) else None
         if not hasattr(self, "_attested_encoding_profile"):
-            profile = {"device": getattr(self.embedder, "device", "hash"),
-                       "dtype": self.config.embed_dtype,
-                       "batch_size": self.config.embed_batch_size,
-                       "max_seq_length": self.config.embed_max_seq_length}
-            attest = getattr(self.embedder, "encoding_profile", None)
-            if attest is not None:
-                profile.update(attest())
-                if profile.get("model_revision") is None:
-                    # Unknown weights cannot justify reuse across processes.
-                    # Keep one stable namespace within this engine/rollback.
-                    import uuid
-                    profile["unattested_revision_nonce"] = uuid.uuid4().hex
-            else:
-                profile.update(parameter_dtypes=["hash-float32"], parameter_devices=["hash"],
-                               model_revision="hash-v1")
-            self._attested_encoding_profile = profile
+            self._attested_encoding_profile = self._attest_encoder(self.embedder)
         return dict(self._attested_encoding_profile)
+
+    def _attest_encoder(self, embedder) -> dict:
+        profile = {"device": getattr(embedder, "device", "hash"),
+                   "dtype": self.config.embed_dtype,
+                   "batch_size": self.config.embed_batch_size,
+                   "max_seq_length": self.config.embed_max_seq_length}
+        attest = getattr(embedder, "encoding_profile", None)
+        if attest is not None:
+            profile.update(attest())
+            if profile.get("model_revision") is None:
+                # Unknown weights cannot justify reuse across processes.
+                # Keep one stable namespace within this engine/rollback.
+                profile["unattested_revision_nonce"] = uuid.uuid4().hex
+        else:
+            profile.update(parameter_dtypes=["hash-float32"], parameter_devices=["hash"],
+                           model_revision="hash-v1")
+        return profile
 
     # ------------------------------------------------------------- startup
     def _init_indexes(self) -> None:
@@ -661,6 +832,8 @@ class MemoryV4:
             # cache. Rebuild once before serving queries; never adopt unknown
             # vectors by simply stamping the new configuration on their meta.
             need_reembed = True
+        if not onnx_embed.reused_across_sessions(compute_profile):
+            need_reembed = True  # 4.5.0 (Lot 6): stored ONNX vectors come from another process, never served again
         if stored_dim is not None and stored_dim != dim:
             need_reembed = True
 
@@ -716,57 +889,57 @@ class MemoryV4:
         an older session before :meth:`forget` existed) whose index entries
         were never dropped.
         """
-        live_items = {it.id: it for it in self.store.all(include_deleted=False)}
+        live_items = {it.id: it for it in each(self._live())}
         live_ids = set(live_items)
         chunk_owner = self.store.chunk_owner
 
         # ---- vector index: drop stale entries, embed+add missing ones ----
         indexed_ids = set() if self._lexical else set(self.vector_index.ids())
-        stale_vec_ids = [sid for sid in indexed_ids if chunk_owner.get(sid, sid) not in live_ids]
+        stale_vec_ids = [sid for sid in each(indexed_ids) if chunk_owner.get(sid, sid) not in live_ids]
         if stale_vec_ids:
             self.vector_index.remove(stale_vec_ids)
             indexed_ids -= set(stale_vec_ids)
-            for sid in stale_vec_ids:
+            for sid in each(stale_vec_ids):
                 self.store.chunk_owner.pop(sid, None)
-        represented = {chunk_owner.get(sid, sid) for sid in indexed_ids}
-        missing_ids = [] if self._lexical else [iid for iid in live_ids if iid not in represented]
+        represented = {chunk_owner.get(sid, sid) for sid in each(indexed_ids)}
+        missing_ids = [] if self._lexical else [iid for iid in each(live_ids) if iid not in represented]
         if missing_ids:
-            missing_items = [live_items[iid] for iid in missing_ids]
-            texts = [index_text(it, self.config) for it in missing_items]
+            missing_items = [live_items[iid] for iid in each(missing_ids)]
+            texts = [index_text(it, self.config) for it in each(missing_items)]
             vecs = self._encode_index_texts(texts)
             self.vector_index.add(missing_ids, vecs)
             self._add_chunk_vectors(missing_items)
 
         # ---- bm25: drop stale docs, add missing ones ----
-        for doc_id in [d for d in self.bm25.doc_len if d not in live_ids]:
+        for doc_id in each([d for d in each(self.bm25.doc_len) if d not in live_ids]):
             self.bm25.remove(doc_id)
-        for iid, it in live_items.items():
+        for iid, it in each(live_items.items()):
             if iid not in self.bm25.doc_len:
                 self.bm25.add(iid, lexical_index_tokens(it, self.config))
 
         # ---- entities: drop stale docs, add missing ones ----
-        for doc_id in [d for d in self.entities.doc_entities if d not in live_ids]:
+        for doc_id in each([d for d in each(self.entities.doc_entities) if d not in live_ids]):
             self.entities.remove(doc_id)
-        for iid, it in live_items.items():
+        for iid, it in each(live_items.items()):
             if iid not in self.entities.doc_entities:
                 self.entities.add(iid, it.entities)
 
         # ---- facets: drop stale entries, add missing ones ----
-        for doc_id in [d for d in self.facet_index.ids() if d not in live_ids]:
+        for doc_id in each([d for d in each(self.facet_index.ids()) if d not in live_ids]):
             self.facet_index.remove(doc_id)
-        for iid, it in live_items.items():
+        for iid, it in each(live_items.items()):
             if iid not in self.facet_index.ids():
                 self.facet_index.add(it)
 
     def _reembed_all(self) -> None:
-        items = list(self.store.all(include_deleted=False))
+        items = self._live()
         self.vector_index = VectorIndex(self.embedder.dim)
         self.store.chunk_owner = {}
         if not items:
             return
-        texts = [index_text(it, self.config) for it in items]
+        texts = [index_text(it, self.config) for it in each(items)]
         vecs = self._encode_index_texts(texts)
-        self.vector_index.add([it.id for it in items], vecs)
+        self.vector_index.add([it.id for it in each(items)], vecs)
         self._add_chunk_vectors(items)
 
     def _add_chunk_vectors(self, items: list[MemoryItem]) -> None:
@@ -781,12 +954,20 @@ class MemoryV4:
         ``retrieval.HybridRetriever._dense_candidates``). No-op unless
         ``config.multi_vector`` is set.
         """
-        if not self.config.multi_vector or not items:
+        chunk_ids, chunk_texts, owners = self._chunk_rows(items)
+        if not chunk_ids:
             return
+        vecs = self._encode_index_texts(chunk_texts)
+        self.vector_index.add(chunk_ids, vecs)
+        for cid, owner in each(zip(chunk_ids, owners)):
+            self.store.chunk_owner[cid] = owner
+
+    def _chunk_rows(self, items: list[MemoryItem]) -> tuple[list[str], list[str], list[str]]:
+        """The extra chunk vectors of ``items``: their ids, their texts, their owners (none without multi_vector)."""
         chunk_ids: list[str] = []
         chunk_texts: list[str] = []
         owners: list[str] = []
-        for it in items:
+        for it in each(items if self.config.multi_vector else ()):
             chunks = chunk_text(
                 it.text, max_tokens=self.config.chunk_tokens, overlap=self.config.chunk_overlap
             )
@@ -797,80 +978,108 @@ class MemoryV4:
                 chunk_ids.append(f"{it.id}::{ci}")
                 chunk_texts.append(f"{header}\n{chunk}")
                 owners.append(it.id)
-        if not chunk_ids:
-            return
-        vecs = self._encode_index_texts(chunk_texts)
-        self.vector_index.add(chunk_ids, vecs)
-        for cid, owner in zip(chunk_ids, owners):
-            self.store.chunk_owner[cid] = owner
+        return chunk_ids, chunk_texts, owners
 
     def _rebuild_bm25_entities(self) -> None:
         self.bm25 = BM25Index()
         self.entities = EntityIndex()
-        self.facet_index.rebuild(self.store.all(include_deleted=False))
-        for it in self.store.all(include_deleted=False):
+        self.facet_index.rebuild(self._live())
+        for it in each(self._live()):
             self.bm25.add(
                 it.id, lexical_index_tokens(it, self.config)
             )
             self.entities.add(it.id, it.entities)
 
     # ------------------------------------------------------------ internals
+    @contextmanager
+    def _one_creation_clock(self):
+        """4.5.0 (Lot 3, Codex r1 B2): one decision for a whole call (the outermost one), under the engine's lock: is
+        the last creation date followed, or is it too far ahead of the clock (``_created``)? Taken once, at its first
+        item, it holds for every item of the call, whatever the clock does meanwhile: their dates strictly increase."""
+        if not self._creation_depth:
+            self._creation_decided = False
+        self._creation_depth += 1
+        try:
+            yield
+        finally:
+            self._creation_depth -= 1
+
+    def _created(self, now: float) -> float:
+        """4.5.0 (Lot 3): the creation time of a new item, strictly later than that of every item of the store (by a
+        microsecond at least). The items of one call, the messages of one conversation, keep their order in
+        ``store.item_order`` after a restart, ``VACUUM`` or a purge, on both backends; a clock that goes back a little
+        changes nothing. A date more than ``FUTURE_CREATION_S`` ahead of the clock (written once by a clock that was
+        ahead) is not followed: the call starts again from the clock. That choice is made once per call
+        (``_one_creation_clock``), so the items of one call still keep their order."""
+        last = getattr(self, "_last_created", None)
+        if not self._creation_decided:
+            if last is None:
+                last = max((created for it in self.store.all() if isinstance(created := it.created_at, (int, float))
+                            and not isinstance(created, bool)), default=-math.inf)
+            if last - now > FUTURE_CREATION_S:
+                last = -math.inf
+            self._creation_decided = True
+        created = now if now > last else max(last + 1e-6, math.nextafter(last, math.inf))
+        self._last_created = created
+        return created
+
     def _build_items(self, specs: list[dict], kind: str) -> list[MemoryItem]:
-        now = time.time()
-        items: list[MemoryItem] = []
-        seen_ids: set[str] = set()
-        for spec in specs:
-            text = spec["text"]
-            item_id = spec.get("item_id") or uuid.uuid4().hex
-            if item_id in seen_ids:
-                # A4 (adversarial review, 2026-09-12): a duplicate item_id
-                # WITHIN this one batch (e.g. add_episodes_bulk called with a
-                # log replaying a duplicated line) used to build 2 MemoryItems
-                # for the same id -- the store dict silently kept only the
-                # last one, but both got embedded/indexed, so
-                # VectorIndex.ntotal (and bm25/entity doc counts) drifted
-                # above the true stored-item count. First occurrence wins;
-                # later duplicates are silently skipped (caller-visible via a
-                # shorter returned items list, e.g. migrate_v3's "skipped").
-                continue
-            if item_id in self.store.items:
-                raise ValueError(f"duplicate item id: {item_id}")
-            seen_ids.add(item_id)
-            event_time = spec.get("event_time")
-            event_time = float(event_time) if event_time is not None else now
-            entities = spec.get("entities")
-            if entities is None:
-                entities = extract_entities(text)
-            valid_from = spec.get("valid_from")
-            if valid_from is None:
-                valid_from = event_time
-            item = MemoryItem(
-                id=item_id,
-                kind=kind,
-                text=text,
-                role=spec.get("role", "user" if kind == "episode" else "system"),
-                project=spec.get("project", "default"),
-                source=spec.get("source", "chat_save"),
-                doc_ref=spec.get("doc_ref"),
-                parent_ids=list(spec.get("parent_ids") or []),
-                created_at=now,
-                event_time=event_time,
-                valid_from=valid_from,
-                valid_until=spec.get("valid_until"),
-                entities=list(entities),
-                tags=list(spec.get("tags") or []),
-                keywords=list(spec.get("keywords") or []),
-                facets=normalize_facets(spec.get("facets") or []),
-                identity=spec.get("identity"),
-                # 4.4.0 (K2): already canonical (code_anchors.normalize at the entry of add_facts); never indexed.
-                code_anchors=[dict(anchor) for anchor in spec.get("code_anchors") or []],
-                replaces=list(spec.get("replaces") or []),
-                importance=float(spec.get("importance", 0.5)),
-                confidence=float(spec.get("confidence", 1.0)),
-                hash=text_hash(text),
-            )
-            items.append(item)
-        return items
+        with self._one_creation_clock():    # 4.5.0 (Lot 3): one decision for the items of this call (``_created``)
+            now = time.time()
+            items: list[MemoryItem] = []
+            seen_ids: set[str] = set()
+            for spec in specs:
+                text = spec["text"]
+                item_id = spec.get("item_id") or uuid.uuid4().hex
+                if item_id in seen_ids:
+                    # A4 (adversarial review, 2026-09-12): a duplicate item_id
+                    # WITHIN this one batch (e.g. add_episodes_bulk called with a
+                    # log replaying a duplicated line) used to build 2 MemoryItems
+                    # for the same id -- the store dict silently kept only the
+                    # last one, but both got embedded/indexed, so
+                    # VectorIndex.ntotal (and bm25/entity doc counts) drifted
+                    # above the true stored-item count. First occurrence wins;
+                    # later duplicates are silently skipped (caller-visible via a
+                    # shorter returned items list, e.g. migrate_v3's "skipped").
+                    continue
+                if item_id in self.store.items:
+                    raise ValueError(f"duplicate item id: {item_id}")
+                seen_ids.add(item_id)
+                event_time = spec.get("event_time")
+                event_time = float(event_time) if event_time is not None else now
+                entities = spec.get("entities")
+                if entities is None:
+                    entities = extract_entities(text)
+                valid_from = spec.get("valid_from")
+                if valid_from is None:
+                    valid_from = event_time
+                item = MemoryItem(
+                    id=item_id,
+                    kind=kind,
+                    text=text,
+                    role=spec.get("role", "user" if kind == "episode" else "system"),
+                    project=spec.get("project", "default"),
+                    source=spec.get("source", "chat_save"),
+                    doc_ref=spec.get("doc_ref"),
+                    parent_ids=list(spec.get("parent_ids") or []),
+                    created_at=self._created(now),
+                    event_time=event_time,
+                    valid_from=valid_from,
+                    valid_until=spec.get("valid_until"),
+                    entities=list(entities),
+                    tags=list(spec.get("tags") or []),
+                    keywords=list(spec.get("keywords") or []),
+                    facets=normalize_facets(spec.get("facets") or []),
+                    identity=spec.get("identity"),
+                    # 4.4.0 (K2): already canonical (code_anchors.normalize at the entry of add_facts); never indexed.
+                    code_anchors=[dict(anchor) for anchor in spec.get("code_anchors") or []],
+                    replaces=list(spec.get("replaces") or []),
+                    importance=float(spec.get("importance", 0.5)),
+                    confidence=float(spec.get("confidence", 1.0)),
+                    hash=text_hash(text),
+                )
+                items.append(item)
+            return items
 
     def _index_items(self, items: list[MemoryItem], vecs: np.ndarray | None = None) -> None:
         """Embed (unless ``vecs`` is already provided) and index ``items``.
@@ -971,7 +1180,7 @@ class MemoryV4:
         preview_digest=None, request_id=None, client_provenance=None, _context=None,
     ) -> dict:
         from . import corrections as corr
-        with self._lock:
+        with self._lock, self._one_now() as now:
             if mode not in (None, 'preview', 'apply'):
                 raise corr.CorrectionError('invalid_input')
             is_compensation = any(f.get('compensates') is not None for f in facts)
@@ -985,6 +1194,7 @@ class MemoryV4:
             if verified and mode != 'preview':
                 corr.precheck(self.store, expected_revisions, project)
             normalized = normalize_client_facts(facts)  # Validate the complete batch before writes.
+            refuse_empty_windows(facts, event_time, now)
             for raw in facts:  # 4.4.0 (K1): the anchors of the whole batch too (strict), before any plan or write.
                 anchors_mod.normalize(raw.get("code_anchors") if isinstance(raw, dict) else None)
             potential = any(n.get('replaces') or (n.get('identity') or {}).get('cardinality') == 'single' for n in normalized)
@@ -1076,7 +1286,9 @@ class MemoryV4:
                     kind = nf.get("kind", "fact")
                     ev_time = nf.get("event_time")
                     if ev_time is None:
-                        ev_time = event_time if event_time is not None else time.time()
+                        # 4.5.0: a window is written from the instant at which it was judged.
+                        ev_time = (event_time if event_time is not None else
+                                   time.time() if nf.get("valid_until") is None else self._call_now)
 
                     spec = dict(nf)
                     spec["item_id"] = nf.get("item_id")

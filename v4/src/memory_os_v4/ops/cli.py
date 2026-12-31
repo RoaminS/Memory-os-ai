@@ -14,7 +14,8 @@ uninstall [--apply]          remove our client entries and our service; never de
 ui [--no-open] [--project P]  local dashboard on 127.0.0.1 (one-time link; the token never reaches the browser)
 snippet TARGET               print a text to paste on stdout; writes nothing, installs no hook, never the token:
                              agents-md (shared-memory rules for a project's AGENTS.md; reads no setting) or
-                             hermes|goose|opencode|cline|stdio (MCP fragment of a client configured by hand)
+                             hermes|goose|opencode|cline|librechat|anythingllm|lm-studio|jan|cherry-studio|llama-cpp|stdio
+                             (MCP fragment of a client configured by hand)
 export-md --output PATH      one-way, read-only Markdown export of a SQLite store: --project P | --all-projects,
                              [--at ISO]; preview by default, --apply [--replace] writes the file (0600)
 bridge prepare|verify        SSH tunnel to a server on another machine (macOS, Linux; runs nothing, never prints the
@@ -23,7 +24,11 @@ bridge prepare|verify        SSH tunnel to a server on another machine (macOS, L
                              verify [--expect-store-instance-id ID] checks the token file, /health, the server identity
 serve [--profile P]          run the shared service in the foreground (no launchd/systemd); loopback only
 provision [--apply]          preview pinned resources; no download without --apply --download-approved
+purge --item ID|--project P   offline physical erasure in a SQLite store: preview by default, --apply --confirm SHA256;
+                             --resume applies recorded purges to an older copy put back (docs/OPERATIONS.md, RB-07)
 journal-prune --before ISO   offline SQLite journal maintenance: preview by default, --apply
+logon-task ACTION [--apply]  Windows only, experimental, not qualified: start the server at this user's logon
+                             (create, status, start, stop, restart, remove; a preview without --apply)
 audit-naive-times [--tz Z]   read-only: items a pre-4.1.3 server may have dated from a naive local date
 """
 
@@ -50,6 +55,12 @@ def _print_json(obj) -> None:
 
 def cmd_serve(args, s: OpsSettings) -> int:
     from .serve import main
+    return main(args, s)
+
+
+def cmd_logon_task(args, s: OpsSettings) -> int:
+    """4.5.0 (Lot 7): the Windows logon task, on request; one JSON object on stdout."""
+    from .service_windows import main
     return main(args, s)
 
 
@@ -160,11 +171,29 @@ def cmd_backup_key(args, s: OpsSettings) -> int:
     return 0
 
 
+def _provision_onnx(args) -> int:
+    from . import provision_onnx
+    from .provision import ProvisionError
+    try:
+        if args.table_path is not None:
+            raise ProvisionError("--table-path does not apply to granite-onnx")
+        preview = provision_onnx.plan(cache_dir=args.cache_dir)
+        result = provision_onnx.apply(preview, download_approved=args.download_approved) if args.apply else preview
+        _print_json(result)
+        return 0 if result["ok"] else 1
+    except (OSError, ValueError, ProvisionError) as exc:
+        _print_json({"ok": False, "code": "provision_refused",
+                     "error": str(exc) if isinstance(exc, ProvisionError) else type(exc).__name__})
+        return 1
+
+
 def cmd_provision(args, s: OpsSettings) -> int:
     from .provision import ProvisionError, apply, plan
+    if args.resources == "granite-onnx":         # 4.5.0: the experimental ONNX encoder, its own set of files
+        return _provision_onnx(args)
     try:
         preview = plan(resources=tuple(args.resources.split(",")), cache_dir=args.cache_dir,
-                       table_path=args.table_path)
+                       table_path=args.table_path, local_reuse=True)
         result = apply(preview, download_approved=args.download_approved) if args.apply else preview
         _print_json(result)
         return 0 if result["ok"] else 1
@@ -181,6 +210,10 @@ def cmd_quickstart(args, s: OpsSettings) -> int:
     try:
         if args.undo:
             result = quickstart.undo(args.undo, home=Path.home(), with_service=bool(getattr(args, 'with_service', False)))
+            if _winfs.WINDOWS:          # 4.5.0 (Lot 7): the undo does not touch the logon task, and says so
+                from .service_windows import notice
+                kept = notice(s)
+                result = {**result, **({'logon_task': kept} if kept else {})}
             _print_json(result)
             restored = all(r['undo'] in {'restored', 'nothing-to-undo'} for r in result['results'])
             return 0 if restored and result.get('ok', True) else 1
@@ -423,6 +456,12 @@ def cmd_setup(args, s: OpsSettings) -> int:
                          'error': 'Inactive SQLite templates require explicit sqlite_s1 and qualified build commit; token unchanged'})
             return 2
 
+    from . import provision
+    try:
+        model_cache, cache_source = provision.model_cache_setting()
+    except provision.ProvisionError as exc:
+        print(f"refused: {exc}; token unchanged, nothing written", file=sys.stderr)
+        return 2
     try:  # one-command installation: the token is created when missing (never printed, never overwritten)
         created = create_token(s.token_file)
     except (ValueError, OSError) as exc:
@@ -474,10 +513,16 @@ def cmd_setup(args, s: OpsSettings) -> int:
     table = os.environ.get("MEMORY_V4_CL100K_PATH")
     if table:
         env["MEMORY_V4_CL100K_PATH"] = table
-    for name in ("HF_HOME", "HF_HUB_CACHE"):
-        value = os.environ.get(name)
-        if value:
-            env[name] = value
+    # The model cache is always written out, absolute: the service never depends on a default, nor on a cache shared
+    # with other projects (HF_HOME only says where the operator's OTHER models are).
+    if os.environ.get("HF_HOME"):
+        env["HF_HOME"] = os.environ["HF_HOME"]
+    env.update(provision._cache_env(model_cache, cache_source))
+    state = provision.cache_state(model_cache)
+    print(f"# model cache (HF_HUB_CACHE): {model_cache} — "
+          + ("ready" if state == "ready" else
+             f"{state}: before starting a semantic service run `{provision.PROVISION_COMMAND}` (it copies a verified "
+             "local model; add --download-approved to allow the download)"))
     relay_env = {k: env[k] for k in ("MEMORY_V4_URL", "MEMORY_V4_TOKEN_FILE")}
     hook_env = "env " + " ".join(
         shlex.quote(f"{k}={env[k]}") for k in ("MEMORY_V4_URL", "MEMORY_V4_TOKEN_FILE", "MEMORY_V4_OPS_DIR")
@@ -643,6 +688,32 @@ def cmd_journal_prune(args, s: OpsSettings) -> int:
         return 2
 
 
+def _add_purge_parser(sub) -> None:
+    p = sub.add_parser("purge", allow_abbrev=False,
+                       help="physical erasure in a SQLite store, server stopped: preview by default; --apply --confirm")
+    scope = p.add_mutually_exclusive_group(required=True)
+    scope.add_argument("--item", metavar="ID", help="one item, its source episodes and their summaries")
+    scope.add_argument("--project", metavar="LABEL", help="everything of one project ('*' is refused)")
+    scope.add_argument("--resume", action="store_true",
+                       help="apply the purges this store does not contain yet (an older copy put back, or a cut purge)")
+    p.add_argument("--include", metavar="ID", action="append", default=[],
+                   help="with --item: also purge this item of the same project (repeatable)")
+    p.add_argument("--keep", metavar="ID", action="append", default=[],
+                   help="with --item: keep this source or summary (repeatable)")
+    p.add_argument("--exact-label", action="store_true",
+                   help="with --project: this label alone, whatever a project registry says of its other names")
+    p.add_argument("--apply", action="store_true", help="purge; needs --confirm, nice 15 and the backup key")
+    p.add_argument("--confirm", metavar="SHA256", help="the 'confirm' digest of the preview")
+
+
+def cmd_purge(args, s: OpsSettings) -> int:
+    """4.5.0 (Lot 5): physical purge, operator only, server stopped (``ops/purge.py``); exit 0, or 2 (refused)."""
+    from .purge import command
+    code, report = command(args, s)
+    _print_json(report)
+    return code
+
+
 def cmd_bridge(args, fragment_keys) -> int:
     """4.4.0 (Lot 5, P8, D13, D14): ``bridge prepare|verify`` (``ops/ssh_bridge.py``). Routed BEFORE the settings, like
     ``snippet``: on Windows the refusal comes before any setting, file or socket is read (D14); the module reads the
@@ -679,6 +750,7 @@ def main(argv: list[str] | None = None) -> int:
     jp.add_argument('--before',required=True)
     jp.add_argument('--apply',action='store_true')
     jp.add_argument('--request-id',default=None)
+    _add_purge_parser(sub)
     qs = sub.add_parser('quickstart', help='onboarding (macOS launchd or Linux systemd --user): preview by default; explicit apply/download/demo')
     qs.add_argument('--clients', help='comma-separated chosen clients (default: claude-code,codex)')
     qs.add_argument('--backend', choices=('sqlite', 'jsonl'), default=None,
@@ -706,7 +778,8 @@ def main(argv: list[str] | None = None) -> int:
                     help='comma-separated clients whose unproven relay entry may be removed (named consent)')
     un.add_argument('--apply', action='store_true')
     pv = sub.add_parser("provision", help="preview pinned resources; no download without two explicit flags")
-    pv.add_argument("--resources", default="granite,cl100k")
+    pv.add_argument("--resources", default="granite,cl100k",
+                    help="granite,cl100k (default), or granite-onnx alone: the experimental ONNX encoder")
     pv.add_argument("--cache-dir", type=Path)
     pv.add_argument("--table-path", type=Path)
     pv.add_argument("--apply", action="store_true")
@@ -747,6 +820,14 @@ def main(argv: list[str] | None = None) -> int:
     sv.add_argument("--dry-run", action="store_true", help="print the resolved command and environment, start nothing")
     sv.add_argument("--container-listen-all", action="store_true",
                     help="inside a container only: listen on 0.0.0.0 (publish 127.0.0.1:PORT:PORT on the host)")
+    lt = sub.add_parser("logon-task", allow_abbrev=False,
+                        help="Windows only, experimental (not qualified): start the server at this user's logon with a Task "
+                             "Scheduler task; every change is a preview without --apply")
+    lt.add_argument("action", choices=("create", "status", "start", "stop", "restart", "remove"))
+    lt.add_argument("--profile", choices=["lexical", "semantic"], default=None, help="with create: as for serve")
+    lt.add_argument("--apply", action="store_true", help="do it (create, start, stop, restart, remove)")
+    lt.add_argument("--expect-plan", metavar="SHA256",
+                    help="with create --apply: refuse unless the plan has this digest (plan_digest of a preview)")
     ui = sub.add_parser("ui", allow_abbrev=False,
                         help="local dashboard on 127.0.0.1 only (one-time link; the token never reaches the browser)")
     ui.add_argument("--no-open", action="store_true", help="never open a browser: the one-time link is printed only")
@@ -802,6 +883,11 @@ def main(argv: list[str] | None = None) -> int:
         p.error('--expect-plan takes the 64-hex plan_digest of a preview and requires --apply')
     if args.cmd == 'quickstart' and args.with_service and not args.undo:
         p.error('--with-service requires --undo STAMP')
+    if args.cmd == "logon-task" and (args.profile or args.expect_plan) and args.action != "create":
+        lt.error("--profile and --expect-plan go with create")
+    if args.cmd == "logon-task" and args.expect_plan is not None and (
+            not args.apply or re.fullmatch(r"[0-9a-f]{64}", args.expect_plan) is None):
+        lt.error("--expect-plan takes the 64-hex plan_digest of a preview and requires --apply")
     if args.cmd == "export-md" and args.replace and not args.apply:
         em.error("--replace requires --apply (it replaces a previous export only)")
     if args.cmd == "snippet":   # N1: before the settings (agents-md reads none; a client target reads them itself)
@@ -821,6 +907,7 @@ def main(argv: list[str] | None = None) -> int:
         return exit_status(report)
     handler = {
         "journal-prune": cmd_journal_prune,
+        "purge": cmd_purge,
         "provision": cmd_provision,
         "quickstart": cmd_quickstart,
         "uninstall": cmd_uninstall,
@@ -833,6 +920,7 @@ def main(argv: list[str] | None = None) -> int:
         "setup": cmd_setup,
         "doctor": cmd_doctor,
         "serve": cmd_serve,
+        "logon-task": cmd_logon_task,
         "audit-naive-times": cmd_audit_naive_times,
         "ui": cmd_ui,
         "export-md": cmd_export_md,

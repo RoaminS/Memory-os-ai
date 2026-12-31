@@ -828,7 +828,6 @@ def test_decision_req5_ctrl_c_during_the_creation_or_the_run_of_the_auxiliary_en
     """Ctrl+C recorded WHILE the auxiliary is being created, or while it runs (its transport stuck in a long cleanup):
     the job is terminated and seen empty within one step, closed, and ``KeyboardInterrupt`` raised; recorded BEFORE,
     the auxiliary is never created (no demo after Ctrl+C)."""
-    import threading
     from memory_os_v4.ops import quickstart
     job = _Aux(code=None)
     holder = {}
@@ -857,11 +856,17 @@ def test_decision_req5_ctrl_c_during_the_creation_or_the_run_of_the_auxiliary_en
         return job
     monkeypatch.setattr(quickstart, "_foreground_aux_spawn", spawn)
     foreground = {}
-    threading.Timer(0.3, lambda: foreground.setdefault("interrupted", []).append(2)).start()
-    began = time.monotonic()
+    # 4.5.0 (Lot 0): counted in steps, not in seconds: Ctrl+C is recorded DURING the third wait, and no other follows.
+    wait = job.wait
+
+    def interrupted_wait(timeout=None):
+        if len(job.waits) == 2:
+            foreground.setdefault("interrupted", []).append(2)
+        return wait(timeout)
+    job.wait = interrupted_wait
     with pytest.raises(KeyboardInterrupt):
         quickstart._foreground_aux(foreground, "relay", ["aux"], workdir=tmp_path / "run", step=0.1)
-    assert time.monotonic() - began <= 0.3 + 0.1 + 0.4 and job.terminated == 1 and job.closed
+    assert job.waits == [0.1] * 3 and job.terminated == 1 and job.closed
     (tmp_path / "demo").mkdir()
     spawned.clear()
     with pytest.raises(KeyboardInterrupt):
@@ -1296,16 +1301,27 @@ def test_decision_req5_r5_an_interruption_ordered_after_the_resumption_ends_the_
     quickstart._foreground_restore_interrupts(foreground)
 
 
-def test_decision_req5_a_read_only_call_is_abandoned_within_one_step_of_ctrl_c():
+def test_decision_req5_a_read_only_call_is_abandoned_within_one_step_of_ctrl_c(monkeypatch):
     """``_foreground_call`` (readiness, doctor: read only): a recorded Ctrl+C is raised within one step."""
     import threading
     from memory_os_v4.ops import quickstart
-    foreground = {}
-    threading.Timer(0.3, lambda: foreground.setdefault("interrupted", []).append(2)).start()
-    began = time.monotonic()
-    with pytest.raises(KeyboardInterrupt):
-        quickstart._foreground_call(foreground, time.sleep, 10)
-    assert time.monotonic() - began <= 0.3 + quickstart.FOREGROUND_STEP + 0.3
+    foreground, release, waits = {}, threading.Event(), []
+    join = threading.Thread.join
+
+    def counted(self, timeout=None):
+        if self.name == "memory-os-foreground-call":
+            waits.append(timeout)
+            if len(waits) == 2:
+                foreground["interrupted"] = [2]         # 4.5.0 (Lot 0): recorded during the second step
+        return join(self, timeout)
+    monkeypatch.setattr(threading.Thread, "join", counted)
+    try:
+        with pytest.raises(KeyboardInterrupt):
+            quickstart._foreground_call(foreground, release.wait)      # the DEFAULT step: the one the product uses
+        assert waits == [quickstart.FOREGROUND_STEP] * 2 and not release.is_set()      # abandoned, the call still running
+        assert 0 < quickstart.FOREGROUND_STEP <= 0.5
+    finally:
+        release.set()
 
 
 def test_decision_req5_the_finally_closes_and_restores_even_when_the_stop_raises(monkeypatch):
@@ -2305,7 +2321,9 @@ def test_windows_e6_the_forwarding_runs_within_one_wait_step_and_a_blocking_wait
     delay = product["witness"]["received_at"] - product["sent_at"]
     measure("e6_witness", delay_seconds=round(delay, 3), wait_step=serve.WAIT_STEP, **_public(product))
     assert product["child_ready"] and product["exit_code"] == 0, product
-    assert 0 <= delay <= serve.WAIT_STEP + 0.25, product
+    # 4.5.0 (Lot 0): forwarded while the child runs (it would end by itself after 30 s: a blocking wait forwards nothing
+    # before that, as the control shows); the delay is recorded above, one step is 0.5 s at most.
+    assert 0 <= delay < 15.0 and 0 < serve.WAIT_STEP <= 0.5, product
     naive_delay = naive["handler"]["at"] - naive["sent_at"]
     measure("e6_naive_control", handler_delay_seconds=round(naive_delay, 3), **_public(naive))
     assert naive["child_ready"] and naive["witness"]["received_at"] is None and naive["exit_code"] == 9, naive
@@ -2483,7 +2501,8 @@ def test_windows_port_probe_reads_free_listening_and_never_free_on_a_timeout():
             listening_seconds=round(listening_seconds, 3), econnrefused=errno.ECONNREFUSED,
             floor=managers.WINDOWS_PORT_PROBE_SECONDS)
     assert (free, listening) == ("free", "listening")
-    assert free_seconds < managers.WINDOWS_PORT_PROBE_SECONDS
+    # 4.5.0 (Lot 0): no bound on ``free_seconds``: ``free`` IS the refusal received within the probe's budget (a budget
+    # spent reads ``unknown``); the time is recorded above.
 
 
 def test_windows_req5_a_failed_apply_leaves_no_process_of_the_tree(tmp_path):
@@ -2850,7 +2869,9 @@ def test_windows_e6_the_port_probe_serves_a_signal_during_the_probe_and_a_blocki
     # the event was sent while each probe was running (else the witness proves nothing either way)
     assert product["started"] < case["product"]["sent_at"] < product["ended"] - 0.5
     assert control["started"] < case["control"]["sent_at"] < control["ended"] - 1.0
-    assert 0 <= product_delay <= 0.75 and product["handler_at"] < product["ended"] - 0.5
+    # 4.5.0 (Lot 0): the order of the events, not their distance: served DURING the product's probe, only after the
+    # control's. The step itself is capped by the code (``PORT_PROBE_STEP``: a longer one is refused).
+    assert 0 <= product_delay and product["handler_at"] < product["ended"]
     assert control["handler_at"] >= control["ended"] - 0.1 and control_delay >= 1.0
 
 

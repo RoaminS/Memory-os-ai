@@ -205,7 +205,7 @@ def test_no_date_path_version_or_credential_material(name):
     html = page(name)
     assert set(re.findall(r"\b\d{4}-\d{2}-\d{2}\b", html)) == {mcp_app.APPS_PROTOCOL_VERSION}
     for pattern in (r"/Users/", r"/home/", r"(?i)\b[a-z]:\\", r"(?i)\bbearer\b", r"(?i)authorization", r"MEMORY_V4_",
-                    r"(?i)\btoken\b", r"(?i)api[_-]?key", r"(?i)password", r"4\.4\.[01]", r"__version__"):
+                    r"(?i)\btoken\b", r"(?i)api[_-]?key", r"(?i)password", r"4\.(?:4\.[01]|5\.0)", r"__version__"):
         assert not re.search(pattern, html), pattern
 
 
@@ -269,7 +269,34 @@ def test_typography_is_system_and_icons_are_16px_stroke_1_5():
     widths = re.findall(r"stroke-width[\"']?\s*[:=,]\s*[\"']?([0-9.]+)", html)
     assert widths and set(widths) == {"1.5"}
     assert 'viewBox: "0 0 16 16", width: "16", height: "16"' in script
-    assert 'class="logo" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"' in html
+    assert 'class="logo" viewBox="-79 -79 158 158" width="28" height="28" aria-hidden="true"' in html    # 4.5.0: the cube
+
+
+def test_the_header_carries_the_cube_of_the_logo():
+    """4.5.0 (Lot 3): the validated 3D cube, drawn for 28 px: the silhouette and the three visible faces of 3 x 3 facets
+    in the colours and the projection of ``integrations/*/assets/logo.svg`` (no plate, no animation, no rounded facet),
+    presentation attributes only (the CSP refuses a ``style``), no reference to another element or file."""
+    html = page("dashboard.html")
+    [cube] = re.findall(r'<svg class="logo".*?</svg>', html)
+    assert len(cube) <= 1024 and html.count('class="logo"') == 1 and 'class="logo"' not in page("admin_host.html")
+    assert not re.search(r"(?i)style|href|url\(|<(use|image|animate|script|text|title|defs|filter)", cube)
+    faces = re.findall(r'<g transform="matrix\(([^)]+)\)"><path fill="(#[0-9A-F]{6})" d="([^"]+)"/>'
+                       r'<path fill="(#[0-9A-F]{6})" d="([^"]+)"/></g>', cube)
+    assert [(colour, red) for _, colour, _, red, _ in faces] == [
+        ("#5A5A62", "#FF4D4D"), ("#F2F2F4", "#FF4D4D"), ("#9A9AA3", "#FF4D4D")]
+    for _, _, facets, _, centre in faces:
+        assert facets.count("M") == 8 and centre == "M34 34h28v28h-28z" and centre not in facets
+    if not (ROOT / "integrations").is_dir():        # an unpacked sdist has no plugin
+        return
+    logo = (ROOT / "integrations" / "claude-plugin" / "assets" / "logo.svg").read_text(encoding="utf-8")
+    drawn = [[float(value) for value in matrix.split()] for matrix in re.findall(r'matrix\(([^)]+)\)', logo)]
+    for matrix, colour, _, _, _ in faces:
+        a, b, c, d, e, f = (float(value) for value in matrix.split())
+        for x in range(3):
+            for y in range(3):      # every facet of the header is a facet of the logo, at the same place
+                at = (e + 32 * (a * x + c * y), f + 32 * (b * x + d * y))
+                assert any(abs(m[0] - a) + abs(m[1] - b) + abs(m[2] - c) + abs(m[3] - d) < 0.001
+                           and abs(m[4] - at[0]) < 0.05 and abs(m[5] - at[1]) < 0.05 for m in drawn), (colour, x, y)
 
 
 def test_top_bar_is_one_44px_row_from_720px_and_two_rows_below_as_documented():
@@ -292,7 +319,7 @@ def test_top_bar_is_one_44px_row_from_720px_and_two_rows_below_as_documented():
 def test_accessibility_scaffolding():
     html = page("dashboard.html")
     _, script, style = blocks(html)
-    for needle in ('<html lang="en"', "<title>Memory OS</title>", 'role="tablist"', 'role="tab"', 'role="tabpanel"',
+    for needle in ('<html lang="en"', "<title>Memory OS ai</title>", 'role="tablist"', 'role="tab"', 'role="tabpanel"',
                    'aria-live="polite"', 'aria-keyshortcuts="/"', 'aria-controls="mo-panel"', '<h1 class="sr-only">'):
         assert needle in html, needle
     for needle in ('role: "alert"', '"aria-modal", "true"', '"aria-current", "true"', '"aria-busy"'):
@@ -302,7 +329,7 @@ def test_accessibility_scaffolding():
         assert needle in style, needle
     assert not re.search(r"outline\s*:\s*(none|0)\b", style)
     host = page("admin_host.html")
-    assert '<html lang="en"' in host and 'role="status"' in host and "<title>Memory OS</title>" in host
+    assert '<html lang="en"' in host and 'role="status"' in host and "<title>Memory OS ai</title>" in host
 
 
 # ------------------------------------------------------------------------------------------- UIB1, mirrored
@@ -532,8 +559,9 @@ def test_ui_sources_never_enter_the_wheel_or_the_sdist(monkeypatch):
     assert not any(name.startswith("ui/") for name in memory_os_build.source_inventory(ROOT))
 
 
-def test_ui_toolchain_has_no_dependency_is_pinned_and_its_ci_is_prepared_read_only():
-    """A26: no npm package, Node pinned exactly; A13: the workflow waits in ui/ci/ for the setup-node pin (Point B)."""
+def test_ui_toolchain_has_no_dependency_is_pinned_and_its_ci_is_read_only():
+    """A26: no npm package, Node pinned exactly; A13, 4.5.0 (Lot 4): the job ``ui`` of ``ci.yml``, active, setup-node
+    pinned; it replaces the workflow that waited in ``ui/ci/``."""
     root = ui_sources()
     if root is None:
         return
@@ -556,11 +584,13 @@ def test_ui_toolchain_has_no_dependency_is_pinned_and_its_ci_is_prepared_read_on
     assert not re.search(r"\bDate\b|process\.env|process\.cwd|Math\.random|node:os|\bfetch\b", build)
     imports = sorted(set(re.findall(r'from "(node:[a-z]+)"', build)))
     assert imports == ["node:crypto", "node:fs", "node:path", "node:url"]
-    workflow = (root / "ci" / "ui-build.yml").read_text(encoding="ascii")
-    assert not list((ROOT / ".github" / "workflows").glob("ui*"))                  # not active before Point B
-    for needle in ("permissions:\n  contents: read", 'node-version: "26.13.1"', "npm ci --ignore-scripts",
-                   "node build.mjs --check", 'node --test "tests/*.test.mjs"', "retention-days: 7",
-                   "persist-credentials: false", "if-no-files-found: error",
+    assert not (root / "ci").exists() and not list((ROOT / ".github" / "workflows").glob("ui*"))      # one place only
+    ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    assert "permissions:\n  contents: read" in ci
+    workflow = re.search(r"(?ms)^  ui:\n(.*?)(?=^  \S)", ci).group(1)
+    assert "if:" not in workflow                                                   # played at every push
+    for needle in ('node-version: "26.13.1"', "npm ci --ignore-scripts",
+                   "node build.mjs --check", 'node --test "tests/*.test.mjs"', "persist-credentials: false",
                    # correction of the Lot 3 review: the check must have checked BOTH pages, and the built bytes
                    # must be the ones pinned in mcp_app.UI_FILES (not merely printed)
                    """test "$(grep -c ' up to date$' "$RUNNER_TEMP/ui-check.out")" = 2""",
@@ -569,12 +599,35 @@ def test_ui_toolchain_has_no_dependency_is_pinned_and_its_ci_is_prepared_read_on
         assert needle in workflow, needle
     for needle in ("secrets.", "contents: write", "npm publish", "git push", "pull_request_target"):
         assert needle not in workflow, needle
-    workflows = "".join(p.read_text(encoding="utf-8") for p in (ROOT / ".github" / "workflows").glob("*.yml"))
-    pinned = set(re.findall(r"uses: (actions/[a-z-]+@[0-9a-f]{40})", workflows))
     uses = re.findall(r"uses: (\S+)", workflow)
-    assert "actions/setup-node@PIN-AU-POINT-B" in uses                # refused at the freeze (qualkit delta)
-    assert all(use in pinned for use in uses if not use.startswith("actions/setup-node@")), uses
-    assert {use.split("@")[0] for use in uses} == {"actions/checkout", "actions/setup-node", "actions/upload-artifact"}
+    assert {use.split("@")[0] for use in uses} == {"actions/checkout", "actions/setup-node"}
+    assert all(re.fullmatch(r"[0-9a-f]{40}", use.split("@")[1]) for use in uses)     # which ones: test_ci_retention_440
+
+
+def test_the_browser_checks_are_isolated_locked_and_cover_both_pages_and_the_three_engines():
+    """4.5.0 (Lot 4): Playwright and axe-core live in ``ui/browser/`` only, exact versions with their integrity; the
+    checks themselves need no package. That they PASS is proved by a browser, not here (``ui-browser``, ``chrome.mjs``)."""
+    root = ui_sources()
+    if root is None:
+        return
+    browser = root / "browser"
+    package = json.loads((browser / "package.json").read_text(encoding="ascii"))
+    assert package["private"] is True and "dependencies" not in package and "version" in package
+    assert all(re.fullmatch(r"\d+\.\d+\.\d+", version) for version in package["devDependencies"].values())
+    assert set(package["devDependencies"]) == {"axe-core", "playwright"}
+    locked = json.loads((browser / "package-lock.json").read_text(encoding="ascii"))["packages"]
+    assert locked.pop("")["devDependencies"] == package["devDependencies"]
+    assert set(locked) == {"node_modules/axe-core", "node_modules/playwright", "node_modules/playwright-core"}
+    assert all(entry["dev"] and entry["integrity"].startswith("sha512-") for entry in locked.values())
+    assert not (browser / "node_modules").exists()
+    checks, runner = ((browser / name).read_text(encoding="ascii") for name in ("checks.mjs", "playwright.mjs"))
+    for text in (checks, (browser / "chrome.mjs").read_text(encoding="ascii"), (browser / "start.mjs").read_text(encoding="ascii")):
+        assert all(name.startswith(("node:", "./")) for name in re.findall(r'(?m)^import .* from "([^"]+)"', text))
+    assert '["chromium", "firefox", "webkit"]' in runner and '["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]' in runner
+    for page_of_it in ("page.axe(\"view\")", "page.axe(\"host\")"):
+        assert page_of_it in checks
+    ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    assert "node ui/browser/playwright.mjs\n" in ci and "playwright install --with-deps chromium firefox webkit" in ci
 
 
 def test_ui_tree_is_ascii_lf_and_only_known_kinds_of_files():
@@ -583,7 +636,7 @@ def test_ui_tree_is_ascii_lf_and_only_known_kinds_of_files():
         return
     for path in root.rglob("*"):
         if path.is_file():
-            known = {".json", ".mjs", ".js", ".css", ".html", ".md", ".yml"}
+            known = {".json", ".mjs", ".js", ".css", ".html", ".md", ".py"}
             assert path.suffix in known or path.name == ".npmrc", path
             data = path.read_bytes()
             assert all(byte == 0x0A or 0x20 <= byte <= 0x7E for byte in data), path

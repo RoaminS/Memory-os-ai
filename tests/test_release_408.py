@@ -286,9 +286,9 @@ def test_exhaustive_same_schema_inventory_on_real_store(tmp_path, monkeypatch):
     from schema8_unchanged import verify_unchanged
     with MemoryV4(config=Config(data_dir=str(tmp_path),store_backend='sqlite_s1',work_state=True,embed_model='hash',hash_dim=16)) as engine:
         monkeypatch.setattr(server, '_engine',engine)
-        assert server.dispatch('memory_add_facts',{'project':'P','facts':[{'text':'Synthetic source assertion.'}],'request_id':'fact'})['added']
-        assert server.dispatch('memory_task_create',{'project':'P','title':'Synthetic task','request_id':'task'})['ok']
-        server.dispatch('memory_block_set',{'project':'P','name':'state','text':'Synthetic state','request_id':'block'})
+        assert server.local_call('memory_add_facts',{'project':'P','facts':[{'text':'Synthetic source assertion.'}],'request_id':'fact'})['added']
+        assert server.local_call('memory_task_create',{'project':'P','title':'Synthetic task','request_id':'task'})['ok']
+        server.local_call('memory_block_set',{'project':'P','name':'state','text':'Synthetic state','request_id':'block'})
         before = inventory(engine.store._connection)
         assert before['tables']['change_events'] and before['tables']['request_receipts']
         assert verify_unchanged(before, copy.deepcopy(before))['ok']
@@ -390,3 +390,8 @@ def test_exact_tool_inventory_cannot_be_downgraded_or_substituted():
             altered['qualify_sqlite_release_408.py']='0'*64
         with pytest.raises(ValueError):
             gate.verify_tooling(make.ROOT, altered)
+
+
+def test_this_test_began_with_nobody_named(request):
+    """4.5.0 (Lot 4): the check of ``v4/tests/conftest.py`` is in place here too."""
+    assert request.node.begun_as_nobody is True

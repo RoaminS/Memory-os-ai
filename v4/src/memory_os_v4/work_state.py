@@ -16,7 +16,9 @@ import unicodedata
 import uuid
 
 from .blocks import Block
+from .opening import each
 from .projects import matches
+from .purge_registry import epoch as purge_epoch
 from .sqlite_store import _json
 
 
@@ -46,8 +48,10 @@ def digest(value):
 
 
 def etag(engine, scope, object_id, revision):
-    identity = engine.store.meta['store_instance_id']
-    return 'w1:' + identity + ':' + digest([identity, scope, object_id, revision])
+    # 4.5.0 (Lot 5): a physical purge frees block sequences and caller-chosen task ids. Its epoch keeps an ETag issued
+    # before it from ever matching an object made again after it; a store never purged keeps its ETags byte for byte.
+    identity, epoch = engine.store.meta['store_instance_id'], purge_epoch(engine.store)
+    return 'w1:' + identity + ':' + digest([identity, scope, object_id, revision, *([epoch] if epoch else [])])
 
 
 def conflict(engine, expected, current, scope, object_id, revision):
@@ -80,7 +84,7 @@ def all_tasks(engine, project):
     labels = getattr(project, 'labels', (project,))
     where = '' if project is None else ' WHERE v.project IN (' + ','.join('?' for _ in labels) + ')'
     return [json.loads(row[0]) for row in engine.store._connection.execute(
-        'SELECT v.record_json FROM task_current c JOIN task_versions v '
+        'SELECT v.record_json FROM task_current c JOIN task_versions v '  # noqa: S608 - only ``?`` marks are built
         'ON c.task_id=v.task_id AND c.revision=v.revision' + where, () if project is None else labels)]
 
 
@@ -192,6 +196,9 @@ def listing(engine, args, project):
     binding = {'version': 2, 'store': engine.store.meta['store_instance_id'],
                'project': list(labels), 'filters': digest([sorted(args.status), args.owner, args.limit]),
                'cut': digest(cuts)}
+    epoch = purge_epoch(engine.store)
+    if epoch:
+        binding['purge'] = epoch  # rows were removed: the same cut no longer proves the same source
     at, after = time.time(), None
     if args.cursor:
         try:
@@ -229,7 +236,7 @@ def listing(engine, args, project):
                 if after is not None and tier == after[0]:
                     where += ' AND (l.updated_epoch<? OR (l.updated_epoch=? AND l.task_id>?))'
                     params.extend([-after[1], -after[1], after[2]])
-                sql = ('SELECT l.updated_epoch,l.task_id,v.record_json FROM task_lookup l '
+                sql = ('SELECT l.updated_epoch,l.task_id,v.record_json FROM task_lookup l '  # noqa: S608 - fixed conditions, every value bound
                        'JOIN task_versions v ON v.task_id=l.task_id AND v.revision=l.revision WHERE ' + where +
                        ' ORDER BY l.updated_epoch DESC,l.task_id LIMIT ?')
                 for epoch, task_id, record in con.execute(sql, [*params, args.limit + 1]):
@@ -283,7 +290,7 @@ def preview(engine, args, project):
 
 
 def check_integrity(store):
-    for task_id, revision, project, record, checksum in store._connection.execute('SELECT * FROM task_versions'):
+    for task_id, revision, project, record, checksum in each(store._connection.execute('SELECT * FROM task_versions')):
         task = json.loads(record)
         if (digest(task) != checksum or (task['task_id'], task['revision'], task['project']) != (task_id, revision, project)
                 or not project or project == '*' or task.get('status') not in {'open', 'blocked', 'done'}
@@ -315,5 +322,5 @@ def check_integrity(store):
     if store._connection.execute("SELECT 1 FROM sqlite_master WHERE name='task_lookup'").fetchone():
         current = 'SELECT task_id,revision,project,status,updated_epoch,owner_id FROM task_lookup'
         for left, right in ((current, TASK_LOOKUP_SELECT), (TASK_LOOKUP_SELECT, current)):
-            if store._connection.execute('SELECT 1 FROM (' + left + ' EXCEPT ' + right + ') LIMIT 1').fetchone():
+            if store._connection.execute('SELECT 1 FROM (' + left + ' EXCEPT ' + right + ') LIMIT 1').fetchone():  # noqa: S608 - two constants of this package
                 raise WorkError('task_integrity_failed')

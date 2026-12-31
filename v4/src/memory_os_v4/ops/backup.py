@@ -28,6 +28,7 @@ import time
 from pathlib import Path, PurePosixPath
 
 from .. import _winfs
+from ..telemetry import PRIVATE_SERVER_DROPS
 from .auth import SecretFileError, make_private_parents, read_secret_file, write_secret_file
 from .settings import OpsSettings
 from .storecheck import StoreCheckError, check_dir, check_files
@@ -186,7 +187,7 @@ def key_directory_refusal(where, guard: dict, *, last: bool, names=None):
 
     def explained(reason, accounts, verb):
         return (f"{where}: {reason}; accounts that may {verb}: {who(accounts)}. Inspect it (read only) with: "
-                f'icacls "{where}". Nothing was created or changed: Memory OS AI never modifies an ACL; '
+                f'icacls "{where}". Nothing was created or changed: Memory OS ai never modifies an ACL; '
                 "choose a backup key path whose directories only you, SYSTEM and Administrators can modify "
                 "(MEMORY_V4_BACKUP_KEY), or have the owner of this directory review its permissions")
     owner_text = f"{owner} ({names[owner]})" if names.get(owner) else owner
@@ -427,15 +428,25 @@ def verify_manifest(root: Path) -> tuple[dict, list[str]]:
 # ---------------------------------------------------------------------------------------------- service control
 def _launchctl(*args: str) -> int:
     try:
-        return subprocess.run(["launchctl", *args], capture_output=True, check=False, timeout=120).returncode
+        return subprocess.run(["launchctl", *args], capture_output=True, check=False, timeout=120).returncode  # noqa: S603, S607 - fixed command, no shell; system tool, from the PATH of the user
     except (OSError, subprocess.SubprocessError):
         return -1  # a command that did not answer is a failure, never a success
 
 
 def _manager():
-    """The service manager of this machine (``ops/service.py``); launchd where there is none, as before 4.1.1."""
+    """The service manager of this machine (``ops/service.py``); launchd where there is none, as before 4.1.1.
+
+    4.5.0 (Lot 7): never launchd on Windows, which has no ``launchctl``: a refusal that says what to do, before anything is
+    stopped. The logon task (``ops/service_windows.py``) is not driven from here either: this backup qualifies only when
+    the process list shows no Python that could write (``_writer_processes``), never the case there under a venv."""
     from . import service
-    return service.host_manager() or service.Launchd()
+    manager = service.host_manager()
+    if manager is None and _winfs.WINDOWS:
+        raise BackupError("service_manager_unavailable: this backup stops and restarts a launchd or systemd service, and "
+                          "Windows has neither; nothing stopped. A SQLite store is backed up without a stop: "
+                          "memory-os-admin backup --backend sqlite --online --apply. For a JSONL store, stop the server "
+                          "yourself, then memory-os-admin backup --no-stop (a diagnostic copy, not a qualified backup)")
+    return manager or service.Launchd()
 
 
 def _command(argv: list) -> int:
@@ -443,7 +454,7 @@ def _command(argv: list) -> int:
     if argv[0] == "launchctl":
         return _launchctl(*argv[1:])
     try:
-        return subprocess.run(argv, capture_output=True, check=False, timeout=120).returncode
+        return subprocess.run(argv, capture_output=True, check=False, timeout=120).returncode  # noqa: S603 - argv of our service manager, no shell
     except (OSError, subprocess.SubprocessError):
         return -1
 
@@ -620,7 +631,7 @@ def _restoration(settings: OpsSettings, manager, before: dict, digest_before) ->
         attested = None
         try:
             attested = _attested_state(settings, manager)
-        except Exception:
+        except Exception:  # noqa: S110 - not attested: said by the None returned
             pass
         return attested, False
     try:
@@ -676,7 +687,7 @@ def _writer_processes(*, timeout: float = 10.0) -> list[str] | None:
         from . import winproc
         return winproc.writer_processes(timeout=timeout)
     try:
-        result = subprocess.run(["pgrep", "-fl", WRITER_PATTERN], capture_output=True, text=True, check=False,
+        result = subprocess.run(["pgrep", "-fl", WRITER_PATTERN], capture_output=True, text=True, check=False,  # noqa: S603, S607 - fixed command, no shell; system tool, from the PATH of the user
                                 timeout=timeout)
     except (OSError, subprocess.SubprocessError, ValueError):
         return None
@@ -893,6 +904,16 @@ def backup(settings: OpsSettings | None = None, *, stop_service: bool = True, no
                            else _wait_healthy(settings, timeout=10.0))
             else:
                 healthy = _wait_healthy(settings, timeout=10.0)
+            if not healthy:
+                # The archive is what a backup is for, and it is judged apart. A service that came back (its process is
+                # attested below) without being ready is reported here, and by ``doctor`` and ``health`` for as long as
+                # it lasts: a warning, never a failed backup.
+                reason = _back_but_not_ready(settings)
+                if reason is not None:
+                    healthy = True
+                    record["warnings"] = [f"service_not_ready: the service was put back but /ready answers 503 ({reason}); "
+                                          "the backup itself is not affected; see memory-os-admin doctor"]
+                    record["service_ready_reason"] = reason
             record["server_restarted_healthy"] = healthy
             # Final proof, read AFTER the health wait in every branch (restarted or found still
             # running): definition unchanged, attestation equal to ``before``, a process of OUR job.
@@ -957,12 +978,34 @@ def _publish(dest: Path, name: str, blob: bytes) -> Path:
     return final
 
 
+# 4.5.0 (Lot 2): the reasons of a 503 of ``/ready`` that only WARN about a service put back: its store is open, the
+# model or the indexes are behind. A CLOSED list: every other reason is a failure, one that this version does not know
+# included (the store refusals, ``starting``, a transaction left open, a busy engine...). v5: a reason of this list is
+# not a proof: the same answer must also say that it proved the store (``store_checked``).
+READY_WARNINGS = frozenset({"store_ready", "retrieval_loading", "retrieval_unavailable", "model_not_loaded",
+                            "indexes_not_ready"})
+
+
+def _back_but_not_ready(settings: OpsSettings) -> str | None:
+    """After the wait: the reason of ``/ready`` when the service answers and its store was PROVED by that very answer
+    (``store_checked``: lease, integrity of the store, its blocks and its receipts), but it does not say that it is
+    ready; None otherwise (no answer, another answer than a 503, a reason out of ``READY_WARNINGS``, a store not
+    proved)."""
+    from .auth import health_ok, ready_state
+
+    status, reason, checked = ready_state(settings)
+    if status != 503 or reason not in READY_WARNINGS or not checked or not health_ok(settings):
+        return None
+    return reason
+
+
 def _wait_healthy(settings: OpsSettings, timeout: float = 90.0) -> bool:
-    from .auth import health_ok
+    """Wait for ``/ready`` (4.5.0, Lot 2: the port of a starting server answers ``/health`` before its store is open)."""
+    from .auth import ready_ok
 
     deadline = time.time() + timeout
-    while time.time() < deadline:
-        if health_ok(settings):
+    while (left := deadline - time.time()) > 0:
+        if ready_ok(settings, timeout=min(10.0, max(left, 0.5))):
             return True
         time.sleep(2)
     return False
@@ -1084,7 +1127,9 @@ def _serve_and_count(root: Path, settings: OpsSettings, port: int, expected: int
     # inherited MEMORY_V4_OPS_DIR (its standard error is discarded, as before).
     env = dict(os.environ, MEMORY_V4_DIR=str(root), MEMORY_V4_PROJECT="*",
                MEMORY_V4_TOKEN_FILE=str(settings.token_file), MEMORY_V4_LOG_FILE="-")
-    proc = subprocess.Popen([sys.executable, "-m", "memory_os_v4.server", "--transport", "http", "--host",
+    for name in PRIVATE_SERVER_DROPS:
+        env.pop(name, None)
+    proc = subprocess.Popen([sys.executable, "-m", "memory_os_v4.server", "--transport", "http", "--host",  # noqa: S603 - this interpreter, no shell
                              "127.0.0.1", "--port", str(port)], env=env,
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     tmp_settings = OpsSettings(**{**settings.__dict__, "url": f"http://127.0.0.1:{port}/mcp/"})

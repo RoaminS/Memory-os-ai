@@ -165,7 +165,7 @@ def main(argv=None) -> int:
         docker("volume", "rm", "-f", VOLUME, check=False)
         subprocess.run(["sudo", "-n", "rm", "-rf", str(workdir)], check=False)
         (args.output / "report.json").write_text(json.dumps(report, indent=1, default=str) + "\n")
-        print(json.dumps({k: report.get(k) for k in ("ok", "error")}))
+        print(json.dumps({k: report.get(k) for k in ("ok", "error")}).replace("#", "\\u0023"))     # no ``##[command]`` in the log
     return 0 if report["ok"] else 1
 
 

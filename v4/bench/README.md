@@ -8,7 +8,7 @@ enrichment files (`data/enrich/locomo_*`) are not in Git (CC BY-NC 4.0). They we
 outside this repository (`enrich.py` only reads them and reports coverage); the enriched bench paths refuse to run
 without them (`run_bench.py`).
 
-# Memory OS v4 — evaluation bench
+# Memory OS ai — evaluation bench
 
 Model-free retrieval evaluation (Recall@k / MRR / nDCG@k against gold evidence
 ids — no LLM judge) on LoCoMo and LongMemEval-oracle, comparing the old v3
